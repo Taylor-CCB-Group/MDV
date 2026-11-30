@@ -37,14 +37,15 @@ decisions and an ordered set of build-slice issues.
   deterministically convert pane views into an in-memory workspace model; prioritise desktop
   and responsive laptop/tablet behaviour, with a safe basic phone fallback.
 - **Open decisions:** scrolling grid, tiling or hybrid; canonical saved schema and Python
-  derivation; longer-term project/data lifecycle; specialised inspector panels; filters,
-  theming, undo and rollout.
+  derivation; how saved views refer to tables, rows and categories; longer-term project/data
+  lifecycle, including several samples in one view (owned by the data-layer work); specialised
+  inspector panels; filters, theming, undo and rollout.
 
 ## Decision history
 
 - ADR 0026 records the preview preference, deterministic pane-view conversion and a candidate
   flat workspace model. Review reopened the durable format, canonical schema, Python
-  derivation and detailed responsive rules.
+  derivation, row-index highlights, the row-height rule and detailed responsive rules.
 - ADR 0027 records the in-house engine as the showcase baseline behind a narrow seam. Its
   gridstack and react-grid-layout findings stand; review reopened scrolling grid versus tiling
   or a hybrid.
@@ -56,15 +57,16 @@ decisions and an ordered set of build-slice issues.
 1. **Complete:** the Day 0 investigation established the `view_loaded` readiness boundary,
    workspace-session and legacy-chart-adapter ownership, the future project-data seam, and the
    small #706/HMR prerequisite.
-2. Build the bounded first slice in [PLAN.md](PLAN.md): mount real charts through the agreed
-   boundary,
-   use the in-house grid and convert pane views in memory.
-3. Run the [layout checkpoint](LAYOUT-EVALUATION.md) with shared Playwright scenarios and human
+2. **Complete:** the bounded first slice in [PLAN.md](PLAN.md): real charts mounted through the
+   agreed boundary, on the in-house grid, with pane views converted in memory.
+3. **In progress:** the workspace frame and card chrome, then the docked inspector, Add chart and
+   filter bar (days 2–4 in [PLAN.md](PLAN.md)).
+4. Run the [layout checkpoint](LAYOUT-EVALUATION.md) with shared Playwright scenarios and human
    trials; choose grid, tiling or hybrid.
-4. Agree the canonical schema, Python derivation and durable format; then implement save/reload.
-5. Settle chart chrome, inspector, tools, filters, theme, undo and rollout with the showcase
+5. Agree the canonical schema, Python derivation and durable format; then implement save/reload.
+6. Settle chart chrome, inspector, tools, filters, theme, undo and rollout with the showcase
    running.
-6. Team verdict, then the PRD and independently pickable build slices.
+7. Team verdict, then the PRD and independently pickable build slices.
 
 ## Working rules
 
@@ -88,8 +90,9 @@ decisions and an ordered set of build-slice issues.
 - Open a project with `?layoutLab=inhouse` or `?layoutLab=gridstack` in a development build.
 - Checks are in `src/react/prototypes/layoutLab/checks/`. Read
   `docs/playwright/PLAYWRIGHT_AGENT.md` before Playwright work.
-- Use three kinds of private test project: spatial/WebGL; a dense view (the lab used 23 charts);
-  and a view over three data sources with mixed old pane layouts. Never commit their names.
+- Use three kinds of private test project: spatial, on the WebGPU backend; a dense
+  view (the lab used 23 charts); and a view over three data sources with mixed old pane layouts.
+  Never commit their names.
 
 ## Out of scope for the showcase
 

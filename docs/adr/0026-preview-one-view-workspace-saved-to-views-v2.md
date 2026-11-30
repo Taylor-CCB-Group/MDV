@@ -59,7 +59,8 @@ The initial showcase converts into an in-memory workspace model and can copy tha
 JSON for feedback. It does not change `views.json`. Before durable save/load is implemented,
 the team must agree the canonical TypeScript/JavaScript schema, how Python derives from or
 validates against it, the versioned on-disk shape and whether `views_v2.json` remains the right
-isolation boundary.
+isolation boundary. The same schema mechanism and version rule should cover `datasources_v2` and
+derived-table specifications: a reader refuses a newer version rather than misreading it.
 
 The current candidate is a `views_v2.json`, keyed by the same view name. With the preference
 on, a view would open from v2 when it has an entry there and convert from `views.json`
@@ -83,8 +84,15 @@ otherwise. With the preference off, `views.json` would remain unchanged.
 ```
 
 - Each chart names its data source; a chart config holds no position.
-- `layout` is in grid units only: 12 columns, and rows whose height the format version fixes.
-  No pixels are stored.
+- `layout` is in grid units only: 12 columns and rows. No pixels are stored. Whether the format
+  version fixes the row height is reopened at the persistence checkpoint.
+- `highlight` is provisional. The row indices shown match what `views.json` stores today, but
+  they stop being valid when a table is recomputed or reordered. Keys or another stable row
+  reference are to be agreed at the persistence checkpoint.
+- `dataSource` is the chart's data binding. It is a name today and must be able to take a table
+  instance later, so the format must not treat the name alone as a table's identity.
+- Filters and selections on categories store a reference the data layer resolves. The format does
+  not commit to labels or codes.
 - Only the 12-column layout is saved. Narrower layouts are always derived from it (below).
 
 A "Copy layout JSON" action lets people trying the preview send back arrangements that worked

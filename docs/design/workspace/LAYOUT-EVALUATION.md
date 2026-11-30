@@ -95,7 +95,8 @@ scenarios against each candidate using roles and `data-chart-id`, not implementa
 4. Enforce agreed minimum chart width/height; no chart may degenerate into a thin slice.
 5. Avoid individual charts taller than the viewport unless a test explicitly calls for it.
 6. Check desktop and narrower laptop/tablet widths.
-7. Host spatial/WebGL charts without geometry reloads.
+7. Host spatial charts on the WebGPU backend without geometry reloads, with a quick WebGL pass
+   while it remains the fallback.
 8. Assert no overlap, edge overflow or chart content outside its card.
 9. Capture comparable screenshots and geometry measurements.
 

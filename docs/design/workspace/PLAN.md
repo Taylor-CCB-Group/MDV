@@ -1,7 +1,7 @@
 Map: [Workspace redesign](README.md)
 Builds on: [ADR 0026](../../adr/0026-preview-one-view-workspace-saved-to-views-v2.md)
 and [ADR 0027](../../adr/0027-build-the-workspace-grid-on-the-prototypes-own-engine.md)
-Status: draft, 2026-11-27
+Status: draft, 2026-11-30
 
 # Workspace showcase plan
 
@@ -128,6 +128,21 @@ descriptors and loaders. Replacing stores or samples must not replace `Workspace
 discard its layout, selection and unresolved chart records. This establishes the seam without
 designing `datasources_v2` now.
 
+The seam also has to leave room for the data-layer work that follows. None of this is built in
+the showcase:
+
+- **Replacing one table.** The adapter's interface can describe replacing a single table as well
+  as the whole runtime, so recomputing one derived table need not rebuild charts on the others.
+  The first implementation may still rebuild the whole runtime and keep `WorkspaceSession`.
+  Replacing one table in place waits for the `DataStore` pass and for charts to stop reading
+  `columnIndex[field].data` directly.
+- **Data bindings.** A card refers to its data through a binding. Today that is a data-source
+  name; later it may also name a table instance (a sample or slide). Workspace code must not
+  assume that a data-source name alone identifies a table.
+- **Readiness per table.** `view_loaded` remains the showcase's readiness boundary. Later, each
+  card reports its own data's state: computing, stale, unavailable, or made by a newer MDV. One
+  slow table must not then hold up the whole view.
+
 ## Code changes
 
 All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab already sits here in `src/react/prototypes/layoutLab/`: the showcase builds from it, and the lab is deleted once the showcase has replaced it.
@@ -159,12 +174,16 @@ All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab alr
 
 ## Day by day
 
+Progress at 2026-11-30: days 0 and 1 are done. Day 2 has the frame, view tabs, theme toggle,
+chart focus and a tool rail for the focused chart; the workspace-owned card header, lock,
+maximise, duplicate and delete remain.
+
 | Day | Work | Done when |
 |---|---|---|
 | 0 (complete) | Trace the integration boundary and record workspace-session, adapter, readiness and future project-data responsibilities | Implementation can start without assigning new workspace ownership to `ChartManager` |
 | 1 | Preview setting. Wait for `view_loaded`; mount the workspace with the lab's grid and cards through the minimal adapter. Convert the pane view in memory. Keep legacy panes measurable but covered | A real project opens with the preview on, showing every chart in one grid you can drag and resize |
 | 2 | The frame: app bar and menus, status bar with view tabs, tool rail, light/dark tokens. Card header with maximise, lock, duplicate, delete | It looks like the prototype around real charts, in both themes |
-| 3 | Inspector: docked settings, chart list, data sources. Toolbar on the selection | Selecting a chart edits it in the side panel. No floating dialog |
+| 3 | Inspector: docked settings, chart list, data sources (leaving room in the Data tab for a computed table's status, source chain and parameters). Toolbar on the selection | Selecting a chart edits it in the side panel. No floating dialog |
 | 4 | Add chart, filter bar and responsive laptop/tablet widths. Run the layout checkpoint | Shared evidence supports a team choice of grid, tiling or hybrid |
 | 5 | Run on the test projects (spatial, 23 charts, 3 data sources), fix what looks wrong and produce the demo build | The team can run it and decide whether to continue |
 
@@ -185,7 +204,8 @@ through roles and `data-chart-id`, never engine-specific selectors:
 - enforce minimum usable chart dimensions and prevent thin slices
 - avoid making individual charts taller than the viewport without a clear reason
 - check desktop and narrower laptop/tablet widths
-- host existing spatial/WebGL charts without geometry reloads
+- host existing spatial charts on the WebGPU backend without geometry reloads, with a quick
+  WebGL pass while it remains the fallback
 
 Playwright supplies repeatable geometry assertions, measurements and screenshots. People try
 the same workflows and decide which feels better. The outcome can be a grid, tiling or a
@@ -201,6 +221,16 @@ Before adding durable save/load, agree:
 - how Python models or writers are generated from, or validated against, that schema
 - the versioned on-disk shape and whether `views_v2.json` is still the right isolation boundary
 - conversion and migration rules
+- one schema mechanism and one version rule across `views_v2`, `datasources_v2` and
+  derived-table specifications: refuse a newer version rather than misread it, and keep new
+  formats in files that older runtimes never read
+- how a chart records its data binding, so that a table instance can be added later without
+  building "data-source name = table identity" into the format
+- how highlights and other row selections are saved, since row indices stop being valid when a
+  table is recomputed or reordered
+- how filters and selections refer to categories. The format stores a reference that the data
+  layer resolves; whether that is a label, a code or a stable identity is settled there (see
+  Data and samples below)
 
 The workspace uses an internal model behind a repository boundary, so this decision does not
 block the initial visual and interaction showcase. It does block a mergeable preview.
@@ -212,7 +242,8 @@ block the initial visual and interaction showcase. It does block a mergeable pre
 - At 390 px, the basic fallback does not overflow or expose unusable editing controls.
 - The layout checkpoint's shared Playwright scenarios and screenshots run against each candidate.
 - `pnpm exec tsgo`. Python route tests are added when persistence is implemented.
-- Spatial charts don't reload their geometry on a drag (`perf.ts`, turned off afterwards).
+- Spatial charts don't reload their geometry on a drag, checked on the WebGPU backend
+  (`perf.ts`, turned off afterwards).
 - A walk through every menu item and card action, in light and dark.
 
 ## Risks
@@ -251,6 +282,8 @@ as ADRs.
 - What happens for spatial, Viv, genome browser, table and gate charts with custom dialogs?
 - What do popped-out charts use when no workspace inspector is present?
 - What do the Chart, Charts and Data tabs own, including multi-selection?
+- How does the Data tab show provenance for computed or derived tables (status, source chain,
+  parameters), beyond row counts and columns?
 - Where do plugin actions, annotations and the old per-data-source menu actions move?
 - Which current actions belong in the card menu, toolbar, app menus or a later command palette?
 
@@ -262,6 +295,38 @@ as ADRs.
   clear action?
 - How are linked-data-source and colour-legend filters represented?
 - What does the filter bar show for charts that cannot yet describe their filters?
+
+### Data and samples
+
+These belong to the data-layer work (`DataStore`, loaders, computed columns) rather than to this
+PR, and do not block the showcase. They are listed so that the workspace does not close them off.
+
+Direction from review:
+
+- One view can show charts on tables from several samples or slides at once.
+- Charts on the same table share its loaded columns, and columns nothing uses can be freed.
+- Selections can link across slides.
+- Tables are joined when needed, without concatenating all samples up front.
+- Charts stop depending on `columnIndex[field].data`, as part of a wider TypeScript/React pass.
+
+Open questions:
+
+- **Table identity.** ADR 0023 makes a datasource one table. Two charts that both say `cells` but
+  resolve to different tables through their local context are a different model. Which is it, and
+  does ADR 0023 need superseding?
+- **Which selections link across slides?** Shared keys and categories may carry over. A lasso
+  drawn in one slide's coordinates usually has no meaning on another.
+- **Row identity.** Does every table declare a key column, so that highlights and gates need not
+  save row indices?
+- **Category identity.** Codes break when a table is recomputed or two tables order `values`
+  differently. Labels break when someone renames categories (`'0'` to `'T-cell'`), where a view
+  may be better off keeping its assignment. Explicit rules are needed for renaming, recomputing
+  or reordering, merging or splitting, and categories present in only one table. Today
+  `CategoryDimension` filters match by label, and a label that is not found matches no rows.
+
+Options raised but not decided: a column cache keyed by table instance and column, with
+reference-counted leases and an LRU; selections held as predicates over keys or columns rather
+than per-store row bitmaps; a stable category identity separate from its label.
 
 ### Theme, undo and rollout
 

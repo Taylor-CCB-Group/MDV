@@ -128,7 +128,7 @@ screenshots; people try the same workflows and judge feel. Test:
 - minimum chart dimensions, with no degeneration into thin slices
 - avoiding unnecessarily taller-than-viewport charts
 - desktop and narrower laptop/tablet widths
-- existing spatial/WebGL chart hosting
+- existing spatial chart hosting, on the WebGPU backend
 
 The team then records grid, tiling or a hybrid as the durable model. Switching to gridstack 14
 remains an implementation option if the grid model wins. It means writing a gridstack 14
