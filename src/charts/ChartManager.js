@@ -1575,8 +1575,9 @@ export class ChartManager {
     }
 
     /**
-     * Adds a chart to the app. Returns asyncronously when needed columns have loaded and the chart has been added
-     * (will reject if there is an error)
+     * Adds a chart to the app. Returns asyncronously when needed columns have loaded and the chart has been added.
+     * If the chart cannot be built - including when its type is unknown - an error placeholder is shown in its place
+     * and its config is kept in `failedCharts`, so that saving the view keeps it.
      * @param {string} dataSource The name of the chart's data source
      * @param {any} config The chart's config
      * @param {boolean} [notify=false] If true any listeners will be informed that
@@ -1585,23 +1586,10 @@ export class ChartManager {
     async addChart(dataSource, config, notify = false) {
         // building the chart changes its config, so keep it as it was in case the chart fails to build
         const originalConfig = copyChartConfig(config);
-        if (!BaseChart.types[config.type]) {
-            await ensureLazyChartTypeRegistered(config.type);
-        }
-        if (!BaseChart.types[config.type]) {
-            this.createInfoAlert(`Tried to add unknown chart type '${config.type}'`, {
-                type: "danger",
-                duration: 2000,
-            });
-            throw `Unknown chart type ${config.type}`;
-        }
         if (typeof config.param === "string") {
             console.error(`Unexpected param string '${config.param}' for ${config.name} - expected array`);
             config.param = [config.param];
         }
-        //check if columns need loading
-        const neededCols = this._getColumnsRequiredForChart(config);
-        //check which columns need loading
         if (
             config.location &&
             typeof config.location.x === "number" &&
@@ -1670,7 +1658,16 @@ export class ChartManager {
             },
             div,
         );
+        let neededCols = [];
         try {
+            if (!BaseChart.types[config.type]) {
+                await ensureLazyChartTypeRegistered(config.type);
+            }
+            if (!BaseChart.types[config.type]) {
+                // e.g. a chart type added by a newer MDV than this one
+                throw new Error(`Unknown chart type '${config.type}'`);
+            }
+            neededCols = this._getColumnsRequiredForChart(config);
             // this can go wrong if the dataSource doesn't have data or a dynamic dataLoader.
             // when it goes wrong, it can cause problems outside the creation of this chart
             // - other charts wanting to use similar neededCols end up not having data?
@@ -1688,7 +1685,7 @@ export class ChartManager {
             });
             this.clearInfoAlerts();
             // a chart that failed after it was added is saved from this.charts like any other
-            const failedChart = this.charts[config.id] ? null : this.failedCharts.add(dataSource, originalConfig);
+            const failedChart = this.charts[config.id] ? null : this.failedCharts.add(dataSource, originalConfig, div);
             spinner.remove();
             ellipsis.remove();
             div.style.border = "1px solid var(--border_menu_bar_color)";
@@ -2171,6 +2168,11 @@ export class ChartManager {
             }
         }
         this.viewData.links.splice(linkIndex, 1);
+    }
+
+    /** Removes the error placeholder of a chart that failed to build, so that it is not saved either. */
+    removeFailedChart(id) {
+        this.failedCharts.take(id)?.element?.remove();
     }
 
     /**

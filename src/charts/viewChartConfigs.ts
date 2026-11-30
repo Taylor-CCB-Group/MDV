@@ -44,19 +44,35 @@ export function appendChartConfigs(
  * config as it was before ChartManager.addChart() started on it (which mutates the config it is given), and is
  * written back to its datasource's `initialCharts` until the user removes the chart.
  */
-export type FailedChart = { readonly dataSource: string; readonly config: unknown };
+export type FailedChart = {
+    readonly dataSource: string;
+    readonly config: unknown;
+    /** the error placeholder shown in the chart's place */
+    readonly element?: { remove(): void };
+};
 
 export class FailedCharts {
     private readonly entries = new Set<FailedChart>();
 
-    add(dataSource: string, config: unknown): FailedChart {
-        const entry = { dataSource, config };
+    add(dataSource: string, config: unknown, element?: FailedChart["element"]): FailedChart {
+        const entry = { dataSource, config, element };
         this.entries.add(entry);
         return entry;
     }
 
     remove(entry: FailedChart) {
         this.entries.delete(entry);
+    }
+
+    /** Forgets the failed chart with this id, returning it. */
+    take(id: string): FailedChart | undefined {
+        for (const entry of this.entries) {
+            if (chartId(entry.config) === id) {
+                this.entries.delete(entry);
+                return entry;
+            }
+        }
+        return undefined;
     }
 
     /** Forgets every failed chart, or only those on the given datasources. */
@@ -86,4 +102,8 @@ export function copyChartConfig(config: unknown): unknown {
     } catch {
         return config;
     }
+}
+
+function chartId(config: unknown): unknown {
+    return typeof config === "object" && config !== null && "id" in config ? config.id : undefined;
 }

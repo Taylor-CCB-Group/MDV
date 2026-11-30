@@ -49,6 +49,17 @@ describe("saving the charts of a view", () => {
         expect(ids(initialCharts.cells)).toEqual(["built"]);
     });
 
+    test("drops a failed chart taken by id, returning its placeholder", () => {
+        const failedCharts = new FailedCharts();
+        const element = { remove: () => {} };
+        failedCharts.add("cells", { id: "unknown", type: "chart_from_a_newer_mdv", param: [] }, element);
+        failedCharts.add("cells", { id: "other", type: "heat_map", param: [] });
+
+        expect(failedCharts.take("unknown")?.element).toBe(element);
+        expect(failedCharts.take("unknown")).toBeUndefined();
+        expect(ids(savedCharts({}, failedCharts).initialCharts.cells)).toEqual(["other"]);
+    });
+
     test("forgets failed charts on the datasources whose charts are cleared", () => {
         const failedCharts = new FailedCharts();
         failedCharts.add("cells", { id: "a" });

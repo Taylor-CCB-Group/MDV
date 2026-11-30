@@ -161,6 +161,8 @@ class ViewManager {
             console.error(`Could not convert chart '${original.title}'`, error);
         }
         if (!converted) {
+            // the converted chart's error placeholder gives way to the original
+            this.cm.removeFailedChart(config.id);
             // `addChart` does not convert, so this puts back what was there
             await this.cm.addChart(dataSource, original);
             this.cm.createInfoAlert(`Could not convert '${original.title}'; it has been left as it was`, {
