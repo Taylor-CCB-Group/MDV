@@ -6,7 +6,6 @@ import screenshot from "@/utilities/Screenshot";
 import BaseChart from "./BaseChart";
 import type ChartManager from "./ChartManager";
 import { restoreChartLinks, snapshotChartLinks } from "./chartLinks";
-import type { DataSource } from "./charts";
 import { convertLegacyChartConfig, convertLegacyChartConfigNow, getLegacyConversionTarget } from "./legacyCharts";
 
 /** Per–data-source view config (panel layout and optional highlight state). */
@@ -241,8 +240,9 @@ class ViewManager {
         try {
             const { viewData, dsIndex, contentDiv } = this.cm;
             for (const ds in this.cm.viewData.dataSources) {
-                if (viewData.dataSources[ds]?.layout === "gridstack") {
-                    this.cm.gridStack.destroy(dsIndex[ds] as DataSource);
+                const d = dsIndex[ds];
+                if (d && viewData.dataSources[ds]?.layout === "gridstack") {
+                    this.cm.gridStack.destroy(d);
                 }
             }
             this.cm.removeAllCharts();

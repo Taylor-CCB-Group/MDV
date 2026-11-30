@@ -23,6 +23,12 @@ import "./registerChartModules";
 import { action, makeObservable, observable } from "mobx";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
+import {
+    keepWithheldCharts,
+    partitionBySchemaVersion,
+    splitViewByAvailability,
+    unavailableMessage,
+} from "@/datastore/dataSourceSchemaVersion";
 import ValidationFindingsStore from "@/lib/ValidationFindingsStore";
 import DataSourceMenuBar from "@/react/components/DataSourceMenuBar";
 import ErrorComponentReactWrapper from "@/react/components/ErrorComponentReactWrapper";
@@ -170,7 +176,20 @@ export class ChartManager {
         // Aggregated validation/schema findings for UI + reporting.
         // Created before React mounts the menu bar so observers track it from first render.
         this.validationFindings = new ValidationFindingsStore();
-        for (const d of dataSources) {
+        const { readable, unavailable } = partitionBySchemaVersion(dataSources);
+        /**
+         * Datasources written by a newer MDV, left out so they are not misread; views that use them say so.
+         * @type {import("@/datastore/dataSourceSchemaVersion").UnavailableDataSource[]}
+         */
+        this.unavailableDataSources = unavailable;
+        for (const u of unavailable) {
+            const message = unavailableMessage(u);
+            console.warn(message);
+            this.validationFindings.addDatasourceFinding(u.name, {
+                issues: [{ path: "schemaVersion", message, code: "newer_schema_version" }],
+            });
+        }
+        for (const d of readable) {
             const ds = {
                 name: d.name,
                 dataStore: new DataStore(d.size, d, dataLoader),
@@ -301,10 +320,11 @@ export class ChartManager {
             const links = ds.dataStore.links;
             if (links) {
                 for (const ods in links) {
-                    const _ods = this.dsIndex[ods].dataStore;
+                    const _ods = this.dsIndex[ods]?.dataStore;
                     if (!_ods) {
+                        // e.g. one written by a newer MDV, which was left out
                         console.warn(`datasource ${ds.name} has link to non-existent datasource ${ods}`);
-                        return;
+                        continue;
                     }
                     // pjt: could there be cases where we want more than one of a given type of link between two data sources?
                     // if so, we can support that by making these functions undertand how to interpret the links object appropriately.
@@ -671,12 +691,26 @@ export class ChartManager {
             ds.contentDiv = undefined;
             ds.menuBar = undefined;
         }
-        const dsToView = Object.keys(this.viewData.dataSources);
+        // A datasource this runtime does not have (written by a newer MDV, or missing) is left out with its
+        // charts, and the view says so; its charts are put back when the view is saved.
+        const {
+            shown: dsToView,
+            withheld,
+            charts: chartsToLoad,
+        } = splitViewByAvailability(this.viewData, (name) => !!this.dsIndex[name]);
+        this._withheldDataSources = withheld;
+        for (const name of withheld) {
+            const u = this.unavailableDataSources.find((d) => d.name === name);
+            const message = u ? unavailableMessage(u) : `This view uses "${name}", which this project doesn't have`;
+            console.warn(message);
+            this.createInfoAlert(message, { type: "warning", duration: 10000 });
+        }
 
-        let widths = [];
+        // saved widths are for every datasource in the view: with some left out, split the panes evenly
+        let widths = withheld.length ? null : [];
         for (const ds of dsToView) {
             const w = this.viewData.dataSources[ds].panelWidth;
-            if (!w) {
+            if (!widths || !w) {
                 widths = null;
                 break;
             }
@@ -751,7 +785,7 @@ export class ChartManager {
                 //phasing out
                 //todo ^^ PJT this 'phasing out' comment was written a year ago as of 24-01-15...
                 //and this code can cause problems.
-                if (d.column_link_to) {
+                if (d.column_link_to && this.dsIndex[d.column_link_to.dataSource]) {
                     this._sync_colors(
                         d.column_link_to.columns,
                         this.dsIndex[d.column_link_to.dataSource].dataStore,
@@ -770,7 +804,7 @@ export class ChartManager {
 
         //need to create a set to create track of
         //charts loaded
-        const charts = view ? view.initialCharts || {} : {};
+        const charts = chartsToLoad;
         this._toLoadCharts = new Set();
         for (const ds in charts) {
             for (const ch of charts[ds]) {
@@ -1128,9 +1162,12 @@ export class ChartManager {
         for (const ds of this.dataSources) {
             if (ds.contentDiv) {
                 initialCharts[ds.name] = [];
-                const w = this.dsPanes[ds.name].style.width;
-                const re2 = /calc\((.+)%.+/;
-                this.viewData.dataSources[ds.name].panelWidth = Number.parseFloat(w.match(re2)[1]);
+                // with datasources left out, the panes are not the view's layout, so keep the saved widths
+                if (!this._withheldDataSources?.length) {
+                    const w = this.dsPanes[ds.name].style.width;
+                    const re2 = /calc\((.+)%.+/;
+                    this.viewData.dataSources[ds.name].panelWidth = Number.parseFloat(w.match(re2)[1]);
+                }
             }
 
             updatedColumns[ds.name] = this._getUpdatedColumns(ds.dataStore);
@@ -1165,7 +1202,7 @@ export class ChartManager {
         }
 
         const view = JSON.parse(JSON.stringify(this.viewData));
-        view.initialCharts = initialCharts;
+        view.initialCharts = keepWithheldCharts(initialCharts, this.viewData, this._withheldDataSources ?? []);
         for (const ds of this.dataSources) {
             const h = ds.dataStore.getHighlightedData?.();
             // adding empty entries to view.dataSources here is no-bueno.

@@ -320,8 +320,12 @@ somewhere unrelated, or worse, shows something wrong.
   forward by the zod schema.
 - **Runtimes already deployed do not check versions.** They read every entry in the datasources
   list. So derived datasources are defined in the computed graph, which those runtimes never read. The views
-  that use a derived datasource fail on the missing name, which they already handle, rather than
-  on a half-understood entry. Once the check has shipped, the separation is only a convention.
+  that use a derived datasource then fail on the missing name rather than on a half-understood
+  entry. Once the check has shipped, the separation is only a convention.
+- **A view loads without the datasources it can't have.** Whether a datasource is newer or simply
+  missing, the view leaves it and its charts out and says why. When the view is saved, those
+  charts are written back as they were loaded, so an older runtime does not lose them
+  (`dataSourceSchemaVersion.ts`).
 - **Nodes have the same rule at their own level.** If a runtime does not know a node's `op`, or
   knows only an older `opVersion`, the node is unavailable: it shows its materialised result if
   there is one, marked as not recomputable here. It does not break the rest of the view.
@@ -607,15 +611,18 @@ Each step is useful alone:
    - lassos become domains with `fillRule: "evenodd"`.
 
    The cross-PCF `Array.from` copies were dropped in #727.
-1. **Spec schemas, schema versions and the query registry.** Code: `computedSpec.ts` and its test,
-   including the project's computed graph and its checks. Then:
-   - every datasource entry gets a `schemaVersion`, and a runtime refuses versions newer than it
-     knows;
-   - `deserialiseParam`, `deserialiseValueRecursive` and `deserialiseConfig` dispatch through a
-     registry;
-   - `RowsAsColsQuery` registers in it.
+1. **Spec schemas, schema versions and the query registry.** Done:
+   - `computedSpec.ts` and its test, including the project's computed graph and its checks (#726);
+   - every datasource entry may carry a `schemaVersion` (absent means 1). A runtime leaves out
+     versions newer than it knows, records a validation finding, and views that use them load
+     without them (`dataSourceSchemaVersion.ts`);
+   - `deserialiseParam`, `deserialiseValueRecursive` and `deserialiseConfig` dispatch on `type`
+     through `fieldQueries.ts`. Its schema is `SerialisedFieldQuerySchema`, a discriminated union
+     that `FieldSpecSchema` uses;
+   - `RowsAsColsQuery` is its first entry.
 
-   No behaviour changes for current projects.
+   No behaviour changes for current projects. Python does not write `schemaVersion` yet; it need
+   not until something writes a version 2 entry.
 2. **Cross-PCF as a node.**
    - The generic worker and executor.
    - The content key and in-memory cache.

@@ -3,14 +3,14 @@ import type DataStore from "@/datastore/DataStore";
 import type { FieldSpec, FieldSpecs } from "@/lib/columnTypeHelpers";
 import { isArray } from "@/lib/utils";
 import { logChartValidationError } from "@/lib/validationLogging";
-import { RowsAsColsQuery, type RowsAsColsQuerySerialized } from "@/links/link_utils";
 import type { TooltipConfig } from "@/react/scatter_state";
 import { getRandomString } from "@/utilities/Utilities";
 import type BaseChart from "./BaseChart";
 import type { BaseConfig } from "./BaseChart";
 import type { FieldName } from "./charts";
+import { deserialiseFieldQuery, isSerialisedFieldQuery } from "./fieldQueries";
 import { getChartConfigSchema } from "./schemas/ChartConfigRegistry";
-import { BaseConfigSchema, type ChartConfig } from "./schemas/ChartConfigSchema";
+import { BaseConfigSchema, type ChartConfig, type SerialisedFieldQuery } from "./schemas/ChartConfigSchema";
 
 /**
  * This is a utility module for handling the serialisation and deserialisation of chart configurations.
@@ -41,12 +41,12 @@ import { BaseConfigSchema, type ChartConfig } from "./schemas/ChartConfigSchema"
 // consider having synthetic columns that can be used for testing...
 // possibly including things like multi-text columns that automatically mutate over time...
 // - maybe serialised if it's loaded from a file, but internally do we allow it to be a live RowAsColsQuery?
-type SerialisedColumnParam = FieldName | RowsAsColsQuerySerialized;
+type SerialisedColumnParam = FieldName | SerialisedFieldQuery;
 export type SerialisedParams = SerialisedColumnParam[];
 export function deserialiseParam(ds: DataStore, param: SerialisedColumnParam) {
     //! should we consider making this whole thing async so that we can know that whatever is needed is loaded?
     // this may not be the best place to do that, but it's a thought...
-    const result = typeof param === "string" ? param : RowsAsColsQuery.fromSerialized(ds, param);
+    const result = typeof param === "string" ? param : deserialiseFieldQuery(ds, param);
     if (!result) {
         // this happens with unexpected array...
         throw new Error(`Failed to deserialise param: ${JSON.stringify(param)}`);
@@ -110,8 +110,8 @@ function deserialiseValueRecursive(ds: DataStore, value: any): any {
         return value.map((item) => deserialiseValueRecursive(ds, item));
     }
 
-    // Handle objects that should be deserialized (e.g., RowsAsColsQuery)
-    if (value.type === "RowsAsColsQuery") {
+    // Handle saved queries (e.g. RowsAsColsQuery), whatever their type
+    if (isSerialisedFieldQuery(value)) {
         return deserialiseParam(ds, value);
     }
 
@@ -129,10 +129,7 @@ export function deserialiseConfig(ds: DataStore, serialConfig: any) {
     // we need to know which DataSource this is associated with to be able to deserialize
     const exceptions: { error: Error | unknown; key: string; value: any }[] = [];
     const config = JSON.parse(serialConfig, (key, value) => {
-        // not sure we can have a general purpose Serializable interface with a static factory method
-        // but there should be something simple along those lines we could consider...
-        // ... for now, we are looking specifically for RowsAsColumnsQuerySerialized
-        if (value.type === "RowsAsColsQuery") {
+        if (isSerialisedFieldQuery(value)) {
             try {
                 return deserialiseParam(ds, value);
             } catch (error) {
@@ -144,6 +141,7 @@ export function deserialiseConfig(ds: DataStore, serialConfig: any) {
                 return value;
             }
         }
+        return value;
     });
     return exceptions.length ? { config, exceptions } : config;
 }
