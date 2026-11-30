@@ -83,8 +83,8 @@ type ComputedNodeSpec = {
 
 ```ts
 type InputRef =
-    | { kind: "column"; datasource: string; field: FieldName }
-    | { kind: "columns"; datasource: string; fields: FieldSpec[] } // may itself be a query
+    | { kind: "column"; datasource: string; field: FieldSpec }     // a name, or a query
+    | { kind: "columns"; datasource: string; fields: FieldSpec[] }
     | { kind: "rows"; datasource: string; rows: "all" | "filtered" | { gate: string } }
     | { kind: "domain"; ref: DomainSourceRef }                     // reused as is
     | { kind: "raster"; region: string; element: string; channel: string | number; level?: number }
@@ -98,8 +98,14 @@ type InputRef =
   shape for its domain input.
 - `raster` and `regions` name SpatialData elements by region key and element name, the same
   identity the spatial viewer uses. They never name a URL or a local path.
+- `column` and `columns` take `FieldSpec`s, so an input can itself be a query, such as a
+  `RowsAsColsQuery` or another node's computed columns, wherever a chart could use one. A
+  `column` input that resolves to more than one column is an error at resolve time.
 - `rows` is the selection input that ADR-0005 calls a `support`. `"filtered"` means the
-  datasource's current filter; `{ gate }` means a saved gate.
+  datasource's current filter; `{ gate }` means a saved gate. Later, `rows` should also accept a
+  reference to a selection node, so a node can follow a local selection rather than the
+  datasource's one global filter. That is the dataflow doc's "more than one of everything", and the
+  anchor screen does not need it.
 
 ### Params belong to the op
 
@@ -176,11 +182,23 @@ type ComputedOp<P> = {
   what `crossPcfWorker.ts` already does: plain data in, typed arrays out, transfer rather than
   copy, and an `AbortSignal` that terminates the worker. One generic worker module dispatches
   by op id, so each op does not need a worker file of its own.
-- **gpu**: `zonalStatsTiled`, `anchorScreenGpu`, `patchSupportGpu`. These run on the main thread
-  on intraspatial's device for now. Two later moves are separate decisions:
-  - running them in a worker that holds its own `GPUDevice`;
-  - sharing a device with deck, so that a resident output can feed a layer without a readback.
+- **gpu**: `zonalStatsTiled`, `anchorScreenGpu`, `patchSupportGpu`. These run on the main thread.
+  - **Prefer one device shared with deck.** With separate devices, a raster the viewer has
+    already uploaded is uploaded again for the op. Results that a layer draws, such as a
+    density or a patch colouring, also have to be read back and uploaded again. Both cost memory
+    and time, and the redundant copies are what this should avoid.
+  - **This is not a blocker.** deck's current limits may make sharing hard. Until they are fixed,
+    ops run on intraspatial's own device and pay for the copies. The op interface takes the
+    device from the executor rather than choosing one, so switching later changes no op.
+  - Running GPU ops in a worker with a device of its own would rule out sharing. That makes it
+    the wrong move while sharing is the aim.
 - **main**: only for trivial ops.
+
+A broader direction, beyond this design: `raster` inputs and outputs are a case of **extending a
+layer through ops**. A density, a mask or a patch colouring derived on the GPU would be drawn by
+the layer that already holds the source raster, on the same device, without a copy. The anchor
+screen does not need this, but the node and device choices above are made so as not to rule it
+out.
 
 intraspatial's op graph is used **inside** an op, where it helps: zonal statistics drives a
 `ZonalAccumulator` tile by tile. It is not MDV's graph. This is option A in the dataflow doc,
@@ -208,6 +226,12 @@ The dataflow doc settles the behaviour: change propagates, and work happens on d
   sample on the GPU for ST, but seconds for a full-resolution zonal pass. With `"snapshot"`, the
   row selection is captured when the node is created or recomputed by hand. With `"follow"`, its
   generation is part of the key.
+- **Derived datasources are computed on demand too.** That is when a view that uses one opens,
+  not when the project opens. Today a view expects each of its datasources to have a row count
+  before its charts are built, so opening such a view waits for the first compute, or uses a
+  materialised result. The add-chart dialog runs inside a view that already references the
+  datasource, so it adds nothing new. The coming view system is less datasource-oriented and
+  should loosen this. A chart could then draw a placeholder until its datasource has rows.
 - **Size changes.** A derived datasource's row count changes with its params. A DataStore's size is
   fixed today, so recomputing a datasource **replaces its DataStore**. Charts bound to it by name
   re-initialise against the new one. The same mechanism is needed for runtime datasources in
@@ -242,13 +266,38 @@ Both are a few lines each, and both are useful to more than this.
 
 ### Where specs are stored
 
-- **Derived datasources** are project-level, in the datasources list: `{ name, derived:
-  ComputedNodeSpec[], … }`. The list holds the datasource's own node plus the upstream nodes it
-  needs. It has no `size` until computed. A view refers to it by name, like any datasource.
+- **Derived datasources** are project-level, beside the datasources list rather than in it:
+  `{ schemaVersion, name, nodes: ComputedNodeSpec[] }`. `nodes` holds the datasource's own node
+  plus the upstream nodes it needs. A derived datasource has no `size` until computed. A view
+  refers to it by name, like any datasource. Why it is not in the datasources list is explained
+  under schema versions, below.
 - **Computed columns on a stored datasource** are in that datastore's config, beside `gates`
   (`dataStore.config.computed`). They survive switching views, which is the dataflow doc's
   persistence rule.
 - Views hold nothing extra. They bind to datasources and nodes by name and id.
+
+### Schema versions, so older runtimes are not confused
+
+A project saved by a newer MDV will be opened by an older one: a deployment that has not upgraded,
+or a static build made earlier. Today nothing tells the older runtime that it is reading something
+it does not understand. It finds a datasource with no `size` and no stored columns, and fails
+somewhere unrelated, or worse, shows something wrong.
+
+- **Every datasource entry, stored or derived, carries a `schemaVersion`.** A runtime that meets
+  a version newer than it knows shows that datasource as unavailable ("made by a newer MDV"),
+  and the views that use it say so. It does not try to read it. Older versions are transformed
+  forward by the zod schema.
+- **Runtimes already deployed do not check versions.** They read every entry in the datasources
+  list. So derived datasources live in a separate list that those runtimes never read. The views
+  that use a derived datasource fail on the missing name, which they already handle, rather than
+  on a half-understood entry. Once the check has shipped, the separation is only a convention.
+- **Nodes have the same rule at their own level.** If a runtime does not know a node's `op`, or
+  knows only an older `opVersion`, the node is unavailable: it shows its materialised result if
+  there is one, marked as not recomputable here. It does not break the rest of the view.
+- **The version check comes first.** It is step 1 below, ahead of anything that writes a derived
+  datasource.
+
+The spike has the derived-datasource form and the check (`parseDerivedDataSource`).
 
 ## Materialised or recomputed
 
@@ -462,12 +511,20 @@ something this design adds. Until relations exist, a patch selection can become 
 
 Each step is useful alone:
 
-1. **Spec schemas and the query registry.** Code: `computedSpec.ts` and its test. Then:
+0. **Release intraspatial 0.4.0 and adopt it in MDV.** Nothing in this design has to come first.
+   Adopting it means three things:
+   - bump `intraspatial` and `@intraspatial/deck` together;
+   - pass `fillRule: "evenodd"` where lassos become domains;
+   - optionally, drop the cross-PCF `Array.from` copies.
+1. **Spec schemas, schema versions and the query registry.** Code: `computedSpec.ts` and its test.
+   Then:
+   - every datasource entry gets a `schemaVersion`, and a runtime refuses versions newer than it
+     knows;
    - `deserialiseParam`, `deserialiseValueRecursive` and `deserialiseConfig` dispatch through a
      registry;
    - `RowsAsColsQuery` registers in it.
 
-   No behaviour changes.
+   No behaviour changes for current projects.
 2. **Cross-PCF as a node.**
    - The generic worker and executor.
    - The content key and in-memory cache.
@@ -484,12 +541,8 @@ Each step is useful alone:
 
 ## Open questions
 
-- **Device ownership.** Whether GPU ops share deck's device, which would allow resident outputs and
-  no readbacks, or keep intraspatial's own. This matters once a node's output feeds a layer
-  directly.
-- **When a derived datasource is first computed.** At project open, or when a view that uses it
-  opens. "On demand" says when a view opens, but the add-chart dialog wants to list it before
-  then. Listing it needs the output schema only, which is known without running.
+- **What a shared device needs from deck.** The preference is settled, but the specific deck
+  limits are not mapped yet. That mapping is needed before shared-device work is scheduled.
 - **Multi-node datasources.** The worked example has two nodes writing one datasource. A
   join-on-key across nodes is simple. Whether a derived datasource may also have stored columns,
   such as user annotations of patches, depends on what happens to those annotations when the

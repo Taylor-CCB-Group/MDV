@@ -18,7 +18,8 @@ const DomainSourceRefSchema = z.discriminatedUnion("kind", [
 
 /** What a node reads. References only: a node never holds a copy of its inputs. */
 export const InputRefSchema = z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("column"), datasource: z.string(), field: z.string() }),
+    /** One column: a name, or a query that must resolve to exactly one column. */
+    z.object({ kind: z.literal("column"), datasource: z.string(), field: FieldSpecSchema }),
     z.object({ kind: z.literal("columns"), datasource: z.string(), fields: z.array(FieldSpecSchema) }),
     z.object({
         kind: z.literal("rows"),
@@ -77,6 +78,46 @@ export const ComputedNodeSpecSchema = z.object({
         .optional(),
 });
 export type ComputedNodeSpec = z.infer<typeof ComputedNodeSpecSchema>;
+
+/** Newest derived-datasource schema this runtime reads. Bump when the shape changes. */
+export const DERIVED_DATASOURCE_SCHEMA_VERSION = 1;
+
+/**
+ * A derived datasource: kept in its own list beside the datasources list, which runtimes that
+ * predate schema versions read entry by entry and would misread.
+ */
+export const DerivedDataSourceSchema = z.object({
+    schemaVersion: z.number().int().positive(),
+    name: z.string().min(1),
+    /** This datasource's own node(s) and the upstream nodes they read. */
+    nodes: z.array(ComputedNodeSpecSchema).min(1),
+});
+export type DerivedDataSource = z.infer<typeof DerivedDataSourceSchema>;
+
+export type DerivedDataSourceParse =
+    | { ok: true; value: DerivedDataSource }
+    | { ok: false; reason: "newer"; name?: string; schemaVersion: number }
+    | { ok: false; reason: "invalid"; name?: string; error: Error };
+
+/**
+ * Read a derived datasource entry, refusing one written by a newer MDV rather than misreading it.
+ * The version is checked before the shape, so a newer entry is reported as newer, not invalid.
+ */
+export function parseDerivedDataSource(json: unknown): DerivedDataSourceParse {
+    const head = z.object({ schemaVersion: z.number().int(), name: z.string().optional() }).safeParse(json);
+    const name = head.success ? head.data.name : undefined;
+    if (head.success && head.data.schemaVersion > DERIVED_DATASOURCE_SCHEMA_VERSION) {
+        return { ok: false, reason: "newer", name, schemaVersion: head.data.schemaVersion };
+    }
+    const parsed = DerivedDataSourceSchema.safeParse(json);
+    if (!parsed.success) return { ok: false, reason: "invalid", name, error: parsed.error };
+    try {
+        evaluationOrder(parsed.data.nodes); // missing nodes and cycles are invalid too
+    } catch (e) {
+        return { ok: false, reason: "invalid", name, error: e instanceof Error ? e : new Error(String(e)) };
+    }
+    return { ok: true, value: parsed.data };
+}
 
 /** A chart's reference to computed columns on a stored datasource: a binding, not a copy. */
 export const ComputedColumnsRefSchema = z.object({

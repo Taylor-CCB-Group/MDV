@@ -4,9 +4,11 @@ import {
     ComputedNodeSpecSchema,
     computedFieldName,
     contentKeys,
+    DERIVED_DATASOURCE_SCHEMA_VERSION,
     evaluationOrder,
     FieldSpecWithComputedSchema,
     type InputRef,
+    parseDerivedDataSource,
 } from "@/computed/computedSpec";
 
 /** The worked example in docs/design/computed-columns.md, abridged to two channels. */
@@ -142,6 +144,48 @@ describe("computed node specs", () => {
         expect(keysWith(nodes, 2)).toEqual(keysWith(nodes, 1));
         const following = nodes.map((n) => (n.id === "patches" ? { ...n, live: { filters: "follow" as const } } : n));
         expect(keysWith(following, 2).get("screen")).not.toBe(keysWith(following, 1).get("screen"));
+    });
+});
+
+describe("derived datasources", () => {
+    const entry = { schemaVersion: 1, name: "collagen_screen", nodes: workedExample };
+
+    it("parse at the current schema version", () => {
+        const r = parseDerivedDataSource(entry);
+        expect(r.ok && r.value.nodes.map((n) => n.id)).toEqual(["screen", "patch_stats", "patches"]);
+    });
+
+    it("refuse a newer schema version without reading its shape", () => {
+        const newer = { schemaVersion: DERIVED_DATASOURCE_SCHEMA_VERSION + 1, name: "x", nodes: "not yet invented" };
+        expect(parseDerivedDataSource(newer)).toEqual({
+            ok: false,
+            reason: "newer",
+            name: "x",
+            schemaVersion: DERIVED_DATASOURCE_SCHEMA_VERSION + 1,
+        });
+    });
+
+    it("report a broken graph as invalid rather than throwing", () => {
+        const r = parseDerivedDataSource({ ...entry, nodes: workedExample.slice(0, 2) });
+        expect(r.ok === false && r.reason === "invalid" && r.error.message).toMatch(/missing node "patches"/);
+        expect(parseDerivedDataSource({ name: "no version", nodes: workedExample })).toMatchObject({
+            ok: false,
+            reason: "invalid",
+        });
+    });
+
+    it("accept a query where a single column is expected", () => {
+        const node = parse(workedExample)[0];
+        const rowsAsCols = { type: "RowsAsColsQuery", linkedDsName: "genes", maxItems: 1 };
+        const withQuery = {
+            ...node,
+            inputs: { ...node.inputs, anchor: { kind: "column", datasource: "cells", field: rowsAsCols } },
+        };
+        expect(ComputedNodeSpecSchema.parse(withQuery).inputs.anchor).toEqual({
+            kind: "column",
+            datasource: "cells",
+            field: rowsAsCols,
+        });
     });
 });
 
