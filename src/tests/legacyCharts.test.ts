@@ -485,5 +485,7 @@ describe("the classic multi-line chart", () => {
         expect(legacy.legacy).toBe(true);
         expect(legacy.allow_user_add).toBe(false);
         expect(BaseChart.types.multi_line_chart_react.allow_user_add).not.toBe(false);
+        // loaded with the chart, as the classic chart's `param` was
+        expect(legacy.configEntriesUsingColumns).toEqual(["values", "categories"]);
     });
 });
