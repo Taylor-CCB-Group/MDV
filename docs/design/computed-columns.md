@@ -532,8 +532,8 @@ something this design adds. Until relations exist, a patch selection can become 
   - **The design:** `docs/wand-contours-and-lofted-geometry.md`, and xinaesthete/intraspatial#40.
   - **The region:** pixels whose standardised channel vector is within a tolerance of a picked
     pixel's. The metric is in `src/gpu/spatial/gramTerrain.ts`.
-  - **Its uses so far:** wand masks are already cross-PCF domains (#43), and there is a
-    distance histogram and area-vs-tolerance curve for choosing the tolerance (#78).
+  - **Its uses so far:** wand masks are already cross-PCF domains (xinaesthete/intraspatial#43), and there is a
+    distance histogram and area-vs-tolerance curve for choosing the tolerance (xinaesthete/intraspatial#78).
 
   Mask painting would be another kind of layer. Such a layer has **provenance of its own**: the
   image and channels, the picked point, the metric and the tolerance. That makes it a node like
