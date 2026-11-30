@@ -572,7 +572,7 @@ Each step is useful alone:
    - `intraspatial` and `@intraspatial/deck` were bumped together;
    - lassos become domains with `fillRule: "evenodd"`.
 
-   Still open: dropping the cross-PCF `Array.from` copies, which is optional.
+   The cross-PCF `Array.from` copies were dropped in #727.
 1. **Spec schemas, schema versions and the query registry.** Code: `computedSpec.ts` and its test.
    Then:
    - every datasource entry gets a `schemaVersion`, and a runtime refuses versions newer than it
