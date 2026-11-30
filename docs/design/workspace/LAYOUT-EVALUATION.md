@@ -76,12 +76,22 @@ same test-facing seam.
 
 ### Shared Playwright scenarios
 
+Repeated similar plots are increasingly grouped by chart-internal grid layouts. That should
+reduce the number of small top-level cards and the amount of collision/reflow work demanded of
+the workspace manager. Dense top-level views remain useful compatibility and stress cases, but
+they are not the intended answer for every repeated-series use case.
+
+The chart-internal and workspace layout systems stay independently implementable. Evaluate
+them holistically: spacing, minimum sizes, resize handles, breakpoints, movement and keyboard
+behaviour should share a recognisable interaction language rather than feel alien to each other.
+
 Read `docs/playwright/PLAYWRIGHT_AGENT.md` before modifying or running the checks. Run the same
 scenarios against each candidate using roles and `data-chart-id`, not implementation classes:
 
 1. Resize an adjustable 2/3 arrangement.
 2. Move selected charts between its regions.
-3. Exercise the dense view and measure displacement of charts unrelated to the gesture.
+3. Exercise both a remaining dense top-level view and a representative chart-internal grid;
+   measure unrelated top-level displacement and compare the interaction language.
 4. Enforce agreed minimum chart width/height; no chart may degenerate into a thin slice.
 5. Avoid individual charts taller than the viewport unless a test explicitly calls for it.
 6. Check desktop and narrower laptop/tablet widths.

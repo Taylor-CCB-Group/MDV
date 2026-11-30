@@ -72,6 +72,43 @@ scan, JSON/Icechunk history, thumbnails, static output, links, highlights and Py
 views. A formal schema must cover fields current Zod schemas omit and provide a derivation or
 validation path for Python rather than another hand-maintained model.
 
+## Integration boundary findings
+
+`project_bootstrap` fetches project runtime inputs and heavy chart dependencies in parallel,
+then constructs `ChartManager`. That constructor creates stores and legacy UI and starts loading
+the selected view asynchronously. The bootstrap overlay's initialised flag therefore does not
+mean the view or charts are ready.
+
+The reliable current boundary is `view_loaded`. It is emitted after pane setup, initial chart
+attempts, deferred chart initialisation, stored filters, highlights and view links have settled.
+The preview must associate it with a view generation so a previous view's layout is never
+mounted while a later view is loading.
+
+The existing runtime is strongly coupled to one global `window.mdv.chartManager`. `ViewManager`,
+chart chrome, dialogs, layout helpers and links read it directly. The first showcase therefore
+uses exactly one manager behind `LegacyChartAdapter`, rather than trying to run old and new
+managers together.
+
+Current chart construction appends to `DataSource.contentDiv`, and gridstack placement measures
+pane geometry. The first slice keeps legacy pane hosts connected and measurable but covered and
+non-interactive, then moves settled chart DOM into workspace cards. A neutral staging host is a
+later extraction.
+
+The session/adapter ownership split is:
+
+| Component | Owns |
+|---|---|
+| `project_bootstrap` | Preview selection, exactly one page runtime, construction and top-level HMR/reload behaviour |
+| `WorkspaceSession` | View identity/generation, chart snapshots, canonical layout, selection, dirty baseline and persistence boundary |
+| `LegacyChartAdapter` | Readiness/event translation, opaque chart summaries, chart hosting, settled resize notification, and later centralised lifecycle/settings capabilities |
+| `ChartManager` | Legacy stores, column loading, chart construction, filters, highlights, links, gates and registry |
+| Future `ProjectDataAdapter` | Stable data-source descriptors/loaders and construction inputs for a replaceable runtime |
+
+Issue #706 is related rather than an architectural blocker. HMR can currently execute
+`project_bootstrap` twice, creating multiple roots and managers while consumers read the newest
+global singleton. The showcase uses a full reload when HMR reaches bootstrap instead of
+building complete runtime teardown now.
+
 ## Why current gridstack views drift
 
 Three mechanisms are visible in MDV:

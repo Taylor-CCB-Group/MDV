@@ -92,21 +92,41 @@ the current view, layout, selected chart, dirty state and persistence boundary. 
 machinery is reached through a small legacy adapter. Nothing in the pane workspace is removed
 or rewritten, and new workspace orchestration does not accumulate in `ChartManager`.
 
-## Architecture guardrail before implementation
+## Integration boundary (Day 0 result)
 
-Spend one short session tracing `project_bootstrap`, the path implicated by #706 and the
-minimum existing chart operations the showcase needs. Record:
+The investigation found that `new ChartManager(...)` is not a readiness boundary: construction
+starts view loading asynchronously. The preview waits for the matching `view_loaded` event,
+which is emitted after pane hosts exist, initial chart attempts and deferred initialisation
+have settled, stored filters and highlights are applied, and saved chart links are installed.
 
-- what must be ready before the workspace mounts
-- what the workspace session owns
-- the minimal operations of a legacy chart adapter: list, host, create, duplicate, delete,
-  settings and resize notification
-- what state should survive if a future project-data adapter replaces the active stores, for
-  example when changing SpatialData samples
+For the first slice:
 
-This is not an implementation of `datasources_v2`, sample switching or a `ChartManager`
-replacement. It is a boundary that lets the showcase reuse today's charts without making
-today's god-object the new architecture.
+- `project_bootstrap` reads the reload-applied preview setting and constructs exactly one
+  legacy `ChartManager` runtime.
+- A capability-oriented `LegacyChartAdapter` waits for `view_loaded`, lists opaque chart
+  summaries, hosts/unhosts chart DOM and notifies charts after a host size settles. It does not
+  expose `ChartManager`, `DataSource`, gridstack objects, pane nodes or mutable `BaseChart`s.
+- `WorkspaceSession` owns view identity and load generation, converted chart snapshots, the
+  canonical workspace layout, selection, dirty baseline and persistence boundary.
+- `ChartManager` temporarily continues to own stores, column loading, chart construction,
+  filters, highlights, links, gates and the legacy registry.
+- The legacy panes remain connected and measurable but are covered and non-interactive. Current
+  chart creation and gridstack sizing depend on `DataSource.contentDiv`; setting it to
+  `display: none` before initialisation is unsafe.
+- Preview activation is reload-only, so the first slice need not recreate legacy drag/resize
+  behaviour after a chart has been hosted.
+- If HMR reaches `project_bootstrap`, force a full reload. This is the small #706 reliability
+  prerequisite; complete runtime teardown is not part of the showcase.
+
+The minimum first adapter surface is `listCharts`, `hostChart`/`unhostChart`,
+`notifyHostSizeSettled` and a typed view-ready subscription. Create, duplicate, delete and
+settings capabilities are later slices because their current implementations manipulate
+manager internals and need small centralised legacy hooks first.
+
+A future `ProjectDataAdapter` sits before runtime construction and supplies stable data-source
+descriptors and loaders. Replacing stores or samples must not replace `WorkspaceSession` or
+discard its layout, selection and unresolved chart records. This establishes the seam without
+designing `datasources_v2` now.
 
 ## Code changes
 
@@ -141,8 +161,8 @@ All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab alr
 
 | Day | Work | Done when |
 |---|---|---|
-| 0 | Trace the integration boundary and record the workspace-session and legacy-adapter responsibilities | Implementation can start without assigning new workspace ownership to `ChartManager` |
-| 1 | Preview setting. Mount the workspace with the lab's grid and cards through the adapter. In-memory pane-view conversion. Panes hidden | A real project opens with the preview on, showing every chart in one grid you can drag and resize |
+| 0 (complete) | Trace the integration boundary and record workspace-session, adapter, readiness and future project-data responsibilities | Implementation can start without assigning new workspace ownership to `ChartManager` |
+| 1 | Preview setting. Wait for `view_loaded`; mount the workspace with the lab's grid and cards through the minimal adapter. Convert the pane view in memory. Keep legacy panes measurable but covered | A real project opens with the preview on, showing every chart in one grid you can drag and resize |
 | 2 | The frame: app bar and menus, status bar with view tabs, tool rail, light/dark tokens. Card header with maximise, lock, duplicate, delete | It looks like the prototype around real charts, in both themes |
 | 3 | Inspector: docked settings, chart list, data sources. Toolbar on the selection | Selecting a chart edits it in the side panel. No floating dialog |
 | 4 | Add chart, filter bar and responsive laptop/tablet widths. Run the layout checkpoint | Shared evidence supports a team choice of grid, tiling or hybrid |
@@ -159,7 +179,9 @@ through roles and `data-chart-id`, never engine-specific selectors:
 
 - resize an adjustable 2/3 arrangement
 - move selected charts between regions
-- exercise a dense view of small charts and measure unrelated-chart displacement
+- exercise the remaining dense top-level cases and measure unrelated-chart displacement, while
+  recognising that chart-internal grids will increasingly group repeated similar charts and
+  reduce pressure on the workspace layout manager
 - enforce minimum usable chart dimensions and prevent thin slices
 - avoid making individual charts taller than the viewport without a clear reason
 - check desktop and narrower laptop/tablet widths
@@ -167,7 +189,9 @@ through roles and `data-chart-id`, never engine-specific selectors:
 
 Playwright supplies repeatable geometry assertions, measurements and screenshots. People try
 the same workflows and decide which feels better. The outcome can be a grid, tiling or a
-hybrid; the seam lets the workspace survive that choice.
+hybrid; the seam lets the workspace survive that choice. Workspace-level and chart-internal
+layout remain independent implementations, but their spacing, resize affordances, breakpoints
+and movement should feel like one coherent layout system rather than unrelated controls.
 
 ## Persistence checkpoint
 
@@ -195,7 +219,9 @@ block the initial visual and interaction showcase. It does block a mergeable pre
 
 - **Real charts misbehaving in the new frame.** This derailed the last attempt. The lab found and fixed the main causes (legacy drag, stray resize handles, overlays, redraws mid-gesture). Anything new is fixed in the card host, not per chart.
 - **Settings components that assume a floating dialog.** Spatial, Viv, genome browser, table and gate charts have their own dialogs. They keep opening those in the showcase.
-- **Hiding the pane layout cleanly.** The lab drew over the panes. The showcase has to stop them taking space and events, without breaking chart creation, which still goes through the panes.
+- **Keeping the compatibility substrate measurable.** The legacy panes must remain connected
+  for initial chart construction while taking no visible space or pointer events. A later
+  neutral staging host removes this dependency.
 - **The week slipping.** Days 1–3 are the look and feel. If time runs short, the filter bar and narrow widths shrink first, not the frame.
 
 ## After the showcase

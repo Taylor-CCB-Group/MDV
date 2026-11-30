@@ -26,11 +26,13 @@ decisions and an ordered set of build-slice issues.
 
 ## Current status
 
-- **Research completed:** the layout candidates; every current view-layout reader and writer;
-  chart chrome, settings and filters; theme and colour ownership; two layout bake-off rounds.
+- **Research completed:** the integration boundary; layout candidates; every current
+  view-layout reader and writer; chart chrome, settings and filters; theme and colour
+  ownership; two layout bake-off rounds.
 - **Agreed direction:** build a real-project showcase behind a browser preview; choose the
   preview path in `project_bootstrap`; reuse current charts through a compatibility adapter;
-  do not make `ChartManager` own the new workspace; leave the pane workspace unchanged.
+  do not make `ChartManager` own the new workspace; keep one legacy runtime behind the adapter;
+  make preview activation reload-only; leave the pane workspace unchanged.
 - **Working choices:** use the in-house grid first because it already hosts real charts;
   deterministically convert pane views into an in-memory workspace model; prioritise desktop
   and responsive laptop/tablet behaviour, with a safe basic phone fallback.
@@ -51,9 +53,11 @@ decisions and an ordered set of build-slice issues.
 
 ## Route
 
-1. Trace `project_bootstrap` and #706; define workspace-session, legacy-chart-adapter and future
-   project-data boundaries without implementing `datasources_v2`.
-2. Build the bounded first slice in [PLAN.md](PLAN.md): mount real charts through that boundary,
+1. **Complete:** the Day 0 investigation established the `view_loaded` readiness boundary,
+   workspace-session and legacy-chart-adapter ownership, the future project-data seam, and the
+   small #706/HMR prerequisite.
+2. Build the bounded first slice in [PLAN.md](PLAN.md): mount real charts through the agreed
+   boundary,
    use the in-house grid and convert pane views in memory.
 3. Run the [layout checkpoint](LAYOUT-EVALUATION.md) with shared Playwright scenarios and human
    trials; choose grid, tiling or hybrid.
