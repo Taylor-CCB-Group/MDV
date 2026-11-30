@@ -11,8 +11,8 @@ drawn as small multiples, which is what `grid: { by }` (#683) was made for. The 
 a `heat_map` over the same 13 columns, which is the pairing the cross-PCF prototype (#645)
 suggests for composite charts.
 
-Today's chart ([MultiLineChart.js](../../src/charts/MultiLineChart.js)) is a D3 `SVGChart` that
-takes one value column and one category column through `config.param`.
+The classic chart (`MultiLineChart.js`, removed in #692) was a D3 `SVGChart` that took one
+value column and one category column through `config.param`.
 
 ## Target config
 
@@ -111,10 +111,18 @@ first value's.
 
 ### 3. Take over `multi_line_chart` — #692
 
-The legacy conversion landed with 1. It runs with the "Convert legacy charts" setting or on request,
-like the classic table's. Left: whether it should always run (`always: true`, as for the classic 3D
-scatter), removing `MultiLineChart.js`, and optionally a view upgrade that merges sibling charts with the same `categories` and
-settings into one grid chart; not automatic.
+What landed:
+
+- The conversion always runs when a view loads (`always: true`, as for the classic 3D scatter), so
+  saved `multi_line_chart`s open as `multi_line_chart_react`. Saving the view keeps the change.
+- `multi_line_chart` is also registered as the React chart, hidden from Add Chart, for charts made
+  with that type without loading a view (mdvtools' `MultiLinePlot`, for instance).
+  `adaptMultiLineConfig` sets the type to `multi_line_chart_react`, so such a chart saves as that.
+- `MultiLineChart.js` is removed. The `multi_line_chart` zod schema stays, describing the legacy
+  config the conversion reads.
+
+Left, optional and not automatic: a view upgrade that merges sibling charts with the same
+`categories` and settings into one grid chart.
 
 ### 4. Lazy `values` — #693
 

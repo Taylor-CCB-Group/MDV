@@ -424,4 +424,12 @@ BaseChart.types[MULTI_LINE_REACT_TYPE] = {
     ],
 };
 
+// The classic chart's type, which views convert from when they load. Registered too for charts
+// made with it some other way (such as by mdvtools), which this chart saves as its own type.
+BaseChart.types.multi_line_chart = {
+    ...BaseChart.types[MULTI_LINE_REACT_TYPE],
+    legacy: true,
+    allow_user_add: false,
+};
+
 export default 42;

@@ -1,10 +1,10 @@
 import BaseChart from "@/charts/BaseChart";
 import "@/charts/DensityScatterPlot";
-import "@/charts/MultiLineChart.js";
 import "@/charts/TableChart";
 import "@/charts/WGLScatterPlot";
 import "@/react/components/DeckScatterReactWrapper";
 import "@/react/components/VivMDVReact";
+import "@/react/components/multiline/MultiLineReactWrapper";
 import { afterEach, describe, expect, test } from "vitest";
 import {
     convertLegacyChartConfig,
@@ -55,27 +55,6 @@ describe("convertLegacyChartConfig", () => {
             const config = { type: "table_chart" };
             expect(convertLegacyChartConfig(config)).toBe("table_chart");
             expect(config).toEqual({ type: "table_chart_react" });
-        });
-
-        test("converts a classic multi-line chart, moving param to categories and values", () => {
-            convertLegacyChartsSetting.set("on");
-            const config = {
-                type: "multi_line_chart",
-                param: ["zscore_clipped_CD3", "sample_id"],
-                scaletrim: "0.05",
-                band_width: 0.1,
-                intervals: 100,
-            };
-            expect(convertLegacyChartConfig(config)).toBe("multi_line_chart");
-            expect(config).toMatchObject({
-                type: "multi_line_chart_react",
-                param: [],
-                categories: "sample_id",
-                values: ["zscore_clipped_CD3"],
-                scaletrim: "0.05",
-                band_width: 0.1,
-                intervals: 100,
-            });
         });
 
         test("converts a background filter, keeping the selected categories", () => {
@@ -475,5 +454,36 @@ describe("the classic 3D scatter plot", () => {
         const config = { type: "wgl_3d_scatter_plot_dev", viewState: { target: [0, 0, 0], zoom: 1 } };
         expect(convertLegacyChartConfig(config)).toBe("wgl_3d_scatter_plot_dev");
         expect(config).toEqual({ type: "DeckScatter3D", dimension: "3d", viewState: { target: [0, 0, 0], zoom: 1 } });
+    });
+});
+
+describe("the classic multi-line chart", () => {
+    test("loads as the React chart whatever the setting, moving param to categories and values", () => {
+        convertLegacyChartsSetting.set("off");
+        const config = {
+            type: "multi_line_chart",
+            param: ["zscore_clipped_CD3", "sample_id"],
+            scaletrim: "0.05",
+            band_width: 0.1,
+            intervals: 100,
+        };
+        expect(convertLegacyChartConfig(config)).toBe("multi_line_chart");
+        expect(config).toMatchObject({
+            type: "multi_line_chart_react",
+            param: [],
+            categories: "sample_id",
+            values: ["zscore_clipped_CD3"],
+            scaletrim: "0.05",
+            band_width: 0.1,
+            intervals: 100,
+        });
+    });
+
+    test("is registered as the React chart, hidden from Add Chart", () => {
+        const legacy = BaseChart.types.multi_line_chart;
+        expect(legacy.class).toBe(BaseChart.types.multi_line_chart_react.class);
+        expect(legacy.legacy).toBe(true);
+        expect(legacy.allow_user_add).toBe(false);
+        expect(BaseChart.types.multi_line_chart_react.allow_user_add).not.toBe(false);
     });
 });
