@@ -318,3 +318,50 @@ describe("interaction matrix config schema", () => {
         expect(schema?.safeParse({ ...config, param: config.param.slice(0, 3) }).success).toBe(false);
     });
 });
+
+describe("category chart config schemas", () => {
+    const base = { id: "a", title: "t", size: [300, 200] };
+    const xAxis = { x: { label: "", size: 25, textSize: 13, tickfont: 10 } };
+
+    test("validates a row chart with its settings", () => {
+        const config = {
+            ...base,
+            type: "row_chart",
+            param: ["leiden"],
+            axis: xAxis,
+            sort: "size",
+            filter_zeros: true,
+            show_limit: 40,
+            exclude_categories: ["unassigned"],
+            show_tooltip: true,
+        };
+        const schema = getChartConfigSchema("row_chart");
+        expect(schema?.safeParse(config).success).toBe(true);
+        expect(schema?.safeParse({ ...config, sort: "composition" }).success).toBe(false);
+        expect(schema?.safeParse({ ...config, param: [] }).success).toBe(false);
+    });
+
+    test("validates a word cloud, which is a row chart drawn as words", () => {
+        const config = { ...base, type: "wordcloud", param: ["tags"], wordcloud: true, wordSize: 20, axis: xAxis };
+        expect(getChartConfigSchema("wordcloud")?.safeParse(config).success).toBe(true);
+    });
+
+    test("validates a ring chart with the empty axis it saves", () => {
+        const config = { ...base, type: "ring_chart", param: ["sample_id"], axis: { x: {} } };
+        expect(getChartConfigSchema("ring_chart")?.safeParse(config).success).toBe(true);
+    });
+
+    test("validates a stacked row chart, which needs two columns", () => {
+        const config = {
+            ...base,
+            type: "stacked_row_chart",
+            param: ["Type", "cell_type"],
+            sort: "composition",
+            color_legend: { display: true, pos: [15, 8] },
+            axis: { ...xAxis, y: { label: "", size: 188 }, ry: { label: "", size: 25 } },
+        };
+        const schema = getChartConfigSchema("stacked_row_chart");
+        expect(schema?.safeParse(config).success).toBe(true);
+        expect(schema?.safeParse({ ...config, param: ["Type"] }).success).toBe(false);
+    });
+});

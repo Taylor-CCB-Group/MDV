@@ -392,6 +392,52 @@ const DeckScatterSharedConfigSchema = BaseConfigSchema.extend({
         .describe("deck.gl rendering backend; absent follows the browser's default"),
 }).describe("Shared configuration for deck.gl scatter charts");
 
+/** An axis of a classic `SVGChart`; each setting falls back to its default when left out. */
+const SvgChartAxisSchema = z
+    .object({
+        size: z.number().optional().describe("Reserved size for this axis in pixels"),
+        label: z.string().optional().describe("Axis label"),
+        textsize: z.number().optional().describe("Axis label font size"),
+        textSize: z
+            .number()
+            .optional()
+            .describe("Axis label font size as `SVGChart` writes its default; it reads `textsize`, so this is unused"),
+        tickfont: z.number().optional().describe("Axis tick font size"),
+        rotate_labels: z.boolean().optional().describe("Whether to rotate axis tick labels"),
+    })
+    .passthrough()
+    .describe("Configuration for an axis of a classic SVG chart");
+
+/** The axes of a classic `SVGChart`: bottom `x`, left `y`, top `tx` and right `ry`, as the chart has them. */
+const SvgChartAxesSchema = z
+    .object({
+        x: SvgChartAxisSchema.optional(),
+        y: SvgChartAxisSchema.optional(),
+        tx: SvgChartAxisSchema.optional(),
+        ry: SvgChartAxisSchema.optional(),
+    })
+    .describe("Axis settings of a classic SVG chart");
+
+/** `param` of a chart of `n` category columns; a single field name is read as one, as `CategoryChart` does. */
+function categoryParamSchema(n: number, description: string) {
+    return z
+        .preprocess((val) => (typeof val === "string" ? [val] : val), FieldSpecsSchema.min(n))
+        .describe(description);
+}
+
+/** Settings of `RowChart`, which draws both `row_chart` and `wordcloud`. */
+const RowChartSettingsSchema = z.object({
+    param: categoryParamSchema(1, "The category column whose values are counted"),
+    axis: SvgChartAxesSchema.optional(),
+    sort: z.enum(["default", "size", "name"]).optional().describe("Row order: the column's, by count, or by name"),
+    filter_zeros: z.boolean().optional().describe("Leave out categories with no rows"),
+    show_limit: z.number().int().positive().optional().describe("Show at most this many rows"),
+    exclude_categories: z.array(z.string()).optional().describe("Categories left out of the chart"),
+    show_tooltip: z.boolean().optional().describe("Show a tooltip on hover"),
+    wordcloud: z.boolean().optional().describe("Draw the counts as a word cloud rather than rows"),
+    wordSize: z.number().positive().optional().describe("Word cloud font size"),
+});
+
 // Chart-specific configuration schemas
 export const ScatterPlotConfigSchema = BaseConfigSchema.extend({
     ...ChartColorConfigSchema.shape,
@@ -488,7 +534,8 @@ export const ViolinPlotConfigSchema = BaseConfigSchema.extend({
 
 export const RingChartConfigSchema = BaseConfigSchema.extend({
     type: z.literal("ring_chart").describe("Ring (pie) chart type"),
-    // Additional ring chart specific properties
+    param: categoryParamSchema(1, "The category column whose values are counted"),
+    axis: SvgChartAxesSchema.optional().describe("The chart draws no axes; `x.size` still sets its bottom margin"),
 }).describe("Configuration for ring charts showing the proportions of a category's values");
 
 export const TableConfigSchema = BaseConfigSchema.extend({
@@ -550,9 +597,9 @@ export const TextBoxConfigSchema = BaseConfigSchema.extend({
 }).describe("Configuration for text boxes displaying static or dynamic text content");
 
 export const WordcloudConfigSchema = BaseConfigSchema.extend({
+    ...RowChartSettingsSchema.shape,
     type: z.literal("wordcloud").describe("Wordcloud chart type"),
-    // Additional wordcloud specific properties
-}).describe("Configuration for wordcloud charts showing text frequency");
+}).describe("Configuration for word clouds of a category's counts: a row chart with `wordcloud` set");
 
 export const SankeyConfigSchema = BaseConfigSchema.extend({
     type: z.literal("sankey_chart").describe("Sankey diagram type"),
@@ -764,19 +811,6 @@ export const SpatialDataMdvRegionReactConfigSchema = DeckScatterSharedConfigSche
         .describe("Props for the image layer added when the chart has no render stack, as a converted Viv chart has"),
 }).describe("Configuration for the SpatialData chart: a region's SpatialData layers with the datasource's points");
 
-/** An axis of a classic `SVGChart`; each setting falls back to its default when left out. */
-const SvgChartAxisSchema = z
-    .object({
-        size: z.number().optional().describe("Reserved size for this axis in pixels"),
-        label: z.string().optional().describe("Axis label"),
-        textsize: z.number().optional().describe("Axis label font size"),
-        textSize: z.number().optional().describe("Axis label font size, as some configs spell it; unused"),
-        tickfont: z.number().optional().describe("Axis tick font size"),
-        rotate_labels: z.boolean().optional().describe("Whether to rotate axis tick labels"),
-    })
-    .passthrough()
-    .describe("Configuration for an axis of a classic SVG chart");
-
 export const SingleHeatMapConfigSchema = BaseConfigSchema.extend({
     ...ChartColorConfigSchema.shape,
     type: z.literal("single_heat_map").describe("Interaction matrix chart type"),
@@ -795,10 +829,7 @@ export const SingleHeatMapConfigSchema = BaseConfigSchema.extend({
         })
         .optional()
         .describe("Colour scale for the value column"),
-    axis: z
-        .object({ x: SvgChartAxisSchema.optional(), y: SvgChartAxisSchema.optional() })
-        .optional()
-        .describe("Axis settings"),
+    axis: SvgChartAxesSchema.optional(),
     pivot: z.string().optional().describe("Copied from the Add Chart dialog; `category` is what the chart reads"),
     value: z.string().optional().describe("Copied from the Add Chart dialog; `param[2]` is what the chart reads"),
 }).describe(
@@ -806,14 +837,23 @@ export const SingleHeatMapConfigSchema = BaseConfigSchema.extend({
 );
 
 export const RowChartConfigSchema = BaseConfigSchema.extend({
+    ...RowChartSettingsSchema.shape,
     type: z.literal("row_chart").describe("Row chart type"),
-    // Additional row chart specific properties
-}).describe("Configuration for row charts displaying data in horizontal bars");
+}).describe("Configuration for row charts: a bar per category with its count, which filters by category");
 
 export const StackedRowChartConfigSchema = BaseConfigSchema.extend({
+    ...ChartColorConfigSchema.shape,
     type: z.literal("stacked_row_chart").describe("Stacked row chart type"),
-    // Additional stacked row chart specific properties
-}).describe("Configuration for stacked row charts with multiple data series per row");
+    param: categoryParamSchema(
+        2,
+        "The category column of the rows (y), then the one whose proportions each row is split by (x)",
+    ),
+    axis: SvgChartAxesSchema.optional(),
+    sort: z
+        .enum(["default", "size", "name", "composition"])
+        .optional()
+        .describe("Row order: the column's, by count, by name, or by composition"),
+}).describe("Configuration for stacked row charts: a row per category, split by the proportions of another");
 
 export const RowSummaryBoxConfigSchema = BaseConfigSchema.extend({
     type: z.literal("row_summary_box").describe("Row summary box chart type"),
