@@ -424,7 +424,7 @@ BaseChart.types[MULTI_LINE_REACT_TYPE] = {
     ],
     // Loaded before the chart is made, as `param` was: columns linked from another datasource are
     // joined in (`loadColumnSet`, which the chart's own hooks use, doesn't), and the view only
-    // counts as loaded once they are. Interim, until charts own their loading and report readiness.
+    // counts as loaded once they are. Interim: see `ChartType.configEntriesUsingColumns`.
     configEntriesUsingColumns: ["values", "categories"],
 };
 

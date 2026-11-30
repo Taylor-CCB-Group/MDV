@@ -50,6 +50,17 @@ export type ChartType<T extends BaseConfig> = {
      */
     extra_controls?: (dataStore: DataStore) => ExtraControl<GuiSpecType>[]; //not GuiSpec<GuiSpecType>[]; - AddChartDialog & SettingsDialog behave differently - would like to unify
     params?: { type: Param | Param[]; name: string }[];
+    /**
+     * Top-level config keys that hold columns (or FieldSpecs), besides `param`. ChartManager loads
+     * them before the chart is made, and checks them when a column is removed.
+     *
+     * Interim, not the authority on which columns a chart uses. It is a hand-kept list that is easy
+     * to let drift from the config, and it can only name top-level keys, not nested ones such as
+     * `tooltip.column`. The aim is for that to come from one place, such as the chart's config
+     * schema marking which props hold FieldSpecs, which preloading, column removal and links all
+     * read. Charts that load their own columns would also need to report when they are ready, since
+     * this preload is currently what makes a view count as loaded.
+     */
     configEntriesUsingColumns?: string[];
     /** @deprecated in favour of {@link loadColumnData} decorator */
     methodsUsingColumns?: string[];
