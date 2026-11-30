@@ -259,10 +259,17 @@ Both are a few lines each, and both are useful to more than this.
   `"RowsAsColsQuery"`, as `deserialiseParam`, `deserialiseValueRecursive` and `deserialiseConfig`
   each do today. A zod discriminated union is the schema. Each member's `fromSerialized` turns it
   into a live `MultiColumnQuery`.
-- **Concrete field names** for legacy charts and `getConcreteFieldNames` use a reserved prefix:
-  `computed:<node>:<output>`. This follows the precedent of `subgroup|name|index` for rows-as-columns.
-  `DataStore.addColumn(…, dirty)` holds the column. `ChartManager`'s column loading sends the
-  prefix to the node instead of the `DataLoader`, as it sends `|` fields to `addColumnFromField`.
+- **Charts receive column objects, not field names.** A data context hydrates a chart's config.
+  Every `FieldSpec` (a name, a rows-as-columns query, a computed-columns ref) becomes a lazy,
+  observable column object that holds its data while the chart uses it. A chart reads the
+  column object. It does not look up `columnIndex[field].data` by name, and it does not need to
+  know where the column came from unless it wants to show that.
+- **`computed:<node>:<output>` field names are legacy-only.** Charts that still take strings, and
+  `getConcreteFieldNames`, need a concrete name. For them, a computed column gets a reserved
+  prefix, following `subgroup|name|index` for rows-as-columns, and is held as a dirty column on
+  the DataStore. This is a shim for unmigrated charts. New code does not use these names, and
+  no design should depend on them. The shim should go through the data layer's column loading,
+  not grow `ChartManager`. It goes when the last string-based chart is migrated.
 
 ### Where specs are stored
 

@@ -129,7 +129,10 @@ export const ComputedColumnsRefSchema = z.object({
 /** The field-spec union once computed columns join it (not yet wired into `FieldSpecSchema`). */
 export const FieldSpecWithComputedSchema = z.union([FieldSpecSchema, ComputedColumnsRefSchema]);
 
-/** Field name of a computed column, for code that needs a concrete string. */
+/**
+ * Field name of a computed column, for legacy charts that still take strings. Legacy-only: new
+ * code receives column objects from the data context and should not build or parse these names.
+ */
 export function computedFieldName(node: string, output: string) {
     return `computed:${node}:${output}`;
 }
