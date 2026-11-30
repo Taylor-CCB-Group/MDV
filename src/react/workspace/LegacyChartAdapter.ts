@@ -7,11 +7,14 @@ import type { Layout12 } from "@/react/prototypes/layoutLab/engine";
 import { convertPaneView, type LabChart } from "@/react/prototypes/layoutLab/labShared";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 
+export type LegacySelectionTool = "Pan" | "Rectangle" | "Polygon" | "Freehand" | "Modify";
+
 export type LegacyChartSummary = {
     id: string;
     title: string;
     type: string;
     dataSource: string;
+    selectionTools: readonly LegacySelectionTool[];
 };
 
 export type LegacyDataSourceSummary = {
@@ -36,6 +39,7 @@ export type HostedLegacyChart = {
 };
 
 const STYLE_KEYS = ["position", "left", "top", "width", "height"] as const;
+const SELECTION_TOOLS: readonly LegacySelectionTool[] = ["Pan", "Rectangle", "Polygon", "Freehand", "Modify"];
 let nextListenerId = 0;
 
 export class LegacyChartAdapter {
@@ -67,6 +71,7 @@ export class LegacyChartAdapter {
                 title,
                 type: chart.config.type,
                 dataSource: dsName,
+                selectionTools: this.selectionTools(id),
             })),
             layout: convertPaneView(this.cm, internalCharts),
         };
@@ -89,6 +94,20 @@ export class LegacyChartAdapter {
         if (viewId === this.cm.viewManager.current_view) return;
         this.emit("view-loading");
         this.cm.changeView(viewId);
+    }
+
+    selectionTools(chartId: string): LegacySelectionTool[] {
+        const div = this.cm.charts[chartId]?.chart?.getDiv();
+        if (!div) return [];
+        return SELECTION_TOOLS.filter((tool) => div.querySelector(`button[aria-label="${tool}"]`));
+    }
+
+    activateSelectionTool(chartId: string, tool: LegacySelectionTool): boolean {
+        const div = this.cm.charts[chartId]?.chart?.getDiv();
+        const button = div?.querySelector(`button[aria-label="${tool}"]`);
+        if (!(button instanceof HTMLButtonElement)) return false;
+        button.click();
+        return true;
     }
 
     addView() {

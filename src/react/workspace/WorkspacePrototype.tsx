@@ -3,16 +3,23 @@
  * Persistence, inspector and final chart chrome are deliberately deferred.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { chartDragSetting, workspacePreviewSetting } from "@/lib/browserSettings";
+import { workspacePreviewSetting } from "@/lib/browserSettings";
 import InHouseMode from "@/react/prototypes/layoutLab/InHouseMode";
 import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
-import type { LegacyChartAdapter, LegacyDataSourceSummary } from "./LegacyChartAdapter";
+import type { LegacyChartAdapter, LegacyDataSourceSummary, LegacySelectionTool } from "./LegacyChartAdapter";
 import WorkspaceChartHost from "./WorkspaceChartHost";
 import { WorkspaceSession, type WorkspaceSnapshot } from "./WorkspaceSession";
 import "@/react/prototypes/layoutLab/layoutLab.css";
 import "./workspacePrototype.css";
 
-type DragMode = "view" | "select";
+// todo: Update this later for a more singular selection tools buttons, and not having two same buttons on the chart and the dock.
+const TOOL_ICONS: Record<LegacySelectionTool, string> = {
+    Pan: "✋",
+    Rectangle: "▢",
+    Polygon: "⬡",
+    Freehand: "〰",
+    Modify: "⌁",
+};
 
 function ViewControls({ adapter, snapshot }: { adapter: LegacyChartAdapter; snapshot: WorkspaceSnapshot }) {
     return (
@@ -93,7 +100,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     const [measurement, setMeasurement] = useState<Measurement>();
     const [copied, setCopied] = useState(false);
     const [theme, setTheme] = useState(adapter.getTheme());
-    const [dragMode, setDragMode] = useState<DragMode>(chartDragSetting.get());
+    const [activeToolByChart, setActiveToolByChart] = useState<Record<string, LegacySelectionTool>>({});
     const [columns, setColumns] = useState(12);
 
     useEffect(
@@ -111,9 +118,10 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         [adapter],
     );
     const projectTitle = document.title.replace(/^MDV\s*-\s*/, "") || "MDV project";
-    const chooseDragMode = (mode: DragMode) => {
-        chartDragSetting.set(mode);
-        setDragMode(mode);
+    const selectedChart = snapshot.charts.find((chart) => chart.id === snapshot.selectedChartIds[0]);
+    const chooseChartTool = (tool: LegacySelectionTool) => {
+        if (!selectedChart || !adapter.activateSelectionTool(selectedChart.id, tool)) return;
+        setActiveToolByChart((active) => ({ ...active, [selectedChart.id]: tool }));
     };
 
     return (
@@ -165,25 +173,36 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
             </header>
 
             <div className="workspace-main">
-                <nav className="workspace-toolrail" aria-label="Workspace tools">
-                    <button
-                        type="button"
-                        aria-label="Pan charts"
-                        title="Pan charts"
-                        aria-pressed={dragMode === "view"}
-                        onClick={() => chooseDragMode("view")}
+                <nav
+                    className="workspace-toolrail"
+                    aria-label={selectedChart ? `Tools for ${selectedChart.title}` : "Chart tools"}
+                >
+                    <span
+                        className="workspace-toolrail-chart"
+                        title={selectedChart?.title ?? "Select a chart to show its tools"}
                     >
-                        ✋
-                    </button>
-                    <button
-                        type="button"
-                        aria-label="Select chart data"
-                        title="Select chart data"
-                        aria-pressed={dragMode === "select"}
-                        onClick={() => chooseDragMode("select")}
-                    >
-                        ⊞
-                    </button>
+                        {selectedChart ? selectedChart.title.slice(0, 1).toUpperCase() : "–"}
+                    </span>
+                    {selectedChart?.selectionTools.map((tool) => (
+                        <button
+                            type="button"
+                            key={tool}
+                            aria-label={`${tool} in ${selectedChart.title}`}
+                            title={`${tool} · ${selectedChart.title}`}
+                            aria-pressed={activeToolByChart[selectedChart.id] === tool}
+                            onClick={() => chooseChartTool(tool)}
+                        >
+                            {TOOL_ICONS[tool]}
+                        </button>
+                    ))}
+                    {selectedChart && selectedChart.selectionTools.length === 0 && (
+                        <span
+                            className="workspace-toolrail-empty"
+                            title={`${selectedChart.title} has no selection tools`}
+                        >
+                            No tools
+                        </span>
+                    )}
                 </nav>
                 <main className="workspace-canvas" aria-label="Workspace canvas">
                     {snapshot.status === "loading" ? (

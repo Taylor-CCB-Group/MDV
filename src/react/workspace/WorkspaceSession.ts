@@ -14,6 +14,19 @@ export type WorkspaceSnapshot = {
     dirty: boolean;
 };
 
+function firstChartId(snapshot: LegacyViewSnapshot): string | undefined {
+    return [...snapshot.charts].sort((a, b) => {
+        const aPlace = snapshot.layout[a.id];
+        const bPlace = snapshot.layout[b.id];
+        return (aPlace?.y ?? 0) - (bPlace?.y ?? 0) || (aPlace?.x ?? 0) - (bPlace?.x ?? 0);
+    })[0]?.id;
+}
+
+function initialSelection(snapshot: LegacyViewSnapshot): string[] {
+    const chartId = firstChartId(snapshot);
+    return chartId ? [chartId] : [];
+}
+
 export class WorkspaceSession {
     private listeners = new Set<() => void>();
     private state: WorkspaceSnapshot;
@@ -23,7 +36,7 @@ export class WorkspaceSession {
             generation: 0,
             status: "ready",
             ...snapshot,
-            selectedChartIds: [],
+            selectedChartIds: initialSelection(snapshot),
             dirty: false,
         };
     }
@@ -45,7 +58,7 @@ export class WorkspaceSession {
             generation: this.state.generation + 1,
             status: "ready",
             ...snapshot,
-            selectedChartIds: [],
+            selectedChartIds: initialSelection(snapshot),
             dirty: false,
         };
         this.emit();

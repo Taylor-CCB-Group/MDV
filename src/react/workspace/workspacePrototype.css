@@ -110,6 +110,26 @@
     border-radius: 8px;
     font-size: 16px;
 }
+.workspace-toolrail-chart {
+    display: grid;
+    width: 28px;
+    height: 28px;
+    margin: 0 2px 4px;
+    place-items: center;
+    border: 1px solid var(--lab-accent);
+    border-radius: 50%;
+    background: var(--lab-accent-soft);
+    color: var(--lab-accent);
+    font-size: 11px;
+    font-weight: 700;
+}
+.workspace-toolrail-empty {
+    color: var(--lab-faint);
+    font-size: 9px;
+    line-height: 1.2;
+    text-align: center;
+    writing-mode: vertical-rl;
+}
 .workspace-toolrail button[aria-pressed="true"] {
     border-color: var(--lab-accent);
     background: var(--lab-accent-soft);
