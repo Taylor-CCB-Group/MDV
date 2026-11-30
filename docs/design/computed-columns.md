@@ -519,6 +519,19 @@ something this design adds. Until relations exist, a patch selection can become 
   - **`opVersion`** versions an op's output;
   - **the zod schema** versions the spec's shape, with a transform from older shapes, as legacy
     chart conversion is moving to (`legacyCharts.ts`).
+- **Gates and spatial annotations.** Editable layers on the spatial chart are **spatial
+  annotations**. A user may have several, each for its own purpose. A gate is one manifestation
+  of an annotation: its regions turned into row membership on a table. It is not the annotation
+  itself. So:
+  - an annotation should be an input in its own right, referenced as an element, like `regions`;
+  - gate-like membership is then an op over that annotation and a datasource's coordinates;
+  - the `{ gate }` form of `rows` and the `gate` kind of `DomainSourceRef` follow today's model.
+    They stay valid, but they are one route among several.
+
+  Another manifestation is "compute a new cell segmentation in this area". That is a node whose
+  input is the annotation and an image, and whose output is new derived spatial elements (labels
+  or shapes) with their tables. `OutputSpec` has no kind for a spatial element yet (see Open
+  questions).
 - **The dataflow graph's `Value` kinds.** A computed node with a `columns` output is that doc's
   `columns` / `expression` value, and a `datasource` output adds a kind the doc lacked: "a table".
   The `ValueRef` in a chart config is `{ type: "ComputedColumns", node }`.
@@ -563,4 +576,8 @@ Each step is useful alone:
   join-on-key across nodes is simple. Whether a derived datasource may also have stored columns,
   such as user annotations of patches, depends on what happens to those annotations when the
   patch size changes and the keys change.
+- **Spatial elements as outputs.** A segmentation node outputs a labels or shapes element and a
+  table annotating it, which together are more than one datasource. That needs an `element`
+  output kind, and a place for derived elements in the SpatialData side of the project. How the
+  element and its table are named, related (#555) and materialised is open.
 - **Who may edit a shared project's nodes.** Same rules as gates and annotations, presumably.
