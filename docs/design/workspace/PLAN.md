@@ -177,8 +177,9 @@ All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab alr
 Progress at 2026-11-30: days 0 and 1 are done. Day 2 has the frame, view tabs, theme toggle, the
 card header, and lock, maximise, duplicate and delete. The tool rail now holds the selected
 chart's own tools, so a chart no longer shows a second toolbar over its plot. The toolbar on the
-selection, planned for day 3, is in. The app bar's menus are still to do: until then the existing
-menu bar stays above the workspace.
+selection, planned for day 3, is in. The app bar's menus are in, without saving: Save and Save as
+wait for the persistence checkpoint, so the existing menu bar stays above the workspace for now.
+New view still saves the new view the old way, as the add-view button already did.
 
 | Day | Work | Done when |
 |---|---|---|

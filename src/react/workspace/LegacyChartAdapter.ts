@@ -5,6 +5,8 @@
 import { runInAction } from "mobx";
 import type BaseChart from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
+import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
+import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { Layout12 } from "@/react/prototypes/layoutLab/engine";
 import { convertPaneView, type LabChart } from "@/react/prototypes/layoutLab/labShared";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
@@ -254,6 +256,32 @@ export class LegacyChartAdapter {
             filtered: dataStore.filterSize,
             total: dataStore.size,
         }));
+    }
+
+    get editable(): boolean {
+        return this.cm.config.permission === "edit";
+    }
+
+    /** The data sources a chart can be added from: those in the view, as a new chart starts out in a legacy pane. */
+    chartSources(): { name: string; label: string }[] {
+        return this.cm.dataSources
+            .filter(({ contentDiv }) => contentDiv)
+            .map(({ name, dataStore }) => ({ name, label: getDataSourceDisplayName(dataStore) }));
+    }
+
+    /** Opens the Add chart dialog; the chart is announced by a "chart-added" event. */
+    openAddChart(dataSource: string) {
+        const dataStore = this.cm.dsIndex[dataSource]?.dataStore;
+        if (dataStore) new AddChartDialogReact(dataStore);
+    }
+
+    async openUpload() {
+        const { default: FileUploadDialogReact } = await import("@/charts/dialogs/FileUploadDialogWrapper");
+        new FileUploadDialogReact();
+    }
+
+    resetFilters() {
+        for (const { dataStore } of this.cm.dataSources) dataStore.removeAllFilters();
     }
 
     openView(viewId: string) {

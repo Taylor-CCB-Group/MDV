@@ -80,7 +80,9 @@
     font: inherit;
 }
 .workspace-button {
+    flex: none;
     padding: 5px 9px;
+    white-space: nowrap;
     border-radius: 7px;
 }
 .workspace-icon-button {
@@ -455,6 +457,37 @@
 .workspace-prototype .lab-card .ciview-chart-titlebar .ciview-chart-title,
 .workspace-prototype .lab-card .ciview-chart-menuspace > span {
     display: none;
+}
+
+/* ---------- app bar menus ---------- */
+.workspace-menus {
+    display: flex;
+    flex: none;
+}
+.workspace-menus button {
+    padding: 3px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--lab-fg);
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+}
+.workspace-menus button:hover,
+.workspace-menus button[aria-expanded="true"] {
+    background: var(--lab-accent-soft);
+}
+.workspace-menus button.is-all {
+    display: none;
+}
+@media (max-width: 900px) {
+    .workspace-menus button:not(.is-all) {
+        display: none;
+    }
+    .workspace-menus button.is-all {
+        display: block;
+    }
 }
 
 /* ---------- toolbar for the selected chart ---------- */

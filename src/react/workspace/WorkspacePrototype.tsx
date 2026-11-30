@@ -9,6 +9,7 @@ import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
 import type { LegacyChartAdapter, LegacyDataSourceSummary } from "./LegacyChartAdapter";
 import WorkspaceCardHeader from "./WorkspaceCardHeader";
 import WorkspaceChartHost from "./WorkspaceChartHost";
+import WorkspaceMenus, { type WorkspaceMenu } from "./WorkspaceMenus";
 import { WorkspaceSession, type WorkspaceSnapshot } from "./WorkspaceSession";
 import WorkspaceToolbar from "./WorkspaceToolbar";
 import WorkspaceToolRail from "./WorkspaceToolRail";
@@ -158,6 +159,82 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     };
     const projectTitle = document.title.replace(/^MDV\s*-\s*/, "") || "MDV project";
     const selectedChart = snapshot.charts.find((chart) => chart.id === snapshot.selectedChartIds[0]);
+    const copyJson = () => {
+        void navigator.clipboard?.writeText(JSON.stringify(session.copyableState(adapter.exportView()), null, 2));
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1200);
+    };
+    const leavePreview = () => {
+        workspacePreviewSetting.set("off");
+        window.location.reload();
+    };
+    const toggleTheme = () => setTheme(adapter.toggleTheme());
+    const loading = snapshot.status === "loading";
+    const selectedId = selectedChart?.id ?? "";
+    const noChart = loading || !selectedChart;
+    const menus: WorkspaceMenu[] = [
+        {
+            name: "File",
+            items: [
+                ...(adapter.editable
+                    ? [{ label: "Upload data…", disabled: loading, run: () => void adapter.openUpload() }]
+                    : []),
+                { label: "Copy view as JSON", disabled: loading, run: copyJson },
+                { label: "Leave preview", run: leavePreview },
+            ],
+        },
+        {
+            name: "Edit",
+            items: [
+                { label: "Chart settings", disabled: noChart, run: (at) => adapter.openSettings(selectedId, at) },
+                {
+                    label: "Duplicate chart",
+                    disabled: noChart,
+                    run: () => void adapter.duplicateChart(selectedId),
+                },
+                {
+                    label: "Delete chart",
+                    disabled: noChart,
+                    danger: true,
+                    run: () => adapter.deleteChart(selectedId),
+                },
+            ],
+        },
+        {
+            name: "View",
+            items: [
+                {
+                    label: "Maximise chart",
+                    checked: !!maximisedChartId && maximisedChartId === selectedChart?.id,
+                    disabled: noChart,
+                    run: () => session.toggleMaximised(selectedId),
+                },
+                {
+                    label: "Lock chart position",
+                    checked: snapshot.lockedChartIds.has(selectedId),
+                    disabled: noChart,
+                    run: () => session.toggleLock(selectedId),
+                },
+                { label: "Dark theme", checked: theme === "dark", run: toggleTheme },
+            ],
+        },
+        {
+            name: "Insert",
+            items: [
+                ...adapter.chartSources().map(({ name, label }, _, sources) => ({
+                    label: sources.length > 1 ? `Chart from ${label}…` : "Chart…",
+                    disabled: loading,
+                    run: () => adapter.openAddChart(name),
+                })),
+                ...(adapter.editable ? [{ label: "New view…", disabled: loading, run: () => adapter.addView() }] : []),
+            ],
+        },
+        {
+            name: "Data",
+            items: [{ label: "Reset all filters", disabled: loading, run: () => adapter.resetFilters() }],
+        },
+    ];
+
     return (
         <div className="lab-root workspace-prototype" data-workspace-generation={snapshot.generation}>
             <header className="workspace-appbar">
@@ -165,6 +242,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                     <span className="workspace-prototype-mark">Workspace preview</span>
                     <strong>{projectTitle}</strong>
                 </div>
+                <WorkspaceMenus menus={menus} />
                 <span className={`workspace-save-state${snapshot.dirty ? " is-dirty" : ""}`}>
                     {snapshot.dirty ? "Unsaved layout" : "Converted view"}
                 </span>
@@ -174,17 +252,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         {measurement.avgFps} fps · worst {measurement.worstFrameMs} ms
                     </span>
                 )}
-                <button
-                    type="button"
-                    className="workspace-button"
-                    onClick={() => {
-                        void navigator.clipboard?.writeText(
-                            JSON.stringify(session.copyableState(adapter.exportView()), null, 2),
-                        );
-                        setCopied(true);
-                        window.setTimeout(() => setCopied(false), 1200);
-                    }}
-                >
+                <button type="button" className="workspace-button" onClick={copyJson}>
                     {copied ? "Copied" : "Copy JSON"}
                 </button>
                 <button
@@ -192,18 +260,11 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                     className="workspace-icon-button"
                     aria-label={`Use ${theme === "dark" ? "light" : "dark"} theme`}
                     title={`Use ${theme === "dark" ? "light" : "dark"} theme`}
-                    onClick={() => setTheme(adapter.toggleTheme())}
+                    onClick={toggleTheme}
                 >
                     {theme === "dark" ? "☀" : "☾"}
                 </button>
-                <button
-                    type="button"
-                    className="workspace-button"
-                    onClick={() => {
-                        workspacePreviewSetting.set("off");
-                        window.location.reload();
-                    }}
-                >
+                <button type="button" className="workspace-button" onClick={leavePreview}>
                     Leave preview
                 </button>
             </header>
@@ -212,7 +273,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
             <div className="workspace-main">
                 <WorkspaceToolRail chart={selectedChart} adapter={adapter} />
                 <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
-                    {snapshot.status === "loading" ? (
+                    {loading ? (
                         <div className="workspace-loading" role="status">
                             Loading view…
                         </div>
