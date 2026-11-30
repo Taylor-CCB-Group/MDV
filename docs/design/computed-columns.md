@@ -537,9 +537,17 @@ something this design adds. Until relations exist, a patch selection can become 
 
   Mask painting would be another kind of layer. Such a layer has **provenance of its own**: the
   image and channels, the picked point, the metric and the tolerance. That makes it a node like
-  any other, with a spatial element as its output. The intraspatial note expects TDA on cells to
-  replace the wand as a feature-finder once stores have cells. That changes the op, not the shape:
-  either way, an annotation layer can be a node's output. Editing the region by hand afterwards turns it into a stored annotation
+  any other, with a spatial element as its output.
+
+  The wand is one of several ways to derive a region, each suited to a different purpose:
+  - **Raster data:** the wand over image channels.
+  - **Transcript density:** gram modes over transcripts, as in intraspatial's `transcriptmodes`
+    playground.
+  - **Cell topology:** TDA on cells.
+  - **Combinations:** regions synthesised from any of the above.
+
+  intraspatial's wand note presents TDA on cells as the wand's likely successor. Here they are
+  alternatives, not replacements. Each is an op, and each one's output is an annotation layer. Editing the region by hand afterwards turns it into a stored annotation
   that records what it started from.
 
   Another manifestation is "compute a new cell segmentation in this area". That is a node whose
