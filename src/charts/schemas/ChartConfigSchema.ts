@@ -764,6 +764,47 @@ export const SpatialDataMdvRegionReactConfigSchema = DeckScatterSharedConfigSche
         .describe("Props for the image layer added when the chart has no render stack, as a converted Viv chart has"),
 }).describe("Configuration for the SpatialData chart: a region's SpatialData layers with the datasource's points");
 
+/** An axis of a classic `SVGChart`; each setting falls back to its default when left out. */
+const SvgChartAxisSchema = z
+    .object({
+        size: z.number().optional().describe("Reserved size for this axis in pixels"),
+        label: z.string().optional().describe("Axis label"),
+        textsize: z.number().optional().describe("Axis label font size"),
+        textSize: z.number().optional().describe("Axis label font size, as some configs spell it; unused"),
+        tickfont: z.number().optional().describe("Axis tick font size"),
+        rotate_labels: z.boolean().optional().describe("Whether to rotate axis tick labels"),
+    })
+    .passthrough()
+    .describe("Configuration for an axis of a classic SVG chart");
+
+export const SingleHeatMapConfigSchema = BaseConfigSchema.extend({
+    ...ChartColorConfigSchema.shape,
+    type: z.literal("single_heat_map").describe("Interaction matrix chart type"),
+    param: FieldSpecsSchema.min(4).describe(
+        "The two interacting category columns (rows, columns), the value column, the pivot column, then any group columns",
+    ),
+    category: z.string().describe("The value of the pivot column whose interactions are shown"),
+    color_scale: z
+        .object({
+            log: z.boolean().optional().describe("Use a log colour scale"),
+            min_max: z
+                .tuple([z.number(), z.number()])
+                .nullable()
+                .optional()
+                .describe("Colour range; by default the value column's 1% quantiles"),
+        })
+        .optional()
+        .describe("Colour scale for the value column"),
+    axis: z
+        .object({ x: SvgChartAxisSchema.optional(), y: SvgChartAxisSchema.optional() })
+        .optional()
+        .describe("Axis settings"),
+    pivot: z.string().optional().describe("Copied from the Add Chart dialog; `category` is what the chart reads"),
+    value: z.string().optional().describe("Copied from the Add Chart dialog; `param[2]` is what the chart reads"),
+}).describe(
+    "Configuration for the interaction matrix: a value for each pair of categories, for one value of the datasource's pivot column",
+);
+
 export const RowChartConfigSchema = BaseConfigSchema.extend({
     type: z.literal("row_chart").describe("Row chart type"),
     // Additional row chart specific properties
@@ -831,6 +872,7 @@ registerChartConfigSchema("wgl_3d_scatter_plot_dev", DeckScatter3DDevConfigSchem
 registerChartConfigSchema("DeckSplatter", DeckSplatterConfigSchema, { version: "1" });
 registerChartConfigSchema("VivMdvRegionReact", VivMdvRegionReactConfigSchema, { version: "1" });
 registerChartConfigSchema("SpatialDataMdvRegionReact", SpatialDataMdvRegionReactConfigSchema, { version: "1" });
+registerChartConfigSchema("single_heat_map", SingleHeatMapConfigSchema, { version: "1" });
 registerChartConfigSchema("row_chart", RowChartConfigSchema, { version: "1" });
 registerChartConfigSchema("stacked_row_chart", StackedRowChartConfigSchema, { version: "1" });
 registerChartConfigSchema("row_summary_box", RowSummaryBoxConfigSchema, { version: "1" });

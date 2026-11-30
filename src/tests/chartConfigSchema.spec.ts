@@ -289,3 +289,32 @@ describe("spatial chart config schemas", () => {
         expect(result?.error?.issues.every((issue) => issue.path[0] === "renderStack")).toBe(true);
     });
 });
+
+describe("interaction matrix config schema", () => {
+    const config = {
+        id: "a",
+        title: "t",
+        type: "single_heat_map",
+        size: [300, 200],
+        param: ["Cell Type 1", "Cell Type 2", "cell_pair_contribution", "sampleID"],
+        category: "sample_1",
+        color_scale: { log: false, min_max: [0, 0.31] },
+        color_legend: { display: true, pos: [40, 10] },
+        axis: {
+            x: { label: "", size: 25, textSize: 13, tickfont: 10 },
+            y: { label: "", size: 40, textSize: 13, tickfont: 10 },
+        },
+        pivot: "sample_1",
+        value: "cell_pair_contribution",
+    };
+
+    test("validates a saved interaction matrix", () => {
+        expect(getChartConfigSchema("single_heat_map")?.safeParse(config).success).toBe(true);
+    });
+
+    test("needs the pivot value and the four columns", () => {
+        const schema = getChartConfigSchema("single_heat_map");
+        expect(schema?.safeParse({ ...config, category: undefined }).success).toBe(false);
+        expect(schema?.safeParse({ ...config, param: config.param.slice(0, 3) }).success).toBe(false);
+    });
+});
