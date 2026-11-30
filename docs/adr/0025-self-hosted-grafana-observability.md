@@ -1,6 +1,6 @@
 # Each server runs its own self-hosted Grafana stack for observability
 
-Status: proposed
+Status: accepted
 
 ## Context and decision
 
@@ -72,3 +72,6 @@ The stack is server setup, so it lives with the servers' other setup, such as de
 - Browser data from deployments without auth is anonymous, and anyone can send made-up figures within the rate limits. Treat browser dashboards as indicators, not records.
 - The stack's volumes grow with traffic until retention removes old data, so each server needs disk to spare.
 - The image versions in the stack's Compose file are pinned, and someone has to update them.
+- Connected MDV services join `mdv-telemetry` as an external network, so recreating or redeploying them fails if that network is absent (for example after `docker compose down` on the observability stack).
+- The `/telemetry/faro` origin fallback and per-address rate limiter trust `X-Forwarded-Host` and the last entry of `X-Forwarded-For`, assuming MDV sits behind a reverse proxy that sets them; exposing MDV directly allows clients to spoof those headers.
+- Extending retention from 30 MB of rotating Docker logs to 30 days in Loki and 14 days in Tempo keeps operational, browser and auth data on the host for longer, including request URLs, SQL text, `mdv.datasource` names, browser error and session payloads, and user emails logged during authentication.
