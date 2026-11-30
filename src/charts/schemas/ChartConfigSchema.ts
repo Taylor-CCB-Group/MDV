@@ -1,3 +1,4 @@
+import { renderStackSchema } from "@spatialdata/core";
 import { z } from "zod/v4";
 import { getAllChartConfigSchemas, registerChartConfigSchema } from "./ChartConfigRegistry";
 
@@ -669,6 +670,100 @@ export const DeckSplatterConfigSchema = BaseConfigSchema.extend({
     ...ContourVisualConfigSchema.shape,
 }).describe("Configuration for splatter plots showing density fields across a category-by-field grid");
 
+/** A view position as the Viv and SpatialData charts save it: a 2D target of [x, y], or [x, y, z]. */
+const SerializableViewStateSchema = z
+    .object({
+        target: z.array(z.number()).min(2).max(3).describe("View target in world coordinates"),
+        zoom: z.number().optional().describe("Zoom level"),
+    })
+    .passthrough()
+    .describe("Serializable deck.gl view position");
+
+/** Keys the Viv and SpatialData charts share: the region they draw, and keys older configs still carry. */
+const SpatialRegionConfigSchema = z.object({
+    region: z.string().describe("The region of `dataStore.regions.all_regions` the chart draws"),
+    dimension: z.literal("2d").optional().describe("Spatial charts render in 2D"),
+    roi: z
+        .object({ min_x: z.number(), min_y: z.number(), max_x: z.number(), max_y: z.number() })
+        .optional()
+        .describe("Unused; older configs have it"),
+    json: z.string().optional().describe("Unused; older configs have it"),
+    showJson: z.boolean().optional().describe("Unused; older configs have it"),
+});
+
+/** The Viv viewer's channel settings, an array per setting with an entry per channel. */
+const VivChannelsStoreSchema = z
+    .object({
+        channelsVisible: z.array(z.boolean()).optional().describe("Whether each channel is shown"),
+        colors: z.array(z.array(z.number())).optional().describe("RGB colour of each channel"),
+        contrastLimits: z.array(z.array(z.number())).optional().describe("Contrast limits of each channel"),
+        brightness: z.array(z.number()).optional().describe("Brightness of each channel"),
+        contrast: z.array(z.number()).optional().describe("Contrast of each channel"),
+        domains: z.array(z.array(z.number())).optional().describe("Value range of each channel"),
+        selections: z
+            .array(z.record(z.string(), z.number()))
+            .optional()
+            .describe("Image plane of each channel, by dimension (e.g. `{ c: 0 }`)"),
+    })
+    .passthrough()
+    .describe("Channel settings of a Viv image");
+
+export const VivMdvRegionReactConfigSchema = DeckScatterSharedConfigSchema.extend({
+    ...SpatialRegionConfigSchema.shape,
+    type: z.literal("VivMdvRegionReact").describe("Viv image region chart type"),
+    viv: z
+        .object({
+            viewerStore: z
+                .object({ viewState: SerializableViewStateSchema.optional() })
+                .passthrough()
+                .optional()
+                .describe("The view position"),
+            channelsStore: VivChannelsStoreSchema.optional(),
+            imageSettingsStore: z.record(z.string(), z.unknown()).optional().describe("Unused so far"),
+        })
+        .passthrough()
+        .optional()
+        .describe("The Viv viewer's state, in the shape of Avivator's stores"),
+}).describe("Configuration for the Viv chart: a region's image with the datasource's points over it");
+
+/**
+ * The render stack is validated by SpatialData.js's own schema. It is built with another copy of
+ * zod, so it is checked in a refinement rather than nested, and its issues are passed on.
+ */
+const RenderStackSchema = z
+    .unknown()
+    .superRefine((value, ctx) => {
+        const result = renderStackSchema.safeParse(value);
+        if (result.success) return;
+        for (const issue of result.error.issues) {
+            ctx.addIssue({
+                code: "custom",
+                message: issue.message,
+                path: issue.path.map((p) => (typeof p === "symbol" ? String(p) : p)),
+            });
+        }
+    })
+    .describe("The layers drawn, as a SpatialData.js render stack (see `renderStackSchema` in @spatialdata/core)");
+
+export const SpatialDataMdvRegionReactConfigSchema = DeckScatterSharedConfigSchema.extend({
+    ...SpatialRegionConfigSchema.shape,
+    type: z.literal("SpatialDataMdvRegionReact").describe("SpatialData region chart type"),
+    grid: SpatialDataGridConfigSchema.nullable().optional(),
+    renderStack: RenderStackSchema.optional(),
+    viewState: SerializableViewStateSchema.nullable().optional().describe("The view position"),
+    regionViewStates: z
+        .record(z.string(), SerializableViewStateSchema)
+        .optional()
+        .describe("Each region's view position in a grid with a cell per region, by region"),
+    defaultImageLayer: z
+        .object({
+            channels: z.record(z.string(), z.unknown()).optional().describe("Channel settings of the image layer"),
+            vivLayerProps: z.record(z.string(), z.unknown()).optional().describe("Other image layer props"),
+        })
+        .optional()
+        .describe("Props for the image layer added when the chart has no render stack, as a converted Viv chart has"),
+}).describe("Configuration for the SpatialData chart: a region's SpatialData layers with the datasource's points");
+
 export const RowChartConfigSchema = BaseConfigSchema.extend({
     type: z.literal("row_chart").describe("Row chart type"),
     // Additional row chart specific properties
@@ -734,6 +829,8 @@ registerChartConfigSchema("DeckScatter3D", DeckScatter3DConfigSchema, { version:
 registerChartConfigSchema("wgl_scatter_plot_dev", DeckScatterPlotDevConfigSchema, { version: "1" });
 registerChartConfigSchema("wgl_3d_scatter_plot_dev", DeckScatter3DDevConfigSchema, { version: "1" });
 registerChartConfigSchema("DeckSplatter", DeckSplatterConfigSchema, { version: "1" });
+registerChartConfigSchema("VivMdvRegionReact", VivMdvRegionReactConfigSchema, { version: "1" });
+registerChartConfigSchema("SpatialDataMdvRegionReact", SpatialDataMdvRegionReactConfigSchema, { version: "1" });
 registerChartConfigSchema("row_chart", RowChartConfigSchema, { version: "1" });
 registerChartConfigSchema("stacked_row_chart", StackedRowChartConfigSchema, { version: "1" });
 registerChartConfigSchema("row_summary_box", RowSummaryBoxConfigSchema, { version: "1" });

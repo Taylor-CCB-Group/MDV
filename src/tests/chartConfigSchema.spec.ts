@@ -4,6 +4,7 @@ import { preloadLazyChartTypesForPicker } from "@/charts/lazyChartRegistrations"
 import "@/charts/registerChartModules";
 import { getChartConfigSchema, getRegisteredChartTypes } from "@/charts/schemas/ChartConfigRegistry";
 import { safeValidateChartConfig } from "@/charts/schemas/ChartConfigSchema";
+import { createHostOnlyRenderStack } from "@/react/spatialdata/render_stack_defaults";
 
 describe("chart config schema registration", () => {
     test("validates text box configs", () => {
@@ -229,5 +230,62 @@ describe("chart config schemas accept configs as views save them", () => {
     test("a single field name as param", () => {
         const config = { id: "a", title: "t", type: "row_chart", param: "leiden", size: [300, 200] };
         expect(getChartConfigSchema("row_chart")?.safeParse(config).data).toMatchObject({ param: ["leiden"] });
+    });
+});
+
+describe("spatial chart config schemas", () => {
+    const spatial = {
+        id: "a",
+        title: "t",
+        param: ["x", "y"],
+        size: [300, 200],
+        tooltip: { show: false },
+        region: "sample_1",
+    };
+
+    test("validates a Viv chart with its channel settings and view", () => {
+        const config = {
+            ...spatial,
+            type: "VivMdvRegionReact",
+            roi: { min_x: 0, min_y: 0, max_x: 1000, max_y: 1000 },
+            viv: {
+                viewerStore: { viewState: { target: [11782.2, 10117.2], zoom: -3.5 } },
+                channelsStore: {
+                    channelsVisible: [true, false],
+                    colors: [
+                        [0, 0, 255],
+                        [0, 255, 0],
+                    ],
+                    contrastLimits: [
+                        [15, 252],
+                        [7, 238],
+                    ],
+                    selections: [{ c: 0 }, { c: 1 }],
+                },
+                imageSettingsStore: {},
+            },
+        };
+        expect(getChartConfigSchema("VivMdvRegionReact")?.safeParse(config).success).toBe(true);
+        const noRegion = { ...config, region: undefined };
+        expect(getChartConfigSchema("VivMdvRegionReact")?.safeParse(noRegion).success).toBe(false);
+    });
+
+    test("validates a SpatialData chart with a render stack and a view per region", () => {
+        const config = {
+            ...spatial,
+            type: "SpatialDataMdvRegionReact",
+            renderStack: createHostOnlyRenderStack(),
+            viewState: { target: [619.3, 620.9], zoom: -2.4 },
+            regionViewStates: { sample_1: { target: [1, 2], zoom: 0 } },
+            grid: { by: "region", link_views: true },
+        };
+        expect(getChartConfigSchema("SpatialDataMdvRegionReact")?.safeParse(config).success).toBe(true);
+    });
+
+    test("reports an invalid render stack under renderStack", () => {
+        const config = { ...spatial, type: "SpatialDataMdvRegionReact", renderStack: { entries: "none" } };
+        const result = getChartConfigSchema("SpatialDataMdvRegionReact")?.safeParse(config);
+        expect(result?.success).toBe(false);
+        expect(result?.error?.issues.every((issue) => issue.path[0] === "renderStack")).toBe(true);
     });
 });
