@@ -1,0 +1,648 @@
+# Computed columns and derived datasources
+
+Status: design (2026-11-30). Builds on [dataflow-graph.md](dataflow-graph.md). The motivating
+case is reproducing the TNBC "continuous anchor" analysis in the browser with intraspatial's
+region statistics:
+
+- R1: histogram op;
+- R3: zonal statistics;
+- R4: SIMBA's patch grid;
+- R5: the anchor screen with a permutation null.
+
+The executable form of the specs below is [`src/computed/computedSpec.ts`](../../src/computed/computedSpec.ts).
+
+## Problem
+
+Today MDV's columns are computed in Python and written to the project. That works for things
+computed once. It does not work for an analysis whose inputs are what the user is exploring: patch
+size, which anchor, which region set, which cells. Each of those would mean a new Python run and a
+new baked-in table. Nothing in the table would record that, say, `collagen_median` came from a
+300 µm grid over Leap034 with SIMBA's support rules.
+
+intraspatial can now compute these per-region tables in the browser. On this case they match
+SIMBA:
+
+- patch bounds and ids exactly;
+- Cu medians exactly;
+- ρ to the bit.
+
+So MDV needs two things:
+
+- a way to hold the results as columns and datasources that **know how they were derived**;
+- a way to **recompute** them when an input changes.
+
+The starting point is the direction already set:
+
+- a runtime-computed column is a `MultiColumnQuery` (`src/links/link_utils.ts`), as
+  `RowsAsColsQuery` is;
+- it has a serialised form that records its provenance and how to recompute it.
+
+## Two kinds of output
+
+The R-series results are not all the same shape, and the shape decides where they live.
+
+| Output | Rows | Example | Lives as |
+|---|---|---|---|
+| **Columns** | the input datasource's rows | per-cell distance to the nearest collagen fibre; a gene-set score; an expression (ADR-0007) | a `MultiColumnQuery` on that datasource |
+| **Datasource** | new rows, one per region / sample × feature | the patch table; the ROI table; the anchor screen's long table | a **derived datasource** whose definition is the spec |
+| **Value** | none: a tensor a chart draws | the cross-PCF matrix; a TCM raster | a chart-owned node (cross-PCF today) |
+
+A per-region table is a new datasource, not columns on cells: it has its own rows and its own row
+count, which changes with the patch size. Charts on a derived datasource name its columns as plain
+`FieldName`s, exactly as they do for any datasource, because the datasource itself is the computed
+thing. A `MultiColumnQuery` is needed only when computed columns sit beside stored ones on an
+existing datasource.
+
+Single- versus multi-column output is not a distinction worth an interface. A query yields
+`columns: DataColumn[]`, and a single-column one yields an array of length one. That is
+`MultiColumnQuery` as it stands, and the unused `ColumnQuery` sketch in `link_utils.ts` can stay
+deleted.
+
+## The spec
+
+Every computed thing is a **node**: an op, its inputs by reference, its params, and its output
+schema. The shape matches intraspatial's serialised `GraphNode` (`{ id, op, params, inputs }`,
+`src/gpu/graph/graph.ts` `toJSON`). As the dataflow doc asks, that keeps the vocabulary shared, so
+the intraspatial composer could open an MDV analysis.
+
+```ts
+type ComputedNodeSpec = {
+    id: string;                    // stable, unique within the project
+    label?: string;
+    op: string;                    // "patchGrid", "zonalStats", "anchorScreen", …
+    opVersion: number;             // bumped when an op's output changes for the same inputs
+    inputs: Record<string, InputRef>;
+    params: Record<string, unknown>; // validated by the op's own zod schema
+    output: OutputSpec;
+    live?: { filters: "follow" | "snapshot" };          // default "snapshot"; see Liveness
+    materialised?: { key: string; at: string; snapshot?: string; library: string }; // see Storage
+};
+```
+
+### Inputs are references, never copies
+
+```ts
+type InputRef =
+    | { kind: "column"; datasource: string; field: FieldSpec }     // a name, or a query
+    | { kind: "columns"; datasource: string; fields: FieldSpec[] }
+    | { kind: "rows"; datasource: string; rows: "all" | "filtered" | { gate: string } }
+    | { kind: "domain"; ref: DomainSourceRef }                     // reused as is
+    | { kind: "raster"; region: string; element: string; channel: string | number; level?: number }
+    | { kind: "regions"; from: "shapes"; region: string; element: string }
+    | { kind: "node"; node: string; port?: string };               // another node's output: the edge
+```
+
+- `node` refs are the edges, and they make the spec a graph. Patch grid → zonal stats →
+  anchor screen is three nodes, each referring to the one before. **A dependency on another node
+  is always a `node` input**: nothing else is an edge. `port` names one of the node's output
+  columns, for an input that wants only that column.
+- `domain` is today's `DomainSourceRef`, unchanged, so a cross-PCF config already has the right
+  shape for its domain input.
+- `raster` and `regions` name SpatialData elements by region key and element name, the same
+  identity the spatial viewer uses. They never name a URL or a local path.
+- `column` and `columns` take `FieldSpec`s, so an input can itself be a query over stored
+  columns, such as a `RowsAsColsQuery`, wherever a chart could use one. A `column` input that
+  resolves to more than one column is an error at resolve time. They do not take a
+  `ComputedColumns` ref, which belongs to chart config only.
+- **Names are addresses, not edges.** A `column`, `columns` or `rows` input may name a column
+  another node made, or a derived datasource, only if the reading node already reaches the
+  producer through `node` inputs. The worked example's `screen` names `imc_collagen_median`, made
+  by `patch_stats`, and has a `table` edge to it. Without that edge the graph is invalid. The
+  check is that every such read is covered by an edge, so evaluation order and content keys
+  never miss a dependency that is only written as a name.
+- `rows` is the selection input that ADR-0005 calls a `support`. `"filtered"` means the
+  datasource's current filter; `{ gate }` means a saved gate. Later, `rows` should also accept a
+  reference to a selection node, so a node can follow a local selection rather than the
+  datasource's one global filter. That is the dataflow doc's "more than one of everything", and the
+  anchor screen does not need it.
+
+### Params belong to the op
+
+Each op registers a zod schema for its params, and `ParamSpec`-style metadata for the UI: units,
+range, warp. The spec stores the params as plain JSON and the op validates them. That gives a
+discriminated union by `op` without every op's schema living in `ChartConfigSchema`.
+
+Where intraspatial already has a `ParamSpec`, MDV uses it. A patch size is `units: "µm"` with an
+`"exp"` warp, so the slider spends its travel evenly over 50–600 µm.
+
+### The output schema is known before running
+
+An op declares its output from its params and its inputs' metadata, without running:
+
+```ts
+type OutputSpec =
+    | { kind: "columns"; datasource: string; columns: ColumnSpec[] }
+    | { kind: "datasource"; name: string; key: string; columns: ColumnSpec[] }
+    | { kind: "value"; type: string };
+type ColumnSpec = { field: string; name: string; datatype: DataType };
+```
+
+So the add-chart dialog and the column pickers can list `collagen_median` before the first
+compute finishes. It also lets a saved view be validated against a datasource that does not exist
+yet. Zonal statistics, for example, has `<channel>_<stat>` columns for each channel in its
+inputs and each stat it was asked for. `ColumnSpec` becomes ADR-0024's column-type contract when
+that lands.
+
+### Op identity and determinism
+
+The **content key** of a node is a hash of:
+
+- `op`;
+- `opVersion`;
+- the canonical JSON of its params;
+- the content keys of its inputs.
+
+This is the same rule as intraspatial's memo key (`op | params | inputKeys`).
+
+The hashed text is the node's **recipe**: canonical JSON of op, params and input keys, readable,
+and what the provenance panel shows. An upstream node appears in it by its key, a fixed-size
+digest, not by its own recipe. Otherwise each level would embed and re-escape everything
+upstream, and keys would grow exponentially with depth.
+
+- An input's key is derived as follows:
+  - a source-store column or raster: its path in the store and its element, since source stores
+    are never written (ADR-0023);
+  - a project column: its version, until Icechunk; then the snapshot it was read at;
+  - a row selection: its filter or gate generation;
+  - a node: that node's key.
+- Ops must be deterministic under their key. Two cases matter:
+  - **Random nulls take their seed as a param.** `anchorScreen` derives each sample's stream from
+    `seed` and the sample's key, so a sample's p does not depend on which other samples ran.
+  - **Runtimes must agree to share a key.** For these ops they do, so "CPU or GPU" is a
+    scheduling choice, not part of the key:
+    - `anchorScreenGpu` with its default shuffle gives the CPU's p exactly;
+    - the zonal counts, and the exact-pass quantiles, are the same on both runtimes.
+
+    Zonal sums and means are the exception: the GPU accumulates them in f32 per tile, so they
+    differ from the CPU's in the last bits. Each op should declare such tolerances. An op whose
+    runtimes differ by more than that must take the runtime as a param.
+
+## Where it executes
+
+An op registers one or more runtimes. The executor chooses among them:
+
+```ts
+type ComputedOp<P> = {
+    id: string;
+    version: number;
+    params: z.ZodType<P>;
+    inputs: Record<string, InputKind>;
+    output(params: P, inputs: InputMeta): OutputSpec;
+    run: Partial<Record<"worker" | "gpu" | "main", (ctx: RunContext, inputs: Resolved, params: P) => Promise<Outputs>>>;
+};
+```
+
+- **worker**: CPU ops (`anchorScreen` CPU, `patchGrid`, `zonalHistogramCpu`). This generalises
+  what `crossPcfWorker.ts` already does: plain data in, typed arrays out, transfer rather than
+  copy, and an `AbortSignal` that terminates the worker. One generic worker module dispatches
+  by op id, so each op does not need a worker file of its own.
+- **gpu**: `zonalStatsTiled`, `anchorScreenGpu`, `patchSupportGpu`. These run on the main thread.
+  - **Prefer one device shared with deck.** With separate devices, a raster the viewer has
+    already uploaded is uploaded again for the op. Results that a layer draws, such as a
+    density or a patch colouring, also have to be read back and uploaded again. Both cost memory
+    and time, and the redundant copies are what this should avoid.
+  - **This is not a blocker.** deck's current limits may make sharing hard. Until they are fixed,
+    ops run on intraspatial's own device and pay for the copies. The op interface takes the
+    device from the executor rather than choosing one, so switching later changes no op.
+  - Running GPU ops in a worker with a device of its own would rule out sharing. That makes it
+    the wrong move while sharing is the aim.
+- **main**: only for trivial ops.
+
+A broader direction, beyond this design: `raster` inputs and outputs are a case of **extending a
+layer through ops**. A density, a mask or a patch colouring derived on the GPU would be drawn by
+the layer that already holds the source raster, on the same device, without a copy. The anchor
+screen does not need this, but the node and device choices above are made so as not to rule it
+out.
+
+intraspatial's op graph is used **inside** an op, where it helps: zonal statistics drives a
+`ZonalAccumulator` tile by tile. It is not MDV's graph. This is option A in the dataflow doc,
+where MobX handles change and laziness and heavy nodes lower to intraspatial calls. The node shape
+is intraspatial's, so moving to option B later changes the runtime, not the saved specs.
+
+The dataflow doc's fourth possibility also stays open: luma.gl's GPU graph (`@luma.gl/graph`,
+released in luma.gl 10.0.0) as the execution layer under GPU ops. It is not evaluated yet. It fits this design because the op
+takes its device and execution from the executor, so a luma.gl-backed runtime would be one more
+entry in `run`. It also bears on sharing a device with deck: luma.gl 10 can attach a `GPUDevice` the
+application created (visgl/luma.gl#3313), which luma.gl 9.4 cannot. Both questions need closer contact
+with the deck.gl and luma.gl maintainers.
+
+## Liveness and invalidation
+
+The dataflow doc settles the behaviour: change propagates, and work happens on demand.
+
+- **Each node is a lazily observed resource.** Its content key is a MobX `computed` over its
+  inputs' keys. When the key changes, the node is **stale**. It recomputes only if something
+  observes its output: a chart, a table, or a downstream node that is itself observed. Nothing
+  off screen computes.
+- **Stale while revalidating.** A stale node keeps serving its last result, marked stale, until the
+  new one arrives. Charts on the patch table keep drawing while a new grid computes. A newer key
+  aborts the run in flight; there is no debounce. Dragging the patch-size slider therefore aborts
+  runs and starts new ones, and the result for the last value wins.
+- **Results are cached by key** in an in-memory LRU, so going back to 300 µm after trying 150 µm
+  is free.
+- **Params and node edges are always live.** Changing patch size invalidates the patch grid,
+  then zonal stats, then the anchor screen.
+- **Filters are a choice per node**: `live.filters: "snapshot" | "follow"`, default `"snapshot"`.
+  An anchor screen that reran on every brush stroke would be a surprising default: about 10 ms per
+  sample on the GPU for ST, but seconds for a full-resolution zonal pass. With `"snapshot"`, the
+  row selection is captured when the node is created or recomputed by hand. With `"follow"`, its
+  generation is part of the key.
+- **Derived datasources are computed on demand too.** That is when a view that uses one opens,
+  not when the project opens. Today a view expects each of its datasources to have a row count
+  before its charts are built, so opening such a view waits for the first compute, or uses a
+  materialised result. The add-chart dialog runs inside a view that already references the
+  datasource, so it adds nothing new. The coming view system is less datasource-oriented and
+  should loosen this. A chart could then draw a placeholder until its datasource has rows.
+- **Size changes.** A derived datasource's row count changes with its params. A DataStore's size is
+  fixed today, so recomputing a datasource **replaces its DataStore**. Charts bound to it by name
+  re-initialise against the new one. The same mechanism is needed for runtime datasources in
+  general (spatial-tables doc 04, (C)). It is the largest prerequisite here.
+
+Two counters are needed and do not exist yet:
+
+- a per-column version on DataStore, bumped by `dataChanged`;
+- a filter generation per datasource.
+
+Both are a few lines each, and both are useful to more than this.
+
+## In chart config
+
+- **Charts on a derived datasource** use plain field names: `{ type: "table", datasource:
+  "collagen_patches", param: ["patch_id", "collagen_median", "cu_median"] }`. `FieldSpecSchema`
+  needs no change for the motivating case.
+- **Computed columns on an existing datasource** are referenced, not inlined:
+  `{ type: "ComputedColumns", node: "<id>", outputs?: string[] }`. This is a new member of
+  `FieldSpecSchema`'s union beside `RowsAsColsQuerySerialized`. The node's spec lives in the
+  project's computed graph (below), so two charts showing the same computed column share one node and one
+  computation. This is the dataflow doc's "bindings, not copies": `RowsAsColsQuerySerialized`
+  inlines its params, and should move behind a ref the same way (dataflow step 2).
+- **Deserialisation dispatches on `type` through a registry.** It does not compare against
+  `"RowsAsColsQuery"`, as `deserialiseParam`, `deserialiseValueRecursive` and `deserialiseConfig`
+  each do today. A zod discriminated union is the schema. Each member's `fromSerialized` turns it
+  into a live `MultiColumnQuery`.
+- **Charts receive column objects, not field names.** A data context hydrates a chart's config.
+  Every `FieldSpec` (a name, a rows-as-columns query, a computed-columns ref) becomes a lazy,
+  observable column object that holds its data while the chart uses it. A chart reads the
+  column object. It does not look up `columnIndex[field].data` by name, and it does not need to
+  know where the column came from unless it wants to show that.
+- **`computed:<node>:<output>` field names are legacy-only.** Each part is URI-encoded. Charts
+  that still take strings, and `getConcreteFieldNames`, need a concrete name. For them, a computed column gets a reserved
+  prefix, following `subgroup|name|index` for rows-as-columns, and is held as a dirty column on
+  the DataStore. This is a shim for unmigrated charts. New code does not use these names, and
+  no design should depend on them. The shim should go through the data layer's column loading,
+  not grow `ChartManager`. It goes when the last string-based chart is migrated.
+
+### Where specs are stored
+
+- **Every node lives in one project-level registry**, the project's computed graph:
+  `{ schemaVersion, nodes: ComputedNodeSpec[] }`. It sits beside the datasources list rather than
+  in it; why is explained under schema versions, below. Node ids are unique across the project,
+  so any node can be the end of an edge, wherever its output lands.
+- **Derived datasources are not listed separately.** They are the `datasource` outputs of nodes in
+  the graph, assembled by name and joined on their `key`. A derived datasource has no `size`
+  until computed. A view refers to it by name, like any datasource.
+- **Computed columns on a stored datasource** are the `columns` outputs of nodes in the same
+  graph. They are not kept in that datastore's config. A node reading them from a derived
+  datasource's node is then an ordinary edge, not a reference across two stores that could drift.
+  They survive switching views, which is the dataflow doc's persistence rule.
+- Views hold nothing extra. They bind to datasources and nodes by name and id.
+
+### Schema versions, so older runtimes are not confused
+
+A project saved by a newer MDV will be opened by an older one: a deployment that has not upgraded,
+or a static build made earlier. Today nothing tells the older runtime that it is reading something
+it does not understand. It finds a datasource with no `size` and no stored columns, and fails
+somewhere unrelated, or worse, shows something wrong.
+
+- **Every datasource entry, stored or derived, carries a `schemaVersion`.** A runtime that meets
+  a version newer than it knows shows that datasource as unavailable ("made by a newer MDV"),
+  and the views that use it say so. It does not try to read it. Older versions are transformed
+  forward by the zod schema.
+- **Runtimes already deployed do not check versions.** They read every entry in the datasources
+  list. So derived datasources are defined in the computed graph, which those runtimes never read. The views
+  that use a derived datasource fail on the missing name, which they already handle, rather than
+  on a half-understood entry. Once the check has shipped, the separation is only a convention.
+- **Nodes have the same rule at their own level.** If a runtime does not know a node's `op`, or
+  knows only an older `opVersion`, the node is unavailable: it shows its materialised result if
+  there is one, marked as not recomputable here. It does not break the rest of the view.
+- **The version check comes first.** It is step 1 below, ahead of anything that writes a derived
+  datasource.
+
+The spike has the computed graph and its checks (`parseComputedGraph`): the version first, then
+the shape, then missing nodes and cycles, nodes that disagree on a derived datasource's key or both
+make a column, and reads by name that no edge covers.
+
+## Materialised or recomputed
+
+Recomputing is the default. Every output is reproducible from its spec, and a result's validity is
+just "its stored key equals the current key".
+
+A node's result is **materialised** when one of these holds:
+
+1. **The user saves it.** "Keep this result" in the provenance panel.
+2. **It is expensive.** For example a full-resolution zonal pass over a whole resection, where
+   reopening the project should not cost tens of seconds.
+3. **It must outlive what can compute it.** Static export, or a reader without WebGPU and with a
+   CPU fallback too slow to use.
+
+Materialised results follow ADR-0023:
+
+- **They are written through the server to the project's Icechunk repository** as project
+  columns. The derived datasource is a table there like any other.
+- **The node spec and key are stored in the array attributes** (`mdv.computed`). The commit's
+  snapshot id is recorded in `materialised.snapshot`.
+- **On load:**
+  - if the stored key equals the recomputed key, the materialised result is used and nothing
+    runs;
+  - if the keys differ, the result is shown as stale and recomputes when it is observed.
+- **Icechunk's history is the result's history.** "What did this table say last week" is a
+  snapshot, not a feature MDV builds.
+- **Static export flattens materialised results into plain zarr** with their attributes. The
+  static build shows them, and can recompute only if it has the runtime.
+
+Until ADR-0023 lands, nothing is materialised: specs are saved and results are recomputed. No
+new h5 write path is added for this.
+
+## Provenance a user can see and edit
+
+Users do not get a node editor. They get a **provenance panel**, opened from:
+
+- the column header menu ("How was this computed?");
+- the datasource's menu, where a derived datasource carries a badge.
+
+The panel shows the chain as a short vertical list, one card per node:
+
+- **Op and status**: fresh, stale, computing (with tile progress from `onTile`), error, or
+  materialised at a given date.
+- **Inputs**, as links: a column, a gate, a SpatialData element. A `node` input opens that node's
+  card.
+- **Params**, as controls generated from each op's `ParamSpec`: a µm slider for patch size, a
+  column picker for the anchor, a number field for permutations. Editing one updates the spec.
+  The key changes, downstream nodes go stale, and observed ones recompute.
+- **Actions**:
+  - "Recompute" (needed for `"snapshot"` filter inputs);
+  - "Follow filters";
+  - "Keep this result" (materialise);
+  - "Copy spec": the JSON, for a methods section or a bug report;
+  - "Duplicate with…", which forks a node to compare 150 µm with 300 µm side by side as two
+    datasources.
+
+For a figure, the spec is the methods text: op, version, params, and inputs by element name.
+
+Later, the intraspatial composer could open the same JSON for debugging. That is a developer view,
+not this panel.
+
+## Worked example: patch grid → zonal stats → anchor screen
+
+The Leap034 analysis from the mock-up, as MDV would hold it:
+
+- **Anchor**: median collagen I per 300 µm patch.
+- **Correlated against**:
+  - LA-ICP-MS metals and FLIM per patch;
+  - ST genes per ST ROI;
+  - IMC cell-type fractions.
+- **Per specimen**, with 999 shuffles.
+
+### Nodes
+
+```jsonc
+// 1. Patch grid over the IMC acquired area (SIMBA's collagen rules).
+//    Output: datasource "collagen_patches", one row per kept patch.
+{ "id": "patches", "op": "patchGrid", "opVersion": 1,
+  "inputs": {
+    "footprint": { "kind": "raster", "region": "Leap034", "element": "imc_roi_labels", "channel": 0 },
+    "cells":     { "kind": "columns", "datasource": "cells", "fields": ["x", "y"] },
+    "cellRows":  { "kind": "rows", "datasource": "cells", "rows": { "gate": "labelled_imc_cells" } }
+  },
+  "params": { "size": 300, "stride": 150, "units": "um", "footprintTest": "nonZero",
+              "rules": [
+                { "kind": "fraction", "name": "imc_acquired_fraction", "mask": "footprint", "min": 0.5 },
+                { "kind": "count", "name": "n_imc_cells", "points": "cells", "min": 50 } ] },
+  "output": { "kind": "datasource", "name": "collagen_patches", "key": "patch_id",
+              "columns": [
+                { "field": "patch_id", "datatype": "unique" },
+                { "field": "sample", "datatype": "text" },
+                { "field": "x0", "datatype": "double" }, // y0, x1 and y1 the same way
+                { "field": "edge", "datatype": "integer" },
+                { "field": "imc_acquired_fraction", "datatype": "double" },
+                { "field": "n_imc_cells", "datatype": "integer" } ] } }
+
+// 2. Zonal statistics per patch, several channels. Adds columns to the same rows.
+{ "id": "patch_stats", "op": "zonalStats", "opVersion": 1,
+  "inputs": {
+    "regions": { "kind": "node", "node": "patches" },
+    "imc_collagen": { "kind": "raster", "region": "Leap034", "element": "imc", "channel": "Collagen I" },
+    "laicpmsi_cu":  { "kind": "raster", "region": "Leap034", "element": "laicpms", "channel": "Cu" },
+    // … laicpmsi_zn, _fe, _mg, _mn and FLIM, the same way
+    "imc_roi_labels": { "kind": "raster", "region": "Leap034", "element": "imc_roi_labels", "channel": 0 }
+  },
+  // Support, by input port: IMC channels count where imc_roi_labels != 0; LA channels where any
+  // of the five metals != 0 (SIMBA's tissue rule). Support rasters are inputs, so they are in the key.
+  "params": { "stats": ["median", "iqr", "supportFraction"], "exact": true,
+              "support": { "imc_collagen": ["imc_roi_labels"],
+                           "laicpmsi_cu": ["laicpmsi_cu", "laicpmsi_zn", "laicpmsi_fe", "laicpmsi_mg", "laicpmsi_mn"] } },
+  "output": { "kind": "datasource", "name": "collagen_patches", "key": "patch_id",
+              "columns": [
+                { "field": "imc_collagen_median", "datatype": "double" },
+                { "field": "laicpmsi_cu_median", "datatype": "double" } ] } } // … one per channel × stat
+
+// 3. Anchor screen. Output: a new datasource, one row per sample × feature.
+{ "id": "screen", "op": "anchorScreen", "opVersion": 1,
+  "inputs": {
+    "table":    { "kind": "node", "node": "patch_stats" },
+    "anchor":   { "kind": "column", "datasource": "collagen_patches", "field": "imc_collagen_median" },
+    "features": { "kind": "columns", "datasource": "collagen_patches", "fields": ["laicpmsi_cu_median", "…"] },
+    "samples":  { "kind": "column", "datasource": "collagen_patches", "field": "sample" },
+    // Which patches are screened: the patch table's own selection, not the cells' one upstream.
+    "patchRows": { "kind": "rows", "datasource": "collagen_patches", "rows": "filtered" }
+  },
+  "params": { "permutations": 999, "minFinite": 3, "seed": 0 },
+  "output": { "kind": "datasource", "name": "collagen_screen", "key": "row",
+              "columns": [
+                { "field": "sample", "datatype": "text" },
+                { "field": "feature", "datatype": "text" },
+                { "field": "modality", "datatype": "text" },
+                { "field": "rho", "datatype": "double" },
+                { "field": "p", "datatype": "double" },
+                { "field": "n_finite", "datatype": "integer" },
+                { "field": "skip", "datatype": "text" } ] } }
+```
+
+Nodes 1 and 2 write the same datasource. The patch table is one datasource whose columns come from
+two nodes, joined on `patch_id`. Each column records which node made it. That is why
+`output.columns` is per node rather than per datasource. The two nodes must agree on the key, and
+no column may come from both.
+
+`screen` reads `collagen_patches` by column name. That is valid because its `table` input is an
+edge to `patch_stats`, which reaches `patches` in turn, so both producers of the columns it names
+are upstream of it.
+
+The ST branch is the same shape with different regions:
+
+- the regions are the ST ROI polygons (`{ "kind": "regions", "from": "shapes", … }`);
+- its features come from an aggregate-by-region op over the ST spot datasource;
+- the screen node takes both blocks, so its `features` input lists columns from two datasources.
+  Each block is screened against its own anchor column, which is per patch for one and per ROI
+  for the other.
+
+### Charts
+
+| Chart | Datasource | Config |
+|---|---|---|
+| Patch map (spatial chart, patch layer) | `collagen_patches` | colour by `imc_collagen_median`; image underneath |
+| Anchor screen table | `collagen_screen` | `feature`, `modality`, `rho` (bar display, sort by \|value\|, #723), `p` |
+| Anchor vs feature scatter | `collagen_patches` | x = `imc_collagen_median`; y set by the link below |
+| ρ per sample strip | `collagen_screen` | `rho` by `sample`, filtered to the selected feature |
+
+The interactions all use existing links:
+
+- **Clicking a row in the screen table** sets the patch map's colour and the scatter's y to that
+  row's `feature`. This is `chart_columnval_link` with `column: "feature"`, `set_color` and
+  `set_param`. The values of `feature` name columns of `collagen_patches`, which is what the link
+  needs.
+- **Brushing patches on the map** filters `collagen_patches` as usual. The screen reads that
+  selection through its `patchRows` input. With the default `"snapshot"`, the selection is
+  captured when the screen is recomputed, so the provenance panel's "Recompute on the brushed
+  patches" is that input re-captured. With `live.filters: "follow"`, the filter generation of
+  `collagen_patches` is in the screen's key, so brushing reruns the screen and nothing upstream.
+- **Patch size** is a param of `patches`, in its card or as a control on the patch map. Changing it
+  to 150 µm does three things:
+  - it invalidates all three nodes;
+  - it replaces both DataStores (new row counts);
+  - it re-initialises the four charts against the new rows.
+  `imc_collagen_median` still exists at the new size, so the configs stay valid.
+
+### Relations
+
+`collagen_patches` relates to:
+
+- cells, by spatial containment: patch rectangles overlap at half stride, so this is
+  many-to-many;
+- the image, by its pixel frame.
+
+Showing "the cells in this patch" is an element relation (#555) with a containment kind. It is not
+something this design adds. Until relations exist, a patch selection can become a `DomainSourceRef`
+(`kind: "selection"` on the patch map), which already drives cross-PCF.
+
+## How this relates to what exists
+
+- **`RowsAsColsQuery`.** Two things change:
+  - it becomes one member of the `type`-keyed query registry;
+  - its serialised form later moves behind a node ref.
+
+  Its laziness (`initialize()` waits for the link's rows) is the per-node "resolve inputs, then
+  compute" step.
+- **Cross-PCF** (`src/spatial_stats/`) is a node with a `value` output.
+  - Its options map onto the spec as follows:
+    - `typeColumn`, `rMax`, `nBins` and `edgeCorrected` become params;
+    - `DomainSourceRef` becomes a `domain` input;
+    - the x/y columns become `column` inputs.
+  - `AnalysisFrame` should become an explicit input whose key is its matrix. Today its
+    `provenance` string is the only record of where the µm scale came from. Under this design
+    that record becomes part of the key, so changing the scale source invalidates the result.
+  - `crossPcfWorker.ts` becomes the generic worker's first op.
+  - Moving cross-PCF onto nodes changes no behaviour. It is a good first migration, because it
+    proves the executor on a computation that already works.
+- **intraspatial's op graph** (`src/gpu/graph/`):
+  - the node shape and memo-key rule are borrowed;
+  - its execution is used inside GPU ops;
+  - it gains nothing MDV-specific.
+  - If option B in the dataflow doc happens, nodes would lower to graph nodes one to one.
+- **Expression IR (ADR-0007)** gives an `expression` op whose params are the IR's serialised form.
+  `log1p(CD8) − log1p(CD4)` is then a computed column like any other. Nothing here waits for the
+  IR, and nothing here invents an expression language ahead of it.
+- **`support` (ADR-0005)** is the `rows` input. Once MDV's filters are `support` values (the filter
+  engine work, #433), a node's row input is a mask or an index of the filter. Its generation
+  becomes part of the key only when `live.filters` is `"follow"`.
+- **Zod and legacy conversion.** Specs are zod schemas from the start (`computedSpec.ts`).
+  Versioning lives in two places, so a spec never needs a hand-written adapter:
+  - **`opVersion`** versions an op's output;
+  - **the zod schema** versions the spec's shape, with a transform from older shapes, as legacy
+    chart conversion is moving to (`legacyCharts.ts`).
+- **Gates and spatial annotations.** Editable layers on the spatial chart are **spatial
+  annotations**. A user may have several, each for its own purpose. A gate is one manifestation
+  of an annotation: its regions turned into row membership on a table. It is not the annotation
+  itself. So:
+  - an annotation should be an input in its own right, referenced as an element, like `regions`;
+  - gate-like membership is then an op over that annotation and a datasource's coordinates;
+  - the `{ gate }` form of `rows` and the `gate` kind of `DomainSourceRef` follow today's model.
+    They stay valid, but they are one route among several.
+
+  Annotation layers are not all hand-drawn polygons. intraspatial has a magic wand:
+  - **The design:** `docs/wand-contours-and-lofted-geometry.md`, and xinaesthete/intraspatial#40.
+  - **The region:** pixels whose standardised channel vector is within a tolerance of a picked
+    pixel's. The metric is in `src/gpu/spatial/gramTerrain.ts`.
+  - **Its uses so far:** wand masks are already cross-PCF domains (xinaesthete/intraspatial#43), and there is a
+    distance histogram and area-vs-tolerance curve for choosing the tolerance (xinaesthete/intraspatial#78).
+
+  Mask painting would be another kind of layer. Such a layer has **provenance of its own**: the
+  image and channels, the picked point, the metric and the tolerance. That makes it a node like
+  any other, with a spatial element as its output.
+
+  The wand is one of several ways to derive a region, each suited to a different purpose:
+  - **Raster data:** the wand over image channels.
+  - **Transcript density:** gram modes over transcripts, as in intraspatial's `transcriptmodes`
+    playground.
+  - **Cell topology:** TDA on cells.
+  - **Combinations:** regions synthesised from any of the above.
+
+  intraspatial's wand note presents TDA on cells as the wand's likely successor. Here they are
+  alternatives, not replacements. Each is an op, and each one's output is an annotation layer. Editing the region by hand afterwards turns it into a stored annotation
+  that records what it started from.
+
+  Another manifestation is "compute a new cell segmentation in this area". That is a node whose
+  input is the annotation and an image, and whose output is new derived spatial elements (labels
+  or shapes) with their tables. `OutputSpec` has no kind for a spatial element yet (see Open
+  questions).
+- **The dataflow graph's `Value` kinds.** A computed node with a `columns` output is that doc's
+  `columns` / `expression` value, and a `datasource` output adds a kind the doc lacked: "a table".
+  The `ValueRef` in a chart config is `{ type: "ComputedColumns", node }`.
+
+## First steps
+
+Each step is useful alone:
+
+0. **Release intraspatial 0.4.0 and adopt it in MDV.** Done in #725:
+   - `intraspatial` and `@intraspatial/deck` were bumped together;
+   - lassos become domains with `fillRule: "evenodd"`.
+
+   The cross-PCF `Array.from` copies were dropped in #727.
+1. **Spec schemas, schema versions and the query registry.** Code: `computedSpec.ts` and its test,
+   including the project's computed graph and its checks. Then:
+   - every datasource entry gets a `schemaVersion`, and a runtime refuses versions newer than it
+     knows;
+   - `deserialiseParam`, `deserialiseValueRecursive` and `deserialiseConfig` dispatch through a
+     registry;
+   - `RowsAsColsQuery` registers in it.
+
+   No behaviour changes for current projects.
+2. **Cross-PCF as a node.**
+   - The generic worker and executor.
+   - The content key and in-memory cache.
+   - Stale-while-revalidate, with abort.
+   - The frame as a keyed input.
+3. **DataStore version and filter-generation counters.**
+4. **Runtime derived datasources**, including replacing a DataStore when the row count changes.
+   This is the structural step, and it overlaps spatial-tables doc 04 (C).
+5. **`patchGrid` → `zonalStats` → `anchorScreen` as ops.** They need an adapter from SpatialData
+   images to intraspatial's `TiledRaster` (one tile cache per source). The worked example then
+   runs end to end against SIMBA's numbers, via the parity data intraspatial already checks.
+6. **The provenance panel.**
+7. **Materialising to Icechunk**, once ADR-0023's write path exists.
+
+## Open questions
+
+- **What a shared device needs from deck.** The preference is settled, but the specific deck
+  limits are not mapped yet. That mapping is needed before shared-device work is scheduled.
+- **luma.gl's GPU graph as an execution layer.** Whether `@luma.gl/graph` covers enough of the
+  heavy ops to run them, and what adopting it costs on MDV's deck and luma upgrade path. This is
+  the same conversation with upstream as the shared device.
+- **Multi-node datasources.** The worked example has two nodes writing one datasource. A
+  join-on-key across nodes is simple. Whether a derived datasource may also have stored columns,
+  such as user annotations of patches, depends on what happens to those annotations when the
+  patch size changes and the keys change.
+- **Spatial elements as outputs.** A segmentation node outputs a labels or shapes element and a
+  table annotating it, which together are more than one datasource. That needs an `element`
+  output kind, and a place for derived elements in the SpatialData side of the project. How the
+  element and its table are named, related (#555) and materialised is open.
+- **Who may edit a shared project's nodes.** Same rules as gates and annotations, presumably.
