@@ -19,7 +19,7 @@ import {
 import { type MouseEvent, useState } from "react";
 import type { LegacyChartAction, LegacyChartAdapter, LegacyChartSummary, Point } from "./LegacyChartAdapter";
 
-function chartIcon(type: string) {
+export function chartIcon(type: string) {
     if (/scatter|viv|spatial|umap/i.test(type)) return ChartScatterIcon;
     if (/table/i.test(type)) return Table2Icon;
     if (/text|markdown/i.test(type)) return TypeIcon;
@@ -27,7 +27,7 @@ function chartIcon(type: string) {
     return ChartNoAxesColumnIcon;
 }
 
-const pointOf = (e: MouseEvent): Point => {
+export const pointOf = (e: MouseEvent): Point => {
     const rect = e.currentTarget.getBoundingClientRect();
     return { x: rect.left, y: rect.bottom };
 };

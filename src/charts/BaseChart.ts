@@ -131,7 +131,8 @@ class BaseChart<T extends BaseConfig> {
     dialogs: BaseDialog[] = [];
     settingsDialogState?: SettingsDialogState;
     legendIcon: HTMLElement;
-    observable: { container: HTMLElement };
+    /** `toolHost`: where the chart puts its selection tools, when something outside the chart shows them */
+    observable: { container: HTMLElement; toolHost?: HTMLElement };
     width = 0;
     height = 0;
     menuTooltips: TippyInstance[] = [];
@@ -415,8 +416,9 @@ class BaseChart<T extends BaseConfig> {
             } catch (_e) {}
         });
         // provide some observable mobx state for useOuterContainer()
-        this.observable = makeAutoObservable({
+        this.observable = makeAutoObservable<{ container: HTMLElement; toolHost?: HTMLElement }>({
             container: this.__doc__.body,
+            toolHost: undefined,
         });
     }
     /**

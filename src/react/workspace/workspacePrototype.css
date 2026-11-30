@@ -101,27 +101,27 @@
     gap: 6px;
     width: 44px;
     padding: 8px 6px;
+    overflow-y: auto;
+    scrollbar-width: none;
     border-right: 1px solid var(--lab-border);
     background: var(--lab-chrome);
 }
 .workspace-toolrail button {
     width: 32px;
     height: 32px;
+    padding: 0;
     border-radius: 8px;
     font-size: 16px;
 }
-.workspace-toolrail-chart {
-    display: grid;
-    width: 28px;
-    height: 28px;
-    margin: 0 2px 4px;
-    place-items: center;
-    border: 1px solid var(--lab-accent);
-    border-radius: 50%;
-    background: var(--lab-accent-soft);
-    color: var(--lab-accent);
-    font-size: 11px;
-    font-weight: 700;
+.workspace-tools {
+    flex: none;
+}
+.workspace-tools > * {
+    gap: 6px;
+}
+.workspace-toolrail svg {
+    width: 18px;
+    height: 18px;
 }
 .workspace-toolrail-empty {
     color: var(--lab-faint);
@@ -129,6 +129,9 @@
     line-height: 1.2;
     text-align: center;
     writing-mode: vertical-rl;
+}
+.workspace-tools:not(:empty) + .workspace-toolrail-empty {
+    display: none;
 }
 .workspace-toolrail button[aria-pressed="true"] {
     border-color: var(--lab-accent);
@@ -452,6 +455,74 @@
 .workspace-prototype .lab-card .ciview-chart-titlebar .ciview-chart-title,
 .workspace-prototype .lab-card .ciview-chart-menuspace > span {
     display: none;
+}
+
+/* ---------- toolbar for the selected chart ---------- */
+.workspace-toolbar {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 6px;
+    min-height: 40px;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--lab-border);
+    background: var(--lab-chrome);
+    color: var(--lab-fg);
+}
+.workspace-toolbar svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+}
+.workspace-toolbar strong {
+    overflow: hidden;
+    min-width: 0;
+    max-width: 320px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.workspace-toolbar .workspace-card-ds {
+    max-width: 160px;
+}
+.workspace-toolbar-sep {
+    flex: none;
+    width: 1px;
+    height: 20px;
+    margin: 0 4px;
+    background: var(--lab-border);
+}
+.workspace-toolbar-hint {
+    color: var(--lab-faint);
+    font-size: 12px;
+}
+.workspace-toolbar button {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 6px;
+    height: 30px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--lab-fg);
+    cursor: pointer;
+    font: inherit;
+}
+.workspace-toolbar button:hover {
+    background: var(--lab-accent-soft);
+}
+.workspace-toolbar button:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+.workspace-toolbar button.is-danger {
+    color: #dc2626;
+}
+@media (max-width: 900px) {
+    .workspace-toolbar button span {
+        display: none;
+    }
 }
 
 /* ---------- maximised card ---------- */

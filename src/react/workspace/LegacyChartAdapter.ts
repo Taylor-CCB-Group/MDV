@@ -2,14 +2,13 @@
  * PROTOTYPE — compatibility boundary between the workspace and today's ChartManager runtime.
  * Keep legacy objects private so the workspace can outlive this adapter.
  */
+import { runInAction } from "mobx";
 import type BaseChart from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
 import type { Layout12 } from "@/react/prototypes/layoutLab/engine";
 import { convertPaneView, type LabChart } from "@/react/prototypes/layoutLab/labShared";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
-
-export type LegacySelectionTool = "Pan" | "Rectangle" | "Polygon" | "Freehand" | "Modify";
 
 export type LegacyChartSummary = {
     id: string;
@@ -20,7 +19,6 @@ export type LegacyChartSummary = {
     description: string;
     /** whether the chart is filtering its data source */
     filtering: boolean;
-    selectionTools: readonly LegacySelectionTool[];
 };
 
 /** Something a chart offers that the workspace has no control of its own for. */
@@ -62,7 +60,6 @@ export type HostedLegacyChart = {
 };
 
 const STYLE_KEYS = ["position", "left", "top", "width", "height"] as const;
-const SELECTION_TOOLS: readonly LegacySelectionTool[] = ["Pan", "Rectangle", "Polygon", "Freehand", "Modify"];
 /** Title bar icons whose job the workspace does itself, or (position lock) that belong to a pane. */
 const WORKSPACE_OWNED_ICONS = new Set([
     "remove filter",
@@ -74,8 +71,6 @@ const WORKSPACE_OWNED_ICONS = new Set([
     "remove chart",
     "lock position",
 ]);
-/** How long to wait for a new chart's own toolbar to render. */
-const TOOLBAR_WAIT_MS = 10_000;
 let nextListenerId = 0;
 
 /** A title bar icon's label is only held by its tooltip; see `BaseChart.addMenuIcon`. */
@@ -96,6 +91,7 @@ export class LegacyChartAdapter {
 
     /** new chart id to the chart it is a copy of, while the copy loads */
     private copies = new Map<string, string>();
+    private toolHosts = new Map<string, HTMLElement>();
 
     constructor(private readonly cm: ChartManager) {
         const id = `workspace-adapter-${nextListenerId++}`;
@@ -138,11 +134,10 @@ export class LegacyChartAdapter {
             description: chart.config.legend || "",
             // every chart shows its reset button while, and only while, it is filtering
             filtering: chart.resetButton.style.display !== "none",
-            selectionTools: this.selectionTools(chartId),
         };
     }
 
-    /** Reports changes to a chart's title, filtering state and (once they first appear) selection tools. */
+    /** Reports changes to a chart's title and filtering state. */
     watchChart(chartId: string): () => void {
         const chart = this.cm.charts[chartId]?.chart;
         if (!chart) return () => {};
@@ -153,20 +148,7 @@ export class LegacyChartAdapter {
         const observer = new MutationObserver(report);
         observer.observe(chart.title, { childList: true, characterData: true, subtree: true });
         observer.observe(chart.resetButton, { attributes: true, attributeFilter: ["style"] });
-        const toolbar = new MutationObserver(() => {
-            if (this.selectionTools(chartId).length === 0) return;
-            toolbar.disconnect();
-            report();
-        });
-        if (this.selectionTools(chartId).length === 0) {
-            toolbar.observe(chart.contentDiv, { childList: true, subtree: true });
-        }
-        const timer = window.setTimeout(() => toolbar.disconnect(), TOOLBAR_WAIT_MS);
-        return () => {
-            observer.disconnect();
-            toolbar.disconnect();
-            window.clearTimeout(timer);
-        };
+        return () => observer.disconnect();
     }
 
     clearFilter(chartId: string) {
@@ -280,18 +262,15 @@ export class LegacyChartAdapter {
         this.cm.changeView(viewId);
     }
 
-    selectionTools(chartId: string): LegacySelectionTool[] {
-        const div = this.cm.charts[chartId]?.chart?.getDiv();
-        if (!div) return [];
-        return SELECTION_TOOLS.filter((tool) => div.querySelector(`button[aria-label="${tool}"]`));
-    }
-
-    activateSelectionTool(chartId: string, tool: LegacySelectionTool): boolean {
-        const div = this.cm.charts[chartId]?.chart?.getDiv();
-        const button = div?.querySelector(`button[aria-label="${tool}"]`);
-        if (!(button instanceof HTMLButtonElement)) return false;
-        button.click();
-        return true;
+    /** The element a hosted chart puts its selection tools in; empty if it has none. */
+    toolHost(chartId: string): HTMLElement {
+        let host = this.toolHosts.get(chartId);
+        if (!host) {
+            host = document.createElement("div");
+            host.className = "workspace-tools";
+            this.toolHosts.set(chartId, host);
+        }
+        return host;
     }
 
     addView() {
@@ -329,6 +308,10 @@ export class LegacyChartAdapter {
         div.style.width = "100%";
         div.style.height = "100%";
         slot.appendChild(div);
+        const toolHost = this.toolHost(chartId);
+        runInAction(() => {
+            chart.observable.toolHost = toolHost;
+        });
 
         let released = false;
         return {
@@ -338,6 +321,9 @@ export class LegacyChartAdapter {
             release: () => {
                 if (released) return;
                 released = true;
+                runInAction(() => {
+                    chart.observable.toolHost = undefined;
+                });
                 // a deleted chart, or one whose view has closed, has no pane to go back to
                 if (this.cm.charts[chartId]?.chart !== chart) return;
                 STYLE_KEYS.forEach((key, index) => {

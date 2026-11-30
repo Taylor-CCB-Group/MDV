@@ -174,9 +174,11 @@ All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab alr
 
 ## Day by day
 
-Progress at 2026-11-30: days 0 and 1 are done. Day 2 has the frame, view tabs, theme toggle,
-chart focus and a tool rail for the focused chart; the workspace-owned card header, lock,
-maximise, duplicate and delete remain.
+Progress at 2026-11-30: days 0 and 1 are done. Day 2 has the frame, view tabs, theme toggle, the
+card header, and lock, maximise, duplicate and delete. The tool rail now holds the selected
+chart's own tools, so a chart no longer shows a second toolbar over its plot. The toolbar on the
+selection, planned for day 3, is in. The app bar's menus are still to do: until then the existing
+menu bar stays above the workspace.
 
 | Day | Work | Done when |
 |---|---|---|
