@@ -16,7 +16,15 @@ const DomainSourceRefSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("region"), region: z.string().optional() }),
 ]);
 
-/** What a node reads. References only: a node never holds a copy of its inputs. */
+/**
+ * What a node reads. References only: a node never holds a copy of its inputs.
+ *
+ * A dependency on another node is always a `node` input; nothing else is an edge. `column` and
+ * `columns` take stored columns and queries over them (`FieldSpecSchema`), not a
+ * `ComputedColumnsRef`, which belongs to chart config only. A column that a node made may be
+ * named here only by a node that already reaches its producer through `node` inputs: see
+ * `parseComputedGraph`.
+ */
 export const InputRefSchema = z.discriminatedUnion("kind", [
     /** One column: a name, or a query that must resolve to exactly one column. */
     z.object({ kind: z.literal("column"), datasource: z.string(), field: FieldSpecSchema }),
@@ -35,7 +43,7 @@ export const InputRefSchema = z.discriminatedUnion("kind", [
         level: z.number().int().nonnegative().optional(),
     }),
     z.object({ kind: z.literal("regions"), from: z.literal("shapes"), region: z.string(), element: z.string() }),
-    /** Another node's output: the edges of the graph. */
+    /** Another node's output: the edges of the graph. `port` names one of its output columns. */
     z.object({ kind: z.literal("node"), node: z.string(), port: z.string().optional() }),
 ]);
 export type InputRef = z.infer<typeof InputRefSchema>;
@@ -79,44 +87,146 @@ export const ComputedNodeSpecSchema = z.object({
 });
 export type ComputedNodeSpec = z.infer<typeof ComputedNodeSpecSchema>;
 
-/** Newest derived-datasource schema this runtime reads. Bump when the shape changes. */
-export const DERIVED_DATASOURCE_SCHEMA_VERSION = 1;
+/** Newest computed-graph schema this runtime reads. Bump when the shape changes. */
+export const COMPUTED_GRAPH_SCHEMA_VERSION = 1;
 
 /**
- * A derived datasource: kept in its own list beside the datasources list, which runtimes that
- * predate schema versions read entry by entry and would misread.
+ * Every computed node in a project, in one registry beside the datasources list rather than in
+ * it: runtimes that predate schema versions read that list entry by entry and would misread a
+ * derived datasource. Node ids are unique across the project, so any node can be an edge's end.
+ * Derived datasources are not listed separately; they are the `datasource` outputs of these nodes.
  */
-export const DerivedDataSourceSchema = z.object({
+export const ComputedGraphSchema = z.object({
     schemaVersion: z.number().int().positive(),
-    name: z.string().min(1),
-    /** This datasource's own node(s) and the upstream nodes they read. */
-    nodes: z.array(ComputedNodeSpecSchema).min(1),
+    nodes: z.array(ComputedNodeSpecSchema),
 });
-export type DerivedDataSource = z.infer<typeof DerivedDataSourceSchema>;
+export type ComputedGraph = z.infer<typeof ComputedGraphSchema>;
 
-export type DerivedDataSourceParse =
-    | { ok: true; value: DerivedDataSource }
-    | { ok: false; reason: "newer"; name?: string; schemaVersion: number }
-    | { ok: false; reason: "invalid"; name?: string; error: Error };
+/** A derived datasource, assembled from the nodes that write it, joined on `key`. */
+export type DerivedDataSource = {
+    name: string;
+    key: string;
+    /** Each column with the node that makes it. */
+    columns: (z.infer<typeof ColumnSpecSchema> & { node: string })[];
+    nodes: string[];
+};
+
+export type ComputedGraphParse =
+    | { ok: true; graph: ComputedGraph; derived: Map<string, DerivedDataSource> }
+    | { ok: false; reason: "newer"; schemaVersion: number }
+    | { ok: false; reason: "invalid"; error: Error };
+
+function outputDatasource(spec: ComputedNodeSpec) {
+    const o = spec.output;
+    return o.kind === "columns" ? o.datasource : o.kind === "datasource" ? o.name : undefined;
+}
+
+function outputColumns(spec: ComputedNodeSpec) {
+    return spec.output.kind === "value" ? [] : spec.output.columns;
+}
+
+/** Derived datasources by name. Throws if the nodes writing one disagree on its key or a column. */
+export function derivedDataSources(nodes: readonly ComputedNodeSpec[]): Map<string, DerivedDataSource> {
+    const derived = new Map<string, DerivedDataSource>();
+    for (const node of nodes) {
+        if (node.output.kind !== "datasource") continue;
+        const { name, key } = node.output;
+        const ds = derived.get(name) ?? { name, key, columns: [], nodes: [] };
+        if (ds.key !== key) {
+            throw new Error(`Derived datasource "${name}": node "${node.id}" keys on "${key}", not "${ds.key}"`);
+        }
+        ds.nodes.push(node.id);
+        ds.columns.push(...node.output.columns.map((c) => ({ ...c, node: node.id })));
+        derived.set(name, ds);
+    }
+    return derived;
+}
+
+/** Every node `id` reaches through `node` inputs, not counting itself. */
+function upstream(id: string, byId: Map<string, ComputedNodeSpec>, seen = new Set<string>()) {
+    const node = byId.get(id);
+    if (!node) return seen;
+    for (const dep of nodeInputs(node)) {
+        if (seen.has(dep)) continue;
+        seen.add(dep);
+        upstream(dep, byId, seen);
+    }
+    return seen;
+}
 
 /**
- * Read a derived datasource entry, refusing one written by a newer MDV rather than misreading it.
- * The version is checked before the shape, so a newer entry is reported as newer, not invalid.
+ * Names are addresses, not edges. A node may name a column that another node made, or read the
+ * rows of a derived datasource, only if it already reaches the producer through `node` inputs.
+ * Otherwise the dependency would be invisible to evaluation order and content keys.
  */
-export function parseDerivedDataSource(json: unknown): DerivedDataSourceParse {
-    const head = z.object({ schemaVersion: z.number().int(), name: z.string().optional() }).safeParse(json);
-    const name = head.success ? head.data.name : undefined;
-    if (head.success && head.data.schemaVersion > DERIVED_DATASOURCE_SCHEMA_VERSION) {
-        return { ok: false, reason: "newer", name, schemaVersion: head.data.schemaVersion };
+function checkReads(nodes: readonly ComputedNodeSpec[]) {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const producer = new Map<string, string>(); // "datasource\0field" -> node id
+    const writers = new Map<string, string[]>(); // derived datasource -> node ids
+    for (const n of nodes) {
+        const ds = outputDatasource(n);
+        if (ds === undefined) continue;
+        if (n.output.kind === "datasource") writers.set(ds, [...(writers.get(ds) ?? []), n.id]);
+        for (const c of outputColumns(n)) {
+            const k = `${ds}\0${c.field}`;
+            const other = producer.get(k);
+            if (other) throw new Error(`Column "${ds}.${c.field}" is made by both "${other}" and "${n.id}"`);
+            producer.set(k, n.id);
+        }
     }
-    const parsed = DerivedDataSourceSchema.safeParse(json);
-    if (!parsed.success) return { ok: false, reason: "invalid", name, error: parsed.error };
+    for (const n of nodes) {
+        const reach = upstream(n.id, byId);
+        for (const [port, ref] of Object.entries(n.inputs)) {
+            if (ref.kind === "node") {
+                const target = byId.get(ref.node);
+                if (ref.port && target && !outputColumns(target).some((c) => c.field === ref.port)) {
+                    throw new Error(
+                        `Computed node "${n.id}" reads port "${ref.port}", which "${ref.node}" does not output`,
+                    );
+                }
+                continue;
+            }
+            if (ref.kind !== "column" && ref.kind !== "columns" && ref.kind !== "rows") continue;
+            const ds = ref.datasource;
+            const ws = writers.get(ds);
+            if (ws && !ws.some((w) => reach.has(w))) {
+                throw new Error(
+                    `Computed node "${n.id}" reads derived datasource "${ds}" (input "${port}") without a node input from ${ws.map((w) => `"${w}"`).join(" or ")}`,
+                );
+            }
+            const fields = ref.kind === "column" ? [ref.field] : ref.kind === "columns" ? ref.fields : [];
+            for (const f of fields) {
+                if (typeof f !== "string") continue;
+                const made = producer.get(`${ds}\0${f}`);
+                if (made && !reach.has(made)) {
+                    throw new Error(
+                        `Computed node "${n.id}" reads "${ds}.${f}" (input "${port}"), made by "${made}", without a node input from it`,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Read a project's computed graph, refusing one written by a newer MDV rather than misreading it.
+ * The version is checked before the shape, so a newer graph is reported as newer, not invalid.
+ */
+export function parseComputedGraph(json: unknown): ComputedGraphParse {
+    const head = z.object({ schemaVersion: z.number().int() }).safeParse(json);
+    if (head.success && head.data.schemaVersion > COMPUTED_GRAPH_SCHEMA_VERSION) {
+        return { ok: false, reason: "newer", schemaVersion: head.data.schemaVersion };
+    }
+    const parsed = ComputedGraphSchema.safeParse(json);
+    if (!parsed.success) return { ok: false, reason: "invalid", error: parsed.error };
     try {
-        evaluationOrder(parsed.data.nodes); // missing nodes and cycles are invalid too
+        evaluationOrder(parsed.data.nodes); // missing nodes and cycles
+        const derived = derivedDataSources(parsed.data.nodes);
+        checkReads(parsed.data.nodes);
+        return { ok: true, graph: parsed.data, derived };
     } catch (e) {
-        return { ok: false, reason: "invalid", name, error: e instanceof Error ? e : new Error(String(e)) };
+        return { ok: false, reason: "invalid", error: e instanceof Error ? e : new Error(String(e)) };
     }
-    return { ok: true, value: parsed.data };
 }
 
 /** A chart's reference to computed columns on a stored datasource: a binding, not a copy. */

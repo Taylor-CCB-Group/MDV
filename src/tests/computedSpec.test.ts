@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+    COMPUTED_GRAPH_SCHEMA_VERSION,
     type ComputedNodeSpec,
     ComputedNodeSpecSchema,
     computedFieldName,
     contentKeys,
-    DERIVED_DATASOURCE_SCHEMA_VERSION,
     evaluationOrder,
     FieldSpecWithComputedSchema,
     type InputRef,
-    parseDerivedDataSource,
+    parseComputedGraph,
 } from "@/computed/computedSpec";
 
 /** The worked example in docs/design/computed-columns.md, abridged to two channels. */
@@ -181,31 +181,88 @@ describe("computed node specs", () => {
     });
 });
 
-describe("derived datasources", () => {
-    const entry = { schemaVersion: 1, name: "collagen_screen", nodes: workedExample };
+describe("the project's computed graph", () => {
+    const graph = { schemaVersion: 1, nodes: workedExample };
+    const invalid = (nodes: unknown[]) => {
+        const r = parseComputedGraph({ schemaVersion: 1, nodes });
+        return r.ok ? "" : r.reason === "invalid" ? r.error.message : r.reason;
+    };
+    const edit = (id: string, change: (n: ComputedNodeSpec) => ComputedNodeSpec) =>
+        parse(workedExample).map((n) => (n.id === id ? change(n) : n));
 
-    it("parse at the current schema version", () => {
-        const r = parseDerivedDataSource(entry);
-        expect(r.ok && r.value.nodes.map((n) => n.id)).toEqual(["screen", "patch_stats", "patches"]);
+    it("parse at the current schema version, and assemble derived datasources from their nodes", () => {
+        const r = parseComputedGraph(graph);
+        if (!r.ok) throw new Error(r.reason);
+        expect([...r.derived.keys()]).toEqual(["collagen_screen", "collagen_patches"]);
+        const patches = r.derived.get("collagen_patches");
+        expect(patches?.key).toBe("patch_id");
+        expect(patches?.nodes).toEqual(["patch_stats", "patches"]);
+        expect(patches?.columns.find((c) => c.field === "sample")?.node).toBe("patches");
     });
 
     it("refuse a newer schema version without reading its shape", () => {
-        const newer = { schemaVersion: DERIVED_DATASOURCE_SCHEMA_VERSION + 1, name: "x", nodes: "not yet invented" };
-        expect(parseDerivedDataSource(newer)).toEqual({
+        const newer = { schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1, nodes: "not yet invented" };
+        expect(parseComputedGraph(newer)).toEqual({
             ok: false,
             reason: "newer",
-            name: "x",
-            schemaVersion: DERIVED_DATASOURCE_SCHEMA_VERSION + 1,
+            schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1,
         });
     });
 
     it("report a broken graph as invalid rather than throwing", () => {
-        const r = parseDerivedDataSource({ ...entry, nodes: workedExample.slice(0, 2) });
-        expect(r.ok === false && r.reason === "invalid" && r.error.message).toMatch(/missing node "patches"/);
-        expect(parseDerivedDataSource({ name: "no version", nodes: workedExample })).toMatchObject({
-            ok: false,
-            reason: "invalid",
-        });
+        expect(invalid(workedExample.slice(0, 2))).toMatch(/missing node "patches"/);
+        expect(parseComputedGraph({ nodes: workedExample })).toMatchObject({ ok: false, reason: "invalid" });
+    });
+
+    it("refuse a computed column named without a node input from its producer", () => {
+        const { table, ...withoutEdge } = parse(workedExample)[0].inputs;
+        const nodes = edit("screen", (n) => ({ ...n, inputs: withoutEdge }));
+        expect(table).toBeDefined();
+        expect(invalid(nodes)).toMatch(/derived datasource "collagen_patches"/);
+    });
+
+    it("refuse a computed column on a stored datasource named without an edge", () => {
+        const distance = {
+            id: "fibre_distance",
+            op: "distanceTo",
+            opVersion: 1,
+            inputs: { cells: { kind: "columns", datasource: "cells", fields: ["x", "y"] } },
+            params: {},
+            output: { kind: "columns", datasource: "cells", columns: [{ field: "distance", datatype: "double" }] },
+        };
+        const reader = {
+            ...distance,
+            id: "near",
+            op: "threshold",
+            inputs: { d: { kind: "column", datasource: "cells", field: "distance" } },
+            output: { kind: "columns", datasource: "cells", columns: [{ field: "near", datatype: "integer" }] },
+        };
+        expect(invalid([distance, reader])).toMatch(/"cells.distance".*made by "fibre_distance"/);
+        const viaPort = { ...reader, inputs: { d: { kind: "node", node: "fibre_distance", port: "distance" } } };
+        expect(invalid([distance, viaPort])).toBe("");
+        expect(invalid([distance, { ...viaPort, inputs: { d: { ...viaPort.inputs.d, port: "nope" } } }])).toMatch(
+            /port "nope"/,
+        );
+    });
+
+    it("refuse nodes that disagree on a derived datasource's key or both make a column", () => {
+        const rekeyed = edit("patch_stats", (n) =>
+            n.output.kind === "datasource" ? { ...n, output: { ...n.output, key: "row" } } : n,
+        );
+        expect(invalid(rekeyed)).toMatch(/keys on/);
+        const clash = edit("patch_stats", (n) =>
+            n.output.kind === "datasource"
+                ? { ...n, output: { ...n.output, columns: [{ field: "sample", datatype: "text" as const }] } }
+                : n,
+        );
+        expect(invalid(clash)).toMatch(/made by both/);
+    });
+
+    it("keep computed-column refs out of node inputs", () => {
+        const node = parse(workedExample)[0];
+        const ref = { type: "ComputedColumns", node: "patch_stats" };
+        const bad = { ...node, inputs: { ...node.inputs, anchor: { kind: "column", datasource: "x", field: ref } } };
+        expect(ComputedNodeSpecSchema.safeParse(bad).success).toBe(false);
     });
 
     it("accept a query where a single column is expected", () => {

@@ -93,14 +93,23 @@ type InputRef =
 ```
 
 - `node` refs are the edges, and they make the spec a graph. Patch grid → zonal stats →
-  anchor screen is three nodes, each referring to the one before.
+  anchor screen is three nodes, each referring to the one before. **A dependency on another node
+  is always a `node` input**: nothing else is an edge. `port` names one of the node's output
+  columns, for an input that wants only that column.
 - `domain` is today's `DomainSourceRef`, unchanged, so a cross-PCF config already has the right
   shape for its domain input.
 - `raster` and `regions` name SpatialData elements by region key and element name, the same
   identity the spatial viewer uses. They never name a URL or a local path.
-- `column` and `columns` take `FieldSpec`s, so an input can itself be a query, such as a
-  `RowsAsColsQuery` or another node's computed columns, wherever a chart could use one. A
-  `column` input that resolves to more than one column is an error at resolve time.
+- `column` and `columns` take `FieldSpec`s, so an input can itself be a query over stored
+  columns, such as a `RowsAsColsQuery`, wherever a chart could use one. A `column` input that
+  resolves to more than one column is an error at resolve time. They do not take a
+  `ComputedColumns` ref, which belongs to chart config only.
+- **Names are addresses, not edges.** A `column`, `columns` or `rows` input may name a column
+  another node made, or a derived datasource, only if the reading node already reaches the
+  producer through `node` inputs. The worked example's `screen` names `imc_collagen_median`, made
+  by `patch_stats`, and has a `table` edge to it. Without that edge the graph is invalid. The
+  check is that every such read is covered by an edge, so evaluation order and content keys
+  never miss a dependency that is only written as a name.
 - `rows` is the selection input that ADR-0005 calls a `support`. `"filtered"` means the
   datasource's current filter; `{ gate }` means a saved gate. Later, `rows` should also accept a
   reference to a selection node, so a node can follow a local selection rather than the
@@ -262,8 +271,8 @@ Both are a few lines each, and both are useful to more than this.
   needs no change for the motivating case.
 - **Computed columns on an existing datasource** are referenced, not inlined:
   `{ type: "ComputedColumns", node: "<id>", outputs?: string[] }`. This is a new member of
-  `FieldSpecSchema`'s union beside `RowsAsColsQuerySerialized`. The node's spec lives on the
-  datasource (below), so two charts showing the same computed column share one node and one
+  `FieldSpecSchema`'s union beside `RowsAsColsQuerySerialized`. The node's spec lives in the
+  project's computed graph (below), so two charts showing the same computed column share one node and one
   computation. This is the dataflow doc's "bindings, not copies": `RowsAsColsQuerySerialized`
   inlines its params, and should move behind a ref the same way (dataflow step 2).
 - **Deserialisation dispatches on `type` through a registry.** It does not compare against
@@ -284,14 +293,17 @@ Both are a few lines each, and both are useful to more than this.
 
 ### Where specs are stored
 
-- **Derived datasources** are project-level, beside the datasources list rather than in it:
-  `{ schemaVersion, name, nodes: ComputedNodeSpec[] }`. `nodes` holds the datasource's own node
-  plus the upstream nodes it needs. A derived datasource has no `size` until computed. A view
-  refers to it by name, like any datasource. Why it is not in the datasources list is explained
-  under schema versions, below.
-- **Computed columns on a stored datasource** are in that datastore's config, beside `gates`
-  (`dataStore.config.computed`). They survive switching views, which is the dataflow doc's
-  persistence rule.
+- **Every node lives in one project-level registry**, the project's computed graph:
+  `{ schemaVersion, nodes: ComputedNodeSpec[] }`. It sits beside the datasources list rather than
+  in it; why is explained under schema versions, below. Node ids are unique across the project,
+  so any node can be the end of an edge, wherever its output lands.
+- **Derived datasources are not listed separately.** They are the `datasource` outputs of nodes in
+  the graph, assembled by name and joined on their `key`. A derived datasource has no `size`
+  until computed. A view refers to it by name, like any datasource.
+- **Computed columns on a stored datasource** are the `columns` outputs of nodes in the same
+  graph. They are not kept in that datastore's config. A node reading them from a derived
+  datasource's node is then an ordinary edge, not a reference across two stores that could drift.
+  They survive switching views, which is the dataflow doc's persistence rule.
 - Views hold nothing extra. They bind to datasources and nodes by name and id.
 
 ### Schema versions, so older runtimes are not confused
@@ -306,7 +318,7 @@ somewhere unrelated, or worse, shows something wrong.
   and the views that use it say so. It does not try to read it. Older versions are transformed
   forward by the zod schema.
 - **Runtimes already deployed do not check versions.** They read every entry in the datasources
-  list. So derived datasources live in a separate list that those runtimes never read. The views
+  list. So derived datasources are defined in the computed graph, which those runtimes never read. The views
   that use a derived datasource fail on the missing name, which they already handle, rather than
   on a half-understood entry. Once the check has shipped, the separation is only a convention.
 - **Nodes have the same rule at their own level.** If a runtime does not know a node's `op`, or
@@ -315,7 +327,9 @@ somewhere unrelated, or worse, shows something wrong.
 - **The version check comes first.** It is step 1 below, ahead of anything that writes a derived
   datasource.
 
-The spike has the derived-datasource form and the check (`parseDerivedDataSource`).
+The spike has the computed graph and its checks (`parseComputedGraph`): the version first, then
+the shape, then missing nodes and cycles, nodes that disagree on a derived datasource's key or both
+make a column, and reads by name that no edge covers.
 
 ## Materialised or recomputed
 
@@ -404,8 +418,13 @@ The Leap034 analysis from the mock-up, as MDV would hold it:
                 { "kind": "fraction", "name": "imc_acquired_fraction", "mask": "footprint", "min": 0.5 },
                 { "kind": "count", "name": "n_imc_cells", "points": "cells", "min": 50 } ] },
   "output": { "kind": "datasource", "name": "collagen_patches", "key": "patch_id",
-              "columns": [ "patch_id", "sample", "x0", "y0", "x1", "y1", "edge",
-                           "imc_acquired_fraction", "n_imc_cells" ] } }
+              "columns": [
+                { "field": "patch_id", "datatype": "unique" },
+                { "field": "sample", "datatype": "text" },
+                { "field": "x0", "datatype": "double" }, // y0, x1 and y1 the same way
+                { "field": "edge", "datatype": "integer" },
+                { "field": "imc_acquired_fraction", "datatype": "double" },
+                { "field": "n_imc_cells", "datatype": "integer" } ] } }
 
 // 2. Zonal statistics per patch, several channels. Adds columns to the same rows.
 { "id": "patch_stats", "op": "zonalStats", "opVersion": 1,
@@ -422,7 +441,9 @@ The Leap034 analysis from the mock-up, as MDV would hold it:
               "support": { "imc_collagen": ["imc_roi_labels"],
                            "laicpmsi_cu": ["laicpmsi_cu", "laicpmsi_zn", "laicpmsi_fe", "laicpmsi_mg", "laicpmsi_mn"] } },
   "output": { "kind": "datasource", "name": "collagen_patches", "key": "patch_id",
-              "columns": [ "imc_collagen_median", "laicpmsi_cu_median", "…" ] } }
+              "columns": [
+                { "field": "imc_collagen_median", "datatype": "double" },
+                { "field": "laicpmsi_cu_median", "datatype": "double" } ] } } // … one per channel × stat
 
 // 3. Anchor screen. Output: a new datasource, one row per sample × feature.
 { "id": "screen", "op": "anchorScreen", "opVersion": 1,
@@ -436,12 +457,24 @@ The Leap034 analysis from the mock-up, as MDV would hold it:
   },
   "params": { "permutations": 999, "minFinite": 3, "seed": 0 },
   "output": { "kind": "datasource", "name": "collagen_screen", "key": "row",
-              "columns": [ "sample", "feature", "modality", "rho", "p", "n_finite", "skip" ] } }
+              "columns": [
+                { "field": "sample", "datatype": "text" },
+                { "field": "feature", "datatype": "text" },
+                { "field": "modality", "datatype": "text" },
+                { "field": "rho", "datatype": "double" },
+                { "field": "p", "datatype": "double" },
+                { "field": "n_finite", "datatype": "integer" },
+                { "field": "skip", "datatype": "text" } ] } }
 ```
 
 Nodes 1 and 2 write the same datasource. The patch table is one datasource whose columns come from
 two nodes, joined on `patch_id`. Each column records which node made it. That is why
-`output.columns` is per node rather than per datasource.
+`output.columns` is per node rather than per datasource. The two nodes must agree on the key, and
+no column may come from both.
+
+`screen` reads `collagen_patches` by column name. That is valid because its `table` input is an
+edge to `patch_stats`, which reaches `patches` in turn, so both producers of the columns it names
+are upstream of it.
 
 The ST branch is the same shape with different regions:
 
@@ -573,8 +606,8 @@ Each step is useful alone:
    - lassos become domains with `fillRule: "evenodd"`.
 
    The cross-PCF `Array.from` copies were dropped in #727.
-1. **Spec schemas, schema versions and the query registry.** Code: `computedSpec.ts` and its test.
-   Then:
+1. **Spec schemas, schema versions and the query registry.** Code: `computedSpec.ts` and its test,
+   including the project's computed graph and its checks. Then:
    - every datasource entry gets a `schemaVersion`, and a runtime refuses versions newer than it
      knows;
    - `deserialiseParam`, `deserialiseValueRecursive` and `deserialiseConfig` dispatch through a
