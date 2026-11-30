@@ -2667,14 +2667,18 @@ class MDVProject:
             i.close()
 
     def get_byte_data(self, columns, group):
-        attributes = {"mdv.datasource": group, "mdv.columns": len(columns)}
-        with operation("mdv.get_byte_data", **attributes) as note:
+        with operation("mdv.get_byte_data") as note:
             h5 = h5py.File(self.h5file, "r")
             byte_list = []
             gr = h5[group]
             if not isinstance(gr, h5py.Group):
                 raise TypeError("Expected 'gr' to be of type h5py.Group.")
+            note(**{"mdv.datasource": group})
+            if hasattr(columns, "__len__"):
+                note(**{"mdv.columns": len(columns)})
+            column_count = 0
             for column in columns:
+                column_count += 1
                 sg = column.get("subgroup")
                 if sg:
                     sgindex = int(column["sgindex"])
@@ -2688,7 +2692,7 @@ class MDVProject:
                     byte_list.append(numpy.array(data).tobytes())
             h5.close()
             result = b"".join(byte_list)
-            note(**{"mdv.bytes": len(result)})
+            note(**{"mdv.columns": column_count, "mdv.bytes": len(result)})
             return result
 
     def set_region_data(

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 import numpy as np
 from ..serverlite import serve_project
-from ..telemetry import traced
+from ..telemetry import operation
 from .browser_store import (
     BrowserStoreOptions,
     check_browser_store_encoders,
@@ -1410,47 +1410,7 @@ def _attach_table_group_metadata(
         ds_metadata["spatialdata_tables"] = provenance
         mdv.set_datasource_metadata(ds_metadata)
 
-@traced("mdv.convert_spatialdata")
-def convert_spatialdata_to_mdv(args: SpatialDataConversionArgs):
-    """
-    Convert all SpatialData objects in a folder to MDV format.
-    
-    Args:
-        spatialdata_path: Path to the folder containing the SpatialData objects
-        output_folder: Path to the output folder for the MDV project
-        preserve_existing: Whether to preserve existing project data in output folder
-        serve: Whether to serve the project after conversion
-    
-    Returns:
-        MDVProject: The MDV project object
-    
-    Raises:
-        ValueError: If the SpatialData objects cannot be found or the project cannot be created
-        Exception: For other unexpected errors during conversion
-    
-    Note on modifications:
-        This function modifies the AnnData tables in-place by adding:
-        - obs columns: "spatialdata_path", "spatialdata_name", "table_name",
-          "spatialdata_table_id", "spatialdata_region",
-          "spatialdata_region_key", "spatialdata_instance_key", "x", "y",
-          "spatial_region"
-        - uns["mdv"] metadata: regions, point_transform, is_spatial
-        
-        When args.link is True:
-            - Original SpatialData files are NOT modified (symlinked)
-            - Table modifications exist only in the merged AnnData object written to MDV
-        
-        When args.spatial_url is set:
-            - SpatialData objects are neither copied nor linked; each region's
-              spatial.url says where the viewer loads its store from
-            - Table modifications exist only in the merged AnnData object written to MDV
-        
-        When args.link is False and args.spatial_url is not set:
-            - SpatialData objects are copied and written with modified tables
-            - The written SpatialData objects contain the modified tables
-            - With compute_x_umap, copied tables also contain materialized
-              X_umap_1/X_umap_2 obs columns and mdv materialization metadata
-    """
+def _convert_spatialdata_to_mdv(args: SpatialDataConversionArgs):
     # imports can be slow, so doing them here rather than at the top of the file
     from mdvtools.conversions import convert_scanpy_to_mdv
     from mdvtools.markdown_utils import create_project_markdown
@@ -1770,6 +1730,51 @@ def convert_spatialdata_to_mdv(args: SpatialDataConversionArgs):
         spatial_url=args.spatial_url,
     )
     add_readme_to_project(mdv, primary_adata, readme_args)
+    return mdv
+
+
+def convert_spatialdata_to_mdv(args: SpatialDataConversionArgs):
+    """
+    Convert all SpatialData objects in a folder to MDV format.
+    
+    Args:
+        spatialdata_path: Path to the folder containing the SpatialData objects
+        output_folder: Path to the output folder for the MDV project
+        preserve_existing: Whether to preserve existing project data in output folder
+        serve: Whether to serve the project after conversion
+    
+    Returns:
+        MDVProject: The MDV project object
+    
+    Raises:
+        ValueError: If the SpatialData objects cannot be found or the project cannot be created
+        Exception: For other unexpected errors during conversion
+    
+    Note on modifications:
+        This function modifies the AnnData tables in-place by adding:
+        - obs columns: "spatialdata_path", "spatialdata_name", "table_name",
+          "spatialdata_table_id", "spatialdata_region",
+          "spatialdata_region_key", "spatialdata_instance_key", "x", "y",
+          "spatial_region"
+        - uns["mdv"] metadata: regions, point_transform, is_spatial
+        
+        When args.link is True:
+            - Original SpatialData files are NOT modified (symlinked)
+            - Table modifications exist only in the merged AnnData object written to MDV
+        
+        When args.spatial_url is set:
+            - SpatialData objects are neither copied nor linked; each region's
+              spatial.url says where the viewer loads its store from
+            - Table modifications exist only in the merged AnnData object written to MDV
+        
+        When args.link is False and args.spatial_url is not set:
+            - SpatialData objects are copied and written with modified tables
+            - The written SpatialData objects contain the modified tables
+            - With compute_x_umap, copied tables also contain materialized
+              X_umap_1/X_umap_2 obs columns and mdv materialization metadata
+    """
+    with operation("mdv.convert_spatialdata"):
+        mdv = _convert_spatialdata_to_mdv(args)
     if args.serve:
         _progress(f"Serving project at {args.output_folder}")
         serve_project(mdv)

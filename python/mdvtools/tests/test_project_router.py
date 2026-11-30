@@ -285,11 +285,6 @@ class TestEdgeCases:
         assert not pattern.match("/api/v1X0/users")
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
-
-
-
 def test_request_reports_the_project_route_that_matched():
     """Request metrics and traces name the inner project route, not the catch-all."""
     from flask import Flask, request
@@ -298,20 +293,124 @@ def test_request_reports_the_project_route_that_matched():
     app.url_map.strict_slashes = False  # as the MDV server sets it
     ProjectBlueprint.register_app(app)
     bp = ProjectBlueprint("route-name-test", "", "/project/route-name-test/")
-    seen = {}
+    seen_in_view = {}
+    seen_after = {}
 
     @bp.route("/tracks/<path:path>")
     def tracks(path):
         assert request.url_rule is not None
-        seen["rule"] = request.url_rule.rule
-        seen["endpoint"] = request.endpoint
+        seen_in_view["rule"] = request.url_rule.rule
+        seen_in_view["endpoint"] = request.endpoint
+        seen_in_view["methods"] = request.url_rule.methods
         return "ok"
+
+    @app.after_request
+    def capture_after(response):
+        seen_after["rule"] = request.url_rule.rule if request.url_rule else None
+        seen_after["endpoint"] = request.endpoint
+        seen_after["methods"] = request.url_rule.methods if request.url_rule else None
+        return response
 
     try:
         response = app.test_client().get("/project/route-name-test/tracks/a/b.bam")
     finally:
         ProjectBlueprint.blueprints.pop("route-name-test", None)
 
+    expected_methods = {"GET", "HEAD", "OPTIONS", "POST", "PATCH"}
     assert response.status_code == 200
-    assert seen["rule"] == "/project/<project_id>/tracks/<path:path>"
-    assert seen["endpoint"] == "project_route"
+    assert seen_in_view == {
+        "rule": "/project/<project_id>/tracks/<path:path>",
+        "endpoint": "project_route",
+        "methods": expected_methods,
+    }
+    assert seen_after == seen_in_view
+
+
+def test_request_url_rule_edge_cases():
+    """Verify root, 404, unknown project 500, before_request 403, multiple projects, and non-project routes."""
+    from flask import Flask, request
+
+    app = Flask(__name__)
+    app.url_map.strict_slashes = False
+    ProjectBlueprint.register_app(app)
+
+    bp_a = ProjectBlueprint("proj-a", "", "/project/proj-a/")
+    bp_b = ProjectBlueprint("proj-b", "", "/project/proj-b/")
+
+    @bp_a.before_request
+    def block_secret(project_id, options):
+        if options.get("access_level") == "editable":
+            return {"error": "forbidden"}, 403
+        return None
+
+    @bp_a.route("/")
+    def root_a():
+        return "root-a"
+
+    @bp_a.route("/secret", access_level="editable")
+    def secret_a():
+        return "secret"
+
+    @bp_b.route("/get_data", methods=["POST"])
+    def data_b():
+        return "data-b"
+
+    @app.route("/health")
+    def health():
+        return "ok"
+
+    recorded = []
+
+    @app.after_request
+    def capture_after(response):
+        recorded.append(
+            (
+                request.path,
+                response.status_code,
+                request.url_rule.rule if request.url_rule else None,
+                request.url_rule.methods if request.url_rule else None,
+            )
+        )
+        return response
+
+    client = app.test_client()
+    try:
+        assert client.get("/project/proj-a/").status_code == 200
+        assert client.get("/project/proj-a").status_code == 200
+        assert client.get("/project/proj-a/missing/deep/path").status_code == 404
+        assert client.get("/project/unknown-id/tracks/a.bam").status_code == 500
+        assert client.get("/project/proj-a/secret").status_code == 403
+        assert client.post("/project/proj-b/get_data").status_code == 200
+        assert client.get("/health").status_code == 200
+    finally:
+        ProjectBlueprint.blueprints.pop("proj-a", None)
+        ProjectBlueprint.blueprints.pop("proj-b", None)
+
+    project_methods = {"GET", "HEAD", "OPTIONS", "POST", "PATCH"}
+    assert recorded == [
+        ("/project/proj-a/", 200, "/project/<project_id>/", project_methods),
+        ("/project/proj-a", 200, "/project/<project_id>/", project_methods),
+        ("/project/proj-a/missing/deep/path", 404, "/project/<project_id>/<path:subpath>/", project_methods),
+        ("/project/unknown-id/tracks/a.bam", 500, "/project/<project_id>/<path:subpath>/", project_methods),
+        ("/project/proj-a/secret", 403, "/project/<project_id>/secret", project_methods),
+        ("/project/proj-b/get_data", 200, "/project/<project_id>/get_data", project_methods),
+        ("/health", 200, "/health", {"GET", "HEAD", "OPTIONS"}),
+    ]
+
+
+def test_dispatch_request_works_without_flask_request_context():
+    """Calling dispatch_request directly outside a Flask request context should not fail."""
+    bp = ProjectBlueprint("direct-dispatch-test", "", "/project/direct-dispatch-test/")
+
+    @bp.route("/items/<name>")
+    def get_item(name):
+        return f"item:{name}"
+
+    try:
+        assert bp.dispatch_request("items/alpha", "direct-dispatch-test") == "item:alpha"
+    finally:
+        ProjectBlueprint.blueprints.pop("direct-dispatch-test", None)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

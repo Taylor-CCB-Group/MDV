@@ -40,7 +40,7 @@ TESTS NEEDED BEFORE REFACTORING:
 - Integration tests for auth hooks with route options
 """
 
-from flask import Flask, request
+from flask import Flask, has_request_context, request
 from flask.typing import ResponseReturnValue as Response
 from typing import Dict, Any, Callable, Tuple, List
 import re
@@ -220,9 +220,17 @@ class ProjectBlueprint(ProjectBlueprintProtocol):
                 # Flask only knows the catch-all project route. Report the rule
                 # that matched, so request metrics and traces name each project
                 # route separately, without the project's id.
-                # Keep the catch-all's endpoint, which Flask reads from url_rule.
-                endpoint = request.url_rule.endpoint if request.url_rule else None
-                request.url_rule = Rule(f"/project/<project_id>{self.rules[rule]}", endpoint=endpoint)
+                # Keep the catch-all's endpoint and methods, which Flask reads from url_rule.
+                if has_request_context():
+                    matched_rule = self.rules.get(rule)
+                    if matched_rule is not None:
+                        endpoint = request.url_rule.endpoint if request.url_rule else None
+                        methods = request.url_rule.methods if request.url_rule else None
+                        request.url_rule = Rule(
+                            f"/project/<project_id>{matched_rule}",
+                            endpoint=endpoint,
+                            methods=methods,
+                        )
                 # Run all before_request functions (used for auth, logging, etc.)
                 for func in self.before_request_funcs:
                     # Hooks receive project_id and route options (e.g., access_level)
