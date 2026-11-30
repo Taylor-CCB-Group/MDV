@@ -16,7 +16,10 @@ export function startWorkspacePrototype(cm: ChartManager) {
         cm.containerDiv.style.position = "relative";
         Object.assign(host.style, {
             position: "absolute",
-            inset: "0",
+            top: `${cm.contentDiv.offsetTop}px`,
+            right: "0",
+            bottom: "0",
+            left: "0",
             zIndex: "50",
         });
         cm.containerDiv.appendChild(host);
