@@ -131,16 +131,17 @@
     display: flex;
     align-items: stretch;
     align-self: stretch;
+    flex: 1 1 auto;
     min-width: 0;
-    max-width: min(62%, 900px);
-    gap: 3px;
+    gap: 5px;
 }
 .workspace-status-icon,
 .workspace-status-menu > summary.workspace-status-icon {
     display: grid;
     align-self: center;
-    width: 28px;
-    height: 28px;
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
     padding: 0;
     place-items: center;
     border-radius: 7px;
@@ -173,15 +174,18 @@
     align-items: stretch;
     min-width: 0;
     overflow-x: auto;
-    scrollbar-width: none;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
 }
 .workspace-viewtab-strip::-webkit-scrollbar {
-    display: none;
+    height: 3px;
 }
 .workspace-viewtab-strip button {
+    flex: 0 0 auto;
     overflow: hidden;
-    max-width: 220px;
-    padding: 0 12px;
+    width: max-content;
+    max-width: min(280px, 35vw);
+    padding: 0 16px;
     border: 0;
     border-top: 2px solid transparent;
     border-radius: 0;
@@ -284,11 +288,11 @@
     color: var(--lab-fg);
 }
 @media (max-width: 900px) {
-    .workspace-viewtabs {
-        max-width: 55%;
+    .workspace-viewtab-strip button:not([aria-selected="true"]) {
+        display: none;
     }
-    .workspace-viewtab-strip button {
-        max-width: 160px;
+    .workspace-viewtab-strip button[aria-selected="true"] {
+        max-width: min(320px, 55vw);
     }
     .workspace-measurement,
     .workspace-save-state,

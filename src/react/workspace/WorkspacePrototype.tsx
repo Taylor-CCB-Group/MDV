@@ -212,7 +212,6 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
 
             <footer className="workspace-statusbar">
                 <ViewControls adapter={adapter} snapshot={snapshot} />
-                <span className="workspace-spacer" />
                 <span className="workspace-layout-status">{columns}-column grid</span>
                 <DataSourceSummary dataSources={snapshot.dataSources} />
                 <span className="workspace-count">{snapshot.charts.length} charts</span>
