@@ -210,6 +210,12 @@ intraspatial's op graph is used **inside** an op, where it helps: zonal statisti
 where MobX handles change and laziness and heavy nodes lower to intraspatial calls. The node shape
 is intraspatial's, so moving to option B later changes the runtime, not the saved specs.
 
+The dataflow doc's fourth possibility also stays open: luma.gl's GPU graph (`@luma.gl/gpgpu`, v10)
+as the execution layer under GPU ops. It is not evaluated yet. It fits this design because the op
+takes its device and execution from the executor, so a luma.gl-backed runtime would be one more
+entry in `run`. It also bears on sharing a device with deck. Both questions need closer contact
+with the deck.gl and luma.gl maintainers.
+
 ## Liveness and invalidation
 
 The dataflow doc settles the behaviour: change propagates, and work happens on demand.
@@ -594,6 +600,9 @@ Each step is useful alone:
 
 - **What a shared device needs from deck.** The preference is settled, but the specific deck
   limits are not mapped yet. That mapping is needed before shared-device work is scheduled.
+- **luma.gl's GPU graph as an execution layer.** Whether `@luma.gl/gpgpu` covers enough of the
+  heavy ops to run them, and what adopting it costs on MDV's deck and luma upgrade path. This is
+  the same conversation with upstream as the shared device.
 - **Multi-node datasources.** The worked example has two nodes writing one datasource. A
   join-on-key across nodes is simple. Whether a derived datasource may also have stored columns,
   such as user annotations of patches, depends on what happens to those annotations when the
