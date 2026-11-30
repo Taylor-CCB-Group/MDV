@@ -1,7 +1,12 @@
 import { ColorPaletteExtension } from "@hms-dbmi/viv";
 import { Button } from "@mui/material";
 import { viewStateFromBounds } from "@spatialdata/core";
-import { AlphaFromIntensityExtension, findRenderStackEntry, getRenderStackEntryIds } from "@spatialdata/layers";
+import {
+    AlphaFromIntensityExtension,
+    findRenderStackEntry,
+    getRenderStackEntryIds,
+    walkRenderStackEntries,
+} from "@spatialdata/layers";
 import type { EntryStatus, RenderStackLayerInputs } from "@spatialdata/vis";
 import {
     resolvePickedEntryId,
@@ -33,7 +38,12 @@ import { deckHostLayerId } from "@/react/spatialdata/host_overlay_ids";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
 import { applyIsolatedGroupFix } from "@/react/spatialdata/isolated_group_fix";
 import { LayerFailureTracker } from "@/react/spatialdata/layer_failures";
-import { useMarkSpatialChartOpened, useSpatialLoadTiming } from "@/react/spatialdata/load_timing";
+import {
+    resetSpatialChartOpened,
+    skipSpatialFirstLoad,
+    useMarkSpatialChartOpened,
+    useSpatialLoadTiming,
+} from "@/react/spatialdata/load_timing";
 import { onSpatialProfilerRender } from "@/react/spatialdata/perf";
 import { createPointsLayerRegistry } from "@/react/spatialdata/points_layer_registry";
 import { describeGpu } from "@/react/spatialdata/render_report";
@@ -159,11 +169,15 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
     useRebindDeckEvents(deckRef);
 
     const describeLoad = useCallback(() => {
-        const entries = stack?.entries ?? [];
-        const images = entries.filter((entry) => entry.kind === "spatial" && entry.source.elementType === "image");
-        return { layers: String(entries.length), image_layers: String(images.length) };
+        let layers = 0;
+        let imageLayers = 0;
+        for (const entry of walkRenderStackEntries(stack?.entries ?? [])) {
+            if (entry.kind === "group") continue;
+            layers++;
+            if (entry.kind === "spatial" && entry.source.elementType === "image") imageLayers++;
+        }
+        return { layers: String(layers), image_layers: String(imageLayers) };
     }, [stack]);
-    const onAfterRenderTiming = useSpatialLoadTiming(deckRef, chart, describeLoad);
 
     const vivPassthrough = useSpatialVivPassthrough(stack);
 
@@ -287,6 +301,14 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
         [coordinateSystem, onFeatureHover, onFeatureHoverEnd, renderer, spatialData],
     );
 
+    const onAfterRenderTiming = useSpatialLoadTiming(
+        deckRef,
+        chart,
+        describeLoad,
+        renderer.isLoading,
+        Boolean(densityGrid),
+    );
+
     const timedDeckProps = useMemo(
         () => ({
             ...deckProps,
@@ -361,6 +383,9 @@ const SpatialRegionGridFromRenderStack = observer(function SpatialRegionGridFrom
     void chart.renderStackGeneration;
     const stackStructure = useRenderStackStructure(stack);
     const vivPassthrough = useSpatialVivPassthrough(stack);
+    useEffect(() => {
+        skipSpatialFirstLoad(chart);
+    }, [chart]);
     return (
         <SpatialRegionGrid
             host={host}
@@ -795,7 +820,13 @@ const SpatialDataViewer = observer(
             return (
                 <div className="h-full w-full p-2">
                     Failed to load SpatialData store: {error.message}
-                    <Button size="small" onClick={() => chart.spatialDataReader.retry()}>
+                    <Button
+                        size="small"
+                        onClick={() => {
+                            resetSpatialChartOpened(chart);
+                            chart.spatialDataReader.retry();
+                        }}
+                    >
                         Retry
                     </Button>
                 </div>

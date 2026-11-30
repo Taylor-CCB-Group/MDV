@@ -1,6 +1,7 @@
 import type { DeckGLRef, Layer, LayersList } from "deck.gl";
-import { type RefObject, useCallback, useRef, useState } from "react";
-import { recordSpatialLoaded } from "./perf";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { isBrowserTelemetryActive } from "@/utils/browserTelemetry";
+import { recordSpatialLoaded, spatialPerfEnabled } from "./perf";
 
 /**
  * Finds when the SpatialData.js canvas has drawn every layer fully loaded, and reports
@@ -8,7 +9,8 @@ import { recordSpatialLoaded } from "./perf";
  *
  * deck.gl's `layer.isLoaded` is only true once a layer's data has arrived, and for the
  * tile layers that draw images, once every tile in view has loaded. So the first frame
- * drawn while every layer reports loaded is when the user sees the finished picture.
+ * drawn while every layer reports loaded (and `@spatialdata/vis` is not still fetching
+ * store elements into new layers) is when the user sees the finished picture.
  *
  * - `first`: from when the chart opened (`useMarkSpatialChartOpened`) to that frame.
  * - `settle`: from the last frame whose viewport moved to that frame. Only recorded when
@@ -30,10 +32,20 @@ export function useMarkSpatialChartOpened(chart: object) {
     });
 }
 
+/** Reset the `first` start time, e.g. when retrying after a failed store load. */
+export function resetSpatialChartOpened(chart: object) {
+    openedAt.set(chart, performance.now());
+}
+
+/** Mark `first` as inapplicable (e.g. chart started in region/density grid mode). */
+export function skipSpatialFirstLoad(chart: object) {
+    firstLoaded.add(chart);
+}
+
 function flattenLayers(layers: LayersList, out: Layer[] = []): Layer[] {
     for (const layer of layers) {
         if (Array.isArray(layer)) flattenLayers(layer, out);
-        else if (layer) out.push(layer as Layer);
+        else if (layer) out.push(layer);
     }
     return out;
 }
@@ -44,6 +56,8 @@ export function useSpatialLoadTiming(
     deckRef: RefObject<DeckGLRef | null>,
     chart: object,
     describe: () => Record<string, string>,
+    isLoading = false,
+    skipFirst = false,
 ) {
     const pending = useRef<Pending | null>(
         firstLoaded.has(chart)
@@ -51,11 +65,20 @@ export function useSpatialLoadTiming(
             : { kind: "first", since: openedAt.get(chart) ?? performance.now(), waited: true },
     );
     const lastViewport = useRef<string | null>(null);
+    // Read via ref so `onAfterRender` keeps its identity across `isLoading` transitions.
+    const isLoadingRef = useRef(isLoading);
+    isLoadingRef.current = isLoading;
 
-    // Runs after every frame, and checks even while nothing records, so a timing that
-    // starts recording later does not report a load that finished long before. The
-    // work is a viewport comparison, plus a few layers while something is loading.
+    useEffect(() => {
+        if (!skipFirst) return;
+        firstLoaded.add(chart);
+        if (pending.current?.kind === "first") pending.current = null;
+    }, [chart, skipFirst]);
+
+    // Runs after every frame while perf or browser telemetry can still record. Once both
+    // are settled off, neither can turn on without a reload, so this becomes a cheap no-op.
     return useCallback(() => {
+        if (!spatialPerfEnabled && !isBrowserTelemetryActive()) return;
         const deck = deckRef.current?.deck;
         if (!deck) return;
         const now = performance.now();
@@ -73,6 +96,10 @@ export function useSpatialLoadTiming(
 
         const current = pending.current;
         if (!current) return;
+        if (isLoadingRef.current) {
+            current.waited = true;
+            return;
+        }
         const drawn = flattenLayers(deck.props.layers);
         if (drawn.length === 0) return;
         if (!drawn.every((layer) => layer.isLoaded)) {

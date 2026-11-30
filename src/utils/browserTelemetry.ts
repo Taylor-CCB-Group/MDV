@@ -27,6 +27,28 @@ let faro: Faro | null = null;
 const pending: Timing[] = [];
 const MAX_PENDING = 50;
 
+function parseTelemetryConfig(raw: unknown): TelemetryConfig | null {
+    if (typeof raw !== "object" || raw === null) return null;
+    if ("enabled" in raw && raw.enabled === false) return { enabled: false };
+    if (
+        "enabled" in raw &&
+        raw.enabled === true &&
+        "app_name" in raw &&
+        typeof raw.app_name === "string" &&
+        "sample_rate" in raw &&
+        typeof raw.sample_rate === "number" &&
+        Number.isFinite(raw.sample_rate)
+    ) {
+        return { enabled: true, app_name: raw.app_name, sample_rate: raw.sample_rate };
+    }
+    return null;
+}
+
+/** Whether browser telemetry is running or still starting up. */
+export function isBrowserTelemetryActive() {
+    return faro !== null || !settled;
+}
+
 /**
  * Send a named timing, such as how long the spatial canvas took to load, as a Faro
  * measurement. Grafana finds it in Loki under `{source="faro", kind="measurement"}`
@@ -47,10 +69,14 @@ export async function startBrowserTelemetry() {
         const collectUrl = new URL(buildApiUrl("telemetry/faro"), window.location.href);
         if (collectUrl.origin !== window.location.origin) return;
 
-        const response = await fetch(buildApiUrl("telemetry/config"));
-        if (!response.ok) return;
-        const config: TelemetryConfig = await response.json();
-        if (!config.enabled) return;
+        // Avoid following auth redirects to login HTML or external IdPs, and ignore
+        // non-JSON 200 responses (e.g. SPA HTML fallbacks).
+        const response = await fetch(buildApiUrl("telemetry/config"), { redirect: "manual" });
+        if (!response.ok || response.redirected) return;
+        const contentType = response.headers?.get("content-type") ?? "";
+        if (!contentType.includes("application/json")) return;
+        const config = parseTelemetryConfig(await response.json());
+        if (!config?.enabled || config.sample_rate <= 0) return;
 
         const [{ initializeFaro, getWebInstrumentations }, { TracingInstrumentation }] = await Promise.all([
             import("@grafana/faro-web-sdk"),
@@ -64,7 +90,12 @@ export async function startBrowserTelemetry() {
             },
             sessionTracking: { samplingRate: config.sample_rate },
             // MDV writes a lot to the console. Uncaught errors are still recorded.
-            instrumentations: [...getWebInstrumentations({ captureConsole: false }), new TracingInstrumentation()],
+            // Omit `traceparent` for unsampled browser sessions so the server's
+            // parent-based sampler does not drop backend traces and log trace IDs.
+            instrumentations: [
+                ...getWebInstrumentations({ captureConsole: false }),
+                new TracingInstrumentation({ omitTraceContextForUnsampledSessions: true }),
+            ],
         });
         for (const { type, values, context } of pending) {
             faro.api.pushMeasurement({ type, values }, { context });
