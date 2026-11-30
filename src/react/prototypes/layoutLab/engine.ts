@@ -28,7 +28,7 @@ export const hit = (a: Item, b: Item) =>
 const hitAny = (a: Item, list: Item[]) => list.some((b) => hit(a, b));
 
 /** Pulls items up into free space. Pinned items (the one being dragged) stay put; others flow around them. */
-export function compact(items: Item[], cols: number, pinned: Set<string> = new Set()): Item[] {
+export function compact(items: Item[], cols: number, pinned: ReadonlySet<string> = new Set()): Item[] {
     const out = items.map((o) => ({ ...o }));
     const placed = out.filter((o) => pinned.has(o.i));
     for (const it of out.filter((o) => !pinned.has(o.i)).sort(byReadingOrder)) {
@@ -63,9 +63,40 @@ export function flow(layout: Layout12, cols: number): Item[] {
     return out;
 }
 
-/** The layout shown at `cols` columns. */
-export const layoutAt = (layout: Layout12, cols: number): Item[] =>
-    cols === COLS ? compact(toItems(layout), COLS) : flow(layout, cols);
+/** The first free place for a `w` by `h` item, in reading order. */
+export function findSpot(items: Item[], w: number, h: number, cols: number): { x: number; y: number } {
+    // an item wider than the grid would never fit
+    const width = Math.min(w, cols);
+    for (let y = 0; ; y++) {
+        for (let x = 0; x + width <= cols; x++) {
+            if (!hitAny({ i: "", x, y, w: width, h }, items)) return { x, y };
+        }
+    }
+}
+
+/**
+ * Moves or resizes one item, with the others flowing around it. Locked items stay where they are;
+ * null when the change would land on one.
+ */
+export function rearrange(items: Item[], changed: Item, cols: number, locked: ReadonlySet<string>): Item[] | null {
+    if (
+        hitAny(
+            changed,
+            items.filter((o) => locked.has(o.i)),
+        )
+    )
+        return null;
+    const pushed = compact(
+        items.map((o) => (o.i === changed.i ? changed : o)),
+        cols,
+        new Set([...locked, changed.i]),
+    );
+    return compact(pushed, cols, locked);
+}
+
+/** The layout shown at `cols` columns. Locked items keep their place at 12; narrower layouts are derived. */
+export const layoutAt = (layout: Layout12, cols: number, locked: ReadonlySet<string> = new Set()): Item[] =>
+    cols === COLS ? compact(toItems(layout), COLS, locked) : flow(layout, cols);
 
 /** Pixel box of an item, for a grid `width` px wide. */
 export function toPx(item: Rect, width: number, cols: number) {

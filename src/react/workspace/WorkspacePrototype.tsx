@@ -1,12 +1,13 @@
 /**
  * PROTOTYPE — workspace frame around the first real-chart vertical slice.
- * Persistence, inspector and final chart chrome are deliberately deferred.
+ * Persistence and the inspector are deliberately deferred.
  */
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { workspacePreviewSetting } from "@/lib/browserSettings";
 import InHouseMode from "@/react/prototypes/layoutLab/InHouseMode";
 import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
 import type { LegacyChartAdapter, LegacyDataSourceSummary, LegacySelectionTool } from "./LegacyChartAdapter";
+import WorkspaceCardHeader from "./WorkspaceCardHeader";
 import WorkspaceChartHost from "./WorkspaceChartHost";
 import { WorkspaceSession, type WorkspaceSnapshot } from "./WorkspaceSession";
 import "@/react/prototypes/layoutLab/layoutLab.css";
@@ -102,21 +103,67 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     const [theme, setTheme] = useState(adapter.getTheme());
     const [activeToolByChart, setActiveToolByChart] = useState<Record<string, LegacySelectionTool>>({});
     const [columns, setColumns] = useState(12);
+    const canvasRef = useRef<HTMLElement>(null);
 
     useEffect(
         () =>
             adapter.subscribe((event) => {
-                if (event === "view-loading") session.beginViewChange();
-                else if (event === "view-ready") session.replaceView(adapter.snapshot());
-                else if (event === "data-changed") session.updateDataSources(adapter.dataSourceSummaries());
+                switch (event.type) {
+                    case "view-loading":
+                        return session.beginViewChange();
+                    case "view-ready":
+                        return session.replaceView(adapter.snapshot());
+                    case "data-changed":
+                        return session.updateDataSources(adapter.dataSourceSummaries());
+                    case "chart-changed":
+                        return session.updateChart(event.chart);
+                    case "chart-removed":
+                        return session.removeChart(event.chartId);
+                    case "chart-added":
+                        session.addChart(event.chart, event.copyOf);
+                        // once the card has rendered
+                        requestAnimationFrame(() =>
+                            canvasRef.current
+                                ?.querySelector(`[data-chart-id="${CSS.escape(event.chart.id)}"]`)
+                                ?.scrollIntoView({ block: "nearest" }),
+                        );
+                }
             }),
         [adapter, session],
     );
 
-    const renderChart = useCallback(
-        (chartId: string) => <WorkspaceChartHost adapter={adapter} chartId={chartId} />,
-        [adapter],
-    );
+    const { maximisedChartId } = snapshot;
+    useEffect(() => {
+        if (!maximisedChartId) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== "Escape" || e.defaultPrevented || !(e.target instanceof Element)) return;
+            // Escape in a menu, dialog or text field belongs to that
+            const inWorkspace = e.target === document.body || canvasRef.current?.contains(e.target);
+            if (!inWorkspace || e.target.closest("input, textarea, select, [contenteditable]")) return;
+            session.toggleMaximised();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [maximisedChartId, session]);
+
+    const renderChart = (chartId: string) => {
+        const chart = snapshot.charts.find(({ id }) => id === chartId);
+        return (
+            <>
+                {chart && (
+                    <WorkspaceCardHeader
+                        chart={chart}
+                        adapter={adapter}
+                        locked={snapshot.lockedChartIds.has(chartId)}
+                        maximised={maximisedChartId === chartId}
+                        onToggleLock={() => session.toggleLock(chartId)}
+                        onToggleMaximised={() => session.toggleMaximised(chartId)}
+                    />
+                )}
+                <WorkspaceChartHost adapter={adapter} chartId={chartId} />
+            </>
+        );
+    };
     const projectTitle = document.title.replace(/^MDV\s*-\s*/, "") || "MDV project";
     const selectedChart = snapshot.charts.find((chart) => chart.id === snapshot.selectedChartIds[0]);
     const chooseChartTool = (tool: LegacySelectionTool) => {
@@ -144,7 +191,9 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                     type="button"
                     className="workspace-button"
                     onClick={() => {
-                        void navigator.clipboard?.writeText(JSON.stringify(session.copyableState(), null, 2));
+                        void navigator.clipboard?.writeText(
+                            JSON.stringify(session.copyableState(adapter.exportView()), null, 2),
+                        );
                         setCopied(true);
                         window.setTimeout(() => setCopied(false), 1200);
                     }}
@@ -204,7 +253,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         </span>
                     )}
                 </nav>
-                <main className="workspace-canvas" aria-label="Workspace canvas">
+                <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
                     {snapshot.status === "loading" ? (
                         <div className="workspace-loading" role="status">
                             Loading view…
@@ -218,6 +267,8 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                                 dsName: chart.dataSource,
                             }))}
                             layout={snapshot.layout}
+                            lockedIds={snapshot.lockedChartIds}
+                            maximisedId={maximisedChartId}
                             selectedChartId={snapshot.selectedChartIds[0]}
                             onSelectChart={(chartId) => session.selectChart(chartId)}
                             onColumnsChange={setColumns}

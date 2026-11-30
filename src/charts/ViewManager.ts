@@ -152,17 +152,17 @@ class ViewManager {
         if (!convertLegacyChartConfigNow(config, chart.dataStore)) return false;
         const dataSource = chart.dataStore.name;
         const links = snapshotChartLinks(this.cm.viewData.links, config.id);
-        this.removeChart(chart);
+        this.cm.removeChart(chart);
         let converted = false;
         try {
-            await this.cm.addChart(dataSource, config);
+            await this.cm.addChart(dataSource, config, true);
             converted = !!this.cm.charts[config.id]?.chart;
         } catch (error) {
             console.error(`Could not convert chart '${original.title}'`, error);
         }
         if (!converted) {
             // `addChart` does not convert, so this puts back what was there
-            await this.cm.addChart(dataSource, original);
+            await this.cm.addChart(dataSource, original, true);
             this.cm.createInfoAlert(`Could not convert '${original.title}'; it has been left as it was`, {
                 type: "danger",
                 duration: 4000,
@@ -178,16 +178,6 @@ class ViewManager {
             );
         }
         return true;
-    }
-
-    /** Removes a chart and everything the manager holds for it, as its remove button does. */
-    private removeChart(chart: BaseChart<any>) {
-        chart.remove();
-        chart.getDiv().remove();
-        // links are looked up through the chart, so it is removed from them first
-        this.cm._removeLinks(chart);
-        delete this.cm.charts[chart.config.id];
-        this.cm._callListeners("chart_removed", chart);
     }
 
     // Setters

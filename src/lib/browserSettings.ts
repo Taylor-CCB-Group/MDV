@@ -134,7 +134,7 @@ export const featurePreviewsSetting = defineChoiceSetting<"hide" | "show">({
 
 export const showFeaturePreviews = () => featurePreviewsSetting.get() === "show";
 
-/** Whether charts of a `legacy` type are loaded as their current equivalent; see `src/charts/legacyCharts.ts`. */
+/** Whether projects open in the workspace preview instead of the panes; see `src/react/workspace/`. */
 export const workspacePreviewSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.workspacePreview",
     label: "Workspace preview",
@@ -149,6 +149,7 @@ export const workspacePreviewSetting = defineChoiceSetting<"off" | "on">({
     defaultValue: "off",
 });
 
+/** Whether charts of a `legacy` type are loaded as their current equivalent; see `src/charts/legacyCharts.ts`. */
 export const convertLegacyChartsSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.convertLegacyCharts",
     label: "Convert legacy charts",

@@ -9,13 +9,13 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import {
     COLS,
     colsFor,
-    compact,
     GAP_PX,
     type Item,
     type Layout12,
     layoutAt,
     type Rect,
     ROW_PX,
+    rearrange,
     toLayout,
     toPx,
 } from "./engine";
@@ -32,6 +32,10 @@ type Props = {
     selectedChartId?: string;
     onSelectChart?: (chartId: string) => void;
     onColumnsChange?: (columns: number) => void;
+    /** cards that keep their place: they cannot be moved or resized, and others flow around them */
+    lockedIds?: ReadonlySet<string>;
+    /** the card shown over the whole canvas, if any */
+    maximisedId?: string;
 };
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -57,6 +61,7 @@ type Gesture = {
 const CANCEL = ".ciview-chart-icon, .ciview-menu-icon, input, select, button, textarea, a";
 /** extra rows below the last card while dragging, so there is somewhere to drag to */
 const DRAG_SLACK_ROWS = 6;
+const NO_LOCKS: ReadonlySet<string> = new Set();
 const COLUMN_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
 function place(el: HTMLElement, b: Box) {
@@ -74,6 +79,8 @@ export default function InHouseMode({
     selectedChartId,
     onSelectChart,
     onColumnsChange,
+    lockedIds = NO_LOCKS,
+    maximisedId,
 }: Props) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const gridRef = useRef<HTMLDivElement>(null);
@@ -82,11 +89,15 @@ export default function InHouseMode({
     const gesture = useRef<Gesture | null>(null);
     const raf = useRef(0);
     const [width, setWidth] = useState(0);
+    const [viewHeight, setViewHeight] = useState(0);
 
     useLayoutEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
-        const measure = () => setWidth(el.clientWidth);
+        const measure = () => {
+            setWidth(el.clientWidth);
+            setViewHeight(el.clientHeight);
+        };
         const ro = new ResizeObserver(measure);
         ro.observe(el);
         measure();
@@ -96,7 +107,7 @@ export default function InHouseMode({
     const cols = width ? colsFor(width) : COLS;
     const editable = cols === COLS;
     useEffect(() => onColumnsChange?.(cols), [cols, onColumnsChange]);
-    const items = useMemo(() => layoutAt(layout, cols), [layout, cols]);
+    const items = useMemo(() => layoutAt(layout, cols, lockedIds), [layout, cols, lockedIds]);
     const boxOf = (r: Rect): Box => toPx(r, width, cols);
     const bottomOf = (list: Item[]) => Math.max(0, ...list.map((it) => boxOf(it).top + boxOf(it).height)) + GAP_PX;
     (window as unknown as { __labCols?: number }).__labCols = cols;
@@ -156,12 +167,8 @@ export default function InHouseMode({
         const key = `${t.x},${t.y},${t.w},${t.h}`;
         if (key === g.key) return;
         g.key = key;
-        const pushed = compact(
-            g.base.map((o) => (o.i === g.id ? t : o)),
-            cols,
-            new Set([g.id]),
-        );
-        const settled = compact(pushed, cols);
+        const settled = rearrange(g.base, t, cols, lockedIds);
+        if (!settled) return;
         g.preview = settled;
         for (const o of settled) {
             if (o.i === g.id) {
@@ -236,7 +243,7 @@ export default function InHouseMode({
     };
 
     const begin = (e: React.PointerEvent, id: string, kind: "move" | "resize", dir = "") => {
-        if (!editable || e.button !== 0) return;
+        if (!editable || e.button !== 0 || maximisedId || lockedIds.has(id)) return;
         const it = items.find((o) => o.i === id);
         const el = cards.current.get(id);
         const scroll = scrollRef.current;
@@ -270,7 +277,7 @@ export default function InHouseMode({
 
     const nudge = (id: string, dx: number, dy: number, dw: number, dh: number) => {
         const it = items.find((o) => o.i === id);
-        if (!it || !editable) return;
+        if (!it || !editable || maximisedId || lockedIds.has(id)) return;
         const t = {
             ...it,
             x: Math.max(0, Math.min(cols - it.w, it.x + dx)),
@@ -278,15 +285,8 @@ export default function InHouseMode({
             w: Math.max(2, Math.min(cols - it.x, it.w + dw)),
             h: Math.max(3, it.h + dh),
         };
-        const next = compact(
-            compact(
-                items.map((o) => (o.i === id ? t : o)),
-                cols,
-                new Set([id]),
-            ),
-            cols,
-        );
-        onLayoutChange(toLayout(next));
+        const next = rearrange(items, t, cols, lockedIds);
+        if (next) onLayoutChange(toLayout(next));
     };
 
     const onCardKey = (e: React.KeyboardEvent, id: string) => {
@@ -300,7 +300,7 @@ export default function InHouseMode({
 
     const height = width ? bottomOf(items) : 0;
     return (
-        <div ref={scrollRef} className="lab-scroll lab-canvas">
+        <div ref={scrollRef} className={`lab-scroll lab-canvas${maximisedId ? " has-max" : ""}`}>
             <div ref={gridRef} className="lab-grid" style={{ height, minHeight: "100%" }} data-cols={cols}>
                 <div className="lab-guides" aria-hidden="true">
                     {width > 0 &&
@@ -320,6 +320,8 @@ export default function InHouseMode({
                         const it = items.find((o) => o.i === c.id);
                         if (!it) return null;
                         const b = boxOf(it);
+                        const maximised = maximisedId === c.id;
+                        const locked = lockedIds.has(c.id);
                         return (
                             // biome-ignore lint/a11y/noStaticElementInteractions: keyboard target for moving and resizing the card
                             // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the label names that focused card
@@ -329,26 +331,37 @@ export default function InHouseMode({
                                     if (el) cards.current.set(c.id, el);
                                     else cards.current.delete(c.id);
                                 }}
-                                className={`lab-card${selectedChartId === c.id ? " selected" : ""}`}
-                                style={{
-                                    transform: `translate(${b.left}px, ${b.top}px)`,
-                                    width: b.width,
-                                    height: b.height,
-                                }}
+                                className={`lab-card${selectedChartId === c.id ? " selected" : ""}${locked ? " locked" : ""}${maximised ? " max" : ""}`}
+                                style={
+                                    maximised
+                                        ? {
+                                              transform: "none",
+                                              width: width - 2 * GAP_PX,
+                                              height: viewHeight - 2 * GAP_PX,
+                                          }
+                                        : {
+                                              transform: `translate(${b.left}px, ${b.top}px)`,
+                                              width: b.width,
+                                              height: b.height,
+                                          }
+                                }
                                 data-id={c.id}
+                                data-chart-id={c.id}
                                 // biome-ignore lint/a11y/noNoninteractiveTabindex: focus stays on the card so Alt+arrows do not reach the chart
                                 tabIndex={0}
-                                aria-label={`${c.title}: column ${it.x + 1}, row ${it.y + 1}, ${it.w} wide, ${it.h} tall`}
+                                aria-label={`${c.title}: column ${it.x + 1}, row ${it.y + 1}, ${it.w} wide, ${it.h} tall${locked ? ", locked" : ""}`}
                                 onKeyDown={(e) => onCardKey(e, c.id)}
                                 onPointerDown={(e) => {
                                     onSelectChart?.(c.id);
                                     const t = e.target as HTMLElement;
-                                    if (t.closest(".ciview-chart-titlebar") && !t.closest(CANCEL))
+                                    if (t.closest(".ciview-chart-titlebar, .workspace-card-head") && !t.closest(CANCEL))
                                         begin(e, c.id, "move");
                                 }}
                             >
                                 {renderChart(c.id)}
                                 {editable &&
+                                    !locked &&
+                                    !maximised &&
                                     ["e", "s", "se", "w", "sw"].map((d) => (
                                         <div
                                             key={d}

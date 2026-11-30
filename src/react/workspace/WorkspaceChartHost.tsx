@@ -10,6 +10,7 @@ export default function WorkspaceChartHost({ adapter, chartId }: { adapter: Lega
         const slot = slotRef.current;
         if (!slot) return;
         const hosted = adapter.hostChart(chartId, slot);
+        const unwatch = adapter.watchChart(chartId);
         let timer = 0;
         let pending = false;
         const redraw = () => {
@@ -32,6 +33,7 @@ export default function WorkspaceChartHost({ adapter, chartId }: { adapter: Lega
         });
         return () => {
             observer.disconnect();
+            unwatch();
             offGestureEnd();
             window.clearTimeout(timer);
             hosted.release();

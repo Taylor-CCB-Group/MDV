@@ -250,9 +250,6 @@ importers:
       gridstack:
         specifier: ^7.1.1
         version: 7.3.0
-      gridstack14:
-        specifier: npm:gridstack@14.1.0
-        version: gridstack@14.1.0
       h5wasm:
         specifier: ^0.7.2
         version: 0.7.8
@@ -494,6 +491,9 @@ importers:
       eslint-plugin-react-hooks:
         specifier: ^7.1.1
         version: 7.1.1(eslint@10.6.0(jiti@2.7.0))
+      gridstack14:
+        specifier: npm:gridstack@14.1.0
+        version: gridstack@14.1.0
       jsdoc:
         specifier: ^4.0.5
         version: 4.0.5
