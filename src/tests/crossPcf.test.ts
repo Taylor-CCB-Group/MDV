@@ -155,6 +155,34 @@ describe("domain sources", () => {
         expect(domainContains(d, 10 + 50 * 0.5, -5 + 50 * 0.25)).toBe(true);
     });
 
+    test("a lasso that crosses itself is read even–odd", () => {
+        const bowtie: SimpleFeatureCollection = {
+            type: "FeatureCollection",
+            features: [
+                {
+                    type: "Feature",
+                    properties: {},
+                    geometry: {
+                        type: "Polygon",
+                        coordinates: [
+                            [
+                                [0, 0],
+                                [2, 2],
+                                [2, 0],
+                                [0, 2],
+                                [0, 0],
+                            ],
+                        ],
+                    },
+                },
+            ],
+        };
+        const d = polygonGeometryDomain(bowtie, identityFrame());
+        expect(domainArea(d)).toBeCloseTo(2);
+        expect(domainContains(d, 1.5, 1)).toBe(true);
+        expect(domainContains(d, 1, 1.5)).toBe(false);
+    });
+
     test("a live selection and a saved gate with the same geometry give the same domain", () => {
         const gate: Gate = {
             id: "g",

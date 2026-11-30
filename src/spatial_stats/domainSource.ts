@@ -26,8 +26,8 @@ type Ring = [number, number][];
 
 /**
  * Every ring of every Polygon / MultiPolygon feature, in the geometry's own frame. Holes and
- * disjoint parts are kept; `polygonDomain` treats the set as an even–odd region, so ring order and
- * winding don't matter.
+ * disjoint parts are kept; `polygonGeometryDomain` reads the set as an even–odd region, so ring order
+ * and winding don't matter.
  */
 export function featureRings(geometry: SimpleFeatureCollection): Ring[] {
     const rings: Ring[] = [];
@@ -43,12 +43,13 @@ export function featureRings(geometry: SimpleFeatureCollection): Ring[] {
 }
 
 /** Polygon geometry in the data-column frame → `polygonDomain` in the analysis frame. An affine maps
- *  polygons to polygons, so this is exact under rotation and shear too. */
+ *  polygons to polygons, so this is exact under rotation and shear too. Rings are read even–odd, so a
+ *  hand-drawn lasso that crosses itself is a region rather than an error. */
 export function polygonGeometryDomain(geometry: SimpleFeatureCollection, frame: AnalysisFrame): Domain {
     const m = affine2(frame);
     const rings = featureRings(geometry).map((ring) => ring.map(([x, y]) => applyAffine2(m, x, y)));
     if (rings.length === 0) throw new Error("Geometry has no polygon rings");
-    return polygonDomain(rings);
+    return polygonDomain(rings, { fillRule: "evenodd" });
 }
 
 export function geometryDomainSource(
