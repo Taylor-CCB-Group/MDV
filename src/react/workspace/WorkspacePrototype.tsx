@@ -1,8 +1,9 @@
 /**
- * PROTOTYPE — the first vertical workspace slice: one in-memory session, one grid, real charts.
- * It intentionally excludes persistence, inspector, add/delete and final application chrome.
+ * PROTOTYPE — workspace frame around the first real-chart vertical slice.
+ * Persistence, inspector and final chart chrome are deliberately deferred.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { chartDragSetting, workspacePreviewSetting } from "@/lib/browserSettings";
 import InHouseMode from "@/react/prototypes/layoutLab/InHouseMode";
 import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
 import type { LegacyChartAdapter } from "./LegacyChartAdapter";
@@ -11,16 +12,22 @@ import { WorkspaceSession } from "./WorkspaceSession";
 import "@/react/prototypes/layoutLab/layoutLab.css";
 import "./workspacePrototype.css";
 
+type DragMode = "view" | "select";
+
 export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAdapter }) {
     const [session] = useState(() => new WorkspaceSession(adapter.snapshot()));
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const [measurement, setMeasurement] = useState<Measurement>();
     const [copied, setCopied] = useState(false);
+    const [theme, setTheme] = useState(adapter.getTheme());
+    const [dragMode, setDragMode] = useState<DragMode>(chartDragSetting.get());
 
     useEffect(
         () =>
             adapter.subscribe((event) => {
-                if (event === "view-ready") session.replaceView(adapter.snapshot());
+                if (event === "view-loading") session.beginViewChange();
+                else if (event === "view-ready") session.replaceView(adapter.snapshot());
+                else if (event === "data-changed") session.updateDataSources(adapter.dataSourceSummaries());
             }),
         [adapter, session],
     );
@@ -29,54 +36,126 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         (chartId: string) => <WorkspaceChartHost adapter={adapter} chartId={chartId} />,
         [adapter],
     );
+    const projectTitle = document.title.replace(/^MDV\s*-\s*/, "") || "MDV project";
+    const chooseDragMode = (mode: DragMode) => {
+        chartDragSetting.set(mode);
+        setDragMode(mode);
+    };
 
     return (
         <div className="lab-root workspace-prototype" data-workspace-generation={snapshot.generation}>
-            <div className="lab-strip workspace-prototype-bar" role="toolbar" aria-label="Workspace preview">
-                <span className="workspace-prototype-mark">Workspace preview</span>
-                <span className="lab-strip-title">{snapshot.viewId}</span>
-                <span className="lab-chip">{snapshot.charts.length} charts</span>
-                {[...new Set(snapshot.charts.map((chart) => chart.dataSource))].map((name) => (
-                    <span className="lab-chip" key={name}>
-                        {name}
-                    </span>
-                ))}
-                <span className="lab-spacer" />
+            <header className="workspace-appbar">
+                <div className="workspace-brand">
+                    <span className="workspace-prototype-mark">Workspace preview</span>
+                    <strong>{projectTitle}</strong>
+                </div>
+                <span className={`workspace-save-state${snapshot.dirty ? " is-dirty" : ""}`}>
+                    {snapshot.dirty ? "Unsaved layout" : "Converted view"}
+                </span>
+                <span className="workspace-spacer" />
                 {measurement && (
-                    <span className="lab-results">
-                        {measurement.avgFps} fps · worst {measurement.worstFrameMs} ms · {measurement.setSizeCalls}{" "}
-                        redraws
+                    <span className="lab-results workspace-measurement">
+                        {measurement.avgFps} fps · worst {measurement.worstFrameMs} ms
                     </span>
                 )}
                 <button
                     type="button"
-                    className="lab-act"
+                    className="workspace-button"
                     onClick={() => {
                         void navigator.clipboard?.writeText(JSON.stringify(session.copyableState(), null, 2));
                         setCopied(true);
                         window.setTimeout(() => setCopied(false), 1200);
                     }}
                 >
-                    {copied ? "Copied" : "Copy workspace JSON"}
-                    {snapshot.dirty && <span className="lab-dirty"> •</span>}
+                    {copied ? "Copied" : "Copy JSON"}
                 </button>
+                <button
+                    type="button"
+                    className="workspace-icon-button"
+                    aria-label={`Use ${theme === "dark" ? "light" : "dark"} theme`}
+                    title={`Use ${theme === "dark" ? "light" : "dark"} theme`}
+                    onClick={() => setTheme(adapter.toggleTheme())}
+                >
+                    {theme === "dark" ? "☀" : "☾"}
+                </button>
+                <button
+                    type="button"
+                    className="workspace-button"
+                    onClick={() => {
+                        workspacePreviewSetting.set("off");
+                        window.location.reload();
+                    }}
+                >
+                    Leave preview
+                </button>
+            </header>
+
+            <div className="workspace-main">
+                <nav className="workspace-toolrail" aria-label="Workspace tools">
+                    <button
+                        type="button"
+                        aria-label="Pan charts"
+                        title="Pan charts"
+                        aria-pressed={dragMode === "view"}
+                        onClick={() => chooseDragMode("view")}
+                    >
+                        ✋
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Select chart data"
+                        title="Select chart data"
+                        aria-pressed={dragMode === "select"}
+                        onClick={() => chooseDragMode("select")}
+                    >
+                        ⊞
+                    </button>
+                </nav>
+                <main className="workspace-canvas" aria-label="Workspace canvas">
+                    {snapshot.status === "loading" ? (
+                        <div className="workspace-loading" role="status">
+                            Loading view…
+                        </div>
+                    ) : (
+                        <InHouseMode
+                            key={`${snapshot.viewId}-${snapshot.generation}`}
+                            charts={snapshot.charts.map((chart) => ({
+                                id: chart.id,
+                                title: chart.title,
+                                dsName: chart.dataSource,
+                            }))}
+                            layout={snapshot.layout}
+                            onLayoutChange={(layout) => session.setLayout(layout)}
+                            onMeasured={setMeasurement}
+                            renderChart={renderChart}
+                        />
+                    )}
+                </main>
             </div>
-            <div className="lab-stage">
-                <div className="lab-frame">
-                    <InHouseMode
-                        key={`${snapshot.viewId}-${snapshot.generation}`}
-                        charts={snapshot.charts.map((chart) => ({
-                            id: chart.id,
-                            title: chart.title,
-                            dsName: chart.dataSource,
-                        }))}
-                        layout={snapshot.layout}
-                        onLayoutChange={(layout) => session.setLayout(layout)}
-                        onMeasured={setMeasurement}
-                        renderChart={renderChart}
-                    />
-                </div>
-            </div>
+
+            <footer className="workspace-statusbar">
+                <nav className="workspace-viewtabs" aria-label="Project views">
+                    {snapshot.availableViews.map((viewId) => (
+                        <button
+                            type="button"
+                            key={viewId}
+                            aria-current={viewId === snapshot.viewId ? "page" : undefined}
+                            disabled={snapshot.status === "loading"}
+                            onClick={() => adapter.openView(viewId)}
+                        >
+                            {viewId}
+                        </button>
+                    ))}
+                </nav>
+                <span className="workspace-spacer" />
+                {snapshot.dataSources.map((dataSource) => (
+                    <span className="workspace-count" key={dataSource.name}>
+                        {dataSource.name}: <strong>{dataSource.filtered.toLocaleString()}</strong> /{" "}
+                        {dataSource.total.toLocaleString()}
+                    </span>
+                ))}
+                <span className="workspace-count">{snapshot.charts.length} charts</span>
+            </footer>
         </div>
     );
 }

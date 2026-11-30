@@ -14,13 +14,21 @@ export type LegacyChartSummary = {
     dataSource: string;
 };
 
+export type LegacyDataSourceSummary = {
+    name: string;
+    filtered: number;
+    total: number;
+};
+
 export type LegacyViewSnapshot = {
     viewId: string;
+    availableViews: readonly string[];
+    dataSources: readonly LegacyDataSourceSummary[];
     charts: readonly LegacyChartSummary[];
     layout: Layout12;
 };
 
-export type LegacyRuntimeEvent = "view-ready" | "chart-added" | "chart-removed";
+export type LegacyRuntimeEvent = "view-loading" | "view-ready" | "chart-added" | "chart-removed" | "data-changed";
 
 export type HostedLegacyChart = {
     notifySizeSettled(): void;
@@ -31,7 +39,17 @@ const STYLE_KEYS = ["position", "left", "top", "width", "height"] as const;
 let nextListenerId = 0;
 
 export class LegacyChartAdapter {
-    constructor(private readonly cm: ChartManager) {}
+    private listeners = new Set<(event: LegacyRuntimeEvent) => void>();
+
+    constructor(private readonly cm: ChartManager) {
+        const id = `workspace-adapter-${nextListenerId++}`;
+        this.cm.addListener(id, (type: string) => {
+            if (type === "view_loaded") this.emit("view-ready");
+            else if (type === "chart_added") this.emit("chart-added");
+            else if (type === "chart_removed") this.emit("chart-removed");
+            else if (type === "filtered") this.emit("data-changed");
+        });
+    }
 
     snapshot(): LegacyViewSnapshot {
         const internalCharts: LabChart[] = Object.entries(this.cm.charts).map(([id, state]) => ({
@@ -42,6 +60,8 @@ export class LegacyChartAdapter {
         }));
         return {
             viewId: this.cm.viewManager.current_view,
+            availableViews: [...this.cm.viewManager.all_views],
+            dataSources: this.dataSourceSummaries(),
             charts: internalCharts.map(({ id, title, dsName, chart }) => ({
                 id,
                 title,
@@ -53,13 +73,36 @@ export class LegacyChartAdapter {
     }
 
     subscribe(listener: (event: LegacyRuntimeEvent) => void): () => void {
-        const id = `workspace-adapter-${nextListenerId++}`;
-        this.cm.addListener(id, (type: string) => {
-            if (type === "view_loaded") listener("view-ready");
-            else if (type === "chart_added") listener("chart-added");
-            else if (type === "chart_removed") listener("chart-removed");
-        });
-        return () => this.cm.removeListener(id);
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
+
+    dataSourceSummaries(): LegacyDataSourceSummary[] {
+        return this.cm.dataSources.map(({ name, dataStore }) => ({
+            name,
+            filtered: dataStore.filterSize,
+            total: dataStore.size,
+        }));
+    }
+
+    openView(viewId: string) {
+        if (viewId === this.cm.viewManager.current_view) return;
+        this.emit("view-loading");
+        this.cm.changeView(viewId);
+    }
+
+    getTheme(): "dark" | "light" {
+        return this.cm.theme === "dark" ? "dark" : "light";
+    }
+
+    toggleTheme(): "dark" | "light" {
+        const next = this.getTheme() === "dark" ? "light" : "dark";
+        this.cm.setTheme(next);
+        return next;
+    }
+
+    private emit(event: LegacyRuntimeEvent) {
+        for (const listener of this.listeners) listener(event);
     }
 
     hostChart(chartId: string, slot: HTMLElement): HostedLegacyChart {

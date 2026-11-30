@@ -1,18 +1,156 @@
-/* PROTOTYPE — first real workspace slice. */
+/* PROTOTYPE — frame for the first real workspace slices. */
 .workspace-prototype {
     z-index: 50;
 }
-.workspace-prototype-bar {
-    min-height: 42px;
+.workspace-appbar,
+.workspace-statusbar {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 8px;
+    border-color: var(--lab-border);
+    background: var(--lab-chrome);
+    color: var(--lab-fg);
+}
+.workspace-appbar {
+    min-height: 46px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--lab-border);
+}
+.workspace-statusbar {
+    min-height: 32px;
+    padding: 3px 10px;
+    border-top: 1px solid var(--lab-border);
+    font-size: 11px;
+}
+.workspace-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+.workspace-brand strong {
+    overflow: hidden;
+    max-width: 280px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .workspace-prototype-mark {
     padding: 3px 8px;
     border-radius: 999px;
     background: var(--lab-accent-soft);
     color: var(--lab-accent);
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     white-space: nowrap;
+}
+.workspace-save-state,
+.workspace-count,
+.workspace-measurement {
+    color: var(--lab-muted);
+    white-space: nowrap;
+}
+.workspace-save-state::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: #16a34a;
+}
+.workspace-save-state.is-dirty::before {
+    background: #d97706;
+}
+.workspace-spacer {
+    flex: 1;
+}
+.workspace-button,
+.workspace-icon-button,
+.workspace-toolrail button,
+.workspace-viewtabs button {
+    border: 1px solid var(--lab-border);
+    background: var(--lab-surface);
+    color: var(--lab-fg);
+    cursor: pointer;
+    font: inherit;
+}
+.workspace-button {
+    padding: 5px 9px;
+    border-radius: 7px;
+}
+.workspace-icon-button {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    font-size: 16px;
+}
+.workspace-main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+.workspace-toolrail {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 6px;
+    width: 44px;
+    padding: 8px 6px;
+    border-right: 1px solid var(--lab-border);
+    background: var(--lab-chrome);
+}
+.workspace-toolrail button {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    font-size: 16px;
+}
+.workspace-toolrail button[aria-pressed="true"],
+.workspace-viewtabs button[aria-current="page"] {
+    border-color: var(--lab-accent);
+    background: var(--lab-accent-soft);
+    color: var(--lab-accent);
+}
+.workspace-canvas {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+.workspace-loading {
+    display: grid;
+    height: 100%;
+    place-items: center;
+    color: var(--lab-muted);
+}
+.workspace-viewtabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+}
+.workspace-viewtabs button {
+    padding: 3px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+.workspace-viewtabs button:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+.workspace-count strong {
+    color: var(--lab-fg);
+}
+@media (max-width: 760px) {
+    .workspace-measurement,
+    .workspace-save-state,
+    .workspace-count {
+        display: none;
+    }
+    .workspace-brand strong {
+        max-width: 150px;
+    }
 }
