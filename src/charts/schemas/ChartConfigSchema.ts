@@ -29,8 +29,8 @@ export const RowsAsColsQuerySerializedSchema = z
         maxItems: z
             .number()
             .int()
-            .positive()
-            .describe("Maximum number of items to retrieve from the linked datasource"),
+            .nonnegative()
+            .describe("Maximum number of items to retrieve from the linked datasource (saved configs include 0)"),
     })
     .describe("Configuration for queries that treat rows from another datasource as columns in the current chart");
 
@@ -77,8 +77,11 @@ export const BaseConfigSchema = GridStackConfigSchema.extend({
     //nb: seems like tables in default view have e.g. `title: [\"cells\"]`
     title: TitleSchema,
     legend: z.string().optional().describe("Legend text describing the chart's purpose"),
-    type: z.string().describe("Chart type identifier (e.g., 'scatter_plot', 'bar_chart')"),
-    param: FieldSpecsSchema.describe("Array of field specifications defining the data columns used by this chart"),
+    type: z.string().describe("Chart type identifier, a key of `BaseChart.types` (e.g., 'DeckScatter', 'bar_chart')"),
+    // a single field name is read as one (`addChart` does the same), as older or generated configs have it
+    param: z
+        .preprocess((val) => (typeof val === "string" ? [val] : val), FieldSpecsSchema)
+        .describe("Array of field specifications defining the data columns used by this chart"),
     title_color: z.string().optional().describe("CSS color value for the chart title"),
     version: z
         .string()
@@ -98,7 +101,9 @@ export const BaseConfigSchema = GridStackConfigSchema.extend({
 // todo - this should be a union of all the color config options, not applied to all charts
 export const ChartColorConfigSchema = z
     .object({
-        color_by: FieldSpecSchema.optional().describe("Field or column configuration used to determine color mapping"),
+        color_by: FieldSpecSchema.nullable()
+            .optional()
+            .describe("Field or column configuration used to determine color mapping; null when unset"),
         color_legend: z
             .object({
                 // Keep optional for backwards compatibility with legacy/partially-serialized
@@ -288,11 +293,13 @@ const ContourScatterConfigSchema = z
     })
     .describe("Contour-specific configuration shared by deck scatter charts and spatial viewers");
 
+// each setting falls back to its default when left out, as some saved configs do
 const ScatterAxisSchema = z
     .object({
-        size: z.number().describe("Reserved size for this axis in pixels"),
-        tickfont: z.number().describe("Axis tick font size"),
-        rotate_labels: z.boolean().describe("Whether to rotate axis tick labels"),
+        size: z.number().optional().describe("Reserved size for this axis in pixels"),
+        tickfont: z.number().optional().describe("Axis tick font size"),
+        rotate_labels: z.boolean().optional().describe("Whether to rotate axis tick labels"),
+        label: z.string().optional().describe("Axis label; empty or absent for the column name"),
     })
     .describe("Configuration for a single scatter plot axis");
 
@@ -305,7 +312,9 @@ const ScatterAxis2DSchema = z
 
 const OrthographicViewStateSchema = z
     .object({
-        target: z.tuple([z.number(), z.number(), z.number()]).describe("Orthographic view target in world coordinates"),
+        target: z
+            .union([z.tuple([z.number(), z.number()]), z.tuple([z.number(), z.number(), z.number()])])
+            .describe("Orthographic view target in world coordinates; 2D charts often save [x, y]"),
         zoom: z.number().describe("Current zoom level"),
         zoomX: z.number().optional().describe("Zoom along x, where the axes are scaled separately"),
         zoomY: z.number().optional().describe("Zoom along y, where the axes are scaled separately"),
@@ -316,6 +325,7 @@ const OrthographicViewStateSchema = z
     .describe("Serializable orthographic deck.gl view state");
 
 const OrbitViewStateSchema = OrthographicViewStateSchema.extend({
+    target: z.tuple([z.number(), z.number(), z.number()]).describe("Orbit view target in world coordinates"),
     rotationOrbit: z.number().optional().describe("Orbit rotation in degrees"),
     rotationX: z.number().optional().describe("X-axis rotation in degrees"),
 })
@@ -331,7 +341,7 @@ const DeckScatterSharedConfigSchema = BaseConfigSchema.extend({
     ),
     grid: DeckScatterGridConfigSchema.nullable().optional(),
     course_radius: z.number().positive().optional().describe("Coarse multiplier applied to the scatter point radius"),
-    radius: z.number().positive().optional().describe("Scatter point radius"),
+    radius: z.number().nonnegative().optional().describe("Scatter point radius"),
     opacity: z.number().min(0).max(1).optional().describe("Scatter point opacity"),
     category_filters: z.array(CategoryFilterSchema).optional().describe("Categorical filters applied before rendering"),
     background_filter: z
@@ -384,25 +394,21 @@ const DeckScatterSharedConfigSchema = BaseConfigSchema.extend({
 // Chart-specific configuration schemas
 export const ScatterPlotConfigSchema = BaseConfigSchema.extend({
     ...ChartColorConfigSchema.shape,
-    type: z.literal("scatter_plot").describe("Scatter plot chart type"),
+    type: z.literal("wgl_scatter_plot").describe("Classic (WebGL) 2D scatter plot chart type"),
     opacity: z.number().min(0).max(1).optional().describe("Opacity of scatter plot points (0-1)"),
     radius: z.number().positive().optional().describe("Radius of scatter plot points (units should be better defined)"),
     // Additional scatter plot specific properties
-}).describe("Configuration for scatter plot charts showing relationships between two variables");
+}).describe("Configuration for the classic 2D scatter plot, which converts to `DeckContourScatter`");
 
 export const BarChartConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("bar_chart").describe("Bar chart type"),
-    // Additional bar chart specific properties
-}).describe("Configuration for bar charts displaying categorical data");
-
-export const HistogramConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("histogram").describe("Histogram chart type"),
-    bins: z.number().int().positive().optional().describe("Number of bins for histogram data grouping"),
-    // Additional histogram specific properties
-}).describe("Configuration for histogram charts showing data distribution");
+    type: z.literal("bar_chart").describe("Histogram chart type"),
+    bin_number: z.number().int().positive().optional().describe("Number of bins"),
+    display_min: z.number().optional().describe("Lower end of the binned range"),
+    display_max: z.number().optional().describe("Upper end of the binned range"),
+}).describe("Configuration for histograms of a numeric column (`HistogramChart`)");
 
 export const HeatmapConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("heatmap").describe("Heatmap chart type"),
+    type: z.literal("heat_map").describe("Heatmap chart type"),
     // Additional heatmap specific properties
 }).describe("Configuration for heatmap charts displaying matrix data with color intensity");
 
@@ -479,15 +485,24 @@ export const ViolinPlotConfigSchema = BaseConfigSchema.extend({
     // Additional violin plot specific properties
 }).describe("Configuration for violin plots showing data density distribution");
 
-export const PieChartConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("pie_chart").describe("Pie chart type"),
-    // Additional pie chart specific properties
-}).describe("Configuration for pie charts showing proportional data");
+export const RingChartConfigSchema = BaseConfigSchema.extend({
+    type: z.literal("ring_chart").describe("Ring (pie) chart type"),
+    // Additional ring chart specific properties
+}).describe("Configuration for ring charts showing the proportions of a category's values");
 
 export const TableConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("table").describe("Table chart type"),
-    // Additional table specific properties
-}).describe("Configuration for data tables displaying tabular information");
+    type: z.literal("table_chart").describe("Classic table chart type"),
+    include_index: z.boolean().nullable().optional().describe("Whether to show the row index column"),
+    column_widths: z.record(z.string(), z.number()).optional().describe("Column widths in pixels, by field"),
+    sort: z
+        .object({
+            columnId: z.string().describe("Field the table is sorted by"),
+            sortAsc: z.boolean().describe("Sort direction"),
+        })
+        .nullable()
+        .optional()
+        .describe("Current sort of the table"),
+}).describe("Configuration for the classic data table, which converts to `table_chart_react`");
 
 export const TableNumericDisplaySchema = z
     .discriminatedUnion("mode", [
@@ -528,7 +543,7 @@ export type TableNumericDisplay = z.infer<typeof TableNumericDisplaySchema>;
 export type TableSort = z.infer<typeof TableSortSchema>;
 
 export const TextBoxConfigSchema = BaseConfigSchema.extend({
-    type: z.enum(["text_box_chart", "text_box"]).describe("Text box chart type"),
+    type: z.literal("text_box_chart").describe("Text box chart type"),
     text: z.string().describe("Text content to display in the text box"),
     // Additional text box specific properties
 }).describe("Configuration for text boxes displaying static or dynamic text content");
@@ -539,7 +554,7 @@ export const WordcloudConfigSchema = BaseConfigSchema.extend({
 }).describe("Configuration for wordcloud charts showing text frequency");
 
 export const SankeyConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("sankey").describe("Sankey diagram type"),
+    type: z.literal("sankey_chart").describe("Sankey diagram type"),
     // Additional sankey specific properties
 }).describe("Configuration for Sankey diagrams showing flow between categories");
 
@@ -592,19 +607,14 @@ export const MultiLineReactConfigSchema = BaseConfigSchema.extend({
         .describe("The brushed range of each value, in data units, by field; each filters other charts"),
 }).describe("Configuration for density curves of numeric values, one per category and value; `param` is unused");
 
-export const MultiBoxPlotConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("multi_box_plot").describe("Multi-box plot chart type"),
-    // Additional multi-box plot specific properties
-}).describe("Configuration for multi-box plots comparing distributions across categories");
-
-export const AbundanceBoxPlotConfigSchema = BaseConfigSchema.extend({
-    type: z.literal("abundance_box_plot").describe("Abundance box plot chart type"),
-    // Additional abundance box plot specific properties
-}).describe("Configuration for abundance box plots showing distribution of abundance data");
+export const CustomBoxPlotConfigSchema = BaseConfigSchema.extend({
+    type: z.literal("custom_box_plot").describe("Custom box plot chart type"),
+    // Additional custom box plot specific properties
+}).describe("Configuration for box plots of precomputed values, as mdvtools' `AbundanceBoxPlot` writes");
 
 export const DensityScatterConfigSchema = BaseConfigSchema.extend({
     ...ChartColorConfigSchema.shape,
-    type: z.literal("density_scatter").describe("Density scatter plot chart type"),
+    type: z.literal("density_scatter_plot").describe("Density scatter plot chart type"),
     // Additional density scatter specific properties
 }).describe("Configuration for density scatter plots showing point density with color intensity");
 
@@ -642,6 +652,15 @@ export const DeckScatter3DConfigSchema = DeckScatterSharedConfigSchema.extend({
         .optional()
         .describe("How much to stretch the x, y and z axes; absent is [1, 1, 1]"),
 }).describe("Configuration for the deck.gl 3D scatter plot");
+
+// the deck scatter plot under older type names, which saved charts still use
+export const DeckScatterPlotDevConfigSchema = DeckScatterPlotConfigSchema.extend({
+    type: z.literal("wgl_scatter_plot_dev").describe("Older name for the deck.gl 2D scatter plot"),
+});
+
+export const DeckScatter3DDevConfigSchema = DeckScatter3DConfigSchema.extend({
+    type: z.literal("wgl_3d_scatter_plot_dev").describe("Older name for the deck.gl 3D scatter plot"),
+});
 
 export const DeckSplatterConfigSchema = BaseConfigSchema.extend({
     type: z.literal("DeckSplatter").describe("Splatter plot chart type"),
@@ -686,34 +705,34 @@ export const GeneInfoSchema = BaseConfigSchema.extend({
     "Configuration for chart allowing for selection of genes or proteins with information from genenetwork.nl or UniProt",
 );
 
-// Register all chart-specific schemas with the registry
+// Register all chart-specific schemas with the registry, under the chart type (a key of
+// `BaseChart.types`) whose configs they describe; `chartConfigSchema.spec.ts` checks they agree.
 // This establishes the pattern for future co-location of schemas with chart implementations
-registerChartConfigSchema("scatter_plot", ScatterPlotConfigSchema, { version: "1" });
+registerChartConfigSchema("wgl_scatter_plot", ScatterPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("bar_chart", BarChartConfigSchema, { version: "1" });
-registerChartConfigSchema("histogram", HistogramConfigSchema, { version: "1" });
-registerChartConfigSchema("heatmap", HeatmapConfigSchema, { version: "1" });
+registerChartConfigSchema("heat_map", HeatmapConfigSchema, { version: "1" });
 registerChartConfigSchema("category_heatmap", CategoryHeatmapConfigSchema, { version: "1" });
 registerChartConfigSchema("dot_plot", DotPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("compound_dot_plot", CompoundDotPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("split_dot_plot", CompoundDotPlotOldTypeConfigSchema, { version: "1" });
 registerChartConfigSchema("box_plot", BoxPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("violin_plot", ViolinPlotConfigSchema, { version: "1" });
-registerChartConfigSchema("pie_chart", PieChartConfigSchema, { version: "1" });
-registerChartConfigSchema("table", TableConfigSchema, { version: "1" });
+registerChartConfigSchema("ring_chart", RingChartConfigSchema, { version: "1" });
+registerChartConfigSchema("table_chart", TableConfigSchema, { version: "1" });
 registerChartConfigSchema("table_chart_react", TableChartReactConfigSchema, { version: "1" });
 registerChartConfigSchema("text_box_chart", TextBoxConfigSchema, { version: "1" });
-registerChartConfigSchema("text_box", TextBoxConfigSchema, { version: "1" });
 registerChartConfigSchema("wordcloud", WordcloudConfigSchema, { version: "1" });
-registerChartConfigSchema("sankey", SankeyConfigSchema, { version: "1" });
+registerChartConfigSchema("sankey_chart", SankeyConfigSchema, { version: "1" });
 registerChartConfigSchema("multi_line_chart", MultiLineChartConfigSchema, { version: "1" });
 registerChartConfigSchema("multi_line_chart_react", MultiLineReactConfigSchema, { version: "1" });
-registerChartConfigSchema("multi_box_plot", MultiBoxPlotConfigSchema, { version: "1" });
-registerChartConfigSchema("abundance_box_plot", AbundanceBoxPlotConfigSchema, { version: "1" });
-registerChartConfigSchema("density_scatter", DensityScatterConfigSchema, { version: "1" });
+registerChartConfigSchema("custom_box_plot", CustomBoxPlotConfigSchema, { version: "1" });
+registerChartConfigSchema("density_scatter_plot", DensityScatterConfigSchema, { version: "1" });
 registerChartConfigSchema("DeckScatter", DeckScatterPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("DeckContourScatter", DeckContourScatterConfigSchema, { version: "1" });
 registerChartConfigSchema("DeckDensity", DeckDensityConfigSchema, { version: "1" });
 registerChartConfigSchema("DeckScatter3D", DeckScatter3DConfigSchema, { version: "1" });
+registerChartConfigSchema("wgl_scatter_plot_dev", DeckScatterPlotDevConfigSchema, { version: "1" });
+registerChartConfigSchema("wgl_3d_scatter_plot_dev", DeckScatter3DDevConfigSchema, { version: "1" });
 registerChartConfigSchema("DeckSplatter", DeckSplatterConfigSchema, { version: "1" });
 registerChartConfigSchema("row_chart", RowChartConfigSchema, { version: "1" });
 registerChartConfigSchema("stacked_row_chart", StackedRowChartConfigSchema, { version: "1" });

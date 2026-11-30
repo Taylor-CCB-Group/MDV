@@ -164,20 +164,21 @@ export function deserialiseConfig(ds: DataStore, serialConfig: any) {
  * @param chart
  */
 export function initialiseChartConfig<C extends BaseConfig, T extends BaseChart<C>>(originalConfig: C, chart: T) {
-    // Validate the config using the registered schema for this chart type
-    // This happens before any deserialization to catch schema violations early
-    const schema = getChartConfigSchema(originalConfig.type, originalConfig.version);
-    const validate = schema ?? BaseConfigSchema;
-    const result = validate.safeParse(originalConfig);
-    if (!result.success) {
-        logChartValidationError(originalConfig as unknown as ChartConfig, result.error);
-    }
-
     let config: C = JSON.parse(JSON.stringify(originalConfig));
     normalizeLegacyColorLegendConfig(config);
     if (!config.id) {
         // what about when we duplicate a chart?
         config.id = getRandomString();
+    }
+
+    // Validate the config using the registered schema for this chart type. This happens before
+    // deserialization, on the serialised copy, and after the chart is given an id: a new chart has
+    // none until now, and the schema requires one.
+    const schema = getChartConfigSchema(config.type, config.version);
+    const validate = schema ?? BaseConfigSchema;
+    const result = validate.safeParse(config);
+    if (!result.success) {
+        logChartValidationError(config as unknown as ChartConfig, result.error);
     }
 
     // Recursively deserialize the entire config object

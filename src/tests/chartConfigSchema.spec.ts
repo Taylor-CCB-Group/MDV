@@ -1,10 +1,13 @@
-import { describe, expect, test } from "vitest";
-import { getChartConfigSchema } from "@/charts/schemas/ChartConfigRegistry";
+import { beforeAll, describe, expect, test } from "vitest";
+import BaseChart from "@/charts/BaseChart";
+import { preloadLazyChartTypesForPicker } from "@/charts/lazyChartRegistrations";
+import "@/charts/registerChartModules";
+import { getChartConfigSchema, getRegisteredChartTypes } from "@/charts/schemas/ChartConfigRegistry";
 import { safeValidateChartConfig } from "@/charts/schemas/ChartConfigSchema";
 
 describe("chart config schema registration", () => {
-    test("validates text box configs for runtime and legacy aliases", () => {
-        const runtimeConfig = {
+    test("validates text box configs", () => {
+        const config = {
             id: "text-box-runtime",
             title: "Text Box Runtime",
             type: "text_box_chart",
@@ -13,21 +16,9 @@ describe("chart config schema registration", () => {
             size: [420, 240],
         };
 
-        const legacyAliasConfig = {
-            ...runtimeConfig,
-            id: "text-box-legacy",
-            title: "Text Box Legacy",
-            type: "text_box",
-        };
-
         expect(getChartConfigSchema("text_box_chart")).toBeDefined();
-        expect(getChartConfigSchema("text_box")).toBeDefined();
-        expect(safeValidateChartConfig(runtimeConfig)).toMatchObject({
+        expect(safeValidateChartConfig(config)).toMatchObject({
             type: "text_box_chart",
-            text: "## Section\nRuntime config",
-        });
-        expect(safeValidateChartConfig(legacyAliasConfig)).toMatchObject({
-            type: "text_box",
             text: "## Section\nRuntime config",
         });
     });
@@ -176,5 +167,67 @@ describe("chart config schema registration", () => {
             type: "category_heatmap",
             param: ["cluster", "sample_type"],
         });
+    });
+});
+
+describe("chart config schemas agree with chart types", () => {
+    beforeAll(() => preloadLazyChartTypesForPicker());
+
+    test.each(getRegisteredChartTypes())("%s is a registered chart type", (type) => {
+        expect(BaseChart.types[type]).toBeDefined();
+    });
+
+    test.each(getRegisteredChartTypes())("the %s schema accepts its own type", (type) => {
+        const schema = getChartConfigSchema(type);
+        const result = schema?.safeParse({ id: "a", size: [300, 200], title: "t", param: [], type });
+        // other required props may be missing; the type itself must not be what fails
+        const typeIssues = result?.error?.issues.filter((issue) => issue.path[0] === "type") ?? [];
+        expect(typeIssues).toEqual([]);
+    });
+});
+
+describe("chart config schemas accept configs as views save them", () => {
+    const deck = {
+        id: "a",
+        title: "t",
+        type: "DeckDensity",
+        param: ["x", "y"],
+        size: [300, 200],
+        tooltip: { show: false },
+    };
+
+    test("a 2D view target of [x, y]", () => {
+        const config = { ...deck, viewState: { target: [1, 2], zoom: 3 } };
+        expect(getChartConfigSchema("DeckDensity")?.safeParse(config).success).toBe(true);
+    });
+
+    test("a 3D view target needs z", () => {
+        const config = { ...deck, type: "DeckScatter3D", viewState: { target: [1, 2], zoom: 3 } };
+        expect(getChartConfigSchema("DeckScatter3D")?.safeParse(config).success).toBe(false);
+    });
+
+    test("an unset colour of null", () => {
+        expect(getChartConfigSchema("DeckDensity")?.safeParse({ ...deck, color_by: null }).success).toBe(true);
+    });
+
+    test("axis settings that are left out, and a label", () => {
+        const axis = { x: { label: "", size: 40 }, y: { label: "", size: 60 } };
+        expect(getChartConfigSchema("DeckScatter")?.safeParse({ ...deck, type: "DeckScatter", axis }).success).toBe(
+            true,
+        );
+    });
+
+    test("a point radius of 0", () => {
+        expect(getChartConfigSchema("DeckDensity")?.safeParse({ ...deck, radius: 0 }).success).toBe(true);
+    });
+
+    test("a rows-as-columns query of no items", () => {
+        const densityFields = [{ type: "RowsAsColsQuery", linkedDsName: "genes", maxItems: 0 }];
+        expect(getChartConfigSchema("DeckDensity")?.safeParse({ ...deck, densityFields }).success).toBe(true);
+    });
+
+    test("a single field name as param", () => {
+        const config = { id: "a", title: "t", type: "row_chart", param: "leiden", size: [300, 200] };
+        expect(getChartConfigSchema("row_chart")?.safeParse(config).data).toMatchObject({ param: ["leiden"] });
     });
 });
