@@ -1,0 +1,18 @@
+/* PROTOTYPE — first real workspace slice. */
+.workspace-prototype {
+    z-index: 50;
+}
+.workspace-prototype-bar {
+    min-height: 42px;
+}
+.workspace-prototype-mark {
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--lab-accent-soft);
+    color: var(--lab-accent);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}

@@ -5,8 +5,7 @@
  * scrolls while dragging near an edge, and charts redraw once on drop. Esc cancels. Alt+arrows
  * move the focused card and Shift+Alt+arrows resize it. Editing only at 12 columns (ADR 0026).
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import ChartHost from "./ChartHost";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
     COLS,
     colsFor,
@@ -22,11 +21,14 @@ import {
 } from "./engine";
 import { gestureStart, gestureStop, type LabChart, type Measurement, meterStart, meterStop } from "./labShared";
 
+type GridChart = Pick<LabChart, "id" | "title" | "dsName">;
+
 type Props = {
-    charts: LabChart[];
+    charts: GridChart[];
     layout: Layout12;
     onLayoutChange: (layout: Layout12) => void;
     onMeasured: (m: Measurement) => void;
+    renderChart: (chartId: string) => ReactNode;
 };
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -59,7 +61,7 @@ function place(el: HTMLElement, b: Box) {
     el.style.height = `${b.height}px`;
 }
 
-export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured }: Props) {
+export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured, renderChart }: Props) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const gridRef = useRef<HTMLDivElement>(null);
     const phRef = useRef<HTMLDivElement>(null);
@@ -121,7 +123,12 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
             const dH = g.dir.includes("s") ? dy : 0;
             const wPx = Math.max(80, g.box.width + dW);
             const hPx = Math.max(80, g.box.height + dH);
-            place(g.el, { left: west ? g.box.left + g.box.width - wPx : g.box.left, top: g.box.top, width: wPx, height: hPx });
+            place(g.el, {
+                left: west ? g.box.left + g.box.width - wPx : g.box.left,
+                top: g.box.top,
+                width: wPx,
+                height: hPx,
+            });
             const w = Math.max(2, Math.round((wPx + GAP_PX) / colStep));
             t.h = Math.max(3, Math.round((hPx + GAP_PX) / rowStep));
             if (west) {
@@ -306,10 +313,11 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
                                 onKeyDown={(e) => onCardKey(e, c.id)}
                                 onPointerDown={(e) => {
                                     const t = e.target as HTMLElement;
-                                    if (t.closest(".ciview-chart-titlebar") && !t.closest(CANCEL)) begin(e, c.id, "move");
+                                    if (t.closest(".ciview-chart-titlebar") && !t.closest(CANCEL))
+                                        begin(e, c.id, "move");
                                 }}
                             >
-                                <ChartHost chart={c.chart} />
+                                {renderChart(c.id)}
                                 {editable &&
                                     ["e", "s", "se", "w", "sw"].map((d) => (
                                         <div

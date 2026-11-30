@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import useBuildInfo from "@/catalog/hooks/useBuildInfo";
 import type ChartManager from "@/charts/ChartManager";
 import type { DataSource } from "@/charts/charts";
+import { workspacePreviewSetting } from "@/lib/browserSettings";
 import { diagnoseImportFailure, type ImportProbe } from "@/utils/importFailure";
 import { offerOwnTabIfFramed } from "@/utils/ownTabNotice";
 import { getProject } from "./ProjectContext";
@@ -260,6 +261,10 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     chartTypes,
                 };
 
+                const labMode = new URLSearchParams(window.location.search).get("layoutLab");
+                const workspaceModule =
+                    workspacePreviewSetting.get() === "on" && !labMode ? import("@/react/workspace") : undefined;
+                let workspaceStarted = false;
                 const listener = (type: string, cm: ChartManager, data: any) => {
                     if (type === "state_saved") {
                         if (stateHandlerRoot) {
@@ -285,6 +290,10 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     }
                     if (type === "view_loaded") {
                         changeURLParam("view", cm.viewManager.current_view);
+                        if (workspaceModule && !workspaceStarted) {
+                            workspaceStarted = true;
+                            void workspaceModule.then(({ startWorkspacePrototype }) => startWorkspacePrototype(cm));
+                        }
                     }
                 };
 
@@ -297,7 +306,6 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     listener,
                 );
                 // PROTOTYPE (layout lab): dev builds only, remove with src/react/prototypes/layoutLab
-                const labMode = new URLSearchParams(window.location.search).get("layoutLab");
                 if (!import.meta.env.PROD && (labMode === "inhouse" || labMode === "gridstack")) {
                     void import("@/react/prototypes/layoutLab").then(({ startLayoutLab }) =>
                         startLayoutLab(chartManager, labMode),
@@ -377,3 +385,7 @@ const closeBootstrapOverlay = () => {
 // failing on data loading.
 offerOwnTabIfFramed();
 bootstrapRoot.render(<BootstrapApp onComplete={closeBootstrapOverlay} />);
+
+if (import.meta.hot) {
+    import.meta.hot.on("vite:beforeUpdate", () => window.location.reload());
+}

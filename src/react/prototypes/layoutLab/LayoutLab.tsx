@@ -7,6 +7,7 @@ import { type JSX, useCallback, useEffect, useMemo, useState, useSyncExternalSto
 import type ChartManager from "@/charts/ChartManager";
 import type DataStore from "@/datastore/DataStore";
 import { type Layout12, sameLayout } from "./engine";
+import ChartHost from "./ChartHost";
 import GridstackMode from "./GridstackMode";
 import InHouseMode from "./InHouseMode";
 import { clearSaved, collectCharts, convertPaneView, loadSaved, type Measurement, save } from "./labShared";
@@ -93,7 +94,16 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
 
     const dirty = !saved || !sameLayout(saved, layout);
     const onMeasured = (m: Measurement) => setResults((r) => [m, ...r].slice(0, 4));
-    const props = { charts, layout, onLayoutChange: setLayout, onMeasured };
+    const props = {
+        charts,
+        layout,
+        onLayoutChange: setLayout,
+        onMeasured,
+        renderChart: (chartId: string) => {
+            const chart = charts.find((candidate) => candidate.id === chartId);
+            return chart ? <ChartHost chart={chart.chart} /> : null;
+        },
+    };
     const layoutKey = `${mode}-${version}-${gen}`;
     const engine = (
         {
@@ -113,7 +123,13 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
                 <span className="lab-tag">Layout lab</span>
                 <div className="lab-seg">
                     {(Object.keys(ENGINE_NAMES) as LabMode[]).map((m) => (
-                        <button key={m} type="button" data-mode={m} aria-pressed={mode === m} onClick={() => setMode(m)}>
+                        <button
+                            key={m}
+                            type="button"
+                            data-mode={m}
+                            aria-pressed={mode === m}
+                            onClick={() => setMode(m)}
+                        >
                             {ENGINE_NAMES[m]}
                         </button>
                     ))}
