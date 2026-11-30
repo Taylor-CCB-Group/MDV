@@ -528,6 +528,13 @@ something this design adds. Until relations exist, a patch selection can become 
   - the `{ gate }` form of `rows` and the `gate` kind of `DomainSourceRef` follow today's model.
     They stay valid, but they are one route among several.
 
+  Annotation layers are not all hand-drawn polygons. Magic-wand selection, which is being worked
+  on, makes a region from an image and a seed point and tolerance. Mask painting would make
+  another kind of layer. Such a layer has **provenance of its own**: the image and channel it was
+  grown on, the seed and the tolerance. That makes it a node like any other, with a spatial
+  element as its output. Editing the region by hand afterwards turns it into a stored annotation
+  that records what it started from.
+
   Another manifestation is "compute a new cell segmentation in this area". That is a node whose
   input is the annotation and an image, and whose output is new derived spatial elements (labels
   or shapes) with their tables. `OutputSpec` has no kind for a spatial element yet (see Open
