@@ -145,6 +145,11 @@ The **content key** of a node is a hash of:
 
 This is the same rule as intraspatial's memo key (`op | params | inputKeys`).
 
+The hashed text is the node's **recipe**: canonical JSON of op, params and input keys, readable,
+and what the provenance panel shows. An upstream node appears in it by its key, a fixed-size
+digest, not by its own recipe. Otherwise each level would embed and re-escape everything
+upstream, and keys would grow exponentially with depth.
+
 - An input's key is derived as follows:
   - a source-store column or raster: its path in the store and its element, since source stores
     are never written (ADR-0023);
@@ -264,8 +269,8 @@ Both are a few lines each, and both are useful to more than this.
   observable column object that holds its data while the chart uses it. A chart reads the
   column object. It does not look up `columnIndex[field].data` by name, and it does not need to
   know where the column came from unless it wants to show that.
-- **`computed:<node>:<output>` field names are legacy-only.** Charts that still take strings, and
-  `getConcreteFieldNames`, need a concrete name. For them, a computed column gets a reserved
+- **`computed:<node>:<output>` field names are legacy-only.** Each part is URI-encoded. Charts
+  that still take strings, and `getConcreteFieldNames`, need a concrete name. For them, a computed column gets a reserved
   prefix, following `subgroup|name|index` for rows-as-columns, and is held as a dirty column on
   the DataStore. This is a shim for unmigrated charts. New code does not use these names, and
   no design should depend on them. The shim should go through the data layer's column loading,
@@ -419,7 +424,9 @@ The Leap034 analysis from the mock-up, as MDV would hold it:
     "table":    { "kind": "node", "node": "patch_stats" },
     "anchor":   { "kind": "column", "datasource": "collagen_patches", "field": "imc_collagen_median" },
     "features": { "kind": "columns", "datasource": "collagen_patches", "fields": ["laicpmsi_cu_median", "…"] },
-    "samples":  { "kind": "column", "datasource": "collagen_patches", "field": "sample" }
+    "samples":  { "kind": "column", "datasource": "collagen_patches", "field": "sample" },
+    // Which patches are screened: the patch table's own selection, not the cells' one upstream.
+    "patchRows": { "kind": "rows", "datasource": "collagen_patches", "rows": "filtered" }
   },
   "params": { "permutations": 999, "minFinite": 3, "seed": 0 },
   "output": { "kind": "datasource", "name": "collagen_screen", "key": "row",
@@ -453,9 +460,11 @@ The interactions all use existing links:
   row's `feature`. This is `chart_columnval_link` with `column: "feature"`, `set_color` and
   `set_param`. The values of `feature` name columns of `collagen_patches`, which is what the link
   needs.
-- **Brushing patches on the map** filters `collagen_patches` as usual. The screen does not rerun
-  unless its node has `live.filters: "follow"`. The provenance panel offers "Recompute on the
-  brushed patches".
+- **Brushing patches on the map** filters `collagen_patches` as usual. The screen reads that
+  selection through its `patchRows` input. With the default `"snapshot"`, the selection is
+  captured when the screen is recomputed, so the provenance panel's "Recompute on the brushed
+  patches" is that input re-captured. With `live.filters: "follow"`, the filter generation of
+  `collagen_patches` is in the screen's key, so brushing reruns the screen and nothing upstream.
 - **Patch size** is a param of `patches`, in its card or as a control on the patch map. Changing it
   to 150 µm does three things:
   - it invalidates all three nodes;

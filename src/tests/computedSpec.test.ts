@@ -28,6 +28,7 @@ const workedExample: unknown[] = [
             anchor: { kind: "column", datasource: "collagen_patches", field: "imc_collagen_median" },
             features: { kind: "columns", datasource: "collagen_patches", fields: ["laicpmsi_cu_median"] },
             samples: { kind: "column", datasource: "collagen_patches", field: "sample" },
+            patchRows: { kind: "rows", datasource: "collagen_patches", rows: "filtered" },
         },
         params: { permutations: 999, minFinite: 3, seed: 0 },
         output: {
@@ -88,13 +89,19 @@ const workedExample: unknown[] = [
 const parse = (nodes: unknown[]) => nodes.map((n) => ComputedNodeSpecSchema.parse(n));
 
 /** Sources key by identity; a filtered row set keys by its generation only when the node follows filters. */
-function keysWith(nodes: ComputedNodeSpec[], filterGeneration = 1) {
-    return contentKeys(nodes, (ref, node) => {
+function keysWith(nodes: ComputedNodeSpec[], generations: Record<string, number> = {}) {
+    const keys = contentKeys(nodes, (ref, node) => {
         if (ref.kind === "rows" && ref.rows === "filtered")
-            return node.live?.filters === "follow" ? `rows:${ref.datasource}:gen${filterGeneration}` : "rows:snapshot";
+            return node.live?.filters === "follow"
+                ? `rows:${ref.datasource}:gen${generations[ref.datasource] ?? 1}`
+                : "rows:snapshot";
         return JSON.stringify(ref);
     });
+    return new Map([...keys].map(([id, k]) => [id, k.key]));
 }
+
+const following = (nodes: ComputedNodeSpec[], id: string) =>
+    nodes.map((n) => (n.id === id ? { ...n, live: { filters: "follow" as const } } : n));
 
 const withParams = (nodes: ComputedNodeSpec[], id: string, params: Record<string, unknown>) =>
     nodes.map((n) => (n.id === id ? { ...n, params: { ...n.params, ...params } } : n));
@@ -141,9 +148,36 @@ describe("computed node specs", () => {
 
     it("follow a filter only when asked to", () => {
         const nodes = parse(workedExample);
-        expect(keysWith(nodes, 2)).toEqual(keysWith(nodes, 1));
-        const following = nodes.map((n) => (n.id === "patches" ? { ...n, live: { filters: "follow" as const } } : n));
-        expect(keysWith(following, 2).get("screen")).not.toBe(keysWith(following, 1).get("screen"));
+        expect(keysWith(nodes, { cells: 2, collagen_patches: 2 })).toEqual(keysWith(nodes));
+        const cellsFollowed = following(nodes, "patches");
+        expect(keysWith(cellsFollowed, { cells: 2 }).get("screen")).not.toBe(keysWith(cellsFollowed).get("screen"));
+    });
+
+    it("rerun only the screen when brushed patches are followed", () => {
+        const screenFollows = following(parse(workedExample), "screen");
+        const before = keysWith(screenFollows);
+        const brushed = keysWith(screenFollows, { collagen_patches: 2 });
+        expect(brushed.get("patches")).toBe(before.get("patches"));
+        expect(brushed.get("patch_stats")).toBe(before.get("patch_stats"));
+        expect(brushed.get("screen")).not.toBe(before.get("screen"));
+    });
+
+    it("keep keys and recipes bounded along a deep chain", () => {
+        const chain = Array.from({ length: 40 }, (_, i) =>
+            ComputedNodeSpecSchema.parse({
+                id: `n${i}`,
+                op: "step",
+                opVersion: 1,
+                inputs: i === 0 ? {} : { prev: { kind: "node", node: `n${i - 1}` } },
+                params: { i },
+                output: { kind: "value", type: "x" },
+            }),
+        );
+        const keys = contentKeys(chain, () => "");
+        const last = keys.get("n39");
+        expect(last?.key).toHaveLength(28);
+        expect(last?.recipe.length).toBeLessThan(200);
+        expect(last?.recipe).toContain(keys.get("n38")?.key);
     });
 });
 
@@ -199,5 +233,6 @@ describe("computed columns in chart config", () => {
         for (const s of specs) expect(FieldSpecWithComputedSchema.parse(s)).toEqual(s);
         expect(FieldSpecWithComputedSchema.safeParse({ type: "ComputedColumns" }).success).toBe(false);
         expect(computedFieldName("fibre_distance", "distance")).toBe("computed:fibre_distance:distance");
+        expect(computedFieldName("a:b", "c")).not.toBe(computedFieldName("a", "b:c"));
     });
 });

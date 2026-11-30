@@ -134,7 +134,8 @@ export const FieldSpecWithComputedSchema = z.union([FieldSpecSchema, ComputedCol
  * code receives column objects from the data context and should not build or parse these names.
  */
 export function computedFieldName(node: string, output: string) {
-    return `computed:${node}:${output}`;
+    // Encoded, so `("a:b", "c")` and `("a", "b:c")` stay distinct.
+    return `computed:${encodeURIComponent(node)}:${encodeURIComponent(output)}`;
 }
 
 function nodeInputs(spec: ComputedNodeSpec) {
@@ -175,28 +176,57 @@ export function stableJSON(value: unknown): string {
 }
 
 /**
+ * A short digest of a string: two seeded 53-bit hashes (cyrb53), so ~106 bits. Synchronous, unlike
+ * WebCrypto, because keys are MobX-computed. A cache key, not a security boundary.
+ */
+export function digest(str: string): string {
+    const h = (seed: number) => {
+        let h1 = 0xdeadbeef ^ seed;
+        let h2 = 0x41c6ce57 ^ seed;
+        for (let i = 0; i < str.length; i++) {
+            const c = str.charCodeAt(i);
+            h1 = Math.imul(h1 ^ c, 2654435761);
+            h2 = Math.imul(h2 ^ c, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
+    };
+    return h(0) + h(0x9e3779b9);
+}
+
+export type NodeKey = {
+    /** Fixed-size digest of `recipe`: what caches and materialised results compare. */
+    key: string;
+    /** Readable: op, params and input keys, with upstream nodes by their `key`. For the provenance panel. */
+    recipe: string;
+};
+
+/**
  * Content key of every node: op, version, params and its inputs' keys — intraspatial's memo rule.
  * `sourceKey` gives the key of a non-node input (a column's version, a filter's generation, a
  * source-store path); a node input's key is that node's key, so a change propagates downstream.
- * Readable rather than hashed, so tests and the provenance panel can show what a key is made of.
+ * A recipe embeds upstream nodes by digest, not by their whole recipe, so its size does not grow
+ * with the depth of the graph.
  */
 export function contentKeys(
     nodes: readonly ComputedNodeSpec[],
     sourceKey: (ref: Exclude<InputRef, { kind: "node" }>, node: ComputedNodeSpec) => string,
-): Map<string, string> {
-    const keys = new Map<string, string>();
+): Map<string, NodeKey> {
+    const keys = new Map<string, NodeKey>();
     for (const node of evaluationOrder(nodes)) {
         const inputs: Record<string, string> = {};
         for (const [port, ref] of Object.entries(node.inputs)) {
             if (ref.kind === "node") {
-                const k = keys.get(ref.node);
+                const k = keys.get(ref.node)?.key;
                 if (k === undefined) throw new Error(`Computed node "${node.id}": "${ref.node}" has no key`);
                 inputs[port] = ref.port ? `${k}#${ref.port}` : k;
             } else {
                 inputs[port] = sourceKey(ref, node);
             }
         }
-        keys.set(node.id, stableJSON({ op: `${node.op}@${node.opVersion}`, params: node.params, inputs }));
+        const recipe = stableJSON({ op: `${node.op}@${node.opVersion}`, params: node.params, inputs });
+        keys.set(node.id, { key: digest(recipe), recipe });
     }
     return keys;
 }
