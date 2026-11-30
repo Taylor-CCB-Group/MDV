@@ -22,17 +22,20 @@ from Grafana Faro on to Alloy. It has its own switch, ``FARO_COLLECTOR_URL``.
 
 import functools
 import logging
+import math
 import os
 import re
 import time
 import weakref
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, ParamSpec, TypeVar
+from urllib.parse import urlparse
 
-from flask import Flask, Response, request
+from flask import Flask, Response, g, request
 
-from mdvtools.logging_config import get_logger
+from mdvtools.logging_config import TRACE_ID_RECORD_ATTR, get_logger
 
 try:
     from opentelemetry import metrics as otel_metrics
@@ -42,6 +45,7 @@ except ImportError:  # a slim install of mdvtools, without the app extra
     otel_trace = None
 
 if TYPE_CHECKING:
+    import psutil
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.trace import SpanContext
 
@@ -62,10 +66,12 @@ _PROCESS_METRICS: dict[str, list[str] | None] = {
     "cpython.gc.collections": None,
 }
 
-# Polled by browsers and health checks, so tracing them only adds noise.
-_EXCLUDED_URLS = "/static/,/assets/,/favicon.ico,/socket.io/,/telemetry/"
+# Polled by browsers, static assets and health checks, so tracing them only adds noise.
+# FlaskInstrumentor treats entries as regexes; dots are escaped.
+_EXCLUDED_URLS = r"/static/,/assets/,/flask/,/favicon\.ico,/socket\.io/,/telemetry/"
 
 _initialised = False
+_watching_event_loop = False
 
 
 def telemetry_enabled() -> bool:
@@ -78,7 +84,7 @@ def init_telemetry(app: Flask) -> bool:
     Call it before the database is initialised, so SQLAlchemy engines created
     afterwards are instrumented. Returns whether telemetry was switched on.
     """
-    global _initialised
+    global _initialised, _watching_event_loop
     if not telemetry_enabled():
         return False
 
@@ -101,6 +107,9 @@ def init_telemetry(app: Flask) -> bool:
 
     # The providers are process-wide and can only be set once. Gunicorn's
     # --reload starts a new process, so this only guards repeated calls.
+    # Do not run Gunicorn with --preload: init_telemetry expects to run
+    # post-fork and after gevent.monkey.patch_all() (Dockerfile runs -w 1
+    # without --preload).
     if not _initialised:
         resource = Resource.create()
         tracer_provider = TracerProvider(resource=resource)
@@ -113,16 +122,19 @@ def init_telemetry(app: Flask) -> bool:
         SQLAlchemyInstrumentor().instrument()
         SystemMetricsInstrumentor(config=_PROCESS_METRICS).instrument()
         _add_trace_ids_to_log_records()
-        _watch_event_loop(tracer_provider)
+        _watching_event_loop = _watch_event_loop(tracer_provider)
         _initialised = True
 
     FlaskInstrumentor().instrument_app(app, excluded_urls=_EXCLUDED_URLS)
-    app.before_request(_remember_request_span)
+    app.before_request(_suppress_excluded_request_telemetry)
+    app.teardown_request(_restore_excluded_request_telemetry)
+    if _watching_event_loop:
+        app.before_request(_remember_request_span)
     app.after_request(_name_span_after_project_route)
     logger.info(
         "Telemetry on: sending to %s as service %s",
         os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"],
-        os.getenv("OTEL_SERVICE_NAME", "unknown_service"),
+        os.getenv("OTEL_SERVICE_NAME") or "unknown_service",
     )
     return True
 
@@ -154,12 +166,22 @@ def _operation_histograms():
     return duration, memory_growth
 
 
+_process: tuple[int, "psutil.Process"] | None = None
+
+
 def _resident_memory() -> int | None:
+    global _process
     try:
         import psutil
     except ImportError:
         return None
-    return psutil.Process().memory_info().rss
+    pid = os.getpid()
+    if _process is None or _process[0] != pid:
+        _process = (pid, psutil.Process(pid))
+    try:
+        return _process[1].memory_info().rss
+    except (OSError, psutil.Error):
+        return None
 
 
 def _ignore(**attributes) -> None:
@@ -191,14 +213,17 @@ def operation(name: str, **attributes: str | int | float | bool) -> Iterator[Cal
             yield lambda **more: span.set_attributes(more)
             outcome = "ok"
         finally:
-            duration, memory_growth = _operation_histograms()
-            labels = {"mdv.operation": name, "outcome": outcome}
-            duration.record(time.perf_counter() - start, labels)
-            memory_after = _resident_memory()
-            if memory_before is not None and memory_after is not None:
-                change = memory_after - memory_before
-                span.set_attribute("process.memory.change", change)
-                memory_growth.record(max(change, 0), labels)
+            try:
+                duration, memory_growth = _operation_histograms()
+                labels = {"mdv.operation": name, "outcome": outcome}
+                duration.record(time.perf_counter() - start, labels)
+                memory_after = _resident_memory()
+                if memory_before is not None and memory_after is not None:
+                    change = memory_after - memory_before
+                    span.set_attribute("process.memory.change", change)
+                    memory_growth.record(max(change, 0), labels)
+            except Exception:
+                logger.debug("Could not record metrics for operation %s", name, exc_info=True)
 
 
 def traced(name: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
@@ -220,7 +245,7 @@ def traced(name: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
 # ---------------------------------------------------------------------------
 
 
-def _watch_event_loop(tracer_provider: "TracerProvider") -> None:
+def _watch_event_loop(tracer_provider: "TracerProvider") -> bool:
     """Report whenever one request holds up the gevent event loop.
 
     MDV serves every request from one gevent worker, so CPU-bound work, such
@@ -234,9 +259,9 @@ def _watch_event_loop(tracer_provider: "TracerProvider") -> None:
     try:
         from gevent import monkey
     except ImportError:
-        return
+        return False
     if not monkey.is_module_patched("socket"):
-        return
+        return False
 
     import gevent
     from gevent.events import EventLoopBlocked
@@ -244,16 +269,16 @@ def _watch_event_loop(tracer_provider: "TracerProvider") -> None:
     from zope.event import subscribers
 
     hub = gevent.get_hub()
+    # gevent also prints every greenlet and thread to stderr for each report,
+    # about 40 lines. The one-line warning below replaces it.
+    gevent.config.print_blocking_reports = False
     gevent.config.monitor_thread = True
     monitor = hub.start_periodic_monitoring_thread()
     # Only this hub is watched. Hubs that start later in other threads, such as
     # gevent's thread pool, would otherwise each start a monitor of their own.
     gevent.config.monitor_thread = False
     if monitor is None:
-        return
-    # gevent also prints every greenlet and thread to stderr for each report,
-    # about 40 lines. The one-line warning below replaces it.
-    setattr(monitor, "_show_blocking_report", lambda *args: None)
+        return False
 
     _remember_request_spans(tracer_provider)
     blocked_time = metrics.get_meter("mdvtools").create_counter(
@@ -268,14 +293,23 @@ def _watch_event_loop(tracer_provider: "TracerProvider") -> None:
 
     def on_event(event) -> None:
         # This runs in gevent's monitor thread. Logging there would take
-        # monkey-patched locks and start a second hub in that thread, so the
-        # report waits for the main loop, which runs it once it is free again.
-        # By then the greenlet may have moved on, so its span is looked up now.
+        # monkey-patched locks and start a second hub in that thread, and
+        # running report directly in a loop callback would execute inside the
+        # hub greenlet (raising BlockingSwitchOutError if OTel or logging locks
+        # are contended). Schedule a fresh greenlet on the main hub instead.
+        # By then the blocked greenlet may have moved on, so look up its span now.
         if isinstance(event, EventLoopBlocked) and event.hub is hub:
             span_context = _request_spans.get(event.greenlet)
-            hub.loop.run_callback_threadsafe(report, event.blocking_time, list(event.info), span_context)
+            hub.loop.run_callback_threadsafe(
+                gevent.spawn,
+                report,
+                event.blocking_time,
+                list(event.info),
+                span_context,
+            )
 
     subscribers.append(on_event)
+    return True
 
 
 # The span of the latest request each greenlet served
@@ -288,12 +322,36 @@ def _remember_request_spans(tracer_provider: "TracerProvider") -> None:
 
     class RememberRequestSpans(SpanProcessor):
         def on_start(self, span, parent_context=None) -> None:
+            # Standalone SQLAlchemy queries (e.g. startup or excluded routes)
+            # are not request spans and must not overwrite a greenlet's request.
+            scope = getattr(span, "instrumentation_scope", None)
+            if scope is not None and scope.name == "opentelemetry.instrumentation.sqlalchemy":
+                return
             # A span with no parent in this process starts a request, or other
             # work, such as a job. A browser's trace makes the parent remote.
             if span.parent is None or span.parent.is_remote:
                 _request_spans[getcurrent()] = span.get_span_context()
 
     tracer_provider.add_span_processor(RememberRequestSpans())
+
+
+def _suppress_excluded_request_telemetry() -> None:
+    """Suppress downstream spans (e.g. auth DB lookups) on excluded URLs."""
+    from opentelemetry import context as otel_context
+    from opentelemetry import trace
+    from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
+
+    if not trace.get_current_span().get_span_context().is_valid:
+        token = otel_context.attach(otel_context.set_value(_SUPPRESS_INSTRUMENTATION_KEY, True))
+        setattr(g, "_otel_suppress_token", token)
+
+
+def _restore_excluded_request_telemetry(_exc: BaseException | None = None) -> None:
+    token = g.pop("_otel_suppress_token", None)
+    if token is not None:
+        from opentelemetry import context as otel_context
+
+        otel_context.detach(token)
 
 
 def _remember_request_span() -> None:
@@ -366,7 +424,7 @@ def _add_trace_ids_to_log_records() -> None:
     def make_record_with_trace_id(*args, **kwargs):
         record = make_record(*args, **kwargs)
         context = trace.get_current_span().get_span_context()
-        record.trace_id = format(context.trace_id, "032x") if context.is_valid else ""
+        setattr(record, TRACE_ID_RECORD_ATTR, format(context.trace_id, "032x") if context.is_valid else "")
         return record
 
     logging.setLogRecordFactory(make_record_with_trace_id)
@@ -378,10 +436,44 @@ def _add_trace_ids_to_log_records() -> None:
 
 # A Faro post batches up to 50 items, which stays well under this.
 _MAX_BROWSER_PAYLOAD = 256 * 1024
+_MAX_BROWSER_BUCKETS = 10_000
 # Each address may post 10 times a second, with bursts of up to 100. Many
 # people can share one address behind a university or company network.
 _BROWSER_POSTS_PER_SECOND = 10.0
 _BROWSER_POST_BURST = 100.0
+# Process-wide ceiling across all addresses to protect Alloy from floods.
+_BROWSER_GLOBAL_POSTS_PER_SECOND = 100.0
+_BROWSER_GLOBAL_POST_BURST = 500.0
+
+
+def _browser_sample_rate() -> float:
+    raw = (os.getenv("FARO_SAMPLE_RATE") or "").strip()
+    if not raw:
+        return 1.0
+    try:
+        rate = float(raw)
+    except ValueError:
+        logger.warning("Invalid FARO_SAMPLE_RATE %r; defaulting to 1.0", raw)
+        return 1.0
+    if not math.isfinite(rate) or not (0.0 <= rate <= 1.0):
+        logger.warning("Out-of-range FARO_SAMPLE_RATE %r; defaulting to 1.0", raw)
+        return 1.0
+    return rate
+
+
+def _read_bounded_body(limit: int) -> bytes | None:
+    chunks: list[bytes] = []
+    remaining = limit + 1
+    while remaining > 0:
+        chunk = request.stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    data = b"".join(chunks)
+    if len(data) > limit:
+        return None
+    return data
 
 
 def register_browser_telemetry(app: Flask) -> None:
@@ -394,22 +486,25 @@ def register_browser_telemetry(app: Flask) -> None:
 
     The browser posts to ``telemetry/faro`` on its own deployment, and the
     server forwards each post to Alloy with ``FARO_API_KEY``. Before
-    forwarding, it refuses posts from another site, posts over 256 KiB and
+    forwarding, it refuses posts from another origin, posts over 256 KiB and
     posts from an address that has sent too many. When the deployment has auth
     on, the app-wide sign-in check covers these routes too.
     """
     import requests
 
-    buckets: dict[str, tuple[float, float]] = {}
+    buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
+    global_bucket: OrderedDict[str, tuple[float, float]] = OrderedDict()
+    session = requests.Session()
 
     @app.route("/telemetry/config")
     def browser_telemetry_config():
         if not os.getenv("FARO_COLLECTOR_URL"):
             return {"enabled": False}
+        service_name = os.getenv("OTEL_SERVICE_NAME") or "mdv"
         return {
             "enabled": True,
-            "app_name": f"{os.getenv('OTEL_SERVICE_NAME', 'mdv')}-browser",
-            "sample_rate": float(os.getenv("FARO_SAMPLE_RATE", "1")),
+            "app_name": f"{service_name}-browser",
+            "sample_rate": _browser_sample_rate(),
         }
 
     @app.route("/telemetry/faro", methods=["POST"])
@@ -419,19 +514,32 @@ def register_browser_telemetry(app: Flask) -> None:
             return "", 404
         if not _sent_by_this_site():
             return "", 403
-        if request.content_length is None or request.content_length > _MAX_BROWSER_PAYLOAD:
+        if request.content_length is not None and request.content_length > _MAX_BROWSER_PAYLOAD:
             return "", 413
-        if not _take_token(buckets, _client_address()):
+        if not _take_token(buckets, _client_address()) or not _take_token(
+            global_bucket,
+            "global",
+            rate=_BROWSER_GLOBAL_POSTS_PER_SECOND,
+            burst=_BROWSER_GLOBAL_POST_BURST,
+            max_buckets=1,
+        ):
             return "", 429
+        body = _read_bounded_body(_MAX_BROWSER_PAYLOAD)
+        if body is None:
+            return "", 413
 
         headers = {"Content-Type": request.content_type or "application/json"}
-        if request.content_encoding:
-            headers["Content-Encoding"] = request.content_encoding
         api_key = os.getenv("FARO_API_KEY")
         if api_key:
             headers["X-API-Key"] = api_key
         try:
-            upstream = requests.post(url, data=request.get_data(), headers=headers, timeout=5)
+            upstream = session.post(
+                url,
+                data=body,
+                headers=headers,
+                timeout=(2, 5),
+                allow_redirects=False,
+            )
         except requests.RequestException as e:
             logger.warning(f"Could not forward browser telemetry: {e}")
             return "", 502
@@ -450,8 +558,16 @@ def _sent_by_this_site() -> bool:
     if fetch_site is not None:
         return fetch_site == "same-origin"
     origin = request.headers.get("Origin", "")
-    hosts = {request.host, request.headers.get("X-Forwarded-Host", "")}
-    return bool(origin) and origin.split("://", 1)[-1] in hosts
+    if not origin:
+        return False
+    parsed = urlparse(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    if parsed.path or parsed.params or parsed.query or parsed.fragment:
+        return False
+    forwarded_host = request.headers.get("X-Forwarded-Host", "").split(",")[-1].strip()
+    hosts = {h for h in (request.host.strip(), forwarded_host) if h}
+    return parsed.netloc in hosts
 
 
 def _client_address() -> str:
@@ -461,20 +577,28 @@ def _client_address() -> str:
     return forwarded.split(",")[-1].strip() or request.remote_addr or ""
 
 
-def _take_token(buckets: dict[str, tuple[float, float]], address: str) -> bool:
-    """Token bucket for each address.
+def _take_token(
+    buckets: OrderedDict[str, tuple[float, float]],
+    address: str,
+    *,
+    rate: float = _BROWSER_POSTS_PER_SECOND,
+    burst: float = _BROWSER_POST_BURST,
+    max_buckets: int = _MAX_BROWSER_BUCKETS,
+) -> bool:
+    """Bounded LRU token bucket per address.
 
     It needs no lock, because MDV runs one worker process and gevent only
     switches between requests at I/O.
     """
     now = time.monotonic()
-    if len(buckets) > 10_000:
-        # An address idle long enough to refill completely has no state worth keeping.
-        refill_time = _BROWSER_POST_BURST / _BROWSER_POSTS_PER_SECOND
-        for key in [k for k, (_, last) in buckets.items() if now - last > refill_time]:
-            del buckets[key]
-    tokens, last = buckets.get(address, (_BROWSER_POST_BURST, now))
-    tokens = min(_BROWSER_POST_BURST, tokens + (now - last) * _BROWSER_POSTS_PER_SECOND)
+    if address in buckets:
+        buckets.move_to_end(address)
+        tokens, last = buckets[address]
+    else:
+        if len(buckets) >= max_buckets:
+            buckets.popitem(last=False)
+        tokens, last = burst, now
+    tokens = min(burst, tokens + (now - last) * rate)
     allowed = tokens >= 1
     buckets[address] = (tokens - 1 if allowed else tokens, now)
     return allowed

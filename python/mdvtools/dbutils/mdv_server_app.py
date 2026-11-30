@@ -57,9 +57,13 @@ def create_flask_app(config_name=None):
     # Before db.init_app, so the SQLAlchemy engine is instrumented.
     try:
         init_telemetry(app)
+    except Exception as e:
+        logger.exception(f"Server telemetry could not start; continuing without it: {e}")
+
+    try:
         register_browser_telemetry(app)
     except Exception as e:
-        logger.exception(f"Telemetry could not start; continuing without it: {e}")
+        logger.exception(f"Browser telemetry could not start; continuing without it: {e}")
 
     mdv_socketio(app)
     # this was causing a number of issues with various routes, changing this here seems to be the best way to fix it

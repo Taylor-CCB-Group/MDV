@@ -1,15 +1,18 @@
+import io
 import logging
+from collections import OrderedDict
 from types import SimpleNamespace
 
 import pytest
-from flask import Flask
+from flask import Flask, request
+from werkzeug.routing import Rule
 
 from mdvtools import telemetry
-from mdvtools.logging_config import _Formatter
+from mdvtools.logging_config import TRACE_ID_RECORD_ATTR, _Formatter
 
 
-def _record(**extra) -> logging.LogRecord:
-    record = logging.LogRecord("mdv", logging.INFO, __file__, 1, "hello", None, None)
+def _record(msg="hello", **extra) -> logging.LogRecord:
+    record = logging.LogRecord("mdv", logging.INFO, __file__, 1, msg, None, None)
     record.__dict__.update(extra)
     return record
 
@@ -27,8 +30,8 @@ def test_init_does_nothing_without_an_endpoint(monkeypatch):
 def test_log_lines_carry_the_trace_id_only_when_there_is_one():
     formatter = _Formatter(fmt="%(message)s")
 
-    assert formatter.format(_record(trace_id="ab" * 16)) == f"hello trace_id={'ab' * 16}"
-    assert formatter.format(_record(trace_id="")) == "hello"
+    assert formatter.format(_record(**{TRACE_ID_RECORD_ATTR: "ab" * 16})) == f"hello trace_id={'ab' * 16}"
+    assert formatter.format(_record(**{TRACE_ID_RECORD_ATTR: ""})) == "hello"
     assert formatter.format(_record()) == "hello"
 
 
@@ -39,7 +42,7 @@ def test_every_line_of_an_exception_log_carries_the_trace_id():
     except ValueError:
         import sys
 
-        record = _record(trace_id="ab" * 16, exc_info=sys.exc_info())
+        record = _record(**{TRACE_ID_RECORD_ATTR: "ab" * 16}, exc_info=sys.exc_info())
 
     lines = formatter.format(record).splitlines()
 
@@ -48,24 +51,41 @@ def test_every_line_of_an_exception_log_carries_the_trace_id():
     assert all(line.endswith(f" trace_id={'ab' * 16}") for line in lines)
 
 
-def test_log_records_get_the_current_trace_id():
+def test_formatter_strips_cr_from_crlf_lines_before_appending_trace_id():
+    formatter = _Formatter(fmt="%(message)s")
+    record = _record("first\r\nsecond", **{TRACE_ID_RECORD_ATTR: "ab" * 16})
+
+    formatted = formatter.format(record)
+
+    assert formatted == f"first trace_id={'ab' * 16}\nsecond trace_id={'ab' * 16}"
+    assert "\r" not in formatted
+
+
+def test_log_records_get_the_current_trace_id_without_colliding_with_extra():
     pytest.importorskip("opentelemetry.sdk")
     from opentelemetry.sdk.trace import TracerProvider
 
     tracer = TracerProvider().get_tracer(__name__)
     original_factory = logging.getLogRecordFactory()
+    test_logger = logging.getLogger("mdvtools.tests.extra_trace_id")
     try:
         telemetry._add_trace_ids_to_log_records()
         make_record = logging.getLogRecordFactory()
 
         with tracer.start_as_current_span("request") as span:
             inside = make_record("mdv", logging.INFO, __file__, 1, "x", None, None)
+            with_extra = test_logger.makeRecord(
+                "mdv", logging.INFO, __file__, 1, "x", (), None, extra={"trace_id": "caller-value"}
+            )
         outside = make_record("mdv", logging.INFO, __file__, 1, "x", None, None)
     finally:
         logging.setLogRecordFactory(original_factory)
 
-    assert getattr(inside, "trace_id") == format(span.get_span_context().trace_id, "032x")
-    assert getattr(outside, "trace_id") == ""
+    expected = format(span.get_span_context().trace_id, "032x")
+    assert getattr(inside, TRACE_ID_RECORD_ATTR) == expected
+    assert getattr(with_extra, TRACE_ID_RECORD_ATTR) == expected
+    assert getattr(with_extra, "trace_id") == "caller-value"
+    assert getattr(outside, TRACE_ID_RECORD_ATTR) == ""
 
 
 SAME_SITE = {"Sec-Fetch-Site": "same-origin"}
@@ -83,11 +103,11 @@ def browser_app(monkeypatch):
     class Upstream:
         status_code = 202
 
-    def post(url, data, headers, timeout):
-        forwarded.append((url, data, headers))
+    def post(self, url, data, headers, timeout, allow_redirects):
+        forwarded.append((url, data, headers, timeout, allow_redirects))
         return Upstream()
 
-    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests.Session, "post", post)
     app = Flask(__name__)
     telemetry.register_browser_telemetry(app)
     return app.test_client(), forwarded
@@ -113,16 +133,56 @@ def test_browser_config_names_the_deployment(browser_app):
     }
 
 
+@pytest.mark.parametrize("raw_rate,expected", [("", 1.0), ("0.25", 0.25), ("not-a-number", 1.0), ("-0.1", 1.0), ("1.5", 1.0), ("nan", 1.0), ("inf", 1.0)])
+def test_browser_config_handles_blank_and_invalid_env_values(browser_app, monkeypatch, raw_rate, expected):
+    client, _ = browser_app
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "")
+    monkeypatch.setenv("FARO_SAMPLE_RATE", raw_rate)
+
+    response = client.get("/telemetry/config")
+
+    assert response.status_code == 200
+    assert response.json == {
+        "enabled": True,
+        "app_name": "mdv-browser",
+        "sample_rate": expected,
+    }
+
+
 def test_posts_from_this_site_reach_alloy_with_the_api_key(browser_app):
     client, forwarded = browser_app
 
-    response = client.post("/telemetry/faro", data=b'{"meta":{}}', headers=SAME_SITE, content_type="application/json")
+    response = client.post(
+        "/telemetry/faro",
+        data=b'{"meta":{}}',
+        headers={**SAME_SITE, "Content-Encoding": "gzip"},
+        content_type="application/json",
+    )
 
     assert response.status_code == 202
-    [(url, data, headers)] = forwarded
+    [(url, data, headers, timeout, allow_redirects)] = forwarded
     assert url == "http://alloy:12347/collect"
     assert data == b'{"meta":{}}'
     assert headers["X-API-Key"] == "secret"
+    assert "Content-Encoding" not in headers
+    assert timeout == (2, 5)
+    assert allow_redirects is False
+
+
+def test_upstream_failure_returns_502(monkeypatch):
+    requests = pytest.importorskip("requests")
+    monkeypatch.setenv("FARO_COLLECTOR_URL", "http://alloy:12347/collect")
+
+    def fail_post(self, url, data, headers, timeout, allow_redirects):
+        raise requests.ConnectionError("alloy down")
+
+    monkeypatch.setattr(requests.Session, "post", fail_post)
+    app = Flask(__name__)
+    telemetry.register_browser_telemetry(app)
+
+    response = app.test_client().post("/telemetry/faro", data="{}", headers=SAME_SITE)
+
+    assert response.status_code == 502
 
 
 @pytest.mark.parametrize(
@@ -130,6 +190,11 @@ def test_posts_from_this_site_reach_alloy_with_the_api_key(browser_app):
     [
         {"Sec-Fetch-Site": "cross-site"},
         {"Origin": "https://elsewhere.example"},
+        {"Origin": "https://"},
+        {"Origin": "://"},
+        {"Origin": "localhost"},
+        {"Origin": "http://localhost/path"},
+        {"Origin": "ftp://localhost"},
         {},
     ],
 )
@@ -149,6 +214,25 @@ def test_older_browsers_pass_when_origin_matches_the_host(browser_app):
     assert len(forwarded) == 1
 
 
+def test_older_browsers_match_last_x_forwarded_host_entry(browser_app):
+    client, forwarded = browser_app
+
+    response = client.post(
+        "/telemetry/faro",
+        data="{}",
+        headers={"Origin": "https://mdv.example.org", "X-Forwarded-Host": "spoofed.example, mdv.example.org"},
+    )
+    refused = client.post(
+        "/telemetry/faro",
+        data="{}",
+        headers={"Origin": "https://spoofed.example", "X-Forwarded-Host": "spoofed.example, mdv.example.org"},
+    )
+
+    assert response.status_code == 202
+    assert refused.status_code == 403
+    assert len(forwarded) == 1
+
+
 def test_large_posts_are_refused(browser_app):
     client, forwarded = browser_app
 
@@ -156,6 +240,27 @@ def test_large_posts_are_refused(browser_app):
 
     assert response.status_code == 413
     assert forwarded == []
+
+
+def test_chunked_posts_are_allowed_within_limit_and_refused_when_oversized(browser_app):
+    from werkzeug.test import EnvironBuilder
+
+    client, forwarded = browser_app
+
+    def chunked_environ(payload: bytes):
+        env = EnvironBuilder(path="/telemetry/faro", method="POST", headers=list(SAME_SITE.items())).get_environ()
+        env.pop("CONTENT_LENGTH", None)
+        env["wsgi.input"] = io.BytesIO(payload)
+        env["wsgi.input_terminated"] = True
+        return env
+
+    ok_resp = client.open(chunked_environ(b'{"ok":1}'))
+    big_resp = client.open(chunked_environ(b"x" * (256 * 1024 + 1)))
+
+    assert ok_resp.status_code == 202
+    assert big_resp.status_code == 413
+    assert len(forwarded) == 1
+    assert forwarded[0][1] == b'{"ok":1}'
 
 
 def test_one_address_cannot_post_beyond_its_burst(browser_app, monkeypatch):
@@ -187,6 +292,32 @@ def test_a_client_cannot_reset_its_limit_by_spoofing_forwarded_for(browser_app, 
     ]
 
     assert statuses[100] == 429
+
+
+def test_rate_limit_buckets_evict_lru_at_cap(monkeypatch):
+    monkeypatch.setattr(telemetry, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
+
+    assert telemetry._take_token(buckets, "a", max_buckets=2) is True
+    assert telemetry._take_token(buckets, "b", max_buckets=2) is True
+    # Touch "a" so "b" becomes least recently used.
+    assert telemetry._take_token(buckets, "a", max_buckets=2) is True
+    assert telemetry._take_token(buckets, "c", max_buckets=2) is True
+
+    assert list(buckets.keys()) == ["a", "c"]
+
+
+def test_global_rate_limit_caps_aggregate_traffic_across_distinct_addresses(browser_app, monkeypatch):
+    client, _ = browser_app
+    monkeypatch.setattr(telemetry, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    monkeypatch.setattr(telemetry, "_BROWSER_GLOBAL_POST_BURST", 3.0)
+
+    statuses = [
+        client.post("/telemetry/faro", data="{}", headers={**SAME_SITE, "X-Forwarded-For": f"203.0.113.{i}"}).status_code
+        for i in range(4)
+    ]
+
+    assert statuses == [202, 202, 202, 429]
 
 
 def test_operations_run_untouched_while_telemetry_is_off(monkeypatch):
@@ -289,17 +420,21 @@ def test_each_greenlet_keeps_its_latest_request_span_until_the_next_one():
     tracer = provider.get_tracer(__name__)
     current = greenlet.getcurrent()
 
-    with tracer.start_as_current_span("request") as request_span:
-        with tracer.start_as_current_span("mdv.get_byte_data"):
-            during = telemetry._request_spans.get(current)
-    # gunicorn sends a file response after the request's span has ended.
-    while_sending = telemetry._request_spans.get(current)
-    with tracer.start_as_current_span("next request") as next_span:
-        pass
+    try:
+        with tracer.start_as_current_span("request") as request_span:
+            with tracer.start_as_current_span("mdv.get_byte_data"):
+                during = telemetry._request_spans.get(current)
+        # gunicorn sends a file response after the request's span has ended.
+        while_sending = telemetry._request_spans.get(current)
+        with tracer.start_as_current_span("next request") as next_span:
+            pass
+        final = telemetry._request_spans.get(current)
+    finally:
+        telemetry._request_spans.pop(current, None)
 
     assert during == request_span.get_span_context()
     assert while_sending == request_span.get_span_context()
-    assert telemetry._request_spans.get(current) == next_span.get_span_context()
+    assert final == next_span.get_span_context()
 
 
 def test_a_blocked_loop_warning_carries_the_blocked_requests_trace_id(caplog):
@@ -316,7 +451,7 @@ def test_a_blocked_loop_warning_carries_the_blocked_requests_trace_id(caplog):
     finally:
         logging.setLogRecordFactory(original_factory)
 
-    assert [getattr(r, "trace_id") for r in caplog.records] == [format(0xAB, "032x"), ""]
+    assert [getattr(r, TRACE_ID_RECORD_ATTR) for r in caplog.records] == [format(0xAB, "032x"), ""]
 
 
 def test_an_unsampled_request_replaces_the_previous_requests_span():
@@ -332,6 +467,7 @@ def test_an_unsampled_request_replaces_the_previous_requests_span():
     FlaskInstrumentor().instrument_app(app, tracer_provider=TracerProvider(sampler=ALWAYS_OFF))
     app.before_request(telemetry._remember_request_span)
     seen = {}
+    current = greenlet.getcurrent()
 
     @app.get("/")
     def index():
@@ -339,10 +475,184 @@ def test_an_unsampled_request_replaces_the_previous_requests_span():
         seen["remembered"] = telemetry._request_spans.get(greenlet.getcurrent())
         return ""
 
-    telemetry._request_spans[greenlet.getcurrent()] = SpanContext(trace_id=0xAB, span_id=0xCD, is_remote=False)
+    telemetry._request_spans[current] = SpanContext(trace_id=0xAB, span_id=0xCD, is_remote=False)
     try:
         app.test_client().get("/")
     finally:
         FlaskInstrumentor().uninstrument_app(app)
+        telemetry._request_spans.pop(current, None)
 
     assert seen["remembered"] == seen["request"]
+
+
+def test_name_span_after_project_route_renames_span_and_sets_http_route():
+    pytest.importorskip("opentelemetry.instrumentation.flask")
+    from opentelemetry.instrumentation.flask import FlaskInstrumentor
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.semconv.attributes.http_attributes import HTTP_ROUTE
+
+    spans = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(spans))
+    app = Flask(__name__)
+    FlaskInstrumentor().instrument_app(app, tracer_provider=provider)
+    app.after_request(telemetry._name_span_after_project_route)
+
+    @app.get("/project/<project_id>/<path:subpath>")
+    def project_route(project_id, subpath):
+        endpoint = request.url_rule.endpoint if request.url_rule else None
+        methods = request.url_rule.methods if request.url_rule else None
+        request.url_rule = Rule("/project/<project_id>/get_data", endpoint=endpoint, methods=methods)
+        return "ok"
+
+    try:
+        assert app.test_client().get("/project/42/get_data").status_code == 200
+    finally:
+        FlaskInstrumentor().uninstrument_app(app)
+
+    [span] = spans.get_finished_spans()
+    assert span.name == "GET /project/<project_id>/get_data"
+    assert span.attributes is not None
+    assert span.attributes[HTTP_ROUTE] == "/project/<project_id>/get_data"
+
+
+def test_excluded_telemetry_request_suppresses_sqlalchemy_spans_and_clears_request_span():
+    pytest.importorskip("opentelemetry.instrumentation.flask")
+    pytest.importorskip("opentelemetry.instrumentation.sqlalchemy")
+    greenlet = pytest.importorskip("greenlet")
+    from opentelemetry.instrumentation.flask import FlaskInstrumentor
+    from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.trace import SpanContext
+    from sqlalchemy import create_engine, text
+
+    spans = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(spans))
+    telemetry._remember_request_spans(provider)
+
+    engine = create_engine("sqlite:///:memory:")
+    SQLAlchemyInstrumentor().instrument(engine=engine, tracer_provider=provider)
+    app = Flask(__name__)
+    FlaskInstrumentor().instrument_app(app, tracer_provider=provider, excluded_urls=telemetry._EXCLUDED_URLS)
+    app.before_request(telemetry._suppress_excluded_request_telemetry)
+    app.teardown_request(telemetry._restore_excluded_request_telemetry)
+    app.before_request(telemetry._remember_request_span)
+
+    @app.before_request
+    def auth_db_lookup():
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+
+    @app.get("/telemetry/config")
+    def cfg():
+        return {"enabled": False}
+
+    current = greenlet.getcurrent()
+    telemetry._request_spans[current] = SpanContext(trace_id=0xAB, span_id=0xCD, is_remote=False)
+    try:
+        assert app.test_client().get("/telemetry/config").status_code == 200
+        remembered = telemetry._request_spans.get(current)
+    finally:
+        FlaskInstrumentor().uninstrument_app(app)
+        SQLAlchemyInstrumentor().uninstrument(engine=engine)
+        telemetry._request_spans.pop(current, None)
+
+    assert spans.get_finished_spans() == ()
+    assert remembered is None
+
+
+def test_watch_event_loop_spawns_greenlet_from_hub_callback_and_disables_gevent_reports(monkeypatch):
+    pytest.importorskip("opentelemetry.sdk")
+    gevent = pytest.importorskip("gevent")
+    greenlet = pytest.importorskip("greenlet")
+    from gevent import monkey
+    from gevent.events import EventLoopBlocked
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.trace import SpanContext
+    from zope.event import subscribers
+
+    scheduled = []
+    hub = gevent.get_hub()
+    current = greenlet.getcurrent()
+    span_context = SpanContext(trace_id=0x12, span_id=0x34, is_remote=False)
+    prev_print_reports = gevent.config.print_blocking_reports
+    prev_monitor_thread = gevent.config.monitor_thread
+    prev_subscribers_len = len(subscribers)
+
+    monkeypatch.setattr(monkey, "is_module_patched", lambda name: name == "socket")
+    monkeypatch.setattr(hub, "start_periodic_monitoring_thread", lambda: object())
+    monkeypatch.setattr(
+        hub,
+        "loop",
+        SimpleNamespace(run_callback_threadsafe=lambda fn, *args: scheduled.append((fn, args))),
+    )
+    telemetry._request_spans[current] = span_context
+    try:
+        started = telemetry._watch_event_loop(TracerProvider())
+        assert started is True
+        assert gevent.config.print_blocking_reports is False
+
+        on_event = subscribers[-1]
+        on_event(EventLoopBlocked(current, 0.2, ["Blocked Stack", "Info:"], hub=hub))
+    finally:
+        del subscribers[prev_subscribers_len:]
+        gevent.config.print_blocking_reports = prev_print_reports
+        gevent.config.monitor_thread = prev_monitor_thread
+        telemetry._request_spans.pop(current, None)
+
+    assert len(scheduled) == 1
+    callback, args = scheduled[0]
+    assert callback is gevent.spawn
+    assert callable(args[0])
+    assert args[1:] == (0.2, ["Blocked Stack", "Info:"], span_context)
+
+
+def test_operation_survives_resident_memory_failure_and_uses_real_meter_provider(monkeypatch):
+    import os
+
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://alloy:4318")
+    spans = InMemorySpanExporter()
+    tracer_provider = TracerProvider()
+    tracer_provider.add_span_processor(SimpleSpanProcessor(spans))
+    metric_reader = InMemoryMetricReader()
+    meter_provider = MeterProvider(metric_readers=[metric_reader])
+
+    class BrokenProcess:
+        def memory_info(self):
+            raise OSError("proc unavailable")
+
+    monkeypatch.setattr(telemetry, "otel_trace", SimpleNamespace(get_tracer=tracer_provider.get_tracer))
+    monkeypatch.setattr(telemetry, "otel_metrics", SimpleNamespace(get_meter=meter_provider.get_meter))
+    monkeypatch.setattr(telemetry, "_process", (os.getpid(), BrokenProcess()))
+    telemetry._operation_histograms.cache_clear()
+    try:
+        with telemetry.operation("mdv.resilient") as note:
+            note(**{"mdv.bytes": 4})
+    finally:
+        telemetry._operation_histograms.cache_clear()
+
+    [span] = spans.get_finished_spans()
+    assert span.name == "mdv.resilient"
+    assert span.attributes is not None
+    assert "process.memory.change" not in span.attributes
+    metrics_data = metric_reader.get_metrics_data()
+    assert metrics_data is not None
+    metric_names = {
+        m.name
+        for rm in metrics_data.resource_metrics
+        for sm in rm.scope_metrics
+        for m in sm.metrics
+    }
+    assert "mdv.operation.duration" in metric_names
