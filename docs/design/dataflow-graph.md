@@ -70,8 +70,8 @@ Its motivating case is intraspatial's patch grid → zonal statistics → anchor
 
 ### In luma.gl / deck.gl v10 — a GPU graph upstream (to evaluate)
 
-luma.gl's v10 alphas (MDV is on 9.4) are growing a GPU compute graph in `@luma.gl/gpgpu`, and deck.gl
-v10 is starting to build layers on it. Not evaluated yet; recorded so it is weighed before MDV or
+luma.gl 10 (released 2026-11-29; MDV is on 9.4) has a GPU compute graph in `@luma.gl/graph`, and
+deck.gl v10 (alpha) is starting to build layers on it. Not evaluated yet; recorded so it is weighed before MDV or
 intraspatial grows more of its own. As of 2026-11:
 
 - **luma.gl**: `GPUCommandGraph` and graph operations (grouped aggregation and reduction, scatter /
