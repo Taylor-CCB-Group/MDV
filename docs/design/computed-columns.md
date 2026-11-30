@@ -528,11 +528,18 @@ something this design adds. Until relations exist, a patch selection can become 
   - the `{ gate }` form of `rows` and the `gate` kind of `DomainSourceRef` follow today's model.
     They stay valid, but they are one route among several.
 
-  Annotation layers are not all hand-drawn polygons. Magic-wand selection, which is being worked
-  on, makes a region from an image and a seed point and tolerance. Mask painting would make
-  another kind of layer. Such a layer has **provenance of its own**: the image and channel it was
-  grown on, the seed and the tolerance. That makes it a node like any other, with a spatial
-  element as its output. Editing the region by hand afterwards turns it into a stored annotation
+  Annotation layers are not all hand-drawn polygons. intraspatial has a magic wand:
+  - **The design:** `docs/wand-contours-and-lofted-geometry.md`, and xinaesthete/intraspatial#40.
+  - **The region:** pixels whose standardised channel vector is within a tolerance of a picked
+    pixel's. The metric is in `src/gpu/spatial/gramTerrain.ts`.
+  - **Its uses so far:** wand masks are already cross-PCF domains (#43), and there is a
+    distance histogram and area-vs-tolerance curve for choosing the tolerance (#78).
+
+  Mask painting would be another kind of layer. Such a layer has **provenance of its own**: the
+  image and channels, the picked point, the metric and the tolerance. That makes it a node like
+  any other, with a spatial element as its output. The intraspatial note expects TDA on cells to
+  replace the wand as a feature-finder once stores have cells. That changes the op, not the shape:
+  either way, an annotation layer can be a node's output. Editing the region by hand afterwards turns it into a stored annotation
   that records what it started from.
 
   Another manifestation is "compute a new cell segmentation in this area". That is a node whose
