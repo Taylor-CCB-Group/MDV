@@ -3,7 +3,10 @@ import type { FieldName, Quantiles } from "@/charts/charts";
 import { type FieldSpecs, flattenFields } from "@/lib/columnTypeHelpers";
 import type { AxisConfig } from "@/react/scatter_state";
 
-/** The legacy `multi_line_chart` converts to this (see `legacyCharts.ts`). */
+/**
+ * The chart's type. The legacy `multi_line_chart` converts to it when a view loads (see
+ * `legacyCharts.ts`), and is also registered as this chart, which saves itself as this type.
+ */
 export const MULTI_LINE_REACT_TYPE = "multi_line_chart_react";
 
 /** A percentile to trim the x axis to, as a key of a column's `quantiles`. */
@@ -122,6 +125,7 @@ export function adaptMultiLineConfig(original: SavedMultiLineConfig): MultiLineC
     const values = original.values ?? (legacyValue !== undefined ? [legacyValue] : []);
     return {
         ...original,
+        type: MULTI_LINE_REACT_TYPE,
         param: [],
         categories:
             original.categories !== undefined
