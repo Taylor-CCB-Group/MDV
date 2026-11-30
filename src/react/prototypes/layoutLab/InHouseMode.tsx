@@ -29,6 +29,9 @@ type Props = {
     onLayoutChange: (layout: Layout12) => void;
     onMeasured: (m: Measurement) => void;
     renderChart: (chartId: string) => ReactNode;
+    selectedChartId?: string;
+    onSelectChart?: (chartId: string) => void;
+    onColumnsChange?: (columns: number) => void;
 };
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -54,6 +57,7 @@ type Gesture = {
 const CANCEL = ".ciview-chart-icon, .ciview-menu-icon, input, select, button, textarea, a";
 /** extra rows below the last card while dragging, so there is somewhere to drag to */
 const DRAG_SLACK_ROWS = 6;
+const COLUMN_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
 function place(el: HTMLElement, b: Box) {
     el.style.transform = `translate(${b.left}px, ${b.top}px)`;
@@ -61,7 +65,16 @@ function place(el: HTMLElement, b: Box) {
     el.style.height = `${b.height}px`;
 }
 
-export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured, renderChart }: Props) {
+export default function InHouseMode({
+    charts,
+    layout,
+    onLayoutChange,
+    onMeasured,
+    renderChart,
+    selectedChartId,
+    onSelectChart,
+    onColumnsChange,
+}: Props) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const gridRef = useRef<HTMLDivElement>(null);
     const phRef = useRef<HTMLDivElement>(null);
@@ -82,6 +95,7 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
 
     const cols = width ? colsFor(width) : COLS;
     const editable = cols === COLS;
+    useEffect(() => onColumnsChange?.(cols), [cols, onColumnsChange]);
     const items = useMemo(() => layoutAt(layout, cols), [layout, cols]);
     const boxOf = (r: Rect): Box => toPx(r, width, cols);
     const bottomOf = (list: Item[]) => Math.max(0, ...list.map((it) => boxOf(it).top + boxOf(it).height)) + GAP_PX;
@@ -288,6 +302,18 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
     return (
         <div ref={scrollRef} className="lab-scroll lab-canvas">
             <div ref={gridRef} className="lab-grid" style={{ height, minHeight: "100%" }} data-cols={cols}>
+                <div className="lab-guides" aria-hidden="true">
+                    {width > 0 &&
+                        COLUMN_NUMBERS.slice(0, cols).map((column) => {
+                            const colWidth = (width - GAP_PX * (cols + 1)) / cols;
+                            return (
+                                <span
+                                    key={column}
+                                    style={{ left: GAP_PX + (column - 1) * (colWidth + GAP_PX), width: colWidth }}
+                                />
+                            );
+                        })}
+                </div>
                 <div ref={phRef} className="lab-ph" />
                 {width > 0 &&
                     charts.map((c) => {
@@ -303,7 +329,7 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
                                     if (el) cards.current.set(c.id, el);
                                     else cards.current.delete(c.id);
                                 }}
-                                className="lab-card"
+                                className={`lab-card${selectedChartId === c.id ? " selected" : ""}`}
                                 style={{
                                     transform: `translate(${b.left}px, ${b.top}px)`,
                                     width: b.width,
@@ -315,6 +341,7 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
                                 aria-label={`${c.title}: column ${it.x + 1}, row ${it.y + 1}, ${it.w} wide, ${it.h} tall`}
                                 onKeyDown={(e) => onCardKey(e, c.id)}
                                 onPointerDown={(e) => {
+                                    onSelectChart?.(c.id);
                                     const t = e.target as HTMLElement;
                                     if (t.closest(".ciview-chart-titlebar") && !t.closest(CANCEL))
                                         begin(e, c.id, "move");

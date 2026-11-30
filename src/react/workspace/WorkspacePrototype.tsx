@@ -6,13 +6,86 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { chartDragSetting, workspacePreviewSetting } from "@/lib/browserSettings";
 import InHouseMode from "@/react/prototypes/layoutLab/InHouseMode";
 import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
-import type { LegacyChartAdapter } from "./LegacyChartAdapter";
+import type { LegacyChartAdapter, LegacyDataSourceSummary } from "./LegacyChartAdapter";
 import WorkspaceChartHost from "./WorkspaceChartHost";
-import { WorkspaceSession } from "./WorkspaceSession";
+import { WorkspaceSession, type WorkspaceSnapshot } from "./WorkspaceSession";
 import "@/react/prototypes/layoutLab/layoutLab.css";
 import "./workspacePrototype.css";
 
 type DragMode = "view" | "select";
+
+function ViewControls({ adapter, snapshot }: { adapter: LegacyChartAdapter; snapshot: WorkspaceSnapshot }) {
+    return (
+        <nav className="workspace-viewtabs" aria-label="Project views">
+            <button type="button" className="workspace-status-icon" title="Add view" onClick={() => adapter.addView()}>
+                <span aria-hidden="true">＋</span>
+                <span className="sr-only">Add view</span>
+            </button>
+            <details className="workspace-status-menu">
+                <summary className="workspace-status-icon" title="All views" aria-label="All views">
+                    ☰
+                </summary>
+                <div className="workspace-popover workspace-view-list" role="menu">
+                    {snapshot.availableViews.map((viewId) => (
+                        <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={viewId === snapshot.viewId}
+                            key={viewId}
+                            disabled={snapshot.status === "loading"}
+                            onClick={() => adapter.openView(viewId)}
+                        >
+                            {viewId}
+                        </button>
+                    ))}
+                </div>
+            </details>
+            <div className="workspace-viewtab-strip" role="tablist">
+                {snapshot.availableViews.map((viewId) => (
+                    <button
+                        type="button"
+                        role="tab"
+                        key={viewId}
+                        aria-selected={viewId === snapshot.viewId}
+                        disabled={snapshot.status === "loading"}
+                        title={viewId}
+                        onClick={() => adapter.openView(viewId)}
+                    >
+                        {viewId}
+                    </button>
+                ))}
+            </div>
+        </nav>
+    );
+}
+
+function DataSourceSummary({ dataSources }: { dataSources: readonly LegacyDataSourceSummary[] }) {
+    return (
+        <details className="workspace-status-menu workspace-data-menu">
+            <summary title="Data-source row counts">
+                {dataSources.length} data source{dataSources.length === 1 ? "" : "s"}
+            </summary>
+            <div className="workspace-popover workspace-data-list">
+                {dataSources.map((dataSource) => {
+                    const percent = dataSource.total ? (100 * dataSource.filtered) / dataSource.total : 0;
+                    return (
+                        <div className="workspace-data-row" key={dataSource.name}>
+                            <div>
+                                <strong>{dataSource.name}</strong>
+                                <span>
+                                    {dataSource.filtered.toLocaleString()} / {dataSource.total.toLocaleString()}
+                                </span>
+                            </div>
+                            <span className="workspace-data-bar">
+                                <i style={{ width: `${percent}%` }} />
+                            </span>
+                        </div>
+                    );
+                })}
+            </div>
+        </details>
+    );
+}
 
 export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAdapter }) {
     const [session] = useState(() => new WorkspaceSession(adapter.snapshot()));
@@ -21,6 +94,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     const [copied, setCopied] = useState(false);
     const [theme, setTheme] = useState(adapter.getTheme());
     const [dragMode, setDragMode] = useState<DragMode>(chartDragSetting.get());
+    const [columns, setColumns] = useState(12);
 
     useEffect(
         () =>
@@ -125,6 +199,9 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                                 dsName: chart.dataSource,
                             }))}
                             layout={snapshot.layout}
+                            selectedChartId={snapshot.selectedChartIds[0]}
+                            onSelectChart={(chartId) => session.selectChart(chartId)}
+                            onColumnsChange={setColumns}
                             onLayoutChange={(layout) => session.setLayout(layout)}
                             onMeasured={setMeasurement}
                             renderChart={renderChart}
@@ -134,26 +211,10 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
             </div>
 
             <footer className="workspace-statusbar">
-                <nav className="workspace-viewtabs" aria-label="Project views">
-                    {snapshot.availableViews.map((viewId) => (
-                        <button
-                            type="button"
-                            key={viewId}
-                            aria-current={viewId === snapshot.viewId ? "page" : undefined}
-                            disabled={snapshot.status === "loading"}
-                            onClick={() => adapter.openView(viewId)}
-                        >
-                            {viewId}
-                        </button>
-                    ))}
-                </nav>
+                <ViewControls adapter={adapter} snapshot={snapshot} />
                 <span className="workspace-spacer" />
-                {snapshot.dataSources.map((dataSource) => (
-                    <span className="workspace-count" key={dataSource.name}>
-                        {dataSource.name}: <strong>{dataSource.filtered.toLocaleString()}</strong> /{" "}
-                        {dataSource.total.toLocaleString()}
-                    </span>
-                ))}
+                <span className="workspace-layout-status">{columns}-column grid</span>
+                <DataSourceSummary dataSources={snapshot.dataSources} />
                 <span className="workspace-count">{snapshot.charts.length} charts</span>
             </footer>
         </div>

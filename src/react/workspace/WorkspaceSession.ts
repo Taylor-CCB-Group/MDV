@@ -56,6 +56,11 @@ export class WorkspaceSession {
         this.emit();
     }
 
+    selectChart(chartId: string) {
+        this.state = { ...this.state, selectedChartIds: [chartId] };
+        this.emit();
+    }
+
     setLayout(layout: Layout12) {
         this.state = { ...this.state, layout, dirty: true };
         this.emit();

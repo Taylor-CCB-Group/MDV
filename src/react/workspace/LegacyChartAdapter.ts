@@ -91,6 +91,10 @@ export class LegacyChartAdapter {
         this.cm.changeView(viewId);
     }
 
+    addView() {
+        this.cm.viewManager.checkAndAddView();
+    }
+
     getTheme(): "dark" | "light" {
         return this.cm.theme === "dark" ? "dark" : "light";
     }
