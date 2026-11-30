@@ -37,7 +37,7 @@ export function resetSpatialChartOpened(chart: object) {
     openedAt.set(chart, performance.now());
 }
 
-/** Mark `first` as inapplicable (e.g. chart started in region/density grid mode). */
+/** Mark `first` as inapplicable (e.g. chart started in region/cell grid mode). */
 export function skipSpatialFirstLoad(chart: object) {
     firstLoaded.add(chart);
 }

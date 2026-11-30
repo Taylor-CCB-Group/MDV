@@ -310,7 +310,7 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
         chart,
         describeLoad,
         renderer.isLoading,
-        Boolean(densityGrid),
+        Boolean(cellGrid),
     );
 
     const timedDeckProps = useMemo(

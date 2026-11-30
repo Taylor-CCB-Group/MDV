@@ -153,6 +153,20 @@ describe("useSpatialLoadTiming", () => {
         deckRef.current = deckAt(0, true);
         gridAfterRender();
         expect(recordSpatialLoaded).not.toHaveBeenCalled();
+
+        // Also when `skipFirst` is passed to `useSpatialLoadTiming` (e.g. cellGrid mode)
+        // and later turned off.
+        const cellGridChart = {};
+        renderHook(() => useMarkSpatialChartOpened(cellGridChart));
+        const { result: cellGridResult, rerender: rerenderCellGrid } = renderHook(
+            ({ skipFirst }) => useSpatialLoadTiming(deckRef, cellGridChart, describeLoad, false, skipFirst),
+            { initialProps: { skipFirst: true } },
+        );
+        rerenderCellGrid({ skipFirst: false });
+        now = 12000;
+        deckRef.current = deckAt(0, true);
+        cellGridResult.current();
+        expect(recordSpatialLoaded).not.toHaveBeenCalled();
     });
 
     it("short-circuits per-frame work when both perf and browser telemetry are off", () => {
