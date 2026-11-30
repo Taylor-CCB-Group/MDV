@@ -36,6 +36,7 @@ import { deserialiseParam, getConcreteFieldNames, withLoadedColumns } from "./ch
 import ViewDialogWrapper from "./dialogs/ViewDialogWrapper";
 import { ensureLazyChartTypeRegistered } from "./lazyChartRegistrations";
 import ViewManager from "./ViewManager";
+import { appendChartConfigs, copyChartConfig, FailedCharts } from "./viewChartConfigs";
 import {
     allSettledWithin,
     linkCycleMembers,
@@ -263,6 +264,8 @@ export class ChartManager {
         //  dataSource - the data source associated with it
         /** @type {{[id: string]: {chart: import("./charts").Chart, win: Window | null, dataSource: import("./charts").DataSource}}} */
         this.charts = {};
+        /** Charts in the current view that failed to build, so that saving the view keeps them */
+        this.failedCharts = new FailedCharts();
 
         const c = this.config;
         c.chart_color = c.chart_color || "white";
@@ -645,6 +648,8 @@ export class ChartManager {
     }
 
     async _init(view, firstTime = false) {
+        // the view's charts are built again below, and any that fail are recorded again
+        this.failedCharts.clear();
         //no initial view just make one with all available
         //DataSources but no charts
         if (!view) {
@@ -1123,7 +1128,6 @@ export class ChartManager {
         const initialCharts = {};
         const updatedColumns = {};
         const metadata = {};
-        const chartErrors = [];
         // const twidth = this.contentDiv.offsetWidth;
         for (const ds of this.dataSources) {
             if (ds.contentDiv) {
@@ -1143,26 +1147,12 @@ export class ChartManager {
                 }
             }
         }
-        for (const chid in this.charts) {
-            const chInfo = this.charts[chid];
-            const chart = chInfo.chart;
-            try {
-                // as of now, some charts throw errors when calling getConfig()
-                // in particular, if they haven't finished loading properly
-                const config = chart.getConfig();
-                const div = chart.getDiv();
-                const d = this.viewData.dataSources[chInfo.dataSource.name];
-                if (d?.layout === "gridstack") {
-                    //this is handled by gridstack now
-                } else {
-                    config.position = [div.offsetLeft, div.offsetTop];
-                }
-                initialCharts[chInfo.dataSource.name].push(config);
-            } catch (error) {
-                console.error(`chart ${chid} failed to getConfig - ${error.message}`);
-                chartErrors.push(error);
-            }
-        }
+        const chartErrors = appendChartConfigs(
+            initialCharts,
+            this.charts,
+            this.failedCharts,
+            (dsName) => this.viewData.dataSources[dsName]?.layout === "gridstack",
+        );
 
         const view = JSON.parse(JSON.stringify(this.viewData));
         view.initialCharts = initialCharts;
@@ -1593,6 +1583,8 @@ export class ChartManager {
      * a chart has been loaded
      */
     async addChart(dataSource, config, notify = false) {
+        // building the chart changes its config, so keep it as it was in case the chart fails to build
+        const originalConfig = copyChartConfig(config);
         if (!BaseChart.types[config.type]) {
             await ensureLazyChartTypeRegistered(config.type);
         }
@@ -1695,6 +1687,8 @@ export class ChartManager {
                 error,
             });
             this.clearInfoAlerts();
+            // a chart that failed after it was added is saved from this.charts like any other
+            const failedChart = this.charts[config.id] ? null : this.failedCharts.add(dataSource, originalConfig);
             spinner.remove();
             ellipsis.remove();
             div.style.border = "1px solid var(--border_menu_bar_color)";
@@ -1763,6 +1757,7 @@ export class ChartManager {
                             this._removeLinks(chart);
                             this._callListeners("chart_removed", chart);
                         }
+                        if (failedChart) this.failedCharts.remove(failedChart);
                         div.remove();
                     },
                 },
@@ -2192,6 +2187,7 @@ export class ChartManager {
             }
             allCharts.push([ch.chart, ch.window]);
         }
+        this.failedCharts.clear(dataSources ?? undefined);
         for (const ci of allCharts) {
             try {
                 if (ci[1]) {
