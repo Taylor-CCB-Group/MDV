@@ -206,15 +206,48 @@ export const ChartGridConfigSchema = chartGridConfigSchema(["densityFields"]);
 
 export type ChartGridConfig = z.infer<typeof ChartGridConfigSchema>;
 
+const ColorGridSplitSchema = z
+    .enum(["columns", "categories"])
+    .optional()
+    .describe(
+        'With `by: "color_fields"`: a cell per colour column, each colouring every point by its column (`columns`, the default), or a cell per category of the first colour column, each drawing that category\'s points (`categories`; a `text` or `text16` column)',
+    );
+
+/** The deck scatter plot's grid: a cell per density field, or cells made from its colour. */
+const HideEmptyCellsSchema = z
+    .boolean()
+    .optional()
+    .describe(
+        'With a cell per category (`split: "categories"`) or per region (`by: "region"`): false keeps cells with no rows left after filtering, which are otherwise left out',
+    );
+
+export const DeckScatterGridConfigSchema = chartGridConfigSchema(["densityFields", "color_fields"]).extend({
+    split: ColorGridSplitSchema,
+    hide_empty: HideEmptyCellsSchema,
+});
+
 /**
- * The SpatialData chart's grid: a cell per density field, or a cell per region (each region's
- * SpatialData drawn with the chart's layers, and its own rows).
+ * The SpatialData chart's grid: a cell per density field, cells made from its colour (each drawing
+ * its data points over the whole render stack), cells made from a shapes or labels layer's fill
+ * colour (each drawing its own copy of the layer), or a cell per region (each region's SpatialData
+ * drawn with the chart's layers, and its own rows).
  */
-export const SpatialDataGridConfigSchema = chartGridConfigSchema(["densityFields", "region"]).extend({
-    hide_empty: z
-        .boolean()
+export const SpatialDataGridConfigSchema = chartGridConfigSchema([
+    "densityFields",
+    "color_fields",
+    "layer_fill",
+    "region",
+]).extend({
+    split: ColorGridSplitSchema.describe(
+        'With `by: "color_fields"` or `by: "layer_fill"`: a cell per colour column (`columns`, the default), or a cell per category of the first colour column (`categories`; a `text` or `text16` column)',
+    ),
+    layer: z
+        .string()
         .optional()
-        .describe('With `by: "region"`: leave out regions with no rows left after filtering'),
+        .describe(
+            'With `by: "layer_fill"`: the render stack entry id of the shapes or labels layer whose fill colour makes the cells; each cell draws its own copy of the layer',
+        ),
+    hide_empty: HideEmptyCellsSchema,
     link_views: z
         .boolean()
         .optional()
@@ -293,6 +326,10 @@ const DeckScatterSharedConfigSchema = BaseConfigSchema.extend({
     ...ChartColorConfigSchema.shape,
     ...TooltipConfigSchema.shape,
     ...ContourScatterConfigSchema.shape,
+    color_fields: FieldSpecsSchema.optional().describe(
+        'Columns the points are coloured by: one view by the first, or a grid of them (`grid.by: "color_fields"`). Replaces `color_by`, which older configs have instead',
+    ),
+    grid: DeckScatterGridConfigSchema.nullable().optional(),
     course_radius: z.number().positive().optional().describe("Coarse multiplier applied to the scatter point radius"),
     radius: z.number().positive().optional().describe("Scatter point radius"),
     opacity: z.number().min(0).max(1).optional().describe("Scatter point opacity"),
@@ -320,7 +357,14 @@ const DeckScatterSharedConfigSchema = BaseConfigSchema.extend({
         .nullable()
         .optional()
         .describe(
-            "2D only: mark the pointer with a horizontal and a vertical line, in every cell of a density grid (default true)",
+            "2D only: mark the pointer with a horizontal and a vertical line, in every cell of a grid (not a region grid; default true)",
+        ),
+    grey_other_categories: z
+        .boolean()
+        .nullable()
+        .optional()
+        .describe(
+            "In a grid with a cell per category: also draw the other categories, dimmed: points in grey under each cell's own, a layer's shapes or labels faded (default false)",
         ),
     point_shape: z.enum(["circle", "square", "gaussian"]).optional().describe("Scatter point rendering shape"),
     axis_scaling: z
@@ -444,6 +488,44 @@ export const TableConfigSchema = BaseConfigSchema.extend({
     type: z.literal("table").describe("Table chart type"),
     // Additional table specific properties
 }).describe("Configuration for data tables displaying tabular information");
+
+export const TableNumericDisplaySchema = z
+    .discriminatedUnion("mode", [
+        z.object({ mode: z.literal("number") }),
+        z.object({
+            mode: z.literal("bar").describe("The number with a bar spanning the column's min to max"),
+        }),
+        z.object({
+            mode: z.literal("diverging").describe("The number with a bar from zero, for signed values"),
+            limit: z
+                .number()
+                .positive()
+                .optional()
+                .describe("Fixed range of -limit to +limit; without it the range follows the column's data"),
+        }),
+    ])
+    .describe("How the values of a numeric table column are displayed");
+
+export const TableSortSchema = z.object({
+    columnId: z.string().describe("Field the table is sorted by"),
+    ascending: z.boolean().describe("Sort direction"),
+    absolute: z.boolean().optional().describe("Sort a numeric column by absolute value"),
+});
+
+export const TableChartReactConfigSchema = BaseConfigSchema.extend({
+    type: z.literal("table_chart_react").describe("Table chart type"),
+    include_index: z.boolean().nullable().optional().describe("Whether to show the row index column"),
+    column_widths: z.record(z.string(), z.number()).optional().describe("Column widths in pixels, by field"),
+    order: z.record(z.string(), z.number()).optional().describe("Column positions, by field"),
+    sort: TableSortSchema.nullable().optional().describe("Current sort of the table"),
+    column_display: z
+        .record(z.string(), TableNumericDisplaySchema)
+        .optional()
+        .describe("Display options of numeric columns, by field; columns not listed show plain numbers"),
+}).describe("Configuration for the data table");
+
+export type TableNumericDisplay = z.infer<typeof TableNumericDisplaySchema>;
+export type TableSort = z.infer<typeof TableSortSchema>;
 
 export const TextBoxConfigSchema = BaseConfigSchema.extend({
     type: z.enum(["text_box_chart", "text_box"]).describe("Text box chart type"),
@@ -618,6 +700,7 @@ registerChartConfigSchema("box_plot", BoxPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("violin_plot", ViolinPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("pie_chart", PieChartConfigSchema, { version: "1" });
 registerChartConfigSchema("table", TableConfigSchema, { version: "1" });
+registerChartConfigSchema("table_chart_react", TableChartReactConfigSchema, { version: "1" });
 registerChartConfigSchema("text_box_chart", TextBoxConfigSchema, { version: "1" });
 registerChartConfigSchema("text_box", TextBoxConfigSchema, { version: "1" });
 registerChartConfigSchema("wordcloud", WordcloudConfigSchema, { version: "1" });
