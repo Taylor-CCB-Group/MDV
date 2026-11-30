@@ -43,6 +43,13 @@ column is. A gene set by tag is already a three-step chain through it: tag colum
 genes datasource → rows-as-columns query → `FieldSpecs` in a chart. Nothing names that chain or lets
 a second one coexist in a view.
 
+[computed-columns.md](computed-columns.md) designs the computed counterpart:
+- columns and derived datasources defined by a serialised node, with op, inputs by reference,
+  params and an output schema;
+- recomputed when an input changes.
+
+Its motivating case is intraspatial's patch grid → zonal statistics → anchor screen.
+
 ### In intraspatial — the substrate, on the compute side
 
 - **Operation graph** (`src/gpu/graph/`, docs-site "Operation graphs"): typed ports, edges derived
