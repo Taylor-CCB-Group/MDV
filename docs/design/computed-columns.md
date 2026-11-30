@@ -511,11 +511,11 @@ something this design adds. Until relations exist, a patch selection can become 
 
 Each step is useful alone:
 
-0. **Release intraspatial 0.4.0 and adopt it in MDV.** Nothing in this design has to come first.
-   Adopting it means three things:
-   - bump `intraspatial` and `@intraspatial/deck` together;
-   - pass `fillRule: "evenodd"` where lassos become domains;
-   - optionally, drop the cross-PCF `Array.from` copies.
+0. **Release intraspatial 0.4.0 and adopt it in MDV.** Done in #725:
+   - `intraspatial` and `@intraspatial/deck` were bumped together;
+   - lassos become domains with `fillRule: "evenodd"`.
+
+   Still open: dropping the cross-PCF `Array.from` copies, which is optional.
 1. **Spec schemas, schema versions and the query registry.** Code: `computedSpec.ts` and its test.
    Then:
    - every datasource entry gets a `schemaVersion`, and a runtime refuses versions newer than it
