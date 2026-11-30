@@ -3,9 +3,9 @@
  * Keep legacy objects private so the workspace can outlive this adapter.
  */
 import type ChartManager from "@/charts/ChartManager";
-import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import type { Layout12 } from "@/react/prototypes/layoutLab/engine";
 import { convertPaneView, type LabChart } from "@/react/prototypes/layoutLab/labShared";
+import { removeDraggable, removeResizable } from "@/utilities/Elements";
 
 export type LegacyChartSummary = {
     id: string;

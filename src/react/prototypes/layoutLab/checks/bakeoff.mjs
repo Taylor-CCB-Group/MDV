@@ -7,9 +7,10 @@
 // Results and screenshots go to artifacts/playwright-cli/layout-lab/bakeoff (gitignored).
 // For each project and engine: open the converted view, check the layout at four widths,
 // drag and resize with real mouse input paced at ~60Hz, save, reload and compare.
-import { chromium } from "@playwright/test";
+
 import fs from "node:fs";
 import path from "node:path";
+import { chromium } from "@playwright/test";
 
 const base = process.env.LAB_URL ?? "http://localhost:5170";
 const out = path.resolve("artifacts/playwright-cli/layout-lab/bakeoff");
@@ -51,9 +52,21 @@ async function open(page, p, engine, { clear = false } = {}) {
 /** Overlaps and items past the grid edge, from the DOM, plus the column count. */
 async function check(page) {
     return page.evaluate(() => {
-        const cards = [...document.querySelectorAll(".lab-grid > .lab-card, .lab-gs > .grid-stack-item, .lab-rgl .react-grid-item")].map((el) => {
+        const cards = [
+            ...document.querySelectorAll(
+                ".lab-grid > .lab-card, .lab-gs > .grid-stack-item, .lab-rgl .react-grid-item",
+            ),
+        ].map((el) => {
             const r = el.getBoundingClientRect();
-            return { id: el.dataset.id ?? el.getAttribute("gs-id"), l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height };
+            return {
+                id: el.dataset.id ?? el.getAttribute("gs-id"),
+                l: r.left,
+                r: r.right,
+                t: r.top,
+                b: r.bottom,
+                w: r.width,
+                h: r.height,
+            };
         });
         const grid = document.querySelector(".lab-grid, .lab-gs, .lab-rgl .react-grid-layout").getBoundingClientRect();
         const bad = [];
@@ -61,7 +74,8 @@ async function check(page) {
             if (a.r > grid.right + 1 || a.l < grid.left - 1) bad.push(`${a.id} outside`);
             if (a.w < 40 || a.h < 40) bad.push(`${a.id} too small ${Math.round(a.w)}x${Math.round(a.h)}`);
             for (const b of cards)
-                if (a.id < b.id && a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1) bad.push(`${a.id} overlaps ${b.id}`);
+                if (a.id < b.id && a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1)
+                    bad.push(`${a.id} overlaps ${b.id}`);
         }
         // charts whose own div did not follow its slot
         for (const el of document.querySelectorAll(".lab-root .ciview-chart-panel, .lab-root [id^='chart']")) {
@@ -160,21 +174,22 @@ for (const p of smoke ? PROJECTS.slice(0, 1) : PROJECTS) {
                 ? { x: hb.x + hb.width / 2, y: Math.max(hb.y + 20, Math.min(hb.y + hb.height / 2, 700)) }
                 : { x: 0, y: 0 };
             if (hb) {
-            r.resizeHandleHit = await page.evaluate(
-                ({ x, y }) => document.elementFromPoint(x, y)?.className ?? null,
-                handle,
-            );
-            await page.mouse.move(handle.x, handle.y);
-            await page.waitForTimeout(200);
-            await pacedDrag(page, handle, { x: handle.x + 200, y: handle.y });
-            r.gestures.push({ kind: "resize", ...((await lastMeasurement(page)) ?? { missed: true }) });
+                r.resizeHandleHit = await page.evaluate(
+                    ({ x, y }) => document.elementFromPoint(x, y)?.className ?? null,
+                    handle,
+                );
+                await page.mouse.move(handle.x, handle.y);
+                await page.waitForTimeout(200);
+                await pacedDrag(page, handle, { x: handle.x + 200, y: handle.y });
+                r.gestures.push({ kind: "resize", ...((await lastMeasurement(page)) ?? { missed: true }) });
             }
             r.afterResize = await check(page);
             r.spatialPerf = await page.evaluate(() => {
                 const s = window.__spatialPerf;
                 if (!s) return null;
                 const o = {};
-                for (const [k, v] of Object.entries(s)) if (/loadRenderData|render:spatial/.test(k)) o[k] = v.count ?? v;
+                for (const [k, v] of Object.entries(s))
+                    if (/loadRenderData|render:spatial/.test(k)) o[k] = v.count ?? v;
                 return o;
             });
 
@@ -186,7 +201,8 @@ for (const p of smoke ? PROJECTS.slice(0, 1) : PROJECTS) {
             const after = await page.evaluate(() => ({ layout: window.__labLayout, saved: window.__labSaved }));
             await page.waitForTimeout(1000);
             const settled = await page.evaluate(() => window.__labLayout);
-            const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+            const same = (a, b) =>
+                JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
             r.reload = {
                 savedMatches: same(before, after.saved ?? {}),
                 loadedMatches: same(before, after.layout ?? {}),
@@ -200,5 +216,15 @@ for (const p of smoke ? PROJECTS.slice(0, 1) : PROJECTS) {
         await page.close();
     }
 }
-fs.writeFileSync(path.join(out, smoke ? "smoke.json" : process.env.BAKEOFF_ENGINES ? `results-${process.env.BAKEOFF_ENGINES}.json` : "results.json"), JSON.stringify(results, null, 2));
+fs.writeFileSync(
+    path.join(
+        out,
+        smoke
+            ? "smoke.json"
+            : process.env.BAKEOFF_ENGINES
+              ? `results-${process.env.BAKEOFF_ENGINES}.json`
+              : "results.json",
+    ),
+    JSON.stringify(results, null, 2),
+);
 await browser.close();

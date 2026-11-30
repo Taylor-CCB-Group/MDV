@@ -151,7 +151,9 @@ html.dark .lab-root {
     border-radius: var(--lab-r);
     box-shadow: var(--lab-shadow-1);
     overflow: hidden;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    transition:
+        border-color 0.15s,
+        box-shadow 0.15s;
 }
 .lab-card:hover {
     border-color: var(--lab-border-strong);
@@ -205,8 +207,12 @@ html.dark .lab-root {
     position: absolute;
     left: 0;
     top: 0;
-    transition: transform 0.2s var(--lab-ease), width 0.2s var(--lab-ease), height 0.2s var(--lab-ease),
-        border-color 0.15s, box-shadow 0.15s;
+    transition:
+        transform 0.2s var(--lab-ease),
+        width 0.2s var(--lab-ease),
+        height 0.2s var(--lab-ease),
+        border-color 0.15s,
+        box-shadow 0.15s;
 }
 .lab-grid > .lab-card.lift {
     transition: none;
@@ -226,7 +232,10 @@ html.dark .lab-root {
     border: 1.5px dashed var(--lab-accent);
     pointer-events: none;
     opacity: 0;
-    transition: transform 0.12s ease, width 0.12s ease, height 0.12s ease;
+    transition:
+        transform 0.12s ease,
+        width 0.12s ease,
+        height 0.12s ease;
 }
 .lab-grid.moving .lab-ph {
     opacity: 1;
@@ -236,11 +245,41 @@ html.dark .lab-root {
     z-index: 20;
     touch-action: none;
 }
-.lab-rz-e { right: 0; top: 36px; bottom: 12px; width: 9px; cursor: ew-resize; }
-.lab-rz-w { left: 0; top: 36px; bottom: 12px; width: 9px; cursor: ew-resize; }
-.lab-rz-s { bottom: 0; left: 12px; right: 12px; height: 9px; cursor: ns-resize; }
-.lab-rz-se { right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; }
-.lab-rz-sw { left: 0; bottom: 0; width: 18px; height: 18px; cursor: nesw-resize; }
+.lab-rz-e {
+    right: 0;
+    top: 36px;
+    bottom: 12px;
+    width: 9px;
+    cursor: ew-resize;
+}
+.lab-rz-w {
+    left: 0;
+    top: 36px;
+    bottom: 12px;
+    width: 9px;
+    cursor: ew-resize;
+}
+.lab-rz-s {
+    bottom: 0;
+    left: 12px;
+    right: 12px;
+    height: 9px;
+    cursor: ns-resize;
+}
+.lab-rz-se {
+    right: 0;
+    bottom: 0;
+    width: 18px;
+    height: 18px;
+    cursor: nwse-resize;
+}
+.lab-rz-sw {
+    left: 0;
+    bottom: 0;
+    width: 18px;
+    height: 18px;
+    cursor: nesw-resize;
+}
 .lab-card:hover .lab-rz-se::after {
     content: "";
     position: absolute;
@@ -263,11 +302,54 @@ html.dark .lab-root {
 }
 /* gridstack puts its handles in the gap between items, where the next chart covers them; put
    them inside the card's edge, as the prototype does */
-.lab-gs .grid-stack-item > .ui-resizable-s { top: auto !important; bottom: 4px !important; left: 16px !important; right: 16px !important; width: auto !important; height: 9px !important; cursor: ns-resize; transform: none !important; }
-.lab-gs .grid-stack-item > .ui-resizable-e { left: auto !important; right: 4px !important; top: 40px !important; bottom: 16px !important; height: auto !important; width: 9px !important; cursor: ew-resize; transform: none !important; }
-.lab-gs .grid-stack-item > .ui-resizable-w { right: auto !important; left: 4px !important; top: 40px !important; bottom: 16px !important; height: auto !important; width: 9px !important; cursor: ew-resize; transform: none !important; }
-.lab-gs .grid-stack-item > .ui-resizable-se { top: auto !important; left: auto !important; right: 4px !important; bottom: 4px !important; width: 18px !important; height: 18px !important; transform: none !important; }
-.lab-gs .grid-stack-item > .ui-resizable-sw { top: auto !important; right: auto !important; left: 4px !important; bottom: 4px !important; width: 18px !important; height: 18px !important; transform: none !important; }
+.lab-gs .grid-stack-item > .ui-resizable-s {
+    top: auto !important;
+    bottom: 4px !important;
+    left: 16px !important;
+    right: 16px !important;
+    width: auto !important;
+    height: 9px !important;
+    cursor: ns-resize;
+    transform: none !important;
+}
+.lab-gs .grid-stack-item > .ui-resizable-e {
+    left: auto !important;
+    right: 4px !important;
+    top: 40px !important;
+    bottom: 16px !important;
+    height: auto !important;
+    width: 9px !important;
+    cursor: ew-resize;
+    transform: none !important;
+}
+.lab-gs .grid-stack-item > .ui-resizable-w {
+    right: auto !important;
+    left: 4px !important;
+    top: 40px !important;
+    bottom: 16px !important;
+    height: auto !important;
+    width: 9px !important;
+    cursor: ew-resize;
+    transform: none !important;
+}
+.lab-gs .grid-stack-item > .ui-resizable-se {
+    top: auto !important;
+    left: auto !important;
+    right: 4px !important;
+    bottom: 4px !important;
+    width: 18px !important;
+    height: 18px !important;
+    transform: none !important;
+}
+.lab-gs .grid-stack-item > .ui-resizable-sw {
+    top: auto !important;
+    right: auto !important;
+    left: 4px !important;
+    bottom: 4px !important;
+    width: 18px !important;
+    height: 18px !important;
+    transform: none !important;
+}
 .lab-gs .grid-stack-item:hover {
     z-index: 3;
 }

@@ -14,8 +14,8 @@ import {
     type Item,
     type Layout12,
     layoutAt,
-    ROW_PX,
     type Rect,
+    ROW_PX,
     toLayout,
     toPx,
 } from "./engine";
@@ -295,6 +295,8 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
                         if (!it) return null;
                         const b = boxOf(it);
                         return (
+                            // biome-ignore lint/a11y/noStaticElementInteractions: keyboard target for moving and resizing the card
+                            // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the label names that focused card
                             <div
                                 key={c.id}
                                 ref={(el) => {
@@ -308,6 +310,7 @@ export default function InHouseMode({ charts, layout, onLayoutChange, onMeasured
                                     height: b.height,
                                 }}
                                 data-id={c.id}
+                                // biome-ignore lint/a11y/noNoninteractiveTabindex: focus stays on the card so Alt+arrows do not reach the chart
                                 tabIndex={0}
                                 aria-label={`${c.title}: column ${it.x + 1}, row ${it.y + 1}, ${it.w} wide, ${it.h} tall`}
                                 onKeyDown={(e) => onCardKey(e, c.id)}

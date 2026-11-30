@@ -6,8 +6,8 @@
 import { type JSX, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type ChartManager from "@/charts/ChartManager";
 import type DataStore from "@/datastore/DataStore";
-import { type Layout12, sameLayout } from "./engine";
 import ChartHost from "./ChartHost";
+import { type Layout12, sameLayout } from "./engine";
 import GridstackMode from "./GridstackMode";
 import InHouseMode from "./InHouseMode";
 import { clearSaved, collectCharts, convertPaneView, loadSaved, type Measurement, save } from "./labShared";
@@ -74,7 +74,6 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
     // biome-ignore lint/correctness/useExhaustiveDependencies: re-collect on view changes
     const charts = useMemo(() => collectCharts(cm), [cm, version]);
     const converted = useMemo(() => convertPaneView(cm, charts), [cm, charts]);
-    // biome-ignore lint/correctness/useExhaustiveDependencies: a new view starts from what it saved
     const [saved, setSaved] = useState<Layout12 | null>(() => loadSaved(cm));
     const [layout, setLayout] = useState<Layout12>(() => saved ?? converted);
     // the view whose layout is loaded; engines wait for it so they never mount with the last view's layout

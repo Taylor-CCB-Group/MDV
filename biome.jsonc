@@ -49,6 +49,15 @@
                     "style": { "noDescendingSpecificity": "off" }
                 }
             }
+        },
+        {
+            // layout lab overrides gridstack and the chart title bar, which set their own inline styles
+            "includes": ["src/react/prototypes/layoutLab/layoutLab.css"],
+            "linter": {
+                "rules": {
+                    "complexity": { "noImportantStyles": "off" }
+                }
+            }
         }
     ],
     "css": { "parser": { "tailwindDirectives": true } },
