@@ -6,6 +6,7 @@ import {
     ChartScatterIcon,
     CopyIcon,
     EllipsisIcon,
+    ExpandIcon,
     EyeOffIcon,
     LockIcon,
     LockOpenIcon,
@@ -113,15 +114,27 @@ export default function WorkspaceCardHeader({
                 >
                     <SlidersHorizontalIcon aria-hidden="true" />
                 </button>
-                <button
-                    type="button"
-                    className="is-optional is-maximise"
-                    aria-label={`${maximiseLabel} ${chart.title}`}
-                    title={maximised ? "Restore (Esc)" : "Maximise"}
-                    onClick={onToggleMaximised}
-                >
-                    <MaximiseIcon aria-hidden="true" />
-                </button>
+                {maximised ? (
+                    <button
+                        type="button"
+                        className="is-optional is-maximise"
+                        aria-label={`Restore ${chart.title}`}
+                        title="Restore (Esc)"
+                        onClick={onToggleMaximised}
+                    >
+                        <MaximiseIcon aria-hidden="true" />
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        className="is-optional"
+                        aria-label={`Full screen ${chart.title}`}
+                        title="Full screen (Esc to leave)"
+                        onClick={() => adapter.fullscreen(chart.id)}
+                    >
+                        <ExpandIcon aria-hidden="true" />
+                    </button>
+                )}
                 <button
                     type="button"
                     aria-label={`More actions for ${chart.title}`}
@@ -150,6 +163,12 @@ export default function WorkspaceCardHeader({
                         <CopyIcon size={16} />
                     </ListItemIcon>
                     Duplicate
+                </MenuItem>
+                <MenuItem dense onClick={choose(() => adapter.fullscreen(chart.id))}>
+                    <ListItemIcon>
+                        <ExpandIcon size={16} />
+                    </ListItemIcon>
+                    Full screen
                 </MenuItem>
                 <MenuItem dense onClick={choose(onToggleMaximised)}>
                     <ListItemIcon>

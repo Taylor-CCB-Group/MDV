@@ -162,6 +162,11 @@ export class LegacyChartAdapter {
         this.cm.charts[chartId]?.chart.resetButton.click();
     }
 
+    /** Shows the chart full screen, as its own title bar button does; Esc leaves. */
+    fullscreen(chartId: string) {
+        this.cm.charts[chartId]?.chart.fullscreenIcon?.click();
+    }
+
     /** A chart's settings, to show in a panel. They belong to this window even if the chart is popped out. */
     settingsPanel(chartId: string): ReactNode {
         const chart = this.cm.charts[chartId]?.chart;
@@ -366,6 +371,14 @@ export class LegacyChartAdapter {
         runInAction(() => {
             chart.observable.toolHost = toolHost;
         });
+        // leaving full screen: fill the card again, rather than the pane's old size and layout
+        chart.onFullscreenExit = () => {
+            // every chart hears of it, including one that is in its own window
+            if (div.parentElement !== slot) return;
+            div.style.width = "100%";
+            div.style.height = "100%";
+            requestAnimationFrame(() => chart.setSize());
+        };
 
         let released = false;
         return {
@@ -378,6 +391,7 @@ export class LegacyChartAdapter {
                 runInAction(() => {
                     chart.observable.toolHost = undefined;
                 });
+                chart.onFullscreenExit = undefined;
                 // a deleted chart, or one whose view has closed, has no pane to go back to
                 if (this.cm.charts[chartId]?.chart !== chart) return;
                 STYLE_KEYS.forEach((key, index) => {
