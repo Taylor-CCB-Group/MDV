@@ -142,6 +142,16 @@ html.dark .lab-root {
     background-size: 18px 18px;
 }
 
+/* ---------- tiling (dockview) ---------- */
+.lab-tiling {
+    height: 100%;
+}
+.lab-tile {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
 /* ---------- cards (all engines) ---------- */
 .lab-card {
     display: flex;

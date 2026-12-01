@@ -306,7 +306,10 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     listener,
                 );
                 // PROTOTYPE (layout lab): dev builds only, remove with src/react/prototypes/layoutLab
-                if (!import.meta.env.PROD && (labMode === "inhouse" || labMode === "gridstack")) {
+                if (
+                    !import.meta.env.PROD &&
+                    (labMode === "inhouse" || labMode === "gridstack" || labMode === "tiling")
+                ) {
                     void import("@/react/prototypes/layoutLab").then(({ startLayoutLab }) =>
                         startLayoutLab(chartManager, labMode),
                     );

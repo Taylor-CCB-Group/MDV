@@ -485,6 +485,12 @@ importers:
       cross-env:
         specifier: ^7.0.3
         version: 7.0.3
+      dockview:
+        specifier: 8.9.1
+        version: 8.9.1
+      dockview-react:
+        specifier: 8.9.1
+        version: 8.9.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       eslint:
         specifier: ^10.4.1
         version: 10.6.0(jiti@2.7.0)
@@ -4151,6 +4157,18 @@ packages:
 
   docdash@2.0.2:
     resolution: {integrity: sha512-3SDDheh9ddrwjzf6dPFe1a16M6ftstqTNjik2+1fx46l24H9dD2osT2q9y+nBEC1wWz4GIqA48JmicOLQ0R8xA==}
+
+  dockview-core@8.9.1:
+    resolution: {integrity: sha512-OzqB63P65qeSquFoyYjQi5yT85ERcmceaJ0+YdQL68IZJmBd5kAfe4UD9bl3xILuXJ1tlXIoExdZ+vLpv30u1g==}
+
+  dockview-react@8.9.1:
+    resolution: {integrity: sha512-xH63jytJwoLPNhK1XohVAQ3RnoWu+wh8U5ISlHQpxQ/jWxS94HuPMDB2JZbszfJ2ziBRafG1XHzrDlyvhIOdCw==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+      react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+  dockview@8.9.1:
+    resolution: {integrity: sha512-y35BxYANBtHJ4q7AIkd2c1Oh2pPx3dsaMhm6s4YvMXyIWlklxHRZupXtN6bS8QuJ/hmy/5ih/Ow2oARbEx4Yog==}
 
   dom-accessibility-api@0.5.16:
     resolution: {integrity: sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg==}
@@ -10920,6 +10938,18 @@ snapshots:
   docdash@2.0.2:
     dependencies:
       '@jsdoc/salty': 0.2.8
+
+  dockview-core@8.9.1: {}
+
+  dockview-react@8.9.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+    dependencies:
+      dockview: 8.9.1
+      react: 19.2.6
+      react-dom: 19.2.6(react@19.2.6)
+
+  dockview@8.9.1:
+    dependencies:
+      dockview-core: 8.9.1
 
   dom-accessibility-api@0.5.16: {}
 

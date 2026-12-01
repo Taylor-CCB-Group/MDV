@@ -81,7 +81,7 @@ export function convertPaneView(cm: ChartManager, charts: LabChart[]): Layout12 
 
 /* ---------------- saving (stands in for views_v2.json) ---------------- */
 
-const storageKey = (cm: ChartManager) =>
+export const storageKey = (cm: ChartManager) =>
     `mdv.layoutLab.v2:${window.location.pathname}:${cm.viewManager?.current_view ?? ""}`;
 
 export function loadSaved(cm: ChartManager): Layout12 | null {

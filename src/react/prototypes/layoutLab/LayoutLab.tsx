@@ -10,13 +10,15 @@ import ChartHost from "./ChartHost";
 import { type Layout12, sameLayout } from "./engine";
 import GridstackMode from "./GridstackMode";
 import InHouseMode from "./InHouseMode";
-import { clearSaved, collectCharts, convertPaneView, loadSaved, type Measurement, save } from "./labShared";
+import { clearSaved, collectCharts, convertPaneView, loadSaved, type Measurement, save, storageKey } from "./labShared";
+import TilingMode, { clearTiling } from "./TilingMode";
 import "./layoutLab.css";
 
-export type LabMode = "inhouse" | "gridstack";
+export type LabMode = "inhouse" | "gridstack" | "tiling";
 const ENGINE_NAMES: Record<LabMode, string> = {
     inhouse: "In-house",
     gridstack: "gridstack 14",
+    tiling: "Tiling (dockview)",
 };
 const WIDTHS = ["fit", "1440", "1024", "768", "390"] as const;
 
@@ -108,6 +110,15 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
         {
             inhouse: <InHouseMode key={layoutKey} {...props} />,
             gridstack: <GridstackMode key={layoutKey} {...props} />,
+            tiling: (
+                <TilingMode
+                    key={layoutKey}
+                    charts={charts}
+                    layout={layout}
+                    onMeasured={onMeasured}
+                    storageKey={storageKey(cm)}
+                />
+            ),
         } satisfies Record<LabMode, JSX.Element>
     )[mode];
     const last = results[0];
@@ -157,6 +168,7 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
                     data-act="reset"
                     onClick={() => {
                         clearSaved(cm);
+                        clearTiling(storageKey(cm));
                         setSaved(null);
                         setLayout(converted);
                         setGen((g) => g + 1);
