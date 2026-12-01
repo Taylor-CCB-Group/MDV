@@ -638,15 +638,54 @@ Each step is useful alone:
    - stale-while-revalidate, with abort terminating the worker;
    - the frame as a keyed input; domain sources carry a geometry key.
 
-   Not yet: a project-level graph runtime. Each chart evaluates its own node, so two charts with
-   the same key share the cache but not a run in flight.
+   The cross-PCF chart still evaluates its own node (`useComputedNode`); it has no edges, and is
+   not in the project graph yet.
 3. **DataStore version and filter-generation counters.** Done, with step 2, since column inputs
    are keyed by version.
 4. **Runtime derived datasources**, including replacing a DataStore when the row count changes.
-   This is the structural step, and it overlaps spatial-tables doc 04 (C).
+   Done:
+   - **The graph runtime** (`ComputedGraphRuntime`, `graphRuntime.ts`): one evaluation per node,
+     shared by all its observers; `observe(id)` is ref-counted, starts what the node reaches
+     through `node` inputs, and the last release aborts the run in flight. `node` inputs resolve
+     from the upstream run (`inputs.ts`), whose key is in the downstream key. A run's `pending`
+     flag says a re-key is under way, so downstream waits rather than reading a result that is
+     about to be superseded. Edits (`addNode`, `setParams`, `replaceNode`, `removeNode`) go
+     through `parseComputedGraph` first, so an invalid one throws and changes nothing. Ops are
+     found by id in a registry (`opRegistry.ts`); a node whose op this runtime lacks reports
+     itself unavailable.
+   - **Derived datasources** (`derivedDataSources.ts`): a node with a `datasource` output returns
+     a table (`DerivedTable`), which becomes a DataStore registered with ChartManager under the
+     datasource's name (`addDerivedDataSource`). A recompute of the same size is written in place
+     as a data change, so charts redraw. One of another size **replaces the store**. Results that
+     arrive while a replacement is rebuilding charts are dropped except the newest.
+   - **Replacing a DataStore** (`dataStoreReplacement.ts`, behind `ChartManager.replaceDataStore`):
+     the charts bound to the datasource are read back as config, removed, and added again by
+     name, in the same pane and layout. Links from them are set up again; nothing is reported as
+     an edit to the view. The datasource's record keeps its pane; its `dataStore` is an
+     observable ref, so the menu bar follows it. Filters and selections on the old rows are not
+     carried over. ChartManager gains four short methods and two hooks: `_init` awaits
+     `computed.prepareView` before deciding which datasources the view can show, and `getState`
+     leaves derived datasources out of the columns it saves.
+   - **On demand.** A view's derived datasources are computed when the view loads, and those it
+     no longer uses stop being followed (their store stays, with its last rows). One that fails
+     is left out of the view with its charts, like any missing datasource.
+   - **Where the graph is stored**: read from the project state's `computed_graph`, beside the
+     datasources list. Saving it is not done yet: it needs `save_state` on the server to write
+     it. Until then, a derived datasource lasts for the session, and a view saved with one shows
+     it as missing after a reload (its charts are kept).
+   - Joining several nodes into one derived datasource on `key` is not done: such a datasource
+     reports an error.
 5. **`patchGrid` → `zonalStats` → `anchorScreen` as ops.** They need an adapter from SpatialData
    images to intraspatial's `TiledRaster` (one tile cache per source). The worked example then
    runs end to end against SIMBA's numbers, via the parity data intraspatial already checks.
+
+   First slice done: a `patchGrid` op (`ops/patchGrid.ts`, intraspatial's `patchGrid` in the
+   compute worker) over one region's cells, with a minimum-cell-count rule. Its footprint is the
+   cells' bounding box until rasters can be inputs. "New patch table" in a spatial datasource's
+   menu bar creates the node and adds the patch table to the view with a table and a scatter of
+   patch centres; "Edit patch grid" on the patch table changes the size, region or cell minimum
+   live. Patch sizes are in the frame's unit: on project data whose SpatialData transform leaves
+   the unit unstated, that is the store's global units, not µm.
 6. **The provenance panel.**
 7. **Materialising to Icechunk**, once ADR-0023's write path exists.
 
