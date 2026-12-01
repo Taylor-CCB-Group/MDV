@@ -294,9 +294,11 @@ export class ChartManager {
         /** @type {Record<string, ContextMenu>} the "Change layout" menu of each datasource */
         this.layoutMenus = {};
 
-        if (dataLoader.files) {
-            this.filesToLoad = dataLoader.files.length;
-            for (const item of dataLoader.files) {
+        // files for a datasource this runtime left out (newer schema, or missing) have nowhere to go
+        const files = dataLoader.files?.filter((f) => this.dsIndex[f.dataSource]) ?? [];
+        if (files.length) {
+            this.filesToLoad = files.length;
+            for (const item of files) {
                 this.loadFile(item, () => {
                     this.filesToLoad--;
                     if (this.filesToLoad === 0) {
@@ -718,11 +720,13 @@ export class ChartManager {
         }
         this.dsPanes = {};
 
-        //add all the appropriate panes (one per datasource)
-        const panes = splitPane(this.contentDiv, {
-            number: dsToView.length,
-            sizes: widths,
-        });
+        //add all the appropriate panes (one per datasource); splitPane makes two when asked for none
+        const panes = dsToView.length
+            ? splitPane(this.contentDiv, {
+                  number: dsToView.length,
+                  sizes: widths,
+              })
+            : [];
         //thinking about adding an optional index to the view so we can control the order
         for (let n = 0; n < dsToView.length; n++) {
             const p = panes[n];
@@ -1929,6 +1933,12 @@ export class ChartManager {
         if (dStore.links) {
             for (const ods in dStore.links) {
                 const link = dStore.links[ods];
+                if (link.columns && !this.dsIndex[ods]) {
+                    // the linked datasource was left out (newer schema, or missing): its columns can't be
+                    // loaded, so don't wait on them; callers find them missing
+                    columns = columns.filter((c) => link.columns.indexOf(c) === -1);
+                    continue;
+                }
                 if (link.columns) {
                     const otherCols = [];
                     const thisCols = [];
