@@ -35,11 +35,20 @@ export const RowsAsColsQuerySerializedSchema = z
     })
     .describe("Configuration for queries that treat rows from another datasource as columns in the current chart");
 
+/**
+ * Every kind of saved column query, keyed by `type`. Each member has an entry in `fieldQueries.ts`
+ * that makes the live query from it.
+ */
+export const SerialisedFieldQuerySchema = z
+    .discriminatedUnion("type", [RowsAsColsQuerySerializedSchema])
+    .describe("A saved query that stands in for a column name, identified by its type");
+export type SerialisedFieldQuery = z.infer<typeof SerialisedFieldQuerySchema>;
+
 // Field specification can be a string (FieldName) or a serialized query
 export const FieldSpecSchema = z
     .union([
         z.string().describe("Direct field name reference"), // FieldName
-        RowsAsColsQuerySerializedSchema,
+        SerialisedFieldQuerySchema,
     ])
     .describe("A field specification can be either a direct column name or a complex query to another datasource");
 
