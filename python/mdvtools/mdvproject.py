@@ -268,6 +268,17 @@ def check_computed_graph(graph) -> None:
         ids.add(node["id"])
 
 
+def save_state_response(success: bool, state) -> dict:
+    """What /save_state answers. `computed_graph_saved` says the graph it was sent was stored:
+    a server that predates computed graphs never says so, and the frontend warns that the
+    graph was not saved (rather than the view's computed layers failing silently on reload).
+    """
+    response: dict = {"success": success}
+    if success and isinstance(state, dict) and state.get("computed_graph") is not None:
+        response["computed_graph_saved"] = True
+    return response
+
+
 class MDVProject:
     def __init__(
         self,

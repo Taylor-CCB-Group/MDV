@@ -788,6 +788,11 @@ Each step is useful alone:
        lower `schemaVersion`. A project that never had a graph gets no file until it has nodes.
      - Older frontends do not send the key, so they leave the file alone. Static exports copy it
        with the rest of the project folder.
+     - An older server saves the view but drops the graph without saying so, and on reload its
+       layers find no node. So `/save_state` answers `computed_graph_saved: true` when it stored
+       one, and the frontend warns when a graph it sent was not acknowledged. To try server
+       changes from a worktree, run that worktree's server and point the dev server at it with
+       `MDV_FLASK_URL` (the Docker app runs the main checkout's Python).
    - Joining several nodes into one derived datasource on `key` is not done: such a datasource
      reports an error.
 5. **`patchGrid` → `zonalStats` → `anchorScreen` as ops.** They need an adapter from SpatialData

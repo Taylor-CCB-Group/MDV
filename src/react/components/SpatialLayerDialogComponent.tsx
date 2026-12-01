@@ -838,7 +838,16 @@ const SpatialLayerDialogComponent = observer(() => {
     const onInsert = useCallback(
         (option: InsertOption, parentId: string | null) => {
             let id: string | null = null;
-            const nodeId = option.kind === "computed" ? addPatchGridNode(chartManager.computed, chart, config) : null;
+            const named = new Set(
+                stack
+                    ? Array.from(walkRenderStackEntries(stack.entries)).flatMap((e) => {
+                          const n = e.kind === "host" ? nodeIdFromComputedHostLayerId(e.source.hostLayerId) : null;
+                          return n ? [n] : [];
+                      })
+                    : [],
+            );
+            const nodeId =
+                option.kind === "computed" ? addPatchGridNode(chartManager.computed, chart, config, named) : null;
             mutateStack((current) => {
                 id =
                     option.kind === "group"
@@ -873,7 +882,7 @@ const SpatialLayerDialogComponent = observer(() => {
             }
             if (id) setSelectedEntryId(id);
         },
-        [chart, chartManager, config, mutateStack],
+        [chart, chartManager, config, mutateStack, stack],
     );
     const onAddInto = useCallback((groupId: string, anchor: HTMLElement) => {
         setAddMenu({ anchor, parentId: groupId });

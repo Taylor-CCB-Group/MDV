@@ -111,10 +111,17 @@ def test_the_frontend_saves_and_reloads_the_graph(client_and_project):
     assert client.get(f"{base}/computed_graph.json", follow_redirects=True).status_code == 404
 
     saved = client.post(f"{base}/save_state", json={"computed_graph": graph("patches")}, follow_redirects=True)
-    assert saved.json == {"success": True}
+    # says so, so the frontend can tell this server from one that drops the graph
+    assert saved.json == {"success": True, "computed_graph_saved": True}
     loaded = client.get(f"{base}/computed_graph.json", follow_redirects=True)
     assert loaded.status_code == 200
     assert loaded.json == graph("patches")
+
+
+def test_a_save_without_a_graph_says_nothing_about_one(client_and_project):
+    client, project = client_and_project
+    saved = client.post(f"/project/{project.id}/save_state", json={"updatedColumns": {}}, follow_redirects=True)
+    assert saved.json == {"success": True}
 
 
 def test_an_invalid_graph_fails_the_save(client_and_project):
