@@ -24,6 +24,8 @@ export const ZONAL_STATS = [
 export type ZonalStat = (typeof ZONAL_STATS)[number];
 
 const COUNT_STATS: ReadonlySet<ZonalStat> = new Set(["count", "pixels", "supported"]);
+/** Stats a patch keeps under `minSupportFraction`: they say how much support it has. */
+const UNGATED_STATS: ReadonlySet<ZonalStat> = new Set([...COUNT_STATS, "supportFraction", "validFraction"]);
 
 export const ZonalStatsParamsSchema = z.object({
     /** Raster input ports to report, each as `<port>_<stat>` columns. */
@@ -34,6 +36,12 @@ export const ZonalStatsParamsSchema = z.object({
      * acquired-area and tissue rules). Support rasters are inputs, so they are in the key.
      */
     support: z.record(z.string(), z.array(z.string())).default({}),
+    /**
+     * A channel with support leaves a patch's statistics empty (NaN) when less than this fraction
+     * of the patch is supported: SIMBA drops metal statistics of patches under half tissue.
+     * Counts and the fraction itself are kept.
+     */
+    minSupportFraction: z.number().min(0).max(1).default(0),
     /** By channel port: `"positive"` counts only values > 0. Default `"finite"`. */
     valid: z.record(z.string(), z.enum(["finite", "positive"])).default({}),
     /** Exact quantiles (a second pass), as SIMBA's `np.median`; else binned. */
@@ -148,10 +156,18 @@ export async function zonalStatsRun(
     if (labels.length !== n || labels.some((l, i) => l !== i + 1)) {
         throw new Error("Zonal statistics: the table's rows are not the regions in order");
     }
-    for (const name of wanted) {
-        const col = result.table.columns.get(name);
-        if (!col) throw new Error(`Zonal statistics gave no "${name}"`);
-        columns[name] = col;
+    for (const c of params.channels) {
+        const fraction = result.table.columns.get(`${c}_supportFraction`);
+        const gate = (params.support[c]?.length ?? 0) > 0 && params.minSupportFraction > 0 ? fraction : undefined;
+        for (const s of params.stats) {
+            const name = `${c}_${s}`;
+            const col = result.table.columns.get(name);
+            if (!col) throw new Error(`Zonal statistics gave no "${name}"`);
+            if (gate && !UNGATED_STATS.has(s)) {
+                for (let i = 0; i < n; i++) if (!(gate[i] >= params.minSupportFraction)) col[i] = Number.NaN;
+            }
+            columns[name] = col;
+        }
     }
     return { size: n, columns };
 }
@@ -189,6 +205,7 @@ export type ZonalStatsNodeOptions = {
     support?: Record<string, string[]>;
     stats?: ZonalStat[];
     exact?: boolean;
+    minSupportFraction?: number;
 };
 
 /** The columns a zonal node adds to the regions' table. */
@@ -217,6 +234,7 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
             stats,
             support: o.support ?? {},
             exact: o.exact ?? true,
+            ...(o.minSupportFraction ? { minSupportFraction: o.minSupportFraction } : {}),
             regionKey: o.key,
         },
         output: { kind: "datasource", name: o.table, key: o.key, columns: zonalStatsColumns(channels, stats) },

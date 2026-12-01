@@ -28,6 +28,7 @@ export type ZonalEdit = {
     support: Record<string, string[]>;
     stats: ZonalStat[];
     exact: boolean;
+    minSupportFraction: number;
 };
 
 /** A port name from parts: lower case, `_` for anything else, so it reads well as a column prefix. */
@@ -78,6 +79,7 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
         support: params.data.support,
         stats: params.data.stats,
         exact: params.data.exact,
+        minSupportFraction: params.data.minSupportFraction,
     };
 }
 
@@ -162,6 +164,8 @@ export function addZonalChannel(
         support: {},
         stats,
         exact: true,
+        // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
+        minSupportFraction: 0.5,
     };
     if (e.channels.some((c) => c.port === port)) throw new Error(`"${port}" is already summarised`);
     const known = new Set([...e.channels, ...e.supportRasters].map((c) => c.port));
@@ -189,6 +193,13 @@ export function removeZonalChannel(
     if (next.channels.length === 0) return spec;
     runtime.replaceNode(rebuild(next));
     return undefined;
+}
+
+/** Leave a patch's statistics empty when less than `fraction` of it is supported. */
+export function setMinSupportFraction(runtime: ComputedGraphRuntime, zonalNode: string, fraction: number) {
+    const spec = runtime.spec(zonalNode);
+    const e = spec && zonalEdit(spec);
+    if (e) runtime.replaceNode(rebuild({ ...e, minSupportFraction: fraction }));
 }
 
 /** Read every raster of a zonal node at pyramid `level` (0 is full resolution). */

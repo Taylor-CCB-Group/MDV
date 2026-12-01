@@ -31,6 +31,7 @@ import {
     screenChoice,
     screenNodeFor,
     screenNodeSpec,
+    setMinSupportFraction,
     setZonalLevel,
     zonalEdit,
     zonalNodesFor,
@@ -140,7 +141,8 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                         ? rasters?.images.find((i) => i.name === support.element)?.channels
                         : undefined,
             });
-            onColorBy(`${port}_median`);
+            // the first channel colours the layer; later ones leave the choice alone
+            if (!zonal) onColorBy(`${port}_median`);
             setChannel("");
             setError(undefined);
         } catch (e) {
@@ -263,6 +265,25 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                         Add {element && channel !== "" ? portName(element, isLabels ? "" : channel) : "channel"}
                     </Button>
                 </>
+            )}
+            {zonal && (
+                <TextField
+                    label="Leave a patch empty when less of it is supported (%)"
+                    type="number"
+                    size="small"
+                    value={Math.round(zonal.minSupportFraction * 100)}
+                    slotProps={{ htmlInput: { min: 0, max: 100 } }}
+                    helperText="For channels counted only where something is non-zero: SIMBA uses 50"
+                    onChange={(e) => {
+                        const v = Number.parseFloat(e.target.value);
+                        if (!Number.isFinite(v) || v < 0 || v > 100) return;
+                        try {
+                            setMinSupportFraction(runtime, zonal.id, v / 100);
+                        } catch (err) {
+                            setError(message(err));
+                        }
+                    }}
+                />
             )}
             {zonal && (
                 <Labeled id={`${patchNode}-level`} label="Resolution">
