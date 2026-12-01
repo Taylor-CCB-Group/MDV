@@ -819,8 +819,15 @@ Each step is useful alone:
      pane), reads the store by name, takes geometry from the result that store holds
      (`DerivedDataSourceBinding.applied`), and draws the rows the table's filters pass.
 
-   Not yet: picking (hover, click to highlight a patch), a legend, removing the node when its
-   last layer goes, renaming the table when its source changes, and the in-memory sd.js
+   Removing a layer removes its node, and what only that node read, once nothing uses them
+   (`pruneComputedNodes`, `nodeReferences.ts`). In use means: a layer or computed field naming
+   the node in any view (the current one as it is, the others as saved, so a cloned view keeps
+   it), a view with a pane for its table, or a node that stays and reads it. If any view cannot
+   be read, every node is kept. A table no node writes any more is unregistered, freeing its
+   name. Nodes are not swept otherwise: one just made and not yet placed is left alone.
+
+   Not yet: picking (hover, click to highlight a patch), a legend, renaming the table when its
+   source changes, and the in-memory sd.js
    element, upstream. A chart whose frame falls back to `regions.scale` µm and a source in a
    SpatialData coordinate system are not reconciled: both must be in the same frame.
 6. **The provenance panel.**

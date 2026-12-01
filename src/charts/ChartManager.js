@@ -684,6 +684,19 @@ export class ChartManager {
         this._attachDataStore(ds);
     }
 
+    /**
+     * Unregister a derived datasource whose node is gone. One still shown in the view is kept:
+     * its pane and charts would be left without a store.
+     * @param {string} name
+     */
+    removeDerivedDataSource(name) {
+        const ds = this.dsIndex[name];
+        if (!ds?.derived || this.viewData?.dataSources?.[name]) return;
+        this.dataSources = this.dataSources.filter((d) => d !== ds);
+        delete this.dsIndex[name];
+        delete this.columnsLoading[name];
+    }
+
     /** @param {string} name */
     derivedDataStore(name) {
         const ds = this.dsIndex[name];

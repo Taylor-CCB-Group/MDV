@@ -7,6 +7,7 @@ import type { DerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import { pruneComputedNodes } from "@/computed/pruneNodes";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore, stubWorker } from "../datastore/dimensionHarness";
@@ -63,6 +64,9 @@ class FakeHost implements DerivedDataSourceHost {
     }
     addDerivedDataSource(store: DataStore) {
         this.stores.set(store.name, store);
+    }
+    removeDerivedDataSource(name: string) {
+        this.stores.delete(name);
     }
     async replaceDataStore(name: string, store: DataStore) {
         this.replaced.push({ name, size: store.size });
@@ -268,5 +272,37 @@ describe("derived datasources", () => {
         runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [] });
         const p = new ProjectComputed(runtime, new FakeHost(), true);
         expect(p.savedGraph()).toEqual({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [] });
+    });
+
+    test("removing a node unregisters the table nothing writes any more, and frees the name", async () => {
+        const { runtime, host, project } = setup(node({ n: 2 }));
+        const held = project.acquire("derived");
+        await held.binding.ready;
+        expect(project.removeNodes(["make_derived"])).toEqual(["make_derived"]);
+        expect(runtime.spec("make_derived")).toBeUndefined();
+        expect(project.isDerived("derived")).toBe(false);
+        expect(project.binding("derived")).toBeUndefined();
+        expect(host.stores.has("derived")).toBe(false);
+        held.release(); // the layer's late release is harmless
+    });
+
+    test("pruning keeps everything when a view cannot be read", async () => {
+        const { runtime, project } = setup(node({ n: 2 }));
+        const removed = await pruneComputedNodes(project, ["make_derived"], {
+            currentView: () => ({ initialCharts: {} }),
+            otherViews: async () => [undefined],
+        });
+        expect(removed).toEqual([]);
+        expect(runtime.spec("make_derived")).toBeDefined();
+    });
+
+    test("pruning removes a node no view uses", async () => {
+        const { runtime, project } = setup(node({ n: 2 }));
+        const removed = await pruneComputedNodes(project, ["make_derived"], {
+            currentView: () => ({ initialCharts: {} }),
+            otherViews: async () => [{ initialCharts: {} }],
+        });
+        expect(removed).toEqual(["make_derived"]);
+        expect(runtime.spec("make_derived")).toBeUndefined();
     });
 });

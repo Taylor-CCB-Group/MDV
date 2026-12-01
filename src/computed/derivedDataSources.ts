@@ -12,6 +12,8 @@ export type DerivedDataSourceHost = {
     addDerivedDataSource(store: DataStore): void;
     /** Swap the store behind `name` for one with other rows, rebuilding the charts on it. */
     replaceDataStore(name: string, store: DataStore): Promise<void>;
+    /** Unregister a derived datasource whose node is gone, so its name is free again. */
+    removeDerivedDataSource(name: string): void;
 };
 
 export type DerivedStatus = "computing" | "ready" | "error";
@@ -254,6 +256,41 @@ export class ProjectComputed {
                 ),
             ),
         );
+    }
+
+    /**
+     * Remove nodes, downstream first (`unusedNodes` gives that order), and the derived datasources
+     * left with no node writing them: their bindings stop and their stores are unregistered.
+     * Returns the ids removed; stops at the first that cannot be removed, leaving the rest.
+     */
+    removeNodes(ids: readonly string[]): string[] {
+        const removed: string[] = [];
+        const tables = new Set<string>();
+        for (const id of ids) {
+            const spec = this.runtime.spec(id);
+            if (!spec) continue;
+            const table = outputTable(spec)?.name;
+            try {
+                this.runtime.removeNode(id);
+            } catch (e) {
+                console.error(`Computed node "${id}" was not removed:`, e);
+                break;
+            }
+            removed.push(id);
+            if (table) tables.add(table);
+        }
+        for (const name of tables) {
+            if (this.isDerived(name)) continue;
+            this.viewHolds.get(name)?.();
+            this.viewHolds.delete(name);
+            const held = this.bindings.get(name);
+            if (held) {
+                held.binding.dispose();
+                runInAction(() => this.bindings.delete(name));
+            }
+            this.host.removeDerivedDataSource(name);
+        }
+        return removed;
     }
 
     /**

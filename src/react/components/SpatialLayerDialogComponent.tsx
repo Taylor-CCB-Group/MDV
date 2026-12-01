@@ -42,6 +42,7 @@ import { observer } from "mobx-react-lite";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { GridBySpec } from "@/charts/charts";
+import { appViewSource, pruneComputedNodes } from "@/computed/pruneNodes";
 import { patchGridSources } from "@/computed/ui/patchGridControls";
 import { addPatchGridNode } from "@/computed/ui/patchGridLayer";
 import { dataQualityNotesSetting } from "@/lib/browserSettings";
@@ -889,7 +890,19 @@ const SpatialLayerDialogComponent = observer(() => {
                 (removed.id === gridded ||
                     (removed.kind === "group" &&
                         Array.from(walkRenderStackEntries(removed.children)).some((e) => e.id === gridded)));
+            // the nodes drawn by what is removed, checked once it is gone: see `pruneComputedNodes`
+            const nodes = removed
+                ? Array.from(walkRenderStackEntries([removed])).flatMap((e) => {
+                      const node = e.kind === "host" ? nodeIdFromComputedHostLayerId(e.source.hostLayerId) : null;
+                      return node ? [node] : [];
+                  })
+                : [];
             mutateStack((current) => removeRenderStackEntry(current, id));
+            if (nodes.length && chartManager.computed) {
+                pruneComputedNodes(chartManager.computed, nodes, appViewSource(chartManager)).catch((e) =>
+                    console.error("Removing unused computed nodes failed:", e),
+                );
+            }
             if (removesGridded) {
                 action(() => {
                     config.grid = null;
@@ -898,7 +911,7 @@ const SpatialLayerDialogComponent = observer(() => {
             chart.clearLayerFailure(id);
             if (selectedEntryId === id) setSelectedEntryId(null);
         },
-        [chart, config, stack, mutateStack, selectedEntryId],
+        [chart, chartManager, config, stack, mutateStack, selectedEntryId],
     );
 
     if (!stack?.entries.length) {
