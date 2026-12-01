@@ -4,8 +4,9 @@ import { ComputedGraphRuntime } from "./graphRuntime";
 import { registerOps } from "./opRegistry";
 import { crossPcfOp } from "./ops/crossPcf";
 import { patchGridOp } from "./ops/patchGrid";
+import { zonalStatsOp } from "./ops/zonalStats";
 
-registerOps(crossPcfOp, patchGridOp);
+registerOps(crossPcfOp, patchGridOp, zonalStatsOp);
 
 /**
  * The running app's computed graph, loaded from the project's `computed_graph.json` (beside the
