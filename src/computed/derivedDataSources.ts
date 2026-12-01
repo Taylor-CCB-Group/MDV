@@ -1,7 +1,14 @@
 import { action, makeObservable, observable, reaction, runInAction } from "mobx";
 import type DataStore from "@/datastore/DataStore";
 import { type ComputedGraph, type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
-import { type DerivedTable, derivedDataStore, isDerivedTable, updateDerivedDataStore } from "./derivedTable";
+import {
+    baseNode,
+    type DerivedTable,
+    derivedDataStore,
+    isDerivedTable,
+    joinDerivedTable,
+    updateDerivedDataStore,
+} from "./derivedTable";
 import type { ComputedGraphRuntime } from "./graphRuntime";
 
 /** Where derived datasources are registered: ChartManager, or a fake in tests. */
@@ -18,11 +25,26 @@ export type DerivedDataSourceHost = {
 
 export type DerivedStatus = "computing" | "ready" | "error";
 
-type Settled = { key: string; result: unknown; ds: DerivedDataSource };
+/**
+ * Every writer of the table settled: their results by node, and the key of the combination.
+ * `errors` are other nodes than the base that failed; their columns are left empty.
+ */
+type Settled = {
+    key: string;
+    results: Map<string, unknown>;
+    ds: DerivedDataSource;
+    base: string;
+    errors: string[];
+};
 
 /**
- * Keeps one derived datasource's DataStore in step with the node that makes it, while bound.
+ * Keeps one derived datasource's DataStore in step with the nodes that make it, while bound.
  *
+ * - **Several nodes may write one table**, joined on its key (`joinDerivedTable`): the node that
+ *   outputs the key column makes the rows, and the others add columns to them, as zonal stats
+ *   adds columns to a patch table. The store is written once every writer has settled, so it
+ *   never shows new rows with columns computed for old ones. A writer other than the base that
+ *   fails leaves its columns empty and reports the error.
  * - The first settled result registers the store; `ready` resolves then (or rejects, if the node
  *   fails first).
  * - A later result of the **same size** is written into the store as a data change, so charts on
@@ -85,22 +107,60 @@ export class DerivedDataSourceBinding {
     private start() {
         const ds = this.runtime.derived.get(this.name);
         if (!ds) throw new Error(`No derived datasource "${this.name}"`);
-        if (ds.nodes.length !== 1) {
-            throw new Error(
-                `Derived datasource "${this.name}" is made by ${ds.nodes.length} nodes; joining them is not supported yet`,
-            );
-        }
-        const id = ds.nodes[0];
-        this.stops.push(this.runtime.observe(id));
-        const run = this.runtime.run(id);
-        if (!run) throw new Error(`Node "${id}" is not running`);
+        // every node writing the table, followed as nodes are added to it or removed
+        const observed = new Map<string, () => void>();
+        const writers = observable.box(0);
+        this.stops.push(
+            reaction(
+                () => (this.runtime.derived.get(this.name)?.nodes ?? []).join("\0"),
+                (key) => {
+                    const ids = new Set(key ? key.split("\0") : []);
+                    for (const id of ids) if (!observed.has(id)) observed.set(id, this.runtime.observe(id));
+                    for (const [id, release] of observed) {
+                        if (ids.has(id)) continue;
+                        release();
+                        observed.delete(id);
+                    }
+                    // the runs exist now: let the join below read them
+                    runInAction(() => writers.set(writers.get() + 1));
+                },
+                { fireImmediately: true },
+            ),
+            () => {
+                for (const release of observed.values()) release();
+                observed.clear();
+            },
+        );
         this.stops.push(
             reaction(
                 (): Settled | string | undefined => {
-                    if (run.status === "error") return run.error ?? "failed";
-                    if (run.status !== "done" || !run.key) return undefined;
+                    writers.get();
                     const current = this.runtime.derived.get(this.name);
-                    return current && { key: run.key.key, result: run.result, ds: current };
+                    if (!current) return undefined;
+                    let base: string;
+                    try {
+                        base = baseNode(current);
+                    } catch (e) {
+                        return e instanceof Error ? e.message : String(e);
+                    }
+                    const results = new Map<string, unknown>();
+                    const keys: string[] = [];
+                    const errors: string[] = [];
+                    for (const id of current.nodes) {
+                        const run = this.runtime.run(id);
+                        // wait for every writer, so a table never mixes columns from old and new rows
+                        if (!run || run.status === "running" || run.status === "idle") return undefined;
+                        if (run.status === "error") {
+                            if (id === base) return run.error ?? "failed";
+                            errors.push(`"${id}": ${run.error ?? "failed"}`);
+                            keys.push(`${id}!`);
+                            continue;
+                        }
+                        if (!run.key) return undefined;
+                        results.set(id, run.result);
+                        keys.push(run.key.key);
+                    }
+                    return { key: keys.join("|"), results, ds: current, base, errors };
                 },
                 (s) => {
                     if (s === undefined) return;
@@ -134,7 +194,8 @@ export class DerivedDataSourceBinding {
                 this.latest = undefined;
                 try {
                     await this.apply(s);
-                    this.setStatus("ready");
+                    if (s.errors.length) this.setStatus("error", `Some columns failed: ${s.errors.join("; ")}`);
+                    else this.setStatus("ready");
                     this.readiness.resolve();
                 } catch (e) {
                     const message = e instanceof Error ? e.message : String(e);
@@ -149,15 +210,17 @@ export class DerivedDataSourceBinding {
         }
     }
 
-    private async apply({ result, ds }: Settled) {
-        if (!isDerivedTable(result)) throw new Error(`Node "${ds.nodes[0]}" did not return a table`);
+    private async apply({ results, ds, base }: Settled) {
+        const table = joinDerivedTable(ds, results);
         const store = this.host.derivedDataStore(this.name);
         if (!store) {
-            this.host.addDerivedDataSource(derivedDataStore(ds, result));
-        } else if (!updateDerivedDataStore(store, ds, result)) {
-            await this.host.replaceDataStore(this.name, derivedDataStore(ds, result));
+            this.host.addDerivedDataSource(derivedDataStore(ds, table));
+        } else if (!updateDerivedDataStore(store, ds, table)) {
+            await this.host.replaceDataStore(this.name, derivedDataStore(ds, table));
         }
-        this.setApplied(result);
+        // the base node's own result: what an element's geometry is read from
+        const own = results.get(base);
+        if (isDerivedTable(own)) this.setApplied(own);
     }
 
     /** Stop following the node. The registered store stays, with its last rows. */
