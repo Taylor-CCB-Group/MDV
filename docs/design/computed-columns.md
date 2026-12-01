@@ -46,6 +46,7 @@ The R-series results are not all the same shape, and the shape decides where the
 | **Columns** | the input datasource's rows | per-cell distance to the nearest collagen fibre; a gene-set score; an expression (ADR-0007) | a `MultiColumnQuery` on that datasource |
 | **Datasource** | new rows, one per region / sample × feature | the patch table; the ROI table; the anchor screen's long table | a **derived datasource** whose definition is the spec |
 | **Value** | none: a tensor a chart draws | the cross-PCF matrix; a TCM raster | a chart-owned node (cross-PCF today) |
+| **Element** | one per feature of new geometry | the patch grid; a wand region; a new segmentation | a **computed spatial element**, annotated by a derived datasource (see [Computed spatial elements and layers](#computed-spatial-elements-and-layers)) |
 
 A per-region table is a new datasource, not columns on cells: it has its own rows and its own row
 count, which changes with the patch size. Charts on a derived datasource name its columns as plain
@@ -139,7 +140,9 @@ An op declares its output from its params and its inputs' metadata, without runn
 type OutputSpec =
     | { kind: "columns"; datasource: string; columns: ColumnSpec[] }
     | { kind: "datasource"; name: string; key: string; columns: ColumnSpec[] }
-    | { kind: "value"; type: string };
+    | { kind: "value"; type: string }
+    | { kind: "element"; elementType: "shapes"; name: string; coordinateSystem: string;
+        table: { name: string; key: string; columns: ColumnSpec[] } }; // see Computed spatial elements
 type ColumnSpec = { field: string; name: string; datatype: DataType };
 ```
 
@@ -263,6 +266,13 @@ The dataflow doc settles the behaviour: change propagates, and work happens on d
   fixed today, so recomputing a datasource **replaces its DataStore**. Charts bound to it by name
   re-initialise against the new one. The same mechanism is needed for runtime datasources in
   general (spatial-tables doc 04, (C)). It is the largest prerequisite here.
+
+  Rebuilding reaches only the charts whose own datasource was replaced. Anything that reads a
+  derived datasource as a second store, such as a layer drawing it on another datasource's
+  spatial chart, should look it up by name inside a reaction instead: the datasource record's
+  `dataStore` is an observable ref, so a reader that resolves it there follows a replacement
+  without being rebuilt. That is the direction to prefer; rebuilding is for charts that hold their
+  store as a field.
 
 Two counters on DataStore stand in for data in keys (step 3):
 
@@ -402,6 +412,89 @@ For a figure, the spec is the methods text: op, version, params, and inputs by e
 Later, the intraspatial composer could open the same JSON for debugging. That is a developer view,
 not this panel.
 
+## Computed spatial elements and layers
+
+Many of the per-region tables above describe geometry: a patch, an ROI, a wand region, a newly
+segmented cell. The table is half the result; the other half is the shapes it describes. In
+SpatialData those are an **element** and the **table that annotates it**, and MDV already treats
+that pair as one thing (spatial-tables doc 00): a shapes layer is coloured, filtered, highlighted
+and tooltipped through its table's DataStore. A computed region should arrive the same way, as a
+layer on the spatial chart with its table behind it, not as a datasource that happens to have
+coordinate columns and a pane of its own.
+
+### An element output
+
+```ts
+type ElementOutput = {
+    kind: "element";
+    elementType: "shapes";          // "labels" later, for a segmentation
+    name: string;                   // the element's key, e.g. "collagen_patch_grid"
+    coordinateSystem: string;       // the frame the op ran in
+    table: { name: string; key: string; columns: ColumnSpec[] }; // the annotating table
+};
+```
+
+- **The table is a derived datasource** like any other. It is registered under `table.name`,
+  charts can be added on it, it is replaced when its row count changes, and other nodes can add
+  columns to it with `datasource` outputs joined on `key`, as zonal stats does in the worked
+  example. Row *i* of the table is feature *i* of the element, matched by `key`, which is how a
+  zarr element and its table are associated.
+- **The geometry is part of the result, not columns of the table.** A patch is a rectangle, but a
+  wand region or a segmented cell is a polygon; keeping geometry out of the table keeps the table
+  plain columns. The patch grid keeps `x0`…`y1` and `cx`, `cy` as columns as well, because they
+  are worth plotting and filtering by.
+- **The element carries its coordinate system and unit**, from the frame its inputs were mapped
+  through, so the layer is placed without guessing. Where the store leaves the unit unstated (as
+  on the TNBC IMC data, where a "300" patch is 300 global units), the layer panel says so.
+- **Downstream nodes read it by `node` edge**, as now. A `regions` input may also name a computed
+  element, so zonal statistics over patches and over a hand-drawn ROI take the same kind of input.
+
+### In the layers panel
+
+- **Adding.** The spatial chart's layers panel lists the SpatialData elements in the region's
+  coordinate system. Computed elements in that coordinate system join the list, with a badge, and
+  so do the ops that make one: "Patch grid…", later "Wand region…" and "Segment this area…".
+  Choosing an op creates its node with default params over the chart's region and cells, adds the
+  element to the render stack, and opens its details.
+- **Details.** A computed layer's details are the shapes panel (fill, stroke, colour by a column
+  of its table) plus the node's params, generated from the op's `ParamSpec`: patch size on an
+  `"exp"` slider, minimum cells. This is the provenance panel's card for that node, shown where
+  the user is already looking. Editing the size recomputes the element and its table; the layer
+  redraws, and charts on the table follow.
+- **No datasource pane is needed.** The table is registered, so it can be charted, linked and
+  brushed, but nothing requires a pane of its own. The first slice adds one only because a view
+  cannot yet show a datasource without a pane, and its datasource toolbar was the nearest place
+  for the control. The workspace in #719 removes per-datasource panes, which settles this.
+
+### How it is drawn
+
+Two routes, the first as a stepping stone to the second:
+
+1. **An MDV host layer per computed element**, resolved by the render stack adapter as the scatter
+   and gate overlays are (`deck:` host ids, `insertHostRenderStackEntry`). It draws the element's
+   geometry from the node's result (deck's `SolidPolygonLayer` for patches) and colours, filters
+   and highlights through the table's DataStore with the same row-indexed functions the points
+   path uses. It works with the render stack as it is.
+2. **An in-memory element in `@spatialdata/core`**, so a computed element is a `spatial` entry like
+   a zarr one, and the shapes layer, its colour-by-column routing and per-feature state apply
+   unchanged. This is the end state, and follows the preference for fixing things upstream rather
+   than growing MDV-side layers. It needs sd.js to accept an element that no store backs, with an
+   associated in-memory table.
+
+Either way the render-stack entry is identified by the node id, so moving from the first route to
+the second changes how the entry is resolved, and converting saved entries is mechanical.
+
+The layer reads the table's DataStore by name, observably (see Liveness, "Size changes"): the
+spatial chart belongs to the cells' datasource, so rebuilding the patch table's charts would not
+reach it.
+
+### Annotations
+
+A computed region is a spatial annotation with provenance (see How this relates to what exists):
+its params and inputs say how it was made, and brushing or a gate turns it into row membership on
+a table. Editing a computed element by hand detaches it from its node: it becomes a stored
+annotation that records the node and key it started from.
+
 ## Worked example: patch grid → zonal stats → anchor screen
 
 The Leap034 analysis from the mock-up, as MDV would hold it:
@@ -499,7 +592,7 @@ The ST branch is the same shape with different regions:
 
 | Chart | Datasource | Config |
 |---|---|---|
-| Patch map (spatial chart, patch layer) | `collagen_patches` | colour by `imc_collagen_median`; image underneath |
+| Patch map (the cells' spatial chart, computed patch layer) | `collagen_patches`, as the layer's table | colour by `imc_collagen_median`; image underneath |
 | Anchor screen table | `collagen_screen` | `feature`, `modality`, `rho` (bar display, sort by \|value\|, #723), `p` |
 | Anchor vs feature scatter | `collagen_patches` | x = `imc_collagen_median`; y set by the link below |
 | ρ per sample strip | `collagen_screen` | `rho` by `sample`, filtered to the selected feature |
@@ -515,7 +608,9 @@ The interactions all use existing links:
   captured when the screen is recomputed, so the provenance panel's "Recompute on the brushed
   patches" is that input re-captured. With `live.filters: "follow"`, the filter generation of
   `collagen_patches` is in the screen's key, so brushing reruns the screen and nothing upstream.
-- **Patch size** is a param of `patches`, in its card or as a control on the patch map. Changing it
+- **Patch size** is a param of `patches`, in its card or in the patch layer's details. With an
+  element output, `patches` outputs `kind: "element"` with `table.name: "collagen_patches"`; the
+  other nodes are unchanged. Changing it
   to 150 µm does three things:
   - it invalidates all three nodes;
   - it replaces both DataStores (new row counts);
@@ -686,6 +781,11 @@ Each step is useful alone:
    patch centres; "Edit patch grid" on the patch table changes the size, region or cell minimum
    live. Patch sizes are in the frame's unit: on project data whose SpatialData transform leaves
    the unit unstated, that is the store's global units, not µm.
+
+   The patch table's own pane and its toolbar control are interim. Next, the patch grid becomes a
+   computed element shown as a layer (see Computed spatial elements and layers): an `element`
+   output, the host-layer route, the layers panel's Add menu and details pane, and the layer
+   reading its table by name. The in-memory sd.js element follows, upstream.
 6. **The provenance panel.**
 7. **Materialising to Icechunk**, once ADR-0023's write path exists.
 
@@ -700,8 +800,12 @@ Each step is useful alone:
   join-on-key across nodes is simple. Whether a derived datasource may also have stored columns,
   such as user annotations of patches, depends on what happens to those annotations when the
   patch size changes and the keys change.
-- **Spatial elements as outputs.** A segmentation node outputs a labels or shapes element and a
-  table annotating it, which together are more than one datasource. That needs an `element`
-  output kind, and a place for derived elements in the SpatialData side of the project. How the
-  element and its table are named, related (#555) and materialised is open.
+- **Spatial elements as outputs.** The `element` output and its layer are sketched above. Still
+  open: labels elements (a segmentation), where derived elements sit in the SpatialData side of
+  the project, how they and their tables are related (#555), and how they are materialised:
+  presumably as a shapes or labels element in the project's Icechunk store, with the table beside
+  it.
+- **What sd.js needs for in-memory elements.** Whether `@spatialdata/core` can hold an element
+  that no store backs, with an in-memory associated table, and what that means for its loaders
+  and picking.
 - **Who may edit a shared project's nodes.** Same rules as gates and annotations, presumably.
