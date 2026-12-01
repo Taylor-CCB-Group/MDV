@@ -1,10 +1,14 @@
 import { z } from "zod/v4";
 import { DataTypeSchema, FieldSpecSchema } from "@/charts/schemas/ChartConfigSchema";
+import { digest, stableJSON } from "./digest";
+
+export { digest, stableJSON };
 
 /**
  * Serialised form of computed columns and derived datasources: see
  * `docs/design/computed-columns.md`. Schemas only, with the two pure rules the design depends on
- * (evaluation order and content keys). Nothing here runs an op or is wired into chart config yet.
+ * (evaluation order and content keys). `executor.ts` evaluates a node; nothing here is wired into
+ * chart config yet.
  *
  * The node shape follows intraspatial's serialised `GraphNode` (`{ id, op, params, inputs }`), so
  * the two can share a composer.
@@ -34,7 +38,20 @@ export const InputRefSchema = z.discriminatedUnion("kind", [
         datasource: z.string(),
         rows: z.union([z.literal("all"), z.literal("filtered"), z.object({ gate: z.string() })]),
     }),
-    z.object({ kind: z.literal("domain"), ref: DomainSourceRefSchema }),
+    /** An observation window. `datasource` is the table whose gates, charts and regions `ref` names. */
+    z.object({ kind: z.literal("domain"), datasource: z.string(), ref: DomainSourceRefSchema }),
+    /**
+     * The frame statistics are computed in (µm), from a datasource's region: its SpatialData
+     * transform, else `regions.scale`. Its key is the resolved matrix, so changing where the scale
+     * comes from invalidates the result. `micrometresPerUnit` applies only when the store leaves
+     * its unit unstated.
+     */
+    z.object({
+        kind: z.literal("frame"),
+        datasource: z.string(),
+        region: z.string().optional(),
+        micrometresPerUnit: z.number().positive().optional(),
+    }),
     z.object({
         kind: z.literal("raster"),
         region: z.string(),
@@ -273,38 +290,6 @@ export function evaluationOrder(nodes: readonly ComputedNodeSpec[]): ComputedNod
     return order;
 }
 
-/** JSON with object keys sorted, so equal values serialise equally. */
-export function stableJSON(value: unknown): string {
-    if (Array.isArray(value)) return `[${value.map(stableJSON).join(",")}]`;
-    if (value && typeof value === "object") {
-        const entries = Object.entries(value)
-            .filter(([, v]) => v !== undefined)
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-        return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJSON(v)}`).join(",")}}`;
-    }
-    return JSON.stringify(value);
-}
-
-/**
- * A short digest of a string: two seeded 53-bit hashes (cyrb53), so ~106 bits. Synchronous, unlike
- * WebCrypto, because keys are MobX-computed. A cache key, not a security boundary.
- */
-export function digest(str: string): string {
-    const h = (seed: number) => {
-        let h1 = 0xdeadbeef ^ seed;
-        let h2 = 0x41c6ce57 ^ seed;
-        for (let i = 0; i < str.length; i++) {
-            const c = str.charCodeAt(i);
-            h1 = Math.imul(h1 ^ c, 2654435761);
-            h2 = Math.imul(h2 ^ c, 1597334677);
-        }
-        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-        return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
-    };
-    return h(0) + h(0x9e3779b9);
-}
-
 export type NodeKey = {
     /** Fixed-size digest of `recipe`: what caches and materialised results compare. */
     key: string;
@@ -335,8 +320,16 @@ export function contentKeys(
                 inputs[port] = sourceKey(ref, node);
             }
         }
-        const recipe = stableJSON({ op: `${node.op}@${node.opVersion}`, params: node.params, inputs });
-        keys.set(node.id, { key: digest(recipe), recipe });
+        keys.set(node.id, nodeKey(node, inputs));
     }
     return keys;
+}
+
+/** One node's key from its inputs' keys, by port. */
+export function nodeKey(
+    node: Pick<ComputedNodeSpec, "op" | "opVersion"> & { params: unknown },
+    inputs: Record<string, string>,
+): NodeKey {
+    const recipe = stableJSON({ op: `${node.op}@${node.opVersion}`, params: node.params, inputs });
+    return { key: digest(recipe), recipe };
 }

@@ -295,6 +295,7 @@ function fakeRegionSource(region?: string): DomainSource {
     const bounds = { minX: 0, minY: 0, maxX: 500, maxY: 500 };
     return {
         label: `whole ${region ?? "extent"}`,
+        key: `region:${region ?? ""}`,
         columns: ["x", "y"],
         region,
         toDomain: (f) => boundsDomain(bounds, f),
