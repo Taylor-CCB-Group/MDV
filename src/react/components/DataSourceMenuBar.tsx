@@ -1,3 +1,4 @@
+import { observer } from "mobx-react-lite";
 import { type MouseEvent, useCallback, useSyncExternalStore } from "react";
 import type { DataSource } from "@/charts/charts";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
@@ -80,12 +81,14 @@ function useIsFullscreen(getElement: () => Element | null | undefined) {
  * editable) and filtered row count on the right.
  *
  * `ChartManager._setUpMenu` mounts this inside `dataSource.menuBar`, each time a view is built.
+ * An observer, because a derived datasource's store is replaced when a recompute changes its size.
  */
-const DataSourceMenuBar = ({ dataSource }: { dataSource: DataSource }) => {
+const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) => {
     const cm = useChartManager();
     const { name, dataStore } = dataSource;
     const displayName = getDataSourceDisplayName(dataStore);
-    const isEditable = cm.config.permission === "edit";
+    // a derived datasource is not on the server, so it cannot be renamed there
+    const isEditable = cm.config.permission === "edit" && !dataSource.derived;
 
     const size = dataStore.size;
     const filterSize = useFilterSize(dataStore);
@@ -171,6 +174,6 @@ const DataSourceMenuBar = ({ dataSource }: { dataSource: DataSource }) => {
             />
         </>
     );
-};
+});
 
 export default DataSourceMenuBar;

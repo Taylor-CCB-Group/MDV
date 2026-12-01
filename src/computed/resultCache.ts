@@ -40,6 +40,11 @@ export class ResultCache<V> {
         }
     }
 
+    clear() {
+        this.entries.clear();
+        this.bytes = 0;
+    }
+
     delete(key: string) {
         const e = this.entries.get(key);
         if (!e) return;

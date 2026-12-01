@@ -32,6 +32,12 @@ export class ComputedNodeRun<P, R> {
     /** `result` is for an older key than the current spec and inputs. */
     stale = false;
     error: string | undefined = undefined;
+    /**
+     * Re-keying is in progress: inputs are loading or the op is running. `result` may still be
+     * current (the key can turn out unchanged), so `stale` is not set until the key is known;
+     * downstream nodes wait for this to clear rather than read a result that may be superseded.
+     */
+    pending = false;
 
     private controller: AbortController | undefined;
 
@@ -45,6 +51,7 @@ export class ComputedNodeRun<P, R> {
             key: observable.ref,
             stale: observable,
             error: observable,
+            pending: observable,
             set: action,
         });
     }
@@ -70,10 +77,13 @@ export class ComputedNodeRun<P, R> {
         return () => {
             dispose();
             this.controller?.abort();
+            this.set({ pending: false });
         };
     }
 
-    private set(patch: Partial<Pick<ComputedNodeRun<P, R>, "status" | "result" | "key" | "stale" | "error">>) {
+    private set(
+        patch: Partial<Pick<ComputedNodeRun<P, R>, "status" | "result" | "key" | "stale" | "error" | "pending">>,
+    ) {
         Object.assign(this, patch);
     }
 
@@ -84,13 +94,26 @@ export class ComputedNodeRun<P, R> {
         const { signal } = controller;
 
         if (!bound) {
-            this.set({ status: "idle", result: undefined, key: undefined, stale: false, error: undefined });
+            this.set({
+                status: "idle",
+                result: undefined,
+                key: undefined,
+                stale: false,
+                error: undefined,
+                pending: false,
+            });
             return;
         }
         if ("error" in bound) {
-            this.set({ status: "error", stale: this.result !== undefined, error: message(bound.error) });
+            this.set({
+                status: "error",
+                stale: this.result !== undefined,
+                error: message(bound.error),
+                pending: false,
+            });
             return;
         }
+        this.set({ pending: true });
         try {
             const { spec } = bound;
             const op = this.op;
@@ -116,22 +139,22 @@ export class ComputedNodeRun<P, R> {
             const key = nodeKey({ op: op.id, opVersion: op.version, params }, keys);
 
             if (key.key === this.key?.key) {
-                this.set({ status: "done", stale: false, error: undefined });
+                this.set({ status: "done", stale: false, error: undefined, pending: false });
                 return;
             }
             const cached = op.cache.get(key.key);
             if (cached !== undefined) {
-                this.set({ status: "done", result: cached, key, stale: false, error: undefined });
+                this.set({ status: "done", result: cached, key, stale: false, error: undefined, pending: false });
                 return;
             }
             this.set({ status: "running", stale: this.result !== undefined, error: undefined });
             const result = await pickRuntime(op)({ signal }, inputs, params);
             signal.throwIfAborted();
             op.cache.set(key.key, result, op.sizeOf?.(result));
-            this.set({ status: "done", result, key, stale: false, error: undefined });
+            this.set({ status: "done", result, key, stale: false, error: undefined, pending: false });
         } catch (e) {
             if (signal.aborted) return;
-            this.set({ status: "error", stale: this.result !== undefined, error: message(e) });
+            this.set({ status: "error", stale: this.result !== undefined, error: message(e), pending: false });
         }
     }
 }

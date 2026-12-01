@@ -23,6 +23,7 @@ import "./registerChartModules";
 import { action, makeObservable, observable } from "mobx";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
+import { createProjectComputed } from "@/computed/projectComputedApp";
 import {
     keepWithheldCharts,
     partitionBySchemaVersion,
@@ -39,6 +40,7 @@ import popoutChart from "@/utilities/Popout";
 import { addChartLink } from "../links/link_utils";
 import connectIPC from "../utilities/InterProcessCommunication";
 import { deserialiseParam, getConcreteFieldNames, withLoadedColumns } from "./chartConfigUtils";
+import { replaceDataStore } from "./dataStoreReplacement";
 import ViewDialogWrapper from "./dialogs/ViewDialogWrapper";
 import { ensureLazyChartTypeRegistered } from "./lazyChartRegistrations";
 import ViewManager from "./ViewManager";
@@ -296,6 +298,12 @@ export class ChartManager {
 
         /** @type {Record<string, ContextMenu>} the "Change layout" menu of each datasource */
         this.layoutMenus = {};
+
+        /**
+         * The project's computed graph and the derived datasources it makes, registered here on demand.
+         * @type {import("@/computed/derivedDataSources").ProjectComputed}
+         */
+        this.computed = createProjectComputed(this, config.computed_graph);
 
         // files for a datasource this runtime left out (newer schema, or missing) have nowhere to go
         const files = dataLoader.files?.filter((f) => this.dsIndex[f.dataSource]) ?? [];
@@ -661,6 +669,48 @@ export class ChartManager {
     }
 
     /**
+     * Register a derived datasource (one a computed node makes; see `docs/design/computed-columns.md`),
+     * so views and charts can name it. Its store is observable, as a recompute may replace it.
+     * @param {DataStore} dataStore
+     */
+    addDerivedDataSource(dataStore) {
+        const name = dataStore.name;
+        if (this.dsIndex[name]) throw new Error(`Datasource "${name}" already exists`);
+        const ds = { name, dataStore, color: themes[this.theme].background_color, custom: {}, derived: true };
+        makeObservable(ds, { dataStore: observable.ref });
+        this.dataSources.push(ds);
+        this.dsIndex[name] = ds;
+        this.columnsLoading[name] = {};
+        this._attachDataStore(ds);
+    }
+
+    /** @param {string} name */
+    derivedDataStore(name) {
+        const ds = this.dsIndex[name];
+        return ds?.derived ? ds.dataStore : undefined;
+    }
+
+    /**
+     * Swap the store behind a datasource for one with other rows, rebuilding the charts on it.
+     * See `dataStoreReplacement.ts`.
+     * @param {string} name
+     * @param {DataStore} dataStore
+     */
+    replaceDataStore(name, dataStore) {
+        return replaceDataStore(this, name, dataStore);
+    }
+
+    /** Listeners and gates for a store registered after construction. */
+    _attachDataStore(ds) {
+        this._addDSListeners(ds);
+        try {
+            getOrCreateGateManager(ds.dataStore);
+        } catch (err) {
+            console.error(`Failed to initialise gates for datasource "${ds.name}"`, err);
+        }
+    }
+
+    /**
      * Caution: doesn't return a 'DataSource', but a 'DataStore' (which is a property of a 'DataSource')
      * @param {string} name
      * @returns {DataStore}
@@ -698,6 +748,8 @@ export class ChartManager {
             ds.contentDiv = undefined;
             ds.menuBar = undefined;
         }
+        // derived datasources are computed when a view uses them, and are then registered like any other
+        await this.computed.prepareView(Object.keys(this.viewData.dataSources));
         // A datasource this runtime does not have (written by a newer MDV, or missing) is left out with its
         // charts, and the view says so; its charts are put back when the view is saved.
         const {
@@ -1178,6 +1230,8 @@ export class ChartManager {
                 }
             }
 
+            // a derived datasource is saved as its node in the computed graph, not as columns
+            if (ds.derived) continue;
             updatedColumns[ds.name] = this._getUpdatedColumns(ds.dataStore);
             const dstore = ds.dataStore;
 

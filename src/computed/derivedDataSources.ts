@@ -1,0 +1,221 @@
+import { action, makeObservable, observable, reaction } from "mobx";
+import type DataStore from "@/datastore/DataStore";
+import type { ComputedNodeSpec, DerivedDataSource } from "./computedSpec";
+import { derivedDataStore, isDerivedTable, updateDerivedDataStore } from "./derivedTable";
+import type { ComputedGraphRuntime } from "./graphRuntime";
+
+/** Where derived datasources are registered: ChartManager, or a fake in tests. */
+export type DerivedDataSourceHost = {
+    /** The store registered under `name`, if any. */
+    derivedDataStore(name: string): DataStore | undefined;
+    /** Register a new datasource, so views and charts can name it. */
+    addDerivedDataSource(store: DataStore): void;
+    /** Swap the store behind `name` for one with other rows, rebuilding the charts on it. */
+    replaceDataStore(name: string, store: DataStore): Promise<void>;
+};
+
+export type DerivedStatus = "computing" | "ready" | "error";
+
+type Settled = { key: string; result: unknown; ds: DerivedDataSource };
+
+/**
+ * Keeps one derived datasource's DataStore in step with the node that makes it, while bound.
+ *
+ * - The first settled result registers the store; `ready` resolves then (or rejects, if the node
+ *   fails first).
+ * - A later result of the **same size** is written into the store as a data change, so charts on
+ *   it redraw. One of **another size** replaces the store, and the charts on it are rebuilt.
+ * - Results arrive faster than charts rebuild while a param is dragged. Only the newest waiting
+ *   result is applied after a rebuild finishes; intermediate ones are dropped.
+ */
+export class DerivedDataSourceBinding {
+    status: DerivedStatus = "computing";
+    error: string | undefined = undefined;
+    private readonly readiness = Promise.withResolvers<void>();
+    /** Resolves when the store is first registered; rejects if the node fails before that. */
+    readonly ready = this.readiness.promise;
+    private readonly stops: (() => void)[] = [];
+    private latest: Settled | undefined;
+    private applying: Promise<void> | undefined;
+    private disposed = false;
+
+    constructor(
+        private readonly runtime: ComputedGraphRuntime,
+        private readonly host: DerivedDataSourceHost,
+        readonly name: string,
+    ) {
+        // nobody need wait on it to avoid an unhandled rejection: `status` reports the failure too
+        this.ready.catch(() => {});
+        makeObservable<DerivedDataSourceBinding, "setStatus">(this, {
+            status: observable,
+            error: observable,
+            setStatus: action,
+        });
+        try {
+            this.start();
+        } catch (e) {
+            this.fail(e instanceof Error ? e.message : String(e));
+        }
+    }
+
+    private setStatus(status: DerivedStatus, error?: string) {
+        this.status = status;
+        this.error = error;
+    }
+
+    private fail(error: string) {
+        this.setStatus("error", error);
+        this.readiness.reject(new Error(error));
+    }
+
+    private start() {
+        const ds = this.runtime.derived.get(this.name);
+        if (!ds) throw new Error(`No derived datasource "${this.name}"`);
+        if (ds.nodes.length !== 1) {
+            throw new Error(
+                `Derived datasource "${this.name}" is made by ${ds.nodes.length} nodes; joining them is not supported yet`,
+            );
+        }
+        const id = ds.nodes[0];
+        this.stops.push(this.runtime.observe(id));
+        const run = this.runtime.run(id);
+        if (!run) throw new Error(`Node "${id}" is not running`);
+        this.stops.push(
+            reaction(
+                (): Settled | string | undefined => {
+                    if (run.pending) return undefined;
+                    if (run.status === "error") return run.error ?? "failed";
+                    if (run.status !== "done" || !run.key) return undefined;
+                    const current = this.runtime.derived.get(this.name);
+                    return current && { key: run.key.key, result: run.result, ds: current };
+                },
+                (s) => {
+                    if (s === undefined) return;
+                    if (typeof s === "string") {
+                        // keep showing the last good store; a first result that fails is reported
+                        if (!this.host.derivedDataStore(this.name)) this.fail(s);
+                        else this.setStatus("error", s);
+                        return;
+                    }
+                    this.enqueue(s);
+                },
+                {
+                    fireImmediately: true,
+                    equals: (a, b) => a === b || (isSettled(a) && isSettled(b) && a.key === b.key),
+                },
+            ),
+        );
+    }
+
+    private enqueue(s: Settled) {
+        this.latest = s;
+        this.applying ??= this.drain().finally(() => {
+            this.applying = undefined;
+        });
+    }
+
+    private async drain() {
+        while (this.latest && !this.disposed) {
+            const s = this.latest;
+            this.latest = undefined;
+            try {
+                await this.apply(s);
+                this.setStatus("ready");
+                this.readiness.resolve();
+            } catch (e) {
+                const message = e instanceof Error ? e.message : String(e);
+                console.error(`Derived datasource "${this.name}":`, e);
+                if (!this.host.derivedDataStore(this.name)) this.fail(message);
+                else this.setStatus("error", message);
+            }
+        }
+    }
+
+    private async apply({ result, ds }: Settled) {
+        if (!isDerivedTable(result)) throw new Error(`Node "${ds.nodes[0]}" did not return a table`);
+        const store = this.host.derivedDataStore(this.name);
+        if (!store) {
+            this.host.addDerivedDataSource(derivedDataStore(ds, result));
+            return;
+        }
+        if (updateDerivedDataStore(store, ds, result)) return;
+        await this.host.replaceDataStore(this.name, derivedDataStore(ds, result));
+    }
+
+    /** Stop following the node. The registered store stays, with its last rows. */
+    dispose() {
+        this.disposed = true;
+        for (const stop of this.stops.splice(0)) stop();
+    }
+}
+
+function isSettled(v: Settled | string | undefined): v is Settled {
+    return typeof v === "object";
+}
+
+/**
+ * The project's computed graph and the derived datasources it makes, registered with a host
+ * (ChartManager). Derived datasources are computed on demand: when a view that uses one is
+ * loaded (`prepareView`), or when one is created; not when the project opens.
+ */
+export class ProjectComputed {
+    private readonly bindings = new Map<string, DerivedDataSourceBinding>();
+
+    constructor(
+        readonly runtime: ComputedGraphRuntime,
+        private readonly host: DerivedDataSourceHost,
+    ) {}
+
+    isDerived(name: string) {
+        return this.runtime.derived.has(name);
+    }
+
+    /** The binding for a derived datasource, starting it if need be. */
+    bind(name: string): DerivedDataSourceBinding {
+        let b = this.bindings.get(name);
+        if (!b || b.status === "error") {
+            b?.dispose();
+            b = new DerivedDataSourceBinding(this.runtime, this.host, name);
+            this.bindings.set(name, b);
+        }
+        return b;
+    }
+
+    binding(name: string): DerivedDataSourceBinding | undefined {
+        return this.bindings.get(name);
+    }
+
+    /**
+     * Before a view's charts are built: compute the derived datasources it uses, so they are
+     * registered with their rows, and stop following those it does not. One that fails is left
+     * unregistered, and the view leaves it out with its charts, as for any missing datasource.
+     */
+    async prepareView(dataSources: Iterable<string>): Promise<void> {
+        const used = new Set([...dataSources].filter((n) => this.isDerived(n)));
+        for (const [name, b] of this.bindings) {
+            if (used.has(name)) continue;
+            b.dispose();
+            this.bindings.delete(name);
+        }
+        await Promise.all(
+            [...used].map((name) =>
+                this.bind(name).ready.catch((e) => console.error(`Derived datasource "${name}" is unavailable:`, e)),
+            ),
+        );
+    }
+
+    /** Add a node to the graph and compute the derived datasource it outputs. */
+    async create(spec: ComputedNodeSpec): Promise<DerivedDataSourceBinding> {
+        if (spec.output.kind !== "datasource") throw new Error(`Node "${spec.id}" does not output a datasource`);
+        this.runtime.addNode(spec);
+        const b = this.bind(spec.output.name);
+        await b.ready;
+        return b;
+    }
+
+    dispose() {
+        for (const b of this.bindings.values()) b.dispose();
+        this.bindings.clear();
+        this.runtime.dispose();
+    }
+}
