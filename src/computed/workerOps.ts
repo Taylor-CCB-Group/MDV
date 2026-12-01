@@ -19,7 +19,10 @@ export const workerOps = {
     patchGrid(req: PatchGridRequest) {
         const result = patchGridCompute(req);
         const { x0, y0, x1, y1, cx, cy, edge, n_cells } = result.columns;
-        return { result, transfer: [x0, y0, x1, y1, cx, cy, edge, n_cells].map((a) => a.buffer) };
+        return {
+            result,
+            transfer: [result.geometry, result.tiles, x0, y0, x1, y1, cx, cy, edge, n_cells].map((a) => a.buffer),
+        };
     },
 } satisfies Record<string, (payload: never) => WorkerOpResult<unknown>>;
 

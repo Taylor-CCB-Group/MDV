@@ -9,42 +9,25 @@ import {
     InputLabel,
     MenuItem,
     Select,
-    Slider,
-    TextField,
     Typography,
 } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import DebugErrorComponent from "@/charts/dialogs/DebugErrorComponent";
 import type DataStore from "@/datastore/DataStore";
 import { createMdvPortal } from "@/react/react_utils";
-import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
 import { BaseDialog } from "@/utilities/Dialog";
 import type { ProjectComputed } from "../derivedDataSources";
-import { type PatchGridNodeOptions, PatchGridParamsSchema, patchGridNodeSpec, patchGridOp } from "../ops/patchGrid";
-
-/** Patch side range, µm; the slider spends its travel evenly in log size (an `"exp"` warp). */
-const MIN_SIZE = 50;
-const MAX_SIZE = 600;
-const toSlider = (size: number) => Math.log(size / MIN_SIZE) / Math.log(MAX_SIZE / MIN_SIZE);
-const fromSlider = (t: number) => Math.round(MIN_SIZE * (MAX_SIZE / MIN_SIZE) ** t);
-
-type Cells = { name: string; x: string; y: string; regionField?: string; regions: string[] };
-
-/** What a patch grid needs of a datasource: positions, and regions if it has them. */
-export function cellsOf(dataStore: DataStore): Cells | undefined {
-    const r = dataStore.regions;
-    const [x, y] = r?.position_fields ?? [];
-    if (!x || !y) return undefined;
-    return {
-        name: dataStore.name,
-        x,
-        y,
-        regionField: r?.region_field,
-        regions: Object.keys(r?.all_regions ?? {}),
-    };
-}
+import { type PatchGridNodeOptions, patchGridNodeSpec, patchGridOp } from "../ops/patchGrid";
+import {
+    type Cells,
+    cellsOf,
+    PatchGridParamFields,
+    patchGridOptions,
+    uniqueName,
+    useFrameUnit,
+} from "./patchGridControls";
 
 /** The patch-grid node behind a derived datasource, if that is what made it. */
 function patchNodeFor(computed: ProjectComputed, name: string) {
@@ -53,37 +36,14 @@ function patchNodeFor(computed: ProjectComputed, name: string) {
     return spec?.op === patchGridOp.id ? spec : undefined;
 }
 
-/** Options to rebuild a patch-grid node with, read back from its spec. */
+/** Options to rebuild the patch-grid node behind a derived datasource. */
 function optionsOf(computed: ProjectComputed, name: string): PatchGridNodeOptions | undefined {
     const spec = patchNodeFor(computed, name);
-    if (spec?.output.kind !== "datasource") return undefined;
-    const { x, y, regionColumn } = spec.inputs;
-    const params = PatchGridParamsSchema.safeParse(spec.params);
-    if (x?.kind !== "column" || y?.kind !== "column" || !params.success) return undefined;
-    if (typeof x.field !== "string" || typeof y.field !== "string") return undefined;
-    return {
-        id: spec.id,
-        name: spec.output.name,
-        cells: x.datasource,
-        x: x.field,
-        y: y.field,
-        regionField:
-            regionColumn?.kind === "column" && typeof regionColumn.field === "string" ? regionColumn.field : undefined,
-        region: params.data.region,
-        size: params.data.size,
-        stride: params.data.stride,
-        minCells: params.data.minCells,
-    };
+    return spec && patchGridOptions(computed, spec.id);
 }
 
 export function isPatchGridDataSource(computed: ProjectComputed, name: string) {
     return patchNodeFor(computed, name) !== undefined;
-}
-
-function uniqueName(base: string, taken: (name: string) => boolean) {
-    let name = base;
-    for (let i = 2; taken(name); i++) name = `${base}_${i}`;
-    return name;
 }
 
 /** The charts a new patch table opens with: the table, and patch centres coloured by cell count. */
@@ -135,20 +95,7 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
     const regions = cells?.regions ?? (existing?.region ? [existing.region] : []);
     const cm = window.mdv.chartManager;
 
-    // sizes are in the frame's unit, which is µm only when the store says so
-    const cellsName = existing?.cells ?? cells?.name;
-    const [unit, setUnit] = useState("µm");
-    useEffect(() => {
-        if (!cellsName) return;
-        let current = true;
-        resolveAnalysisFrame(cm.getDataSource(cellsName), region || undefined).then(
-            (frame) => current && setUnit(frame.unit),
-            () => {},
-        );
-        return () => {
-            current = false;
-        };
-    }, [cm, cellsName, region]);
+    const unit = useFrameUnit(existing?.cells ?? cells?.name, region || undefined);
 
     const apply = (patch: { region?: string; size?: number; minCells?: number }) => {
         if (patch.region !== undefined) setRegion(patch.region);
@@ -176,7 +123,7 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
         const name = uniqueName(`${cells.name}_patches`, (n) => !!cm.dsIndex[n] || computed.isDerived(n));
         const id = uniqueName(`${name}_grid`, (n) => computed.runtime.spec(n) !== undefined);
         try {
-            await computed.create(
+            const held = await computed.create(
                 patchGridNodeSpec({
                     id,
                     name,
@@ -189,7 +136,8 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
                     minCells,
                 }),
             );
-            await cm.viewManager.addDataSourceToView(name, defaultCharts(name));
+            // the view holds it once it is in the view
+            await cm.viewManager.addDataSourceToView(name, defaultCharts(name)).finally(held.release);
             setEditing(name);
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
@@ -249,32 +197,7 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
                         </Select>
                     </FormControl>
                 )}
-                <Typography variant="body2">
-                    Patch size: {size} {unit}
-                </Typography>
-                <Slider
-                    value={toSlider(size)}
-                    min={0}
-                    max={1}
-                    step={0.001}
-                    scale={fromSlider}
-                    valueLabelDisplay="auto"
-                    valueLabelFormat={(v) => `${v} ${unit}`}
-                    onChange={(_, t) => typeof t === "number" && apply({ size: fromSlider(t) })}
-                />
-                <TextField
-                    label="Minimum cells per patch"
-                    type="number"
-                    size="small"
-                    fullWidth
-                    value={minCells}
-                    slotProps={{ htmlInput: { min: 0 } }}
-                    onChange={(e) => {
-                        const v = Number.parseInt(e.target.value, 10);
-                        if (Number.isFinite(v) && v >= 0) apply({ minCells: v });
-                    }}
-                    sx={{ mt: 1 }}
-                />
+                <PatchGridParamFields size={size} minCells={minCells} unit={unit} onChange={apply} />
                 {editing && (
                     <Typography variant="body2" color={run?.error ? "error" : "text.secondary"} sx={{ mt: 2 }}>
                         {status}

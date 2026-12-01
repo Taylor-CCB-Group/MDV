@@ -141,7 +141,7 @@ type OutputSpec =
     | { kind: "columns"; datasource: string; columns: ColumnSpec[] }
     | { kind: "datasource"; name: string; key: string; columns: ColumnSpec[] }
     | { kind: "value"; type: string }
-    | { kind: "element"; elementType: "shapes"; name: string; coordinateSystem: string;
+    | { kind: "element"; elementType: "shapes"; name: string; coordinates: { datasource: string };
         table: { name: string; key: string; columns: ColumnSpec[] } }; // see Computed spatial elements
 type ColumnSpec = { field: string; name: string; datatype: DataType };
 ```
@@ -429,7 +429,7 @@ type ElementOutput = {
     kind: "element";
     elementType: "shapes";          // "labels" later, for a segmentation
     name: string;                   // the element's key, e.g. "collagen_patch_grid"
-    coordinateSystem: string;       // the frame the op ran in
+    coordinates: { datasource: string }; // drawn where this datasource's spatial charts draw
     table: { name: string; key: string; columns: ColumnSpec[] }; // the annotating table
 };
 ```
@@ -443,9 +443,18 @@ type ElementOutput = {
   wand region or a segmented cell is a polygon; keeping geometry out of the table keeps the table
   plain columns. The patch grid keeps `x0`…`y1` and `cx`, `cy` as columns as well, because they
   are worth plotting and filtering by.
-- **The element carries its coordinate system and unit**, from the frame its inputs were mapped
-  through, so the layer is placed without guessing. Where the store leaves the unit unstated (as
-  on the TNBC IMC data, where a "300" patch is 300 global units), the layer panel says so.
+- **The element is in an analysis frame**: that of `coordinates.datasource`'s region, which is
+  its SpatialData coordinate system where the store has one (else `regions.scale` µm). Geometry
+  and the table's bounds (`x0`…`y1`) are both in it. A chart on **any** datasource in that frame
+  draws it: the layer maps frame → chart through the chart's own frame's inverse, so a patch grid
+  over IMC cells sits on a FLIM or ST chart of the same sample. Where the store leaves the unit
+  unstated (as on the TNBC IMC data, where a "300" patch is 300 global units), the layer panel
+  says so. A SpatialData coordinate system name takes the place of `coordinates` when elements
+  move into sd.js (route 2 below).
+- **An element may give a display footprint.** Patches at SIMBA's half-size stride overlap, so
+  drawn whole, each covers two grid steps and the map looks twice as coarse as it is. The patch
+  grid also returns each patch's stride-sized centre square (`tiles`), which cover the region
+  once; the layer draws those by default, with whole patches as an option.
 - **Downstream nodes read it by `node` edge**, as now. A `regions` input may also name a computed
   element, so zonal statistics over patches and over a hand-drawn ROI take the same kind of input.
 
@@ -782,10 +791,27 @@ Each step is useful alone:
    live. Patch sizes are in the frame's unit: on project data whose SpatialData transform leaves
    the unit unstated, that is the store's global units, not µm.
 
-   The patch table's own pane and its toolbar control are interim. Next, the patch grid becomes a
-   computed element shown as a layer (see Computed spatial elements and layers): an `element`
-   output, the host-layer route, the layers panel's Add menu and details pane, and the layer
-   reading its table by name. The in-memory sd.js element follows, upstream.
+   The patch table's own pane and its toolbar control are interim. The host-layer route (see
+   Computed spatial elements and layers) is started:
+   - `patchGrid` has an `element` output: its table is a derived datasource as before, and its
+     result carries each patch's corners, and its centre tile's, in the analysis frame;
+   - "Patch grid…" in a spatial chart's layers panel (under "Computed from the project's data")
+     adds the node and a `computed:<node>` host entry for it. It is laid over the chart's own
+     cells when they have positions, but any datasource with positions can be chosen, with its
+     region matched to the chart's sample by SpatialData file;
+   - the entry's details open with the computed table it is annotated by (name, rows, computing
+     or failed), then the cells and region, the node's params (size, minimum cells), a colour-by
+     column of its table, and tiles or whole patches; its row has a computed-table badge (the
+     table icon with Σ, dimmed while computing), the usual opacity slider and a remove button;
+   - `useComputedElementLayers` draws it as a deck `PolygonLayer`: it holds the table while the
+     layer is in the stack (`ProjectComputed.acquire`, now ref-counted, so the table needs no
+     pane), reads the store by name, takes geometry from the result that store holds
+     (`DerivedDataSourceBinding.applied`), and draws the rows the table's filters pass.
+
+   Not yet: picking (hover, click to highlight a patch), a legend, removing the node when its
+   last layer goes, renaming the table when its source changes, and the in-memory sd.js
+   element, upstream. A chart whose frame falls back to `regions.scale` µm and a source in a
+   SpatialData coordinate system are not reconciled: both must be in the same frame.
 6. **The provenance panel.**
 7. **Materialising to Icechunk**, once ADR-0023's write path exists.
 

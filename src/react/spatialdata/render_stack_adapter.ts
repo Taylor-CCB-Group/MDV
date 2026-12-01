@@ -34,11 +34,19 @@ export function createRenderStackLayerInputsCache(): RenderStackLayerInputsCache
     return { layers: {}, layerOrder: [], layerConfigSignatures: {} };
 }
 
-export function createMdvHostLayerResolver(overlays: MdvDeckOverlayLayers) {
+/**
+ * `deck:` entries resolve to MDV's own overlays; `computed:` entries to the layers drawing
+ * computed elements, by host id (see `useComputedElementLayers`).
+ */
+export function createMdvHostLayerResolver(
+    overlays: MdvDeckOverlayLayers,
+    computed: Readonly<Record<string, Layer | null>> = {},
+) {
     return (entry: RenderStackHostEntry): Layer | null => {
-        const deckId = deckIdFromHostLayerId(entry.source.hostLayerId);
-        if (!deckId) return null;
-        return overlays[deckId] ?? null;
+        const hostLayerId = entry.source.hostLayerId;
+        const deckId = deckIdFromHostLayerId(hostLayerId);
+        if (deckId) return overlays[deckId] ?? null;
+        return computed[hostLayerId] ?? null;
     };
 }
 

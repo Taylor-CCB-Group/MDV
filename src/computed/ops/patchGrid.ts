@@ -36,14 +36,14 @@ export const PATCH_COLUMNS = [
 ] as const satisfies readonly { field: string; datatype: string }[];
 
 /**
- * SIMBA's patch grid over a region's cells: a node with a `datasource` output, one row per kept
- * patch. Inputs: `x`, `y`, `frame` (cells to µm), and `regionColumn` with the `region` param.
+ * SIMBA's patch grid over a region's cells: a node with an `element` output, its rectangles in
+ * the analysis frame of the cells' region and a table with one row per kept patch. Inputs: `x`, `y`, `frame` (cells to µm), and `regionColumn` with the `region` param.
  */
 export const patchGridOp = defineOp<PatchGridParams, PatchGridResponse>({
     id: "patchGrid",
     version: 1,
     params: PatchGridParamsSchema,
-    sizeOf: (r) => r.size * 40,
+    sizeOf: (r) => r.size * 104,
     run: {
         worker: (ctx, inputs, params) => {
             const x = columnInput(inputs, "x");
@@ -83,12 +83,12 @@ export type PatchGridNodeOptions = {
     minCells?: number;
 };
 
-/** A patch-grid node over one datasource's cells, outputting the derived datasource `name`. */
+/** A patch-grid node over one datasource's cells: the element `name`, annotated by the table `name`. */
 export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
     const regionField = o.region !== undefined ? o.regionField : undefined;
     return {
         id: o.id,
-        label: `${o.size} µm patches${o.region ? ` over ${o.region}` : ""}`,
+        label: `Patch grid${o.region ? ` over ${o.region}` : ""}`,
         op: patchGridOp.id,
         opVersion: patchGridOp.version,
         inputs: {
@@ -103,6 +103,12 @@ export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
             minCells: o.minCells ?? 1,
             ...(regionField ? { region: o.region } : {}),
         },
-        output: { kind: "datasource", name: o.name, key: "patch_id", columns: [...PATCH_COLUMNS] },
+        output: {
+            kind: "element",
+            elementType: "shapes",
+            name: o.name,
+            coordinates: { datasource: o.cells, ...(o.region ? { region: o.region } : {}) },
+            table: { name: o.name, key: "patch_id", columns: [...PATCH_COLUMNS] },
+        },
     };
 }

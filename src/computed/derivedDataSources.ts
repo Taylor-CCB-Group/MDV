@@ -1,7 +1,7 @@
-import { action, makeObservable, observable, reaction } from "mobx";
+import { action, makeObservable, observable, reaction, runInAction } from "mobx";
 import type DataStore from "@/datastore/DataStore";
-import type { ComputedNodeSpec, DerivedDataSource } from "./computedSpec";
-import { derivedDataStore, isDerivedTable, updateDerivedDataStore } from "./derivedTable";
+import { type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
+import { type DerivedTable, derivedDataStore, isDerivedTable, updateDerivedDataStore } from "./derivedTable";
 import type { ComputedGraphRuntime } from "./graphRuntime";
 
 /** Where derived datasources are registered: ChartManager, or a fake in tests. */
@@ -31,6 +31,11 @@ type Settled = { key: string; result: unknown; ds: DerivedDataSource };
 export class DerivedDataSourceBinding {
     status: DerivedStatus = "computing";
     error: string | undefined = undefined;
+    /**
+     * The result the registered store now holds: what reads the node's other outputs alongside
+     * the store, such as an element's geometry, should read, so the two never disagree.
+     */
+    applied: DerivedTable | undefined = undefined;
     private readonly readiness = Promise.withResolvers<void>();
     /** Resolves when the store is first registered; rejects if the node fails before that. */
     readonly ready = this.readiness.promise;
@@ -46,16 +51,22 @@ export class DerivedDataSourceBinding {
     ) {
         // nobody need wait on it to avoid an unhandled rejection: `status` reports the failure too
         this.ready.catch(() => {});
-        makeObservable<DerivedDataSourceBinding, "setStatus">(this, {
+        makeObservable<DerivedDataSourceBinding, "setStatus" | "setApplied">(this, {
             status: observable,
             error: observable,
+            applied: observable.ref,
             setStatus: action,
+            setApplied: action,
         });
         try {
             this.start();
         } catch (e) {
             this.fail(e instanceof Error ? e.message : String(e));
         }
+    }
+
+    private setApplied(table: DerivedTable) {
+        this.applied = table;
     }
 
     private setStatus(status: DerivedStatus, error?: string) {
@@ -135,10 +146,10 @@ export class DerivedDataSourceBinding {
         const store = this.host.derivedDataStore(this.name);
         if (!store) {
             this.host.addDerivedDataSource(derivedDataStore(ds, result));
-            return;
+        } else if (!updateDerivedDataStore(store, ds, result)) {
+            await this.host.replaceDataStore(this.name, derivedDataStore(ds, result));
         }
-        if (updateDerivedDataStore(store, ds, result)) return;
-        await this.host.replaceDataStore(this.name, derivedDataStore(ds, result));
+        this.setApplied(result);
     }
 
     /** Stop following the node. The registered store stays, with its last rows. */
@@ -158,7 +169,12 @@ function isSettled(v: Settled | string | undefined): v is Settled {
  * loaded (`prepareView`), or when one is created; not when the project opens.
  */
 export class ProjectComputed {
-    private readonly bindings = new Map<string, DerivedDataSourceBinding>();
+    /** Observable, so a reader that looks up a binding before it exists re-renders when it does. */
+    private readonly bindings = observable.map<string, { binding: DerivedDataSourceBinding; refs: number }>(undefined, {
+        deep: false,
+    });
+    /** What the current view holds, released when the next view no longer uses it. */
+    private readonly viewHolds = new Map<string, () => void>();
 
     constructor(
         readonly runtime: ComputedGraphRuntime,
@@ -169,52 +185,83 @@ export class ProjectComputed {
         return this.runtime.derived.has(name);
     }
 
-    /** The binding for a derived datasource, starting it if need be. */
-    bind(name: string): DerivedDataSourceBinding {
-        let b = this.bindings.get(name);
-        if (!b || b.status === "error") {
-            b?.dispose();
-            b = new DerivedDataSourceBinding(this.runtime, this.host, name);
-            this.bindings.set(name, b);
+    /**
+     * Keep a derived datasource computed and its store in step, until `release` is called. Holds
+     * are counted: a view, a layer drawing an element's table, a dialog. The last release stops
+     * following the node; the registered store stays, with its last rows.
+     */
+    acquire(name: string): { binding: DerivedDataSourceBinding; release: () => void } {
+        let held = this.bindings.get(name);
+        if (!held) {
+            const created = { binding: new DerivedDataSourceBinding(this.runtime, this.host, name), refs: 0 };
+            runInAction(() => this.bindings.set(name, created));
+            held = created;
         }
-        return b;
+        const entry = held;
+        entry.refs++;
+        let released = false;
+        const release = () => {
+            if (released) return;
+            released = true;
+            entry.refs--;
+            if (entry.refs > 0 || this.bindings.get(name) !== entry) return;
+            entry.binding.dispose();
+            runInAction(() => this.bindings.delete(name));
+        };
+        return { binding: entry.binding, release };
     }
 
     binding(name: string): DerivedDataSourceBinding | undefined {
-        return this.bindings.get(name);
+        return this.bindings.get(name)?.binding;
     }
 
     /**
      * Before a view's charts are built: compute the derived datasources it uses, so they are
-     * registered with their rows, and stop following those it does not. One that fails is left
-     * unregistered, and the view leaves it out with its charts, as for any missing datasource.
+     * registered with their rows, and release those the previous view held that this one does
+     * not. One that fails is left unregistered, and the view leaves it out with its charts, as
+     * for any missing datasource.
      */
     async prepareView(dataSources: Iterable<string>): Promise<void> {
         const used = new Set([...dataSources].filter((n) => this.isDerived(n)));
-        for (const [name, b] of this.bindings) {
+        for (const name of used) {
+            if (!this.viewHolds.has(name)) this.viewHolds.set(name, this.acquire(name).release);
+        }
+        for (const [name, release] of this.viewHolds) {
             if (used.has(name)) continue;
-            b.dispose();
-            this.bindings.delete(name);
+            release();
+            this.viewHolds.delete(name);
         }
         await Promise.all(
             [...used].map((name) =>
-                this.bind(name).ready.catch((e) => console.error(`Derived datasource "${name}" is unavailable:`, e)),
+                this.binding(name)?.ready.catch((e) =>
+                    console.error(`Derived datasource "${name}" is unavailable:`, e),
+                ),
             ),
         );
     }
 
-    /** Add a node to the graph and compute the derived datasource it outputs. */
-    async create(spec: ComputedNodeSpec): Promise<DerivedDataSourceBinding> {
-        if (spec.output.kind !== "datasource") throw new Error(`Node "${spec.id}" does not output a datasource`);
+    /**
+     * Add a node to the graph and compute the derived datasource (or element table) it outputs.
+     * The caller holds it until `release`.
+     */
+    async create(spec: ComputedNodeSpec): Promise<{ binding: DerivedDataSourceBinding; release: () => void }> {
+        const table = outputTable(spec);
+        if (!table) throw new Error(`Node "${spec.id}" does not output a table`);
         this.runtime.addNode(spec);
-        const b = this.bind(spec.output.name);
-        await b.ready;
-        return b;
+        const held = this.acquire(table.name);
+        try {
+            await held.binding.ready;
+        } catch (e) {
+            held.release();
+            throw e;
+        }
+        return held;
     }
 
     dispose() {
-        for (const b of this.bindings.values()) b.dispose();
-        this.bindings.clear();
+        for (const { binding } of this.bindings.values()) binding.dispose();
+        runInAction(() => this.bindings.clear());
+        this.viewHolds.clear();
         this.runtime.dispose();
     }
 }

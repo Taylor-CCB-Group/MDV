@@ -21,9 +21,16 @@ export type PatchGridRequest = {
     resolution: number;
 };
 
-/** The patch table, column by column (a `DerivedTable`). */
+/**
+ * The patch table, column by column (a `DerivedTable`), and the patches' geometry: row i's
+ * corners as `[x, y] × 4` at `geometry[8i … 8i + 8)`, in the analysis frame (where the bounds
+ * columns are). `tiles` is the same for each patch's stride-sized centre square: patches at
+ * half-size stride overlap, and their tiles cover the region once, so they are what a map draws.
+ */
 export type PatchGridResponse = {
     size: number;
+    geometry: Float32Array;
+    tiles: Float32Array;
     columns: {
         patch_id: string[];
         sample: string[];
@@ -42,6 +49,8 @@ function patchTable(n: number, sample: string): PatchGridResponse {
     const f = () => new Float32Array(n);
     return {
         size: n,
+        geometry: new Float32Array(n * 8),
+        tiles: new Float32Array(n * 8),
         columns: {
             patch_id: new Array<string>(n).fill(""),
             sample: new Array<string>(n).fill(sample),
@@ -55,6 +64,11 @@ function patchTable(n: number, sample: string): PatchGridResponse {
             n_cells: f(),
         },
     };
+}
+
+/** Row i's corners in `quads`, anticlockwise from (x0, y0). */
+function setRect(quads: Float32Array, i: number, x0: number, y0: number, x1: number, y1: number) {
+    quads.set([x0, y0, x1, y0, x1, y1, x0, y1], i * 8);
 }
 
 /** A mask that is support everywhere: the footprint when it is the cells' bounding box. */
@@ -113,6 +127,8 @@ export function patchGridCompute(req: PatchGridRequest): PatchGridResponse {
 
     const out = patchTable(grid.patches.length, req.sample);
     const c = out.columns;
+    // a patch's tile: the stride-sized square at its centre (the whole patch when stride ≥ size)
+    const tileHalf = Math.min(req.stride, req.size) / 2;
     for (const [i, p] of grid.patches.entries()) {
         // SIMBA's `patch_%05d`, by index among every candidate
         c.patch_id[i] = `${req.sample}:patch_${String(p.id).padStart(5, "0")}`;
@@ -124,6 +140,9 @@ export function patchGridCompute(req: PatchGridRequest): PatchGridResponse {
         c.cy[i] = (c.y0[i] + c.y1[i]) / 2;
         c.edge[i] = p.edge ? 1 : 0;
         c.n_cells[i] = p.support[0];
+        setRect(out.geometry, i, c.x0[i], c.y0[i], c.x1[i], c.y1[i]);
+        const h = Math.min(tileHalf, (c.x1[i] - c.x0[i]) / 2);
+        setRect(out.tiles, i, c.cx[i] - h, c.cy[i] - h, c.cx[i] + h, c.cy[i] + h);
     }
     return out;
 }

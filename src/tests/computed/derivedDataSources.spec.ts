@@ -116,7 +116,7 @@ const values = (store: DataStore | undefined, field: string) => Array.from(store
 describe("derived datasources", () => {
     test("the first result registers a store with the node's rows", async () => {
         const { host, project } = setup(node({ n: 3, scale: 2 }));
-        await project.bind("derived").ready;
+        await project.acquire("derived").binding.ready;
         const store = host.stores.get("derived");
         expect(store?.size).toBe(3);
         expect(values(store, "v")).toEqual([0, 2, 4]);
@@ -125,7 +125,7 @@ describe("derived datasources", () => {
 
     test("a recompute of the same size is written into the store, as a data change", async () => {
         const { runtime, host, project } = setup(node({ n: 3 }));
-        const b = project.bind("derived");
+        const b = project.acquire("derived").binding;
         await b.ready;
         const store = host.stores.get("derived");
         const version = store?.columnVersion("v");
@@ -139,7 +139,7 @@ describe("derived datasources", () => {
 
     test("a recompute of another size replaces the store", async () => {
         const { runtime, host, project } = setup(node({ n: 3 }));
-        await project.bind("derived").ready;
+        await project.acquire("derived").binding.ready;
         const first = host.stores.get("derived");
         runtime.setParams("make_derived", { n: 5 });
         await until(() => host.stores.get("derived")?.size === 5);
@@ -149,7 +149,7 @@ describe("derived datasources", () => {
 
     test("while a replacement is in progress, only the newest waiting result is applied", async () => {
         const { runtime, host, project } = setup(node({ n: 1 }));
-        await project.bind("derived").ready;
+        await project.acquire("derived").binding.ready;
         const gate = Promise.withResolvers<void>();
         host.gate = gate.promise;
         runtime.setParams("make_derived", { n: 2 });
@@ -166,7 +166,7 @@ describe("derived datasources", () => {
 
     test("a node that fails before its first result leaves the datasource unregistered", async () => {
         const { host, project } = setup(node({ n: 3, fail: true }));
-        const b = project.bind("derived");
+        const b = project.acquire("derived").binding;
         await expect(b.ready).rejects.toThrow(/rows failed/);
         expect(b.status).toBe("error");
         expect(host.stores.has("derived")).toBe(false);
@@ -174,7 +174,7 @@ describe("derived datasources", () => {
 
     test("a later failure keeps the last good store", async () => {
         const { runtime, host, project } = setup(node({ n: 3 }));
-        const b = project.bind("derived");
+        const b = project.acquire("derived").binding;
         await b.ready;
         runtime.setParams("make_derived", { fail: true });
         await until(() => b.status === "error");
@@ -199,6 +199,40 @@ describe("derived datasources", () => {
         const { host, project } = setup(node({ n: 2, fail: true }));
         await project.prepareView(["derived"]);
         expect(host.stores.has("derived")).toBe(false);
+    });
+
+    test("holds are counted: the node is followed until the last one is released", async () => {
+        const { runtime, project } = setup(node({ n: 2 }));
+        const a = project.acquire("derived");
+        const b = project.acquire("derived");
+        expect(b.binding).toBe(a.binding);
+        await a.binding.ready;
+        a.release();
+        a.release(); // twice is once
+        expect(runtime.isObserved("make_derived")).toBe(true);
+        b.release();
+        expect(runtime.isObserved("make_derived")).toBe(false);
+        expect(project.binding("derived")).toBeUndefined();
+    });
+
+    test("a view's hold and another's are independent", async () => {
+        const { runtime, project } = setup(node({ n: 2 }));
+        const layer = project.acquire("derived");
+        await project.prepareView(["derived"]);
+        await project.prepareView([]);
+        expect(runtime.isObserved("make_derived")).toBe(true);
+        layer.release();
+        expect(runtime.isObserved("make_derived")).toBe(false);
+    });
+
+    test("the applied result is the one the store holds", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }));
+        const { binding } = project.acquire("derived");
+        await binding.ready;
+        expect(binding.applied?.size).toBe(3);
+        runtime.setParams("make_derived", { n: 5 });
+        await until(() => binding.applied?.size === 5);
+        expect(host.stores.get("derived")?.size).toBe(5);
     });
 
     test("create adds the node and computes its datasource", async () => {

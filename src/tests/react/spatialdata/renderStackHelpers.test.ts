@@ -18,7 +18,12 @@ vi.mock("@/react/hooks", () => ({
     useConfig: vi.fn(),
 }));
 
-import { DECK_OVERLAY_IDS, deckHostLayerId } from "@/react/spatialdata/host_overlay_ids";
+import {
+    computedHostLayerId,
+    DECK_OVERLAY_IDS,
+    deckHostLayerId,
+    nodeIdFromComputedHostLayerId,
+} from "@/react/spatialdata/host_overlay_ids";
 import { flattenLayerTree, projectLayerTreeDrop } from "@/react/spatialdata/layer_tree";
 import {
     createRenderStackLayerInputsCache,
@@ -28,8 +33,10 @@ import {
 import {
     DATA_POINTS_GROUP_ID,
     DEFAULT_COMPOSITING,
+    insertComputedRenderStackEntry,
     insertRenderStackGroup,
     insertSpatialRenderStackEntry,
+    isRemovableRenderStackEntry,
     moveRenderStackEntry,
     patchRenderStackEntry,
     patchRenderStackEntryPropsInPlace,
@@ -854,5 +861,29 @@ describe("render stack groups", () => {
         // ...unless the group is collapsed, when it goes after the group
         const collapsed = flattenLayerTree(stack.entries, new Set(["g"]));
         expect(projectLayerTreeDrop(collapsed, "a", "g", 1)).toEqual({ depth: 0, parentId: null, afterId: "g" });
+    });
+});
+
+describe("computed element entries", () => {
+    test("are host entries named by node, added below the MDV overlays and removable", () => {
+        const stack = createHostOnlyRenderStack();
+        const id = insertComputedRenderStackEntry(stack, "patches_grid", { opacity: 0.5 });
+        expect(id).toBe(computedHostLayerId("patches_grid"));
+        expect(nodeIdFromComputedHostLayerId(id ?? "")).toBe("patches_grid");
+        expect(nodeIdFromComputedHostLayerId(deckHostLayerId("scatter"))).toBeNull();
+        expect(stack.entries[0].id).toBe(id);
+        const entry = findRenderStackEntry(stack, id ?? "");
+        expect(entry && isRemovableRenderStackEntry(entry)).toBe(true);
+        // a second entry for the same node is refused
+        expect(insertComputedRenderStackEntry(stack, "patches_grid")).toBeNull();
+    });
+
+    test("do not count as MDV overlays: new SpatialData layers go above them", () => {
+        const stack = createHostOnlyRenderStack();
+        const computed = insertComputedRenderStackEntry(stack, "patches_grid");
+        const image = insertSpatialRenderStackEntry(stack, "image", "img");
+        const ids = stack.entries.map((e) => e.id);
+        expect(ids.indexOf(image ?? "")).toBe(ids.indexOf(computed ?? "") + 1);
+        expect(ids.indexOf(image ?? "")).toBeLessThan(ids.indexOf(deckHostLayerId(DECK_OVERLAY_IDS[0])));
     });
 });
