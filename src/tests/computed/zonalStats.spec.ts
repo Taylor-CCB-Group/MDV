@@ -166,6 +166,25 @@ describe("zonal statistics op", () => {
         expect(num(t, "col_supportFraction")).toEqual([0.5, 0.5]);
     });
 
+    test("a patch under the minimum supported fraction has no statistics, but keeps its counts", async () => {
+        const inputs: ResolvedInputs = {
+            regions: patches(),
+            col: rasterIn(raster((x) => x)),
+            // patch 0 (columns 0–3) is supported in its top row only; patch 1 everywhere
+            acquired: rasterIn(raster((x, y) => (x >= 4 || y < 1 ? 1 : 0))),
+        };
+        const params = ZonalStatsParamsSchema.parse({
+            channels: ["col"],
+            stats: ["median", "supportFraction", "supported"],
+            support: { col: ["acquired"] },
+            minSupportFraction: 0.5,
+        });
+        const t = await zonalStatsRun(ctx(), inputs, params, cpuZonal);
+        expect(num(t, "col_median")).toEqual([Number.NaN, 5.5]);
+        expect(num(t, "col_supportFraction")).toEqual([0.25, 1]);
+        expect(num(t, "col_supported")).toEqual([4, 16]);
+    });
+
     test("rasters in another unit than the patches are refused", async () => {
         const inputs: ResolvedInputs = {
             regions: patches(),
