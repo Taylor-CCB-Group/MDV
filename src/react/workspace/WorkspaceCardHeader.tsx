@@ -1,5 +1,6 @@
 /** PROTOTYPE — the workspace's own chart header, in place of the chart's legacy title bar. */
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
+import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import { Divider, ListItemIcon, Menu, MenuItem } from "@mui/material";
 import {
     ChartBarIcon,
@@ -36,15 +37,28 @@ type Props = {
     chart: LegacyChartSummary;
     adapter: LegacyChartAdapter;
     locked: boolean;
+    fullscreen: boolean;
     onToggleLock: () => void;
+    onToggleFullscreen: () => void;
     onOpenSettings: () => void;
     onHide: () => void;
 };
 
-export default function WorkspaceCardHeader({ chart, adapter, locked, onToggleLock, onOpenSettings, onHide }: Props) {
+export default function WorkspaceCardHeader({
+    chart,
+    adapter,
+    locked,
+    fullscreen,
+    onToggleLock,
+    onToggleFullscreen,
+    onOpenSettings,
+    onHide,
+}: Props) {
     const [menu, setMenu] = useState<{ at: Point; actions: LegacyChartAction[] }>();
     const [duplicating, setDuplicating] = useState(false);
     const Icon = chartIcon(chart.type);
+    const fullscreenLabel = fullscreen ? "Exit full screen" : "Full screen";
+    const FullscreenToggleIcon = fullscreen ? FullscreenExitIcon : FullscreenIcon;
     const LockToggleIcon = locked ? LockOpenIcon : LockIcon;
 
     /** Closes the menu, then does something the menu offered. */
@@ -96,11 +110,11 @@ export default function WorkspaceCardHeader({ chart, adapter, locked, onToggleLo
                 <button
                     type="button"
                     className="is-optional is-fullscreen"
-                    aria-label={`Full screen ${chart.title}`}
-                    title="Full screen (Esc to leave)"
-                    onClick={() => adapter.fullscreen(chart.id)}
+                    aria-label={fullscreen ? fullscreenLabel : `${fullscreenLabel} ${chart.title}`}
+                    title={fullscreen ? "Exit full screen (Esc)" : "Full screen (Esc to leave)"}
+                    onClick={onToggleFullscreen}
                 >
-                    <FullscreenIcon className="workspace-fullscreen-icon" aria-hidden="true" />
+                    <FullscreenToggleIcon className="workspace-fullscreen-icon" aria-hidden="true" />
                 </button>
                 <button
                     type="button"
@@ -131,11 +145,11 @@ export default function WorkspaceCardHeader({ chart, adapter, locked, onToggleLo
                     </ListItemIcon>
                     Duplicate
                 </MenuItem>
-                <MenuItem dense onClick={choose(() => adapter.fullscreen(chart.id))}>
+                <MenuItem dense onClick={choose(onToggleFullscreen)}>
                     <ListItemIcon>
-                        <FullscreenIcon className="workspace-fullscreen-icon" />
+                        <FullscreenToggleIcon className="workspace-fullscreen-icon" />
                     </ListItemIcon>
-                    Full screen
+                    {fullscreenLabel}
                 </MenuItem>
                 <MenuItem dense onClick={choose(onToggleLock)}>
                     <ListItemIcon>

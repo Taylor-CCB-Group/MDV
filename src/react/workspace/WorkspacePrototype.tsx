@@ -7,6 +7,7 @@ import { workspacePreviewSetting } from "@/lib/browserSettings";
 import InHouseMode from "@/react/prototypes/layoutLab/InHouseMode";
 import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
 import type { LegacyChartAdapter, LegacyDataSourceSummary } from "./LegacyChartAdapter";
+import { useFullscreen } from "./useFullscreen";
 import WorkspaceCardHeader from "./WorkspaceCardHeader";
 import WorkspaceChartHost from "./WorkspaceChartHost";
 import WorkspaceInspector, { type InspectorTab } from "./WorkspaceInspector";
@@ -144,6 +145,23 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         [adapter, session, reveal],
     );
 
+    const selectedId = snapshot.selectedChartIds[0] ?? "";
+    const fullscreen = useFullscreen();
+    // full screen shows the selected chart, so picking another in the inspector shows that one
+    const fullId = fullscreen.active && selectedId ? selectedId : undefined;
+    const toggleFullscreen = (chartId: string) => {
+        if (fullscreen.active) return fullscreen.exit();
+        if (!adapter.canFullscreen(chartId)) return;
+        session.selectChart(chartId);
+        fullscreen.enter();
+    };
+    useEffect(() => {
+        if (fullscreen.active && !selectedId) fullscreen.exit();
+    }, [fullscreen, selectedId]);
+    useEffect(() => {
+        if (!fullscreen.active) reveal(session.getSnapshot().selectedChartIds[0] ?? "");
+    }, [fullscreen.active, session, reveal]);
+
     const toggleHidden = (chartId: string) => {
         if (snapshot.hiddenCharts.has(chartId) || adapter.canHide(chartId)) session.toggleHidden(chartId);
     };
@@ -156,7 +174,9 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         chart={chart}
                         adapter={adapter}
                         locked={snapshot.lockedChartIds.has(chartId)}
+                        fullscreen={fullId === chartId}
                         onToggleLock={() => session.toggleLock(chartId)}
+                        onToggleFullscreen={() => toggleFullscreen(chartId)}
                         onOpenSettings={() => {
                             session.selectChart(chartId);
                             openInspector("chart");
@@ -187,7 +207,6 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     };
     const toggleTheme = () => setTheme(adapter.toggleTheme());
     const loading = snapshot.status === "loading";
-    const selectedId = selectedChart?.id ?? "";
     const noChart = loading || !selectedChart;
     const menus: WorkspaceMenu[] = [
         {
@@ -223,7 +242,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                 {
                     label: "Full screen chart",
                     disabled: noChart,
-                    run: () => adapter.fullscreen(selectedId),
+                    run: () => toggleFullscreen(selectedId),
                 },
                 {
                     label: "Lock chart position",
@@ -262,7 +281,10 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     ];
 
     return (
-        <div className="lab-root workspace-prototype" data-workspace-generation={snapshot.generation}>
+        <div
+            className={`lab-root workspace-prototype${fullscreen.active ? " is-fullscreen" : ""}`}
+            data-workspace-generation={snapshot.generation}
+        >
             <header className="workspace-appbar">
                 <div className="workspace-brand">
                     <span className="workspace-prototype-mark">Workspace preview</span>
@@ -319,6 +341,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                             }))}
                             layout={snapshot.layout}
                             lockedIds={snapshot.lockedChartIds}
+                            fullId={fullId}
                             selectedChartId={snapshot.selectedChartIds[0]}
                             onSelectChart={(chartId) => session.selectChart(chartId)}
                             onColumnsChange={setColumns}

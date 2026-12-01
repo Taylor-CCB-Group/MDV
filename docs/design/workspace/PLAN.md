@@ -60,7 +60,7 @@ What the team should come away able to judge:
 |---|---|---|
 | Grid, cards, drag, resize, placeholder, auto-scroll | Yes, baseline | The layout lab's in-house engine, already working on real charts; compared with a small tiling or hybrid experiment |
 | Card header: type icon, title, data source badge, filtering pill, actions | Yes | New header around the chart's own body. The chart's existing icons move into the header's menu |
-| Full screen, lock, duplicate, delete, hide | Yes | Full screen is the chart's own. Maximising inside the canvas was tried and removed, as having both was confusing. Lock and hide are workspace state. Duplicate and delete go through the legacy chart adapter |
+| Full screen, lock, duplicate, delete, hide | Yes | Full screen shows the chart's card between the tool rail and the inspector, and nothing else, so no old dialogs are needed. Maximising inside the canvas was tried and removed, as having both was confusing. Lock and hide are workspace state. Duplicate and delete go through the legacy chart adapter |
 | App bar: title, saved state, menus | Yes | Menus call existing actions: save view, save as, upload data, add chart, new view, reset filters |
 | Light/dark toggle | Yes | Prototype colour tokens, scoped to the workspace |
 | Inspector: chart settings | Yes | The existing settings component, docked instead of floating |

@@ -569,6 +569,40 @@
     }
 }
 
+/* ---------- full screen: one card, with its header and the two docks ---------- */
+.workspace-prototype.is-fullscreen {
+    position: fixed;
+}
+.is-fullscreen > .workspace-appbar,
+.is-fullscreen > .workspace-toolbar,
+.is-fullscreen > .workspace-statusbar {
+    display: none;
+}
+.is-fullscreen .workspace-canvas,
+.workspace-prototype .has-full {
+    overflow: hidden;
+}
+/* so that the card is placed in the canvas, wherever the grid is scrolled to */
+.workspace-prototype .has-full,
+.workspace-prototype .has-full > .lab-grid {
+    position: static;
+}
+.workspace-prototype .has-full .lab-card:not(.full) {
+    visibility: hidden;
+}
+.workspace-prototype .lab-grid > .lab-card.full {
+    z-index: 30;
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    box-shadow: none;
+    transition: none;
+}
+.lab-card.full .workspace-card-head {
+    background: var(--lab-chrome);
+    cursor: default;
+}
+
 /* ---------- inspector ---------- */
 .workspace-inspector {
     display: flex;
@@ -757,5 +791,18 @@
         bottom: 0;
         max-width: calc(100% - 44px);
         box-shadow: var(--lab-shadow-2);
+    }
+}
+/* one card needs less room than a grid, so the inspector can dock beside it on narrower screens */
+@media (min-width: 760px) {
+    .is-fullscreen .workspace-inspector {
+        position: static;
+        box-shadow: none;
+    }
+}
+@media (max-width: 759.98px) {
+    .is-fullscreen .workspace-inspector {
+        /* below the card header, which has the way out */
+        top: 36px;
     }
 }

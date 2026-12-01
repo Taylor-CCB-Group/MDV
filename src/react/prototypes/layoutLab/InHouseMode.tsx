@@ -34,6 +34,8 @@ type Props = {
     onColumnsChange?: (columns: number) => void;
     /** cards that keep their place: they cannot be moved or resized, and others flow around them */
     lockedIds?: ReadonlySet<string>;
+    /** the card that fills the canvas, if any; the others keep their size behind it */
+    fullId?: string;
 };
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -78,6 +80,7 @@ export default function InHouseMode({
     onSelectChart,
     onColumnsChange,
     lockedIds = NO_LOCKS,
+    fullId,
 }: Props) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const gridRef = useRef<HTMLDivElement>(null);
@@ -87,15 +90,17 @@ export default function InHouseMode({
     const raf = useRef(0);
     const [width, setWidth] = useState(0);
 
+    const full = fullId !== undefined;
     useLayoutEffect(() => {
         const el = scrollRef.current;
-        if (!el) return;
+        // the cards behind one that fills the canvas must not be laid out and redrawn at its width
+        if (!el || full) return;
         const measure = () => setWidth(el.clientWidth);
         const ro = new ResizeObserver(measure);
         ro.observe(el);
         measure();
         return () => ro.disconnect();
-    }, []);
+    }, [full]);
 
     const cols = width ? colsFor(width) : COLS;
     const editable = cols === COLS;
@@ -236,7 +241,7 @@ export default function InHouseMode({
     };
 
     const begin = (e: React.PointerEvent, id: string, kind: "move" | "resize", dir = "") => {
-        if (!editable || e.button !== 0 || lockedIds.has(id)) return;
+        if (!editable || e.button !== 0 || full || lockedIds.has(id)) return;
         const it = items.find((o) => o.i === id);
         const el = cards.current.get(id);
         const scroll = scrollRef.current;
@@ -270,7 +275,7 @@ export default function InHouseMode({
 
     const nudge = (id: string, dx: number, dy: number, dw: number, dh: number) => {
         const it = items.find((o) => o.i === id);
-        if (!it || !editable || lockedIds.has(id)) return;
+        if (!it || !editable || full || lockedIds.has(id)) return;
         const t = {
             ...it,
             x: Math.max(0, Math.min(cols - it.w, it.x + dx)),
@@ -293,7 +298,7 @@ export default function InHouseMode({
 
     const height = width ? bottomOf(items) : 0;
     return (
-        <div ref={scrollRef} className="lab-scroll lab-canvas">
+        <div ref={scrollRef} className={`lab-scroll lab-canvas${full ? " has-full" : ""}`}>
             <div ref={gridRef} className="lab-grid" style={{ height, minHeight: "100%" }} data-cols={cols}>
                 <div className="lab-guides" aria-hidden="true">
                     {width > 0 &&
@@ -323,12 +328,16 @@ export default function InHouseMode({
                                     if (el) cards.current.set(c.id, el);
                                     else cards.current.delete(c.id);
                                 }}
-                                className={`lab-card${selectedChartId === c.id ? " selected" : ""}${locked ? " locked" : ""}`}
-                                style={{
-                                    transform: `translate(${b.left}px, ${b.top}px)`,
-                                    width: b.width,
-                                    height: b.height,
-                                }}
+                                className={`lab-card${selectedChartId === c.id ? " selected" : ""}${locked ? " locked" : ""}${fullId === c.id ? " full" : ""}`}
+                                style={
+                                    fullId === c.id
+                                        ? { transform: "none", width: "100%", height: "100%" }
+                                        : {
+                                              transform: `translate(${b.left}px, ${b.top}px)`,
+                                              width: b.width,
+                                              height: b.height,
+                                          }
+                                }
                                 data-id={c.id}
                                 data-chart-id={c.id}
                                 // biome-ignore lint/a11y/noNoninteractiveTabindex: focus stays on the card so Alt+arrows do not reach the chart
@@ -344,6 +353,7 @@ export default function InHouseMode({
                             >
                                 {renderChart(c.id)}
                                 {editable &&
+                                    !full &&
                                     !locked &&
                                     ["e", "s", "se", "w", "sw"].map((d) => (
                                         <div
