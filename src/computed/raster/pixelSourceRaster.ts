@@ -1,6 +1,6 @@
-import type { TiledRaster } from "intraspatial/gpu/spatial/zonalTiled";
 import { TileCache } from "intraspatial/datasource/tileCache";
 import type { ChunkId, Multiscale, Tile } from "intraspatial/datasource/types";
+import type { TiledRaster } from "intraspatial/gpu/spatial/zonalTiled";
 
 /**
  * One level of an OME-Zarr image as zarrextra serves it (`loadOmeZarrMultiscalesFromStore`): the
@@ -104,9 +104,17 @@ export function pixelSourceRaster(
                 const t = await level.getTile({ x: id.x, y: id.y, selection: [...selection] });
                 const values = samples(t.data);
                 if (values.length !== t.width * t.height) {
-                    throw new Error(`Raster tile ${id.level}/${id.x}/${id.y} has ${values.length} samples, not ${t.width}×${t.height}`);
+                    throw new Error(
+                        `Raster tile ${id.level}/${id.x}/${id.y} has ${values.length} samples, not ${t.width}×${t.height}`,
+                    );
                 }
-                return { id, dims: [t.width, t.height, 1], element: { kind: "scalar" }, dtype: "f32", data: Float32Array.from(values) };
+                return {
+                    id,
+                    dims: [t.width, t.height, 1],
+                    element: { kind: "scalar" },
+                    dtype: "f32",
+                    data: Float32Array.from(values),
+                };
             },
         },
     };

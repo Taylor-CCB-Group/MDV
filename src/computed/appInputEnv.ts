@@ -16,7 +16,8 @@ const rasterSources = new RasterSources(async (store) => {
 /** A region key's SpatialData store and coordinate system, from whichever datasource lists it. */
 function regionStore(region: string): { url: string; cs: string } {
     for (const { dataStore } of window.mdv.chartManager.dataSources) {
-        const entry: { spatial?: { coordinate_system?: string } } | undefined = dataStore.regions?.all_regions?.[region];
+        const entry: { spatial?: { coordinate_system?: string } } | undefined =
+            dataStore.regions?.all_regions?.[region];
         const url = entry && spatialDataUrlForRegion(entry);
         if (url) return { url, cs: entry.spatial?.coordinate_system ?? "global" };
     }
