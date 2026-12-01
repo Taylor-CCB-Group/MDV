@@ -113,7 +113,7 @@ function setup(...nodes: ComputedNodeSpec[]) {
         releases.push(release);
         return release;
     };
-    const done = (id: string) => when(() => rt.run(id)?.status === "done" && !rt.run(id)?.pending);
+    const done = (id: string) => when(() => rt.run(id)?.status === "done");
     return { ds, rt, calls, observe, done };
 }
 

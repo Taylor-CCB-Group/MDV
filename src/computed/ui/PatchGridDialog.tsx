@@ -203,7 +203,7 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
     const rows = editing ? cm.dsIndex[editing]?.dataStore.size : undefined;
     const status = run?.error
         ? `Error: ${run.error}`
-        : run?.pending || run?.status === "running"
+        : run?.status === "running"
           ? "Computing…"
           : rows !== undefined
             ? `${rows.toLocaleString()} patches`

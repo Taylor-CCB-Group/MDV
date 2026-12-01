@@ -38,8 +38,8 @@ export type InputEnv = {
 
 /** What a `node` input reads of the node it names: observable, so binding re-runs when it settles. */
 export type UpstreamNode = {
+    /** `running` from the moment an input changes until the new key's result (or error) is in. */
     readonly status: "idle" | "running" | "done" | "error";
-    readonly pending: boolean;
     readonly result: unknown;
     readonly key: { key: string } | undefined;
     readonly error: string | undefined;
@@ -99,7 +99,7 @@ export function bindInput(ref: InputRef, env: InputEnv): BoundInput {
             const upstream = env.node?.(ref.node);
             if (!upstream) throw new Error(`Computed inputs: node "${ref.node}" is not in this graph`);
             // read while binding, so a downstream reaction re-runs when the upstream node settles
-            const settled = () => !upstream.pending && (upstream.status === "done" || upstream.status === "error");
+            const settled = () => upstream.status === "done" || upstream.status === "error";
             settled();
             void upstream.key;
             return {

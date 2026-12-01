@@ -83,7 +83,6 @@ export class DerivedDataSourceBinding {
         this.stops.push(
             reaction(
                 (): Settled | string | undefined => {
-                    if (run.pending) return undefined;
                     if (run.status === "error") return run.error ?? "failed";
                     if (run.status !== "done" || !run.key) return undefined;
                     const current = this.runtime.derived.get(this.name);

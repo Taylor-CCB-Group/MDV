@@ -647,9 +647,9 @@ Each step is useful alone:
    - **The graph runtime** (`ComputedGraphRuntime`, `graphRuntime.ts`): one evaluation per node,
      shared by all its observers; `observe(id)` is ref-counted, starts what the node reaches
      through `node` inputs, and the last release aborts the run in flight. `node` inputs resolve
-     from the upstream run (`inputs.ts`), whose key is in the downstream key. A run's `pending`
-     flag says a re-key is under way, so downstream waits rather than reading a result that is
-     about to be superseded. Edits (`addNode`, `setParams`, `replaceNode`, `removeNode`) go
+     from the upstream run (`inputs.ts`), whose key is in the downstream key. A run is `running`
+     from the moment an input changes, so downstream waits for it to settle rather than reading a
+     result that is about to be superseded. Edits (`addNode`, `setParams`, `replaceNode`, `removeNode`) go
      through `parseComputedGraph` first, so an invalid one throws and changes nothing. Ops are
      found by id in a registry (`opRegistry.ts`); a node whose op this runtime lacks reports
      itself unavailable.

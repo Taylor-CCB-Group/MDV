@@ -149,6 +149,36 @@ describe("ComputedNodeRun", () => {
         expect(run.result).toBe(18);
     });
 
+    test("marks the result stale as soon as an input changes, before the new key is known", async () => {
+        const { finish, run, setScale } = setup();
+        await settle();
+        finish(0);
+        await when(() => run.status === "done");
+        setScale(2);
+        // synchronously: inputs have not loaded yet
+        expect(run.status).toBe("running");
+        expect(run.stale).toBe(true);
+        expect(run.result).toBe(6);
+    });
+
+    test("re-evaluating at the key already running joins that run", async () => {
+        const { runs, finish, run, setScale, reevaluate } = setup();
+        await settle();
+        finish(0);
+        await when(() => run.status === "done");
+        setScale(2);
+        await settle();
+        expect(runs).toHaveLength(2);
+        reevaluate();
+        await settle();
+        expect(runs).toHaveLength(2);
+        expect(runs[1].signal.aborted).toBe(false);
+        finish(1);
+        await when(() => run.status === "done");
+        expect(run.result).toBe(12);
+        expect(run.stale).toBe(false);
+    });
+
     test("a change that leaves the key alone runs nothing", async () => {
         const { runs, finish, run, reevaluate } = setup();
         await settle();
