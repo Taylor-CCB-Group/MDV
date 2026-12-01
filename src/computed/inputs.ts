@@ -6,12 +6,15 @@ import type { DomainSource } from "@/spatial_stats/domainSource";
 import { type DomainSourceEnv, resolveDomainSourceRef } from "@/spatial_stats/domainSourceRef";
 import type { ComputedNodeSpec, InputRef } from "./computedSpec";
 import { stableJSON } from "./digest";
+import type { RasterInput } from "./raster/spatialDataRaster";
 
 /** An input read for a run, with the key that stands for its content. */
 export type ResolvedInput =
     | { kind: "column"; key: string; column: LoadedDataColumn<DataType> }
     | { kind: "domain"; key: string; source: DomainSource }
     | { kind: "frame"; key: string; frame: AnalysisFrame }
+    /** One channel of a SpatialData image or labels element, as a tiled pyramid. */
+    | ({ kind: "raster"; key: string } & RasterInput)
     /** Another node's result; `port`, when the edge names one, is the output column it wants. */
     | { kind: "node"; key: string; node: string; port?: string; value: unknown };
 export type ResolvedInputs = Record<string, ResolvedInput>;
@@ -30,11 +33,18 @@ export type InputEnv = {
     loadColumn(dataStore: DataStore, field: string): Promise<LoadedDataColumn<DataType>>;
     resolveFrame(dataStore: DataStore, region?: string): Promise<AnalysisFrame>;
     /**
+     * A SpatialData raster, by region key and element. Synchronous for its key (the store's path,
+     * the element, channel and level: source stores are never written, ADR-0023); `load` opens it.
+     */
+    raster?(ref: RasterRef): { key: string; load(signal: AbortSignal): Promise<RasterInput> };
+    /**
      * The evaluation of another node, for `node` inputs. Only a graph runtime has one: a node a
      * chart evaluates on its own has no edges.
      */
     node?(id: string): UpstreamNode | undefined;
 };
+
+export type RasterRef = Extract<InputRef, { kind: "raster" }>;
 
 /** What a `node` input reads of the node it names: observable, so binding re-runs when it settles. */
 export type UpstreamNode = {
@@ -93,6 +103,13 @@ export function bindInput(ref: InputRef, env: InputEnv): BoundInput {
                         um && resolved.unit !== "µm" ? withPhysicalUnit(resolved, um, "chart setting") : resolved;
                     return { kind: "frame", key: frameKey(frame), frame };
                 },
+            };
+        }
+        case "raster": {
+            if (!env.raster) throw new Error("Computed inputs: rasters are not available here");
+            const source = env.raster(ref);
+            return {
+                load: async (signal) => ({ kind: "raster", key: source.key, ...(await source.load(signal)) }),
             };
         }
         case "node": {
@@ -157,4 +174,10 @@ export function frameInput(inputs: ResolvedInputs, port: string) {
     const i = inputs[port];
     if (i?.kind !== "frame") throw wrongInput(inputs, port, "frame");
     return i.frame;
+}
+
+export function rasterInput(inputs: ResolvedInputs, port: string) {
+    const i = inputs[port];
+    if (i?.kind !== "raster") throw wrongInput(inputs, port, "raster");
+    return i;
 }
