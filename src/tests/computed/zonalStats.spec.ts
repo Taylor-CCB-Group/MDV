@@ -12,12 +12,7 @@ import {
 } from "intraspatial/spatial/zonal";
 import { describe, expect, test } from "vitest";
 import type { ResolvedInputs } from "@/computed/inputs";
-import {
-    type ZonalFn,
-    ZonalStatsParamsSchema,
-    zonalStatsNodeSpec,
-    zonalStatsRun,
-} from "@/computed/ops/zonalStats";
+import { type ZonalFn, ZonalStatsParamsSchema, zonalStatsNodeSpec, zonalStatsRun } from "@/computed/ops/zonalStats";
 import type { RasterInput } from "@/computed/raster/spatialDataRaster";
 import { frameFromMatrix } from "@/spatial_stats/analysisFrame";
 
@@ -174,8 +169,15 @@ describe("zonal statistics op", () => {
     test("rasters in another unit than the patches are refused", async () => {
         const inputs: ResolvedInputs = {
             regions: patches(),
-            col: rasterIn(raster((x) => x), "µm"),
-            frame: { kind: "frame", key: "f", frame: frameFromMatrix(new Matrix4(), "global units (unit unstated)", "") },
+            col: rasterIn(
+                raster((x) => x),
+                "µm",
+            ),
+            frame: {
+                kind: "frame",
+                key: "f",
+                frame: frameFromMatrix(new Matrix4(), "global units (unit unstated)", ""),
+            },
         };
         const params = ZonalStatsParamsSchema.parse({ channels: ["col"] });
         await expect(zonalStatsRun(ctx(), inputs, params, cpuZonal)).rejects.toThrow(/µm/);
@@ -223,8 +225,12 @@ describe("zonal statistics op", () => {
             regionsNode: "patches",
             table: "cells_patches",
             key: "patch_id",
-            channels: [{ port: "collagen", raster: { kind: "raster", region: "r", element: "imc", channel: "Collagen I" } }],
-            supportRasters: [{ port: "acquired", raster: { kind: "raster", region: "r", element: "roi_labels", channel: 0 } }],
+            channels: [
+                { port: "collagen", raster: { kind: "raster", region: "r", element: "imc", channel: "Collagen I" } },
+            ],
+            supportRasters: [
+                { port: "acquired", raster: { kind: "raster", region: "r", element: "roi_labels", channel: 0 } },
+            ],
             support: { collagen: ["acquired"] },
             stats: ["median", "count"],
         });
