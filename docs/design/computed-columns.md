@@ -86,7 +86,8 @@ type InputRef =
     | { kind: "column"; datasource: string; field: FieldSpec }     // a name, or a query
     | { kind: "columns"; datasource: string; fields: FieldSpec[] }
     | { kind: "rows"; datasource: string; rows: "all" | "filtered" | { gate: string } }
-    | { kind: "domain"; ref: DomainSourceRef }                     // reused as is
+    | { kind: "domain"; datasource: string; ref: DomainSourceRef } // reused as is
+    | { kind: "frame"; datasource: string; region?: string; micrometresPerUnit?: number }
     | { kind: "raster"; region: string; element: string; channel: string | number; level?: number }
     | { kind: "regions"; from: "shapes"; region: string; element: string }
     | { kind: "node"; node: string; port?: string };               // another node's output: the edge
@@ -97,7 +98,12 @@ type InputRef =
   is always a `node` input**: nothing else is an edge. `port` names one of the node's output
   columns, for an input that wants only that column.
 - `domain` is today's `DomainSourceRef`, unchanged, so a cross-PCF config already has the right
-  shape for its domain input.
+  shape for its domain input. `datasource` names the table whose gates, charts and regions the
+  ref means. Its key is the window's geometry (`DomainSource.key`), so the same polygon drawn as
+  a selection or saved as a gate is the same input.
+- `frame` is the analysis frame (µm) of a datasource's region: its SpatialData transform, else
+  `regions.scale`, with `micrometresPerUnit` applied only when the store leaves its unit unstated.
+  Its key is the resolved matrix and unit, not where they came from.
 - `raster` and `regions` name SpatialData elements by region key and element name, the same
   identity the spatial viewer uses. They never name a URL or a local path.
 - `column` and `columns` take `FieldSpec`s, so an input can itself be a query over stored
@@ -193,7 +199,7 @@ type ComputedOp<P> = {
 ```
 
 - **worker**: CPU ops (`anchorScreen` CPU, `patchGrid`, `zonalHistogramCpu`). This generalises
-  what `crossPcfWorker.ts` already does: plain data in, typed arrays out, transfer rather than
+  what `crossPcfWorker.ts` did: plain data in, typed arrays out, transfer rather than
   copy, and an `AbortSignal` that terminates the worker. One generic worker module dispatches
   by op id, so each op does not need a worker file of its own.
 - **gpu**: `zonalStatsTiled`, `anchorScreenGpu`, `patchSupportGpu`. These run on the main thread.
@@ -258,12 +264,12 @@ The dataflow doc settles the behaviour: change propagates, and work happens on d
   re-initialise against the new one. The same mechanism is needed for runtime datasources in
   general (spatial-tables doc 04, (C)). It is the largest prerequisite here.
 
-Two counters are needed and do not exist yet:
+Two counters on DataStore stand in for data in keys (step 3):
 
-- a per-column version on DataStore, bumped by `dataChanged`;
-- a filter generation per datasource.
+- `columnVersion(field)`, bumped by `dataChanged`, by removing the column and by adding rows;
+- `filterGeneration`, bumped by every `filtered` event.
 
-Both are a few lines each, and both are useful to more than this.
+Both are observable, so a node that binds an input re-keys when it changes.
 
 ## In chart config
 
@@ -538,15 +544,17 @@ something this design adds. Until relations exist, a patch selection can become 
   compute" step.
 - **Cross-PCF** (`src/spatial_stats/`) is a node with a `value` output.
   - Its options map onto the spec as follows:
-    - `typeColumn`, `rMax`, `nBins` and `edgeCorrected` become params;
+    - `rMax`, `nBins`, `edgeCorrected` and the region become params;
     - `DomainSourceRef` becomes a `domain` input;
-    - the x/y columns become `column` inputs.
-  - `AnalysisFrame` should become an explicit input whose key is its matrix. Today its
-    `provenance` string is the only record of where the µm scale came from. Under this design
-    that record becomes part of the key, so changing the scale source invalidates the result.
-  - `crossPcfWorker.ts` becomes the generic worker's first op.
-  - Moving cross-PCF onto nodes changes no behaviour. It is a good first migration, because it
-    proves the executor on a computation that already works.
+    - the x/y, cell-type and region columns become `column` inputs. The type column is data, so it
+      is an input, keyed by its version, not a param.
+  - `AnalysisFrame` is a `frame` input whose key is its matrix. Its `provenance` string stays the
+    readable record of where the µm scale came from; the key makes changing the scale source
+    invalidate the result.
+  - The generic compute worker's first op is cross-PCF (`src/computed/workerOps.ts`).
+  - The chart builds its node from its config (`crossPcfNodeSpec`); nothing stores the node yet.
+    It is the first migration, because it proves the executor on a computation that already
+    works.
 - **intraspatial's op graph** (`src/gpu/graph/`):
   - the node shape and memo-key rule are borrowed;
   - its execution is used inside GPU ops;
@@ -623,12 +631,17 @@ Each step is useful alone:
 
    No behaviour changes for current projects. Python does not write `schemaVersion` yet; it need
    not until something writes a version 2 entry.
-2. **Cross-PCF as a node.**
-   - The generic worker and executor.
-   - The content key and in-memory cache.
-   - Stale-while-revalidate, with abort.
-   - The frame as a keyed input.
-3. **DataStore version and filter-generation counters.**
+2. **Cross-PCF as a node.** Done:
+   - the generic compute worker (`computeWorker.ts`, dispatching on `workerOps`) and the
+     executor (`ComputedNodeRun`, `executor.ts`);
+   - the content key (`nodeKey`) and a per-op in-memory LRU (`ResultCache`);
+   - stale-while-revalidate, with abort terminating the worker;
+   - the frame as a keyed input; domain sources carry a geometry key.
+
+   Not yet: a project-level graph runtime. Each chart evaluates its own node, so two charts with
+   the same key share the cache but not a run in flight.
+3. **DataStore version and filter-generation counters.** Done, with step 2, since column inputs
+   are keyed by version.
 4. **Runtime derived datasources**, including replacing a DataStore when the row count changes.
    This is the structural step, and it overlaps spatial-tables doc 04 (C).
 5. **`patchGrid` → `zonalStats` → `anchorScreen` as ops.** They need an adapter from SpatialData
