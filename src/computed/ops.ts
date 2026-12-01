@@ -5,7 +5,11 @@ import { ResultCache } from "./resultCache";
 export type RunContext = {
     /** Aborted when a newer key supersedes this run, or nothing observes the node any more. */
     signal: AbortSignal;
+    /** How far a long run has got, for the UI: `done` of `total` steps (tiles, say) of `phase`. */
+    progress?(done: number, total: number, phase?: string): void;
 };
+
+export type RunProgress = { done: number; total: number; phase?: string };
 
 /** Where an op can run: a CPU op in the compute worker, a GPU op on the main thread, or trivially on main. */
 export type Runtime = "worker" | "gpu" | "main";
