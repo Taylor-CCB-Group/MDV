@@ -3,8 +3,9 @@ import { type DerivedDataSourceHost, ProjectComputed } from "./derivedDataSource
 import { ComputedGraphRuntime } from "./graphRuntime";
 import { registerOps } from "./opRegistry";
 import { crossPcfOp } from "./ops/crossPcf";
+import { patchGridOp } from "./ops/patchGrid";
 
-registerOps(crossPcfOp);
+registerOps(crossPcfOp, patchGridOp);
 
 /**
  * The running app's computed graph, loaded from the project's state (`computed_graph`, beside the

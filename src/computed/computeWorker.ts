@@ -14,5 +14,7 @@ function run(req: WorkerRequest) {
     switch (req.op) {
         case "crossPcf":
             return workerOps.crossPcf(req.payload);
+        case "patchGrid":
+            return workerOps.patchGrid(req.payload);
     }
 }

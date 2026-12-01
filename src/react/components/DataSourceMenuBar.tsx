@@ -5,6 +5,7 @@ import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import { AnnotationDialogReact } from "@/charts/dialogs/AnnotationDialogReact";
 import ColorPaletteWrapper from "@/charts/dialogs/ColorPaletteWrapper";
 import RenameDatasourceDialog from "@/charts/dialogs/RenameDatasourceDialog";
+import { cellsOf, isPatchGridDataSource, PatchGridDialog } from "@/computed/ui/PatchGridDialog";
 import type DataStore from "@/datastore/DataStore";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import { useChartManager } from "../hooks";
@@ -89,6 +90,9 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
     const displayName = getDataSourceDisplayName(dataStore);
     // a derived datasource is not on the server, so it cannot be renamed there
     const isEditable = cm.config.permission === "edit" && !dataSource.derived;
+    const computed = cm.computed;
+    const isPatchTable = !!dataSource.derived && !!computed && isPatchGridDataSource(computed, name);
+    const canMakePatches = !dataSource.derived && !!computed && cellsOf(dataStore) !== undefined;
 
     const size = dataStore.size;
     const filterSize = useFilterSize(dataStore);
@@ -134,6 +138,14 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
                 tooltipPosition="bottom"
                 onClick={() => new AnnotationDialogReact(dataStore)}
             />
+            {(isPatchTable || canMakePatches) && (
+                <MenuIcon
+                    icon="fas fa-border-all"
+                    tooltip={isPatchTable ? "Edit patch grid" : "New patch table"}
+                    tooltipPosition="bottom"
+                    onClick={() => new PatchGridDialog(dataStore)}
+                />
+            )}
             <div className="mdv-ds-menu-info">
                 <span className={isEditable ? "mdv-ds-name mdv-ds-name--editable" : "mdv-ds-name"}>
                     {/* the tooltip carries the full name, which is truncated when space is short */}

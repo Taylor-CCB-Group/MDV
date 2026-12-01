@@ -430,6 +430,27 @@ class ViewManager {
         }
     }
 
+    /**
+     * Show a datasource the current view does not have yet, with `charts` on it. The view is
+     * rebuilt from its current state plus the new pane, as cloning a view does.
+     */
+    @action
+    async addDataSourceToView(name: string, charts: object[] = [], layout = "absolute") {
+        const { viewData, dsIndex, contentDiv } = this.cm;
+        if (viewData.dataSources[name]) return;
+        const state = this.cm.getState();
+        if (!state) return;
+        state.view.dataSources[name] = { layout };
+        state.view.initialCharts[name] = charts;
+        for (const ds in viewData.dataSources) {
+            const d = dsIndex[ds];
+            if (d && viewData.dataSources[ds]?.layout === "gridstack") this.cm.gridStack.destroy(d);
+        }
+        this.cm.removeAllCharts();
+        contentDiv.innerHTML = "";
+        await this.cm._init(state.view);
+    }
+
     @action
     async saveAsView(viewName: string) {
         await this.addView(viewName, {}, true);
