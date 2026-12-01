@@ -12,6 +12,7 @@ import {
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useState } from "react";
 import { type PatchGridNodeOptions, patchGridNodeSpec } from "@/computed/ops/patchGrid";
+import { PatchStatsPanel } from "@/computed/ui/PatchStatsPanel";
 import {
     matchingRegion,
     PatchGridParamFields,
@@ -139,6 +140,13 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                 />
             </div>
             {error && <Alert severity="error">{error}</Alert>}
+            <PatchStatsPanel
+                computed={computed}
+                patchNode={nodeId}
+                cells={options.cells}
+                region={options.region}
+                onColorBy={(field) => patchProps({ colorBy: field })}
+            />
             <Labeled id={`${entryId}-color-by`} label="Colour by">
                 <Select
                     labelId={`${entryId}-color-by`}
