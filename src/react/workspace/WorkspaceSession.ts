@@ -28,20 +28,21 @@ export type WorkspaceSnapshot = {
     selectedChartIds: readonly string[];
     /** charts that keep their place; others flow around them */
     lockedChartIds: ReadonlySet<string>;
+    /** charts taken off the grid but still in the view, and the place each goes back to */
+    hiddenCharts: ReadonlyMap<string, Rect>;
     maximisedChartId?: string;
     dirty: boolean;
 };
 
-function firstChartId(snapshot: Pick<LegacyViewSnapshot, "charts" | "layout">): string | undefined {
-    return [...snapshot.charts].sort((a, b) => {
-        const aPlace = snapshot.layout[a.id];
-        const bPlace = snapshot.layout[b.id];
-        return (aPlace?.y ?? 0) - (bPlace?.y ?? 0) || (aPlace?.x ?? 0) - (bPlace?.x ?? 0);
-    })[0]?.id;
+/** The charts on the grid, from top left to bottom right. */
+export function inReadingOrder(charts: readonly LegacyChartSummary[], layout: Layout12): LegacyChartSummary[] {
+    return charts
+        .filter(({ id }) => layout[id])
+        .sort((a, b) => layout[a.id].y - layout[b.id].y || layout[a.id].x - layout[b.id].x);
 }
 
-function initialSelection(snapshot: Pick<LegacyViewSnapshot, "charts" | "layout">): string[] {
-    const chartId = firstChartId(snapshot);
+function initialSelection({ charts, layout }: Pick<LegacyViewSnapshot, "charts" | "layout">): string[] {
+    const chartId = inReadingOrder(charts, layout)[0]?.id;
     return chartId ? [chartId] : [];
 }
 
@@ -58,6 +59,8 @@ export class WorkspaceSession {
             ...snapshot,
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
+            hiddenCharts: new Map(),
+            maximisedChartId: undefined,
             dirty: false,
         };
     }
@@ -81,6 +84,8 @@ export class WorkspaceSession {
             ...snapshot,
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
+            hiddenCharts: new Map(),
+            maximisedChartId: undefined,
             dirty: false,
         };
         this.vacated.clear();
@@ -90,22 +95,52 @@ export class WorkspaceSession {
     /** Places a new chart in the first free spot, the size of the chart it copies if it is a copy. */
     addChart(chart: LegacyChartSummary, copyOf?: string) {
         // charts arriving while a view loads are in the snapshot that ends the load
-        if (this.state.status !== "ready" || this.state.layout[chart.id]) return;
+        if (this.state.status !== "ready" || this.state.charts.some(({ id }) => id === chart.id)) return;
         const { layout, lockedChartIds } = this.state;
         const size = (copyOf && layout[copyOf]) || DEFAULT_SIZE;
         const old = this.vacated.get(chart.id);
         const items = compact(toItems(layout), COLS, lockedChartIds);
         const place = old ?? { ...findSpot(items, size.w, size.h, COLS), w: size.w, h: size.h };
-        const pushed = compact([...items, { i: chart.id, ...place }], COLS, new Set([...lockedChartIds, chart.id]));
         this.state = {
             ...this.state,
             charts: [...this.state.charts, chart],
-            layout: toLayout(compact(pushed, COLS, lockedChartIds)),
+            layout: this.layoutWith(chart.id, place),
             selectedChartIds: [chart.id],
             maximisedChartId: undefined,
             dirty: true,
         };
         this.vacated.delete(chart.id);
+        this.emit();
+    }
+
+    /** Takes a chart off the grid, or puts it back where it was. A hidden chart still filters. */
+    toggleHidden(chartId: string) {
+        const { layout, charts, lockedChartIds } = this.state;
+        const hiddenCharts = new Map(this.state.hiddenCharts);
+        const hiddenPlace = hiddenCharts.get(chartId);
+        if (hiddenPlace) {
+            hiddenCharts.delete(chartId);
+            this.state = {
+                ...this.state,
+                hiddenCharts,
+                layout: this.layoutWith(chartId, hiddenPlace),
+                selectedChartIds: [chartId],
+                maximisedChartId: undefined,
+                dirty: true,
+            };
+        } else {
+            const { [chartId]: place, ...rest } = layout;
+            if (!place) return;
+            hiddenCharts.set(chartId, place);
+            // it may no longer fit its place when it comes back, so it cannot stay locked to it
+            const locks = new Set([...lockedChartIds].filter((id) => id !== chartId));
+            this.state = {
+                ...this.state,
+                hiddenCharts,
+                lockedChartIds: locks,
+                ...this.without(chartId, charts, rest, locks),
+            };
+        }
         this.emit();
     }
 
@@ -116,21 +151,20 @@ export class WorkspaceSession {
     }
 
     removeChart(chartId: string) {
-        const { [chartId]: place, ...rest } = this.state.layout;
+        const { [chartId]: gridPlace, ...rest } = this.state.layout;
+        const place = gridPlace ?? this.state.hiddenCharts.get(chartId);
         if (this.state.status !== "ready" || !place) return;
         this.vacated.set(chartId, place);
+        const hiddenCharts = new Map(this.state.hiddenCharts);
+        hiddenCharts.delete(chartId);
         const charts = this.state.charts.filter(({ id }) => id !== chartId);
         const lockedChartIds = new Set([...this.state.lockedChartIds].filter((id) => id !== chartId));
-        const layout = toLayout(compact(toItems(rest), COLS, lockedChartIds));
-        const selected = this.state.selectedChartIds.filter((id) => id !== chartId);
         this.state = {
             ...this.state,
             charts,
-            layout,
             lockedChartIds,
-            selectedChartIds: selected.length ? selected : initialSelection({ charts, layout }),
-            maximisedChartId: this.state.maximisedChartId === chartId ? undefined : this.state.maximisedChartId,
-            dirty: true,
+            hiddenCharts,
+            ...this.without(chartId, charts, rest, lockedChartIds),
         };
         this.emit();
     }
@@ -171,10 +205,42 @@ export class WorkspaceSession {
         this.emit();
     }
 
-    /** The view in the candidate saved shape (ADR 0026), plus which charts are locked. Highlights are left out. */
+    /** The view in the candidate saved shape (ADR 0026), plus which charts are locked or hidden. Highlights are left out. */
     copyableState(exported: ReturnType<LegacyChartAdapter["exportView"]>) {
-        const { viewId, layout, lockedChartIds } = this.state;
-        return { version: 2, viewId, ...exported, layout, locked: [...lockedChartIds] };
+        const { viewId, layout, lockedChartIds, hiddenCharts } = this.state;
+        return {
+            version: 2,
+            viewId,
+            ...exported,
+            layout,
+            locked: [...lockedChartIds],
+            hidden: Object.fromEntries(hiddenCharts),
+        };
+    }
+
+    /** The layout with one more chart, which pushes others out of its way unless they are locked. */
+    private layoutWith(chartId: string, place: Rect): Layout12 {
+        const { layout, lockedChartIds } = this.state;
+        const items = compact(toItems(layout), COLS, lockedChartIds);
+        const pushed = compact([...items, { i: chartId, ...place }], COLS, new Set([...lockedChartIds, chartId]));
+        return toLayout(compact(pushed, COLS, lockedChartIds));
+    }
+
+    /** What changes when a chart leaves the grid: `rest` closes up, and the selection moves on. */
+    private without(
+        chartId: string,
+        charts: readonly LegacyChartSummary[],
+        rest: Layout12,
+        lockedChartIds: ReadonlySet<string>,
+    ) {
+        const layout = toLayout(compact(toItems(rest), COLS, lockedChartIds));
+        const selected = this.state.selectedChartIds.filter((id) => id !== chartId);
+        return {
+            layout,
+            selectedChartIds: selected.length ? selected : initialSelection({ charts, layout }),
+            maximisedChartId: this.state.maximisedChartId === chartId ? undefined : this.state.maximisedChartId,
+            dirty: true,
+        };
     }
 
     private emit() {

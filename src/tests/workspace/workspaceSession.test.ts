@@ -97,4 +97,39 @@ describe("WorkspaceSession charts", () => {
         session.toggleMaximised("b");
         expect(session.getSnapshot().maximisedChartId).toBeUndefined();
     });
+    test("a hidden chart closes its gap, loses its lock and the selection, and goes back to its place", () => {
+        const session = newSession();
+        session.toggleLock("a");
+        session.toggleMaximised("a");
+        session.toggleHidden("a");
+        const hidden = session.getSnapshot();
+        expect(Object.keys(hidden.layout).sort()).toEqual(["b", "c"]);
+        expect(hidden.charts).toHaveLength(3);
+        expect(hidden.selectedChartIds).toEqual(["c"]);
+        expect(hidden.maximisedChartId).toBeUndefined();
+        expect(hidden.lockedChartIds.has("a")).toBe(false);
+        session.toggleHidden("a");
+        const shown = session.getSnapshot();
+        expect(shown.layout).toEqual(layout);
+        expect(shown.selectedChartIds).toEqual(["a"]);
+        expect(shown.hiddenCharts.size).toBe(0);
+    });
+    test("a chart shown again does not land on one locked in its place", () => {
+        const session = newSession();
+        session.toggleHidden("a");
+        session.toggleLock("c");
+        session.toggleHidden("a");
+        const { layout: next } = session.getSnapshot();
+        expect(next.c).toMatchObject({ x: 0, y: 0 });
+        expect(overlaps(next)).toBe(false);
+    });
+    test("every chart can be hidden, and a hidden one removed", () => {
+        const session = newSession();
+        for (const id of ["a", "b", "c"]) session.toggleHidden(id);
+        expect(session.getSnapshot()).toMatchObject({ layout: {}, selectedChartIds: [] });
+        session.removeChart("b");
+        const { charts, hiddenCharts } = session.getSnapshot();
+        expect(charts.map(({ id }) => id)).toEqual(["a", "c"]);
+        expect([...hiddenCharts.keys()]).toEqual(["a", "c"]);
+    });
 });

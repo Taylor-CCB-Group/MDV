@@ -180,6 +180,9 @@ chart's own tools, so a chart no longer shows a second toolbar over its plot. Th
 selection, planned for day 3, is in. The app bar's menus are in, without saving: Save and Save as
 wait for the persistence checkpoint, so the existing menu bar stays above the workspace for now.
 New view still saves the new view the old way, as the add-view button already did.
+Day 3 has the docked inspector: chart settings, the chart list with hide and lock, and data sources
+with row counts and columns. Charts with dialogs of their own still open them from the card menu, and
+a popped-out chart keeps its floating dialog in its own window.
 
 | Day | Work | Done when |
 |---|---|---|
@@ -281,7 +284,8 @@ as ADRs.
 
 ### Inspector and chart chrome
 
-- Which settings can the docked inspector render from `getSettings()`?
+- Which settings can the docked inspector render from `getSettings()`? Decided for the showcase:
+  it uses `getSettings()` as it is, with no special seam to avoid it (see Settings model below).
 - What happens for spatial, Viv, genome browser, table and gate charts with custom dialogs?
 - What do popped-out charts use when no workspace inspector is present?
 - What do the Chart, Charts and Data tabs own, including multi-selection?
@@ -289,6 +293,38 @@ as ADRs.
   parameters), beyond row counts and columns?
 - Where do plugin actions, annotations and the old per-data-source menu actions move?
 - Which current actions belong in the card menu, toolbar, app menus or a later command palette?
+
+### Settings model
+
+A later review, orthogonal to this PR. Nothing here blocks the showcase.
+
+**Known limit.** `getSettings()` mostly copies values when the settings are opened, so a change made
+another way (a popped-out chart's own dialog, for example) may not show until they are opened again.
+The chart is right; the displayed value is old. The floating dialog has the same limit, but a docked
+panel stays open, so people may notice it more. The showcase accepts it.
+
+Direction from review:
+
+- Find a better model for settings and how their state is represented, covering the disparity
+  between Add chart and settings.
+- Chart schemas, which can carry metadata such as parameter ranges, should be able to form the basis
+  of it. Work to make the schemas valid is under way; they should then be used for behaviour, not
+  just information.
+- The same part of a config will often be editable in several ways. If axes and labels can be
+  changed by direct manipulation, for example, they must stay in sync with settings.
+- Not every setting changes a config value. "Center plot" on a scatterplot is an action.
+
+Proposed, not decided:
+
+- A setting is a view onto a config path that reads the live value, with its label and range from
+  the schema. Direct manipulation writes the same path.
+- Actions sit beside config paths as commands.
+- Add chart shows a schema's required fields with sensible defaults, and settings shows them all.
+
+Open questions:
+
+- Where do settings live that depend on runtime state, or whose list changes with another setting?
+- How do charts move over one at a time while others still use `getSettings()`?
 
 ### Tools and filters
 

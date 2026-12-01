@@ -6,6 +6,7 @@ import {
     ChartScatterIcon,
     CopyIcon,
     EllipsisIcon,
+    EyeOffIcon,
     LockIcon,
     LockOpenIcon,
     Maximize2Icon,
@@ -39,6 +40,8 @@ type Props = {
     maximised: boolean;
     onToggleLock: () => void;
     onToggleMaximised: () => void;
+    onOpenSettings: () => void;
+    onHide: () => void;
 };
 
 export default function WorkspaceCardHeader({
@@ -48,6 +51,8 @@ export default function WorkspaceCardHeader({
     maximised,
     onToggleLock,
     onToggleMaximised,
+    onOpenSettings,
+    onHide,
 }: Props) {
     const [menu, setMenu] = useState<{ at: Point; actions: LegacyChartAction[] }>();
     const [duplicating, setDuplicating] = useState(false);
@@ -104,7 +109,7 @@ export default function WorkspaceCardHeader({
                     className="is-optional"
                     aria-label={`Settings for ${chart.title}`}
                     title="Settings"
-                    onClick={(e) => adapter.openSettings(chart.id, pointOf(e))}
+                    onClick={onOpenSettings}
                 >
                     <SlidersHorizontalIcon aria-hidden="true" />
                 </button>
@@ -134,7 +139,7 @@ export default function WorkspaceCardHeader({
                 anchorReference="anchorPosition"
                 anchorPosition={menu ? { left: menu.at.x, top: menu.at.y } : undefined}
             >
-                <MenuItem dense onClick={choose((at) => adapter.openSettings(chart.id, at))}>
+                <MenuItem dense onClick={choose(onOpenSettings)}>
                     <ListItemIcon>
                         <SlidersHorizontalIcon size={16} />
                     </ListItemIcon>
@@ -157,6 +162,12 @@ export default function WorkspaceCardHeader({
                         <LockToggleIcon size={16} />
                     </ListItemIcon>
                     {locked ? "Unlock position" : "Lock position"}
+                </MenuItem>
+                <MenuItem dense onClick={choose(onHide)}>
+                    <ListItemIcon>
+                        <EyeOffIcon size={16} />
+                    </ListItemIcon>
+                    Hide from view
                 </MenuItem>
                 {!!menu?.actions.length && <Divider />}
                 {menu?.actions.map((action) => (

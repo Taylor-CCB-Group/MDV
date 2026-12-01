@@ -2,19 +2,23 @@
  * PROTOTYPE — workspace frame around the first real-chart vertical slice.
  * Persistence and the inspector are deliberately deferred.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { workspacePreviewSetting } from "@/lib/browserSettings";
 import InHouseMode from "@/react/prototypes/layoutLab/InHouseMode";
 import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
 import type { LegacyChartAdapter, LegacyDataSourceSummary } from "./LegacyChartAdapter";
 import WorkspaceCardHeader from "./WorkspaceCardHeader";
 import WorkspaceChartHost from "./WorkspaceChartHost";
+import WorkspaceInspector, { type InspectorTab } from "./WorkspaceInspector";
 import WorkspaceMenus, { type WorkspaceMenu } from "./WorkspaceMenus";
 import { WorkspaceSession, type WorkspaceSnapshot } from "./WorkspaceSession";
 import WorkspaceToolbar from "./WorkspaceToolbar";
 import WorkspaceToolRail from "./WorkspaceToolRail";
 import "@/react/prototypes/layoutLab/layoutLab.css";
 import "./workspacePrototype.css";
+
+/** At least this wide, the grid keeps its 12 columns beside the inspector; below, the inspector lies over it. */
+const INSPECTOR_DOCKS = "(min-width: 1360px)";
 
 function ViewControls({ adapter, snapshot }: { adapter: LegacyChartAdapter; snapshot: WorkspaceSnapshot }) {
     return (
@@ -73,7 +77,7 @@ function DataSourceSummary({ dataSources }: { dataSources: readonly LegacyDataSo
                     return (
                         <div className="workspace-data-row" key={dataSource.name}>
                             <div>
-                                <strong>{dataSource.name}</strong>
+                                <strong>{dataSource.label}</strong>
                                 <span>
                                     {dataSource.filtered.toLocaleString()} / {dataSource.total.toLocaleString()}
                                 </span>
@@ -97,6 +101,25 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     const [theme, setTheme] = useState(adapter.getTheme());
     const [columns, setColumns] = useState(12);
     const canvasRef = useRef<HTMLElement>(null);
+    const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia(INSPECTOR_DOCKS).matches);
+    const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chart");
+    const openInspector = (tab: InspectorTab) => {
+        setInspectorTab(tab);
+        setInspectorOpen(true);
+    };
+
+    useEffect(() => {
+        const docks = window.matchMedia(INSPECTOR_DOCKS);
+        const onChange = () => setInspectorOpen(docks.matches);
+        docks.addEventListener("change", onChange);
+        return () => docks.removeEventListener("change", onChange);
+    }, []);
+
+    const reveal = useCallback((chartId: string) => {
+        canvasRef.current
+            ?.querySelector(`[data-chart-id="${CSS.escape(chartId)}"]`)
+            ?.scrollIntoView({ block: "nearest" });
+    }, []);
 
     useEffect(
         () =>
@@ -115,14 +138,10 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                     case "chart-added":
                         session.addChart(event.chart, event.copyOf);
                         // once the card has rendered
-                        requestAnimationFrame(() =>
-                            canvasRef.current
-                                ?.querySelector(`[data-chart-id="${CSS.escape(event.chart.id)}"]`)
-                                ?.scrollIntoView({ block: "nearest" }),
-                        );
+                        requestAnimationFrame(() => reveal(event.chart.id));
                 }
             }),
-        [adapter, session],
+        [adapter, session, reveal],
     );
 
     const { maximisedChartId } = snapshot;
@@ -139,6 +158,9 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         return () => window.removeEventListener("keydown", onKey);
     }, [maximisedChartId, session]);
 
+    const toggleHidden = (chartId: string) => {
+        if (snapshot.hiddenCharts.has(chartId) || adapter.canHide(chartId)) session.toggleHidden(chartId);
+    };
     const renderChart = (chartId: string) => {
         const chart = snapshot.charts.find(({ id }) => id === chartId);
         return (
@@ -151,11 +173,23 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         maximised={maximisedChartId === chartId}
                         onToggleLock={() => session.toggleLock(chartId)}
                         onToggleMaximised={() => session.toggleMaximised(chartId)}
+                        onOpenSettings={() => {
+                            session.selectChart(chartId);
+                            openInspector("chart");
+                        }}
+                        onHide={() => toggleHidden(chartId)}
                     />
                 )}
                 <WorkspaceChartHost adapter={adapter} chartId={chartId} />
             </>
         );
+    };
+    const pickChart = (chartId: string) => {
+        if (snapshot.hiddenCharts.has(chartId)) session.toggleHidden(chartId);
+        else if (maximisedChartId && maximisedChartId !== chartId) session.toggleMaximised(chartId);
+        else session.selectChart(chartId);
+        // once a chart that was hidden has its card
+        requestAnimationFrame(() => reveal(chartId));
     };
     const projectTitle = document.title.replace(/^MDV\s*-\s*/, "") || "MDV project";
     const selectedChart = snapshot.charts.find((chart) => chart.id === snapshot.selectedChartIds[0]);
@@ -186,7 +220,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         {
             name: "Edit",
             items: [
-                { label: "Chart settings", disabled: noChart, run: (at) => adapter.openSettings(selectedId, at) },
+                { label: "Chart settings", disabled: noChart, run: () => openInspector("chart") },
                 {
                     label: "Duplicate chart",
                     disabled: noChart,
@@ -215,6 +249,13 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                     disabled: noChart,
                     run: () => session.toggleLock(selectedId),
                 },
+                {
+                    label: "Hide chart",
+                    disabled: noChart,
+                    run: () => toggleHidden(selectedId),
+                },
+                { label: "Inspector", checked: inspectorOpen, run: () => setInspectorOpen(!inspectorOpen) },
+                { label: "Charts", run: () => openInspector("charts") },
                 { label: "Dark theme", checked: theme === "dark", run: toggleTheme },
             ],
         },
@@ -231,7 +272,10 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         },
         {
             name: "Data",
-            items: [{ label: "Reset all filters", disabled: loading, run: () => adapter.resetFilters() }],
+            items: [
+                { label: "Reset all filters", disabled: loading, run: () => adapter.resetFilters() },
+                { label: "Data sources", run: () => openInspector("data") },
+            ],
         },
     ];
 
@@ -269,7 +313,13 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                 </button>
             </header>
 
-            <WorkspaceToolbar chart={selectedChart} adapter={adapter} />
+            <WorkspaceToolbar
+                chart={selectedChart}
+                adapter={adapter}
+                inspectorOpen={inspectorOpen}
+                onOpenSettings={() => openInspector("chart")}
+                onToggleInspector={() => setInspectorOpen(!inspectorOpen)}
+            />
             <div className="workspace-main">
                 <WorkspaceToolRail chart={selectedChart} adapter={adapter} />
                 <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
@@ -297,13 +347,28 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         />
                     )}
                 </main>
+                {inspectorOpen && (
+                    <WorkspaceInspector
+                        adapter={adapter}
+                        snapshot={snapshot}
+                        tab={inspectorTab}
+                        onTab={setInspectorTab}
+                        onClose={() => setInspectorOpen(false)}
+                        onPick={pickChart}
+                        onToggleHidden={toggleHidden}
+                        onToggleLock={(chartId) => session.toggleLock(chartId)}
+                    />
+                )}
             </div>
 
             <footer className="workspace-statusbar">
                 <ViewControls adapter={adapter} snapshot={snapshot} />
                 <span className="workspace-layout-status">{columns}-column grid</span>
                 <DataSourceSummary dataSources={snapshot.dataSources} />
-                <span className="workspace-count">{snapshot.charts.length} charts</span>
+                <span className="workspace-count">
+                    {snapshot.charts.length} charts
+                    {snapshot.hiddenCharts.size > 0 && ` · ${snapshot.hiddenCharts.size} hidden`}
+                </span>
             </footer>
         </div>
     );

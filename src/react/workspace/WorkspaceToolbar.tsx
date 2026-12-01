@@ -1,16 +1,18 @@
 /** PROTOTYPE — actions on the selected chart. Per-type quick fields wait. */
-import { CopyIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
+import { CopyIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import type { LegacyChartAdapter, LegacyChartSummary } from "./LegacyChartAdapter";
-import { chartIcon, pointOf } from "./WorkspaceCardHeader";
+import { chartIcon } from "./WorkspaceCardHeader";
 
-export default function WorkspaceToolbar({
-    chart,
-    adapter,
-}: {
+type Props = {
     chart?: LegacyChartSummary;
     adapter: LegacyChartAdapter;
-}) {
+    inspectorOpen: boolean;
+    onOpenSettings: () => void;
+    onToggleInspector: () => void;
+};
+
+export default function WorkspaceToolbar({ chart, adapter, inspectorOpen, onOpenSettings, onToggleInspector }: Props) {
     const [duplicating, setDuplicating] = useState(false);
     const Icon = chart && chartIcon(chart.type);
     return (
@@ -27,7 +29,7 @@ export default function WorkspaceToolbar({
                         type="button"
                         aria-label="Settings for the selected chart"
                         title="Settings"
-                        onClick={(e) => adapter.openSettings(chart.id, pointOf(e))}
+                        onClick={onOpenSettings}
                     >
                         <SlidersHorizontalIcon aria-hidden="true" />
                         <span>Settings</span>
@@ -60,6 +62,16 @@ export default function WorkspaceToolbar({
             ) : (
                 <span className="workspace-toolbar-hint">Select a chart to change it here</span>
             )}
+            <span className="workspace-spacer" />
+            <button
+                type="button"
+                aria-label="Inspector"
+                aria-pressed={inspectorOpen}
+                title={inspectorOpen ? "Close inspector" : "Open inspector"}
+                onClick={onToggleInspector}
+            >
+                <PanelRightIcon aria-hidden="true" />
+            </button>
         </div>
     );
 }

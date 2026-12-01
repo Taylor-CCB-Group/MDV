@@ -3,10 +3,12 @@
  * Keep legacy objects private so the workspace can outlive this adapter.
  */
 import { runInAction } from "mobx";
+import { createElement, type ReactNode } from "react";
 import type BaseChart from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
+import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
 import type { Layout12 } from "@/react/prototypes/layoutLab/engine";
 import { convertPaneView, type LabChart } from "@/react/prototypes/layoutLab/labShared";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
@@ -38,6 +40,9 @@ export type Point = { x: number; y: number };
 
 export type LegacyDataSourceSummary = {
     name: string;
+    /** what it is shown as, where that differs from `name` */
+    label: string;
+    columnCount: number;
     filtered: number;
     total: number;
 };
@@ -157,8 +162,15 @@ export class LegacyChartAdapter {
         this.cm.charts[chartId]?.chart.resetButton.click();
     }
 
-    openSettings(chartId: string, at: Point) {
-        this.cm.charts[chartId]?.chart._openSettingsDialog(clickAt(at));
+    /** A chart's settings, to show in a panel. They belong to this window even if the chart is popped out. */
+    settingsPanel(chartId: string): ReactNode {
+        const chart = this.cm.charts[chartId]?.chart;
+        return chart ? createElement(SettingsDialogComponent, { chart, docked: true }) : null;
+    }
+
+    columns(dataSource: string): { field: string; name: string; datatype: string }[] {
+        const columns = this.cm.dsIndex[dataSource]?.dataStore.columns ?? [];
+        return columns.map(({ field, name, datatype }) => ({ field, name, datatype }));
     }
 
     /** What the chart's own title bar and menu offer, apart from what the workspace does itself. */
@@ -215,6 +227,15 @@ export class LegacyChartAdapter {
         return created;
     }
 
+    /** Hiding a chart puts it back in its pane, which would empty the window of one that is popped out. */
+    canHide(chartId: string): boolean {
+        const popped = this.cm.charts[chartId]?.chart.getDiv().ownerDocument !== document;
+        if (popped) {
+            this.cm.createInfoAlert("Close the chart’s window before hiding it", { type: "warning", duration: 4000 });
+        }
+        return !popped;
+    }
+
     deleteChart(chartId: string) {
         const chart = this.cm.charts[chartId]?.chart;
         if (chart) this.cm.removeChart(chart);
@@ -253,6 +274,8 @@ export class LegacyChartAdapter {
     dataSourceSummaries(): LegacyDataSourceSummary[] {
         return this.cm.dataSources.map(({ name, dataStore }) => ({
             name,
+            label: getDataSourceDisplayName(dataStore),
+            columnCount: dataStore.columns.length,
             filtered: dataStore.filterSize,
             total: dataStore.size,
         }));
@@ -280,8 +303,11 @@ export class LegacyChartAdapter {
         new FileUploadDialogReact();
     }
 
-    resetFilters() {
-        for (const { dataStore } of this.cm.dataSources) dataStore.removeAllFilters();
+    /** Removes the filters on one data source, or on them all. */
+    resetFilters(dataSource?: string) {
+        for (const { name, dataStore } of this.cm.dataSources) {
+            if (dataSource === undefined || dataSource === name) dataStore.removeAllFilters();
+        }
     }
 
     openView(viewId: string) {
