@@ -84,4 +84,15 @@ describe("unused nodes, after a layer goes", () => {
         const nodes = [node("grid"), node("fresh")];
         expect(unusedNodes(nodes, ["grid"], [view([])])).toEqual(["grid"]);
     });
+
+    test("what reads the layer's node goes with it, unless a view keeps it", () => {
+        const nodes = [
+            node("grid", undefined, "patches"),
+            node("stats", "grid", "patches"),
+            node("screen", "stats", "screen"),
+        ];
+        expect(unusedNodes(nodes, ["grid"], [view([])])).toEqual(["screen", "stats", "grid"]);
+        // a pane showing the screen's table keeps the screen, and so what it reads
+        expect(unusedNodes(nodes, ["grid"], [view([], ["cells", "screen"])])).toEqual([]);
+    });
 });

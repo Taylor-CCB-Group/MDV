@@ -59,10 +59,11 @@ export function referencedNodes(nodes: readonly ComputedNodeSpec[], views: reado
 }
 
 /**
- * Of `candidates` and what they reach upstream, the nodes nothing uses any more, downstream
- * first (the order they can be removed in without leaving an edge to a missing node). Only
- * these are offered for removal: a node that was never used by a view (one just made, not yet
- * placed) is not swept up because some other layer went.
+ * Of `candidates`, the nodes that read them (zonal stats over a patch grid, a screen over those),
+ * and what all of these reach upstream, the nodes nothing uses any more, downstream first (the
+ * order they can be removed in without leaving an edge to a missing node). Only these are offered
+ * for removal: a node unrelated to the candidates that was never used by a view (one just made,
+ * not yet placed) is not swept up because some other layer went.
  */
 export function unusedNodes(
     nodes: readonly ComputedNodeSpec[],
@@ -78,9 +79,19 @@ export function unusedNodes(
         reach.add(id);
         for (const ref of Object.values(node.inputs)) if (ref.kind === "node") visit(ref.node);
     };
-    for (const id of candidates) visit(id);
     const reads = (n: ComputedNodeSpec, id: string) =>
         Object.values(n.inputs).some((r) => r.kind === "node" && r.node === id);
+    // what reads a candidate goes with it, unless something keeps it (and so the candidate)
+    const affected = new Set(candidates);
+    for (let grew = true; grew; ) {
+        grew = false;
+        for (const n of nodes) {
+            if (affected.has(n.id) || ![...affected].some((id) => reads(n, id))) continue;
+            affected.add(n.id);
+            grew = true;
+        }
+    }
+    for (const id of affected) visit(id);
     // a node read by one that stays stays too, and so on upstream
     const unused = new Set([...reach].filter((id) => !used.has(id)));
     for (let changed = true; changed; ) {
