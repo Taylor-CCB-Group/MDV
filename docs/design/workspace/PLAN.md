@@ -29,7 +29,7 @@ Someone opens a real project with the Workspace preview on and sees:
 - **The prototype's handling.**
   - Drag a chart by its header and the others slide aside, with a dashed placeholder showing where it lands.
   - Resize from the edges, including past the bottom of the window.
-  - Maximise a chart, lock it, duplicate it, delete it.
+  - Show a chart full screen, lock it, duplicate it, delete it.
   - Alt+arrows move the focused chart.
 - **The prototype's frame:**
   - app bar with project title, saved state, menus and a light/dark toggle
@@ -60,7 +60,7 @@ What the team should come away able to judge:
 |---|---|---|
 | Grid, cards, drag, resize, placeholder, auto-scroll | Yes, baseline | The layout lab's in-house engine, already working on real charts; compared with a small tiling or hybrid experiment |
 | Card header: type icon, title, data source badge, filtering pill, actions | Yes | New header around the chart's own body. The chart's existing icons move into the header's menu |
-| Maximise, lock, duplicate, delete, hide | Yes | Maximise and lock are workspace state. Duplicate and delete go through the legacy chart adapter |
+| Full screen, lock, duplicate, delete, hide | Yes | Full screen is the chart's own. Maximising inside the canvas was tried and removed, as having both was confusing. Lock and hide are workspace state. Duplicate and delete go through the legacy chart adapter |
 | App bar: title, saved state, menus | Yes | Menus call existing actions: save view, save as, upload data, add chart, new view, reset filters |
 | Light/dark toggle | Yes | Prototype colour tokens, scoped to the workspace |
 | Inspector: chart settings | Yes | The existing settings component, docked instead of floating |
@@ -175,7 +175,7 @@ All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab alr
 ## Day by day
 
 Progress at 2026-11-30: days 0 and 1 are done. Day 2 has the frame, view tabs, theme toggle, the
-card header, and lock, maximise, duplicate and delete. The tool rail now holds the selected
+card header, and full screen, lock, duplicate and delete. The tool rail now holds the selected
 chart's own tools, so a chart no longer shows a second toolbar over its plot. The toolbar on the
 selection, planned for day 3, is in. The app bar's menus are in, without saving: Save and Save as
 wait for the persistence checkpoint, so the existing menu bar stays above the workspace for now.
@@ -188,7 +188,7 @@ a popped-out chart keeps its floating dialog in its own window.
 |---|---|---|
 | 0 (complete) | Trace the integration boundary and record workspace-session, adapter, readiness and future project-data responsibilities | Implementation can start without assigning new workspace ownership to `ChartManager` |
 | 1 | Preview setting. Wait for `view_loaded`; mount the workspace with the lab's grid and cards through the minimal adapter. Convert the pane view in memory. Keep legacy panes measurable but covered | A real project opens with the preview on, showing every chart in one grid you can drag and resize |
-| 2 | The frame: app bar and menus, status bar with view tabs, tool rail, light/dark tokens. Card header with maximise, lock, duplicate, delete | It looks like the prototype around real charts, in both themes |
+| 2 | The frame: app bar and menus, status bar with view tabs, tool rail, light/dark tokens. Card header with full screen, lock, duplicate, delete | It looks like the prototype around real charts, in both themes |
 | 3 | Inspector: docked settings, chart list, data sources (leaving room in the Data tab for a computed table's status, source chain and parameters). Toolbar on the selection | Selecting a chart edits it in the side panel. No floating dialog |
 | 4 | Add chart, filter bar and responsive laptop/tablet widths. Run the layout checkpoint | Shared evidence supports a team choice of grid, tiling or hybrid |
 | 5 | Run on the test projects (spatial, 23 charts, 3 data sources), fix what looks wrong and produce the demo build | The team can run it and decide whether to continue |

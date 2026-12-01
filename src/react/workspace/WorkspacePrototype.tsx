@@ -144,20 +144,6 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         [adapter, session, reveal],
     );
 
-    const { maximisedChartId } = snapshot;
-    useEffect(() => {
-        if (!maximisedChartId) return;
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key !== "Escape" || e.defaultPrevented || !(e.target instanceof Element)) return;
-            // Escape in a menu, dialog or text field belongs to that
-            const inWorkspace = e.target === document.body || canvasRef.current?.contains(e.target);
-            if (!inWorkspace || e.target.closest("input, textarea, select, [contenteditable]")) return;
-            session.toggleMaximised();
-        };
-        window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
-    }, [maximisedChartId, session]);
-
     const toggleHidden = (chartId: string) => {
         if (snapshot.hiddenCharts.has(chartId) || adapter.canHide(chartId)) session.toggleHidden(chartId);
     };
@@ -170,9 +156,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         chart={chart}
                         adapter={adapter}
                         locked={snapshot.lockedChartIds.has(chartId)}
-                        maximised={maximisedChartId === chartId}
                         onToggleLock={() => session.toggleLock(chartId)}
-                        onToggleMaximised={() => session.toggleMaximised(chartId)}
                         onOpenSettings={() => {
                             session.selectChart(chartId);
                             openInspector("chart");
@@ -186,7 +170,6 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     };
     const pickChart = (chartId: string) => {
         if (snapshot.hiddenCharts.has(chartId)) session.toggleHidden(chartId);
-        else if (maximisedChartId && maximisedChartId !== chartId) session.toggleMaximised(chartId);
         else session.selectChart(chartId);
         // once a chart that was hidden has its card
         requestAnimationFrame(() => reveal(chartId));
@@ -238,10 +221,9 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
             name: "View",
             items: [
                 {
-                    label: "Maximise chart",
-                    checked: !!maximisedChartId && maximisedChartId === selectedChart?.id,
+                    label: "Full screen chart",
                     disabled: noChart,
-                    run: () => session.toggleMaximised(selectedId),
+                    run: () => adapter.fullscreen(selectedId),
                 },
                 {
                     label: "Lock chart position",
@@ -337,7 +319,6 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                             }))}
                             layout={snapshot.layout}
                             lockedIds={snapshot.lockedChartIds}
-                            maximisedId={maximisedChartId}
                             selectedChartId={snapshot.selectedChartIds[0]}
                             onSelectChart={(chartId) => session.selectChart(chartId)}
                             onColumnsChange={setColumns}

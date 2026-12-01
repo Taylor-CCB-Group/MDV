@@ -364,13 +364,19 @@
     cursor: grabbing;
 }
 .lab-card.locked .workspace-card-head,
-.lab-card.max .workspace-card-head,
 .lab-grid:not([data-cols="12"]) .workspace-card-head {
     cursor: default;
 }
 .workspace-card-head svg {
     width: 15px;
     height: 15px;
+}
+/* Material leaves more space round its glyph than lucide, so it needs a bigger box to look the same size */
+.workspace-card-head svg.workspace-fullscreen-icon,
+.MuiListItemIcon-root > svg.workspace-fullscreen-icon {
+    width: 22px;
+    height: 22px;
+    margin: 0 -3px;
 }
 .workspace-card-type,
 .workspace-card-lock {
@@ -443,7 +449,7 @@
 }
 @container workspace-card (max-width: 320px) {
     .workspace-card-ds,
-    .workspace-card-actions .is-maximise {
+    .workspace-card-actions .is-fullscreen {
         display: none;
     }
 }
@@ -561,22 +567,6 @@
     .workspace-toolbar button span {
         display: none;
     }
-}
-
-/* ---------- maximised card ---------- */
-.workspace-prototype .has-max {
-    overflow: hidden;
-}
-.workspace-prototype .has-max .lab-card:not(.max) {
-    visibility: hidden;
-}
-.workspace-prototype .lab-grid > .lab-card.max {
-    /* the only card in the grid's flow, so it stays in view wherever the canvas is scrolled */
-    position: sticky;
-    z-index: 30;
-    top: 8px;
-    margin: 8px 8px 0;
-    transition: none;
 }
 
 /* ---------- inspector ---------- */

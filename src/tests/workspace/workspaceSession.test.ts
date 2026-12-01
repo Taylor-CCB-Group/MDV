@@ -51,24 +51,20 @@ describe("layout", () => {
 describe("WorkspaceSession charts", () => {
     test("a copy takes its source's size, is placed in free space and is selected", () => {
         const session = newSession();
-        session.toggleMaximised("a");
         session.addChart(chart("d"), "a");
-        const { layout: next, selectedChartIds, maximisedChartId, dirty } = session.getSnapshot();
+        const { layout: next, selectedChartIds, dirty } = session.getSnapshot();
         expect(next.d).toEqual({ x: 6, y: 4, w: 6, h: 4 });
         expect(overlaps(next)).toBe(false);
         expect(selectedChartIds).toEqual(["d"]);
-        expect(maximisedChartId).toBeUndefined();
         expect(dirty).toBe(true);
     });
     test("removing a chart closes its gap and moves the selection on", () => {
         const session = newSession();
-        session.toggleMaximised("a");
         session.removeChart("a");
         const state = session.getSnapshot();
         expect(Object.keys(state.layout).sort()).toEqual(["b", "c"]);
         expect(state.layout.c).toMatchObject({ x: 0, y: 0 });
         expect(state.selectedChartIds).toEqual(["c"]);
-        expect(state.maximisedChartId).toBeUndefined();
     });
     test("a chart replaced under the same id goes back to its place", () => {
         const session = newSession();
@@ -90,23 +86,14 @@ describe("WorkspaceSession charts", () => {
         session.addChart(chart("d"));
         expect(session.getSnapshot().charts).toHaveLength(3);
     });
-    test("maximising again restores", () => {
-        const session = newSession();
-        session.toggleMaximised("b");
-        expect(session.getSnapshot()).toMatchObject({ maximisedChartId: "b", selectedChartIds: ["b"] });
-        session.toggleMaximised("b");
-        expect(session.getSnapshot().maximisedChartId).toBeUndefined();
-    });
     test("a hidden chart closes its gap, loses its lock and the selection, and goes back to its place", () => {
         const session = newSession();
         session.toggleLock("a");
-        session.toggleMaximised("a");
         session.toggleHidden("a");
         const hidden = session.getSnapshot();
         expect(Object.keys(hidden.layout).sort()).toEqual(["b", "c"]);
         expect(hidden.charts).toHaveLength(3);
         expect(hidden.selectedChartIds).toEqual(["c"]);
-        expect(hidden.maximisedChartId).toBeUndefined();
         expect(hidden.lockedChartIds.has("a")).toBe(false);
         session.toggleHidden("a");
         const shown = session.getSnapshot();

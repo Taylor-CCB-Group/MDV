@@ -1,4 +1,5 @@
 /** PROTOTYPE — the workspace's own chart header, in place of the chart's legacy title bar. */
+import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import { Divider, ListItemIcon, Menu, MenuItem } from "@mui/material";
 import {
     ChartBarIcon,
@@ -6,12 +7,9 @@ import {
     ChartScatterIcon,
     CopyIcon,
     EllipsisIcon,
-    ExpandIcon,
     EyeOffIcon,
     LockIcon,
     LockOpenIcon,
-    Maximize2Icon,
-    Minimize2Icon,
     SlidersHorizontalIcon,
     Table2Icon,
     Trash2Icon,
@@ -38,28 +36,15 @@ type Props = {
     chart: LegacyChartSummary;
     adapter: LegacyChartAdapter;
     locked: boolean;
-    maximised: boolean;
     onToggleLock: () => void;
-    onToggleMaximised: () => void;
     onOpenSettings: () => void;
     onHide: () => void;
 };
 
-export default function WorkspaceCardHeader({
-    chart,
-    adapter,
-    locked,
-    maximised,
-    onToggleLock,
-    onToggleMaximised,
-    onOpenSettings,
-    onHide,
-}: Props) {
+export default function WorkspaceCardHeader({ chart, adapter, locked, onToggleLock, onOpenSettings, onHide }: Props) {
     const [menu, setMenu] = useState<{ at: Point; actions: LegacyChartAction[] }>();
     const [duplicating, setDuplicating] = useState(false);
     const Icon = chartIcon(chart.type);
-    const maximiseLabel = maximised ? "Restore" : "Maximise";
-    const MaximiseIcon = maximised ? Minimize2Icon : Maximize2Icon;
     const LockToggleIcon = locked ? LockOpenIcon : LockIcon;
 
     /** Closes the menu, then does something the menu offered. */
@@ -75,13 +60,7 @@ export default function WorkspaceCardHeader({
     };
 
     return (
-        // biome-ignore lint/a11y/noStaticElementInteractions: double-click is a shortcut for the Maximise button
-        <header
-            className="workspace-card-head"
-            onDoubleClick={(e) => {
-                if (e.target instanceof Element && !e.target.closest("button")) onToggleMaximised();
-            }}
-        >
+        <header className="workspace-card-head">
             <Icon className="workspace-card-type" aria-hidden="true" />
             <h3 title={chart.description ? `${chart.title}\n${chart.description}` : chart.title}>{chart.title}</h3>
             <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
@@ -114,27 +93,15 @@ export default function WorkspaceCardHeader({
                 >
                     <SlidersHorizontalIcon aria-hidden="true" />
                 </button>
-                {maximised ? (
-                    <button
-                        type="button"
-                        className="is-optional is-maximise"
-                        aria-label={`Restore ${chart.title}`}
-                        title="Restore (Esc)"
-                        onClick={onToggleMaximised}
-                    >
-                        <MaximiseIcon aria-hidden="true" />
-                    </button>
-                ) : (
-                    <button
-                        type="button"
-                        className="is-optional"
-                        aria-label={`Full screen ${chart.title}`}
-                        title="Full screen (Esc to leave)"
-                        onClick={() => adapter.fullscreen(chart.id)}
-                    >
-                        <ExpandIcon aria-hidden="true" />
-                    </button>
-                )}
+                <button
+                    type="button"
+                    className="is-optional is-fullscreen"
+                    aria-label={`Full screen ${chart.title}`}
+                    title="Full screen (Esc to leave)"
+                    onClick={() => adapter.fullscreen(chart.id)}
+                >
+                    <FullscreenIcon className="workspace-fullscreen-icon" aria-hidden="true" />
+                </button>
                 <button
                     type="button"
                     aria-label={`More actions for ${chart.title}`}
@@ -166,15 +133,9 @@ export default function WorkspaceCardHeader({
                 </MenuItem>
                 <MenuItem dense onClick={choose(() => adapter.fullscreen(chart.id))}>
                     <ListItemIcon>
-                        <ExpandIcon size={16} />
+                        <FullscreenIcon className="workspace-fullscreen-icon" />
                     </ListItemIcon>
                     Full screen
-                </MenuItem>
-                <MenuItem dense onClick={choose(onToggleMaximised)}>
-                    <ListItemIcon>
-                        <MaximiseIcon size={16} />
-                    </ListItemIcon>
-                    {maximiseLabel}
                 </MenuItem>
                 <MenuItem dense onClick={choose(onToggleLock)}>
                     <ListItemIcon>

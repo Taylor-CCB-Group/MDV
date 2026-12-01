@@ -30,7 +30,6 @@ export type WorkspaceSnapshot = {
     lockedChartIds: ReadonlySet<string>;
     /** charts taken off the grid but still in the view, and the place each goes back to */
     hiddenCharts: ReadonlyMap<string, Rect>;
-    maximisedChartId?: string;
     dirty: boolean;
 };
 
@@ -60,7 +59,6 @@ export class WorkspaceSession {
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
-            maximisedChartId: undefined,
             dirty: false,
         };
     }
@@ -85,7 +83,6 @@ export class WorkspaceSession {
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
-            maximisedChartId: undefined,
             dirty: false,
         };
         this.vacated.clear();
@@ -106,7 +103,6 @@ export class WorkspaceSession {
             charts: [...this.state.charts, chart],
             layout: this.layoutWith(chart.id, place),
             selectedChartIds: [chart.id],
-            maximisedChartId: undefined,
             dirty: true,
         };
         this.vacated.delete(chart.id);
@@ -125,7 +121,6 @@ export class WorkspaceSession {
                 hiddenCharts,
                 layout: this.layoutWith(chartId, hiddenPlace),
                 selectedChartIds: [chartId],
-                maximisedChartId: undefined,
                 dirty: true,
             };
         } else {
@@ -178,17 +173,6 @@ export class WorkspaceSession {
         this.emit();
     }
 
-    /** Shows one chart over the whole canvas, or (undefined, or the chart already shown) goes back to the grid. */
-    toggleMaximised(chartId?: string) {
-        const maximisedChartId = this.state.maximisedChartId === chartId ? undefined : chartId;
-        this.state = {
-            ...this.state,
-            maximisedChartId,
-            selectedChartIds: maximisedChartId ? [maximisedChartId] : this.state.selectedChartIds,
-        };
-        this.emit();
-    }
-
     updateDataSources(dataSources: readonly LegacyDataSourceSummary[]) {
         this.state = { ...this.state, dataSources };
         this.emit();
@@ -238,7 +222,6 @@ export class WorkspaceSession {
         return {
             layout,
             selectedChartIds: selected.length ? selected : initialSelection({ charts, layout }),
-            maximisedChartId: this.state.maximisedChartId === chartId ? undefined : this.state.maximisedChartId,
             dirty: true,
         };
     }
