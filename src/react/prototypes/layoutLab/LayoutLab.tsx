@@ -1,6 +1,6 @@
 /**
- * PROTOTYPE (layout lab) — throwaway. One view holding every chart, laid out by gridstack 14
- * or by the in-house engine, with a bar to switch engines, pin a width, save and reload the
+ * PROTOTYPE (layout lab) — throwaway. One view holding every chart, laid out by gridstack 14,
+ * the in-house engine or a tiling library, with a bar to switch engines, pin a width, save and reload the
  * layout in the v2 shape (ADR 0026) and read measurements.
  */
 import { type JSX, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -11,14 +11,18 @@ import { type Layout12, sameLayout } from "./engine";
 import GridstackMode from "./GridstackMode";
 import InHouseMode from "./InHouseMode";
 import { clearSaved, collectCharts, convertPaneView, loadSaved, type Measurement, save, storageKey } from "./labShared";
-import TilingMode, { clearTiling } from "./TilingMode";
+import MosaicMode from "./MosaicMode";
+import { clearTilings } from "./TilingFrame";
+import TilingMode from "./TilingMode";
+import { panesOf } from "./tilingTree";
 import "./layoutLab.css";
 
-export type LabMode = "inhouse" | "gridstack" | "tiling";
+export type LabMode = "inhouse" | "gridstack" | "tiling" | "mosaic";
 const ENGINE_NAMES: Record<LabMode, string> = {
     inhouse: "In-house",
     gridstack: "gridstack 14",
     tiling: "Tiling (dockview)",
+    mosaic: "Tiling (mosaic)",
 };
 const WIDTHS = ["fit", "1440", "1024", "768", "390"] as const;
 
@@ -76,6 +80,8 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
     // biome-ignore lint/correctness/useExhaustiveDependencies: re-collect on view changes
     const charts = useMemo(() => collectCharts(cm), [cm, version]);
     const converted = useMemo(() => convertPaneView(cm, charts), [cm, charts]);
+    // read before any chart is hosted, as being resized changes the size in a chart's config
+    const panes = useMemo(() => panesOf(cm, charts), [cm, charts]);
     const [saved, setSaved] = useState<Layout12 | null>(() => loadSaved(cm));
     const [layout, setLayout] = useState<Layout12>(() => saved ?? converted);
     // the view whose layout is loaded; engines wait for it so they never mount with the last view's layout
@@ -105,20 +111,14 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
             return chart ? <ChartHost chart={chart.chart} /> : null;
         },
     };
+    const tilingProps = { charts, panes, onMeasured, storageKey: storageKey(cm) };
     const layoutKey = `${mode}-${version}-${gen}`;
     const engine = (
         {
             inhouse: <InHouseMode key={layoutKey} {...props} />,
             gridstack: <GridstackMode key={layoutKey} {...props} />,
-            tiling: (
-                <TilingMode
-                    key={layoutKey}
-                    charts={charts}
-                    layout={layout}
-                    onMeasured={onMeasured}
-                    storageKey={storageKey(cm)}
-                />
-            ),
+            tiling: <TilingMode key={layoutKey} {...tilingProps} />,
+            mosaic: <MosaicMode key={layoutKey} {...tilingProps} />,
         } satisfies Record<LabMode, JSX.Element>
     )[mode];
     const last = results[0];
@@ -168,7 +168,7 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
                     data-act="reset"
                     onClick={() => {
                         clearSaved(cm);
-                        clearTiling(storageKey(cm));
+                        clearTilings(storageKey(cm));
                         setSaved(null);
                         setLayout(converted);
                         setGen((g) => g + 1);

@@ -232,6 +232,7 @@
     "jsdom": "^26.1.0",
     "postcss": "^8.5.14",
     "postcss-nesting": "^13.0.2",
+    "react-mosaic-component": "7.2.1",
     "rollup-plugin-visualizer": "^7.0.1",
     "tailwindcss": "^4.3.5",
     "typedoc": "^0.28.19",

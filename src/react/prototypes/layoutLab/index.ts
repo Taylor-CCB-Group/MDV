@@ -1,7 +1,7 @@
 /**
  * PROTOTYPE (layout lab) — throwaway, dev builds only. Open a project with `?layoutLab=inhouse` or
- * `?layoutLab=gridstack` or `?layoutLab=tiling` to lay its charts out in one view with the in-house
- * engine, gridstack 14 or a tiling layout (dockview).
+ * `?layoutLab=gridstack`, `?layoutLab=tiling` (dockview) or `?layoutLab=mosaic` to lay its charts out in
+ * one view with that engine.
  * Not for main: the answer gets recorded in an ADR and this folder is deleted.
  */
 import { createElement } from "react";
