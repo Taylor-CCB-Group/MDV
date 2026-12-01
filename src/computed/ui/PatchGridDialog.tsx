@@ -97,10 +97,12 @@ function defaultCharts(name: string) {
             size: [420, 400],
         },
         {
-            type: "wgl_scatter_plot",
+            // the deck 2D scatter the Add Chart dialog offers (`DECK_CONTOUR_SCATTER_TYPE`)
+            type: "DeckContourScatter",
             title: "Patch centres",
             param: ["cx", "cy"],
             color_by: "n_cells",
+            axis_scaling: "fit",
             position: [440, 10],
             size: [400, 400],
         },
