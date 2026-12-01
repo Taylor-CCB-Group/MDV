@@ -793,8 +793,14 @@ Each step is useful alone:
        one, and the frontend warns when a graph it sent was not acknowledged. To try server
        changes from a worktree, run that worktree's server and point the dev server at it with
        `MDV_FLASK_URL` (the Docker app runs the main checkout's Python).
-   - Joining several nodes into one derived datasource on `key` is not done: such a datasource
-     reports an error.
+   - **Several nodes may write one derived datasource**, joined on its `key` (step 5,
+     `joinDerivedTable`): the node whose output declares the key column makes the rows, and the
+     others return the key column with their own columns, matched by value. The store is written
+     once every writer has settled, so it never shows new rows with columns computed for old ones;
+     a writer added while the table is bound is followed. A writer other than the base that fails
+     leaves its columns empty and the binding reports it. Because the binding waits for every
+     writer, a patch table whose stats are added at the same time appears only when the stats are
+     in.
 5. **`patchGrid` → `zonalStats` → `anchorScreen` as ops.** They need an adapter from SpatialData
    images to intraspatial's `TiledRaster` (one tile cache per source). The worked example then
    runs end to end against SIMBA's numbers, via the parity data intraspatial already checks.
@@ -841,6 +847,51 @@ Each step is useful alone:
    source changes, and the in-memory sd.js
    element, upstream. A chart whose frame falls back to `regions.scale` µm and a source in a
    SpatialData coordinate system are not reconciled: both must be in the same frame.
+
+   `zonalStats` and `anchorScreen` are done, as the worked example's nodes 2 and 3:
+   - **Raster inputs** (`inputs.ts`, `raster/`): a `raster` input is keyed by the store's path,
+     the element, channel and level. `pixelSourceRaster` adapts the element's pyramid, read
+     through zarrextra's `loadOmeZarrMultiscalesFromStore` on the store sd.js memoises (so the
+     viewer's chunk cache is shared), to intraspatial's `TiledRaster`: raw values, each tile at its
+     real extent, one tile cache per source (`RasterSources`). Its frame is the element's
+     transformation to the region's coordinate system, by the same rule as a region's frame, and
+     the zonal op refuses rasters whose unit differs from the patches'. No published intraspatial
+     module adapts an OME-Zarr pyramid: its playground's `spatialDataLoader` normalises values and
+     places images for display. The adapter is generic and structural (it imports nothing from
+     zarrextra but a type), so it belongs upstream in `intraspatial/datasource`.
+   - **`zonalStats`** (`ops/zonalStats.ts`): patches in the analysis frame become polygons in the
+     rasters' level-0 array space, and `zonalStatsTiled` runs on intraspatial's own device, exact
+     quantiles by default, reporting tile progress (`RunContext.progress`, shown in the layer
+     panel). Support is by channel port, as in the worked example, and `minSupportFraction` leaves
+     a patch's statistics empty under SIMBA's 50 % rule. Its table is joined to the patch table.
+     `zonalStatsTiled` takes no signal, so abort stops it between tiles (from `onTile`). There is
+     no CPU fallback: the CPU golden needs the whole level in memory.
+   - **`anchorScreen`** (`ops/anchorScreen.ts`): intraspatial's CPU screen in the compute worker,
+     one row per sample and feature (`row` = `<sample>|<feature>`). `column` and `columns` inputs
+     that name a derived datasource read the joined results of the nodes that write it (the graph
+     runtime's `derived` env), not its store, which is written only after they settle; `rows`
+     selects every row or, for a node that follows filters, those the table's filter passes (by
+     key on a derived table). Snapshot selections are not supported yet.
+   - **UI** (`ui/PatchStatsPanel.tsx` in the patch layer's details): add an image or labels
+     channel with "count pixels" everywhere, where a labels element is non-zero, or where any
+     channel of an image is; the first colours the layer by its median. Choose the pyramid level
+     and the minimum supported fraction; "Show screen" picks an anchor and features and opens the
+     screen's table in the view. Removing the patch layer removes the stats and screen nodes that
+     read it, unless a view still shows their tables.
+   - **Parity on Leap034** (project `Leap034_v2_aoi`, in the browser): on SIMBA's own 387
+     collagen-level patches (from `Leap034_patch_regions.csv`), collagen median, Cu and Zn p50 match
+     SIMBA's tables within 6e-8 relative (the CSV's rounding) and the acquired fraction exactly, in
+     6.7 s at full resolution; with the 50 % tissue rule the screen gives SIMBA's ρ for Cu and Zn
+     bit for bit (n = 383). On MDV's own lattice (cells' bounding box, ≥ 50 cells, 50 % acquired)
+     the screen gives collagen vs Cu/Zn/Mg ρ −0.52/−0.56/−0.51 (SIMBA −0.51/−0.57/−0.53); at
+     150 the chain recomputes in about 10 s from cached tiles, giving −0.38/−0.46/−0.42 (SIMBA
+     −0.39/−0.47/−0.42). The remaining difference is the lattice: SIMBA anchors patches to its
+     footprint's components.
+
+   Still to do in step 5: the patch grid's footprint as a raster input (`imc_roi_label_map`), with
+   the acquired-fraction rule, for SIMBA's exact patches; the ST branch (`regions` inputs from
+   shapes, aggregate by region); and, upstream, a signal for `zonalStatsTiled` and decoding a
+   multi-channel chunk once for all its channels (today each channel decodes the whole chunk).
 6. **The provenance panel.**
 7. **Materialising to Icechunk**, once ADR-0023's write path exists.
 
@@ -851,8 +902,8 @@ Each step is useful alone:
 - **luma.gl's GPU graph as an execution layer.** Whether `@luma.gl/graph` covers enough of the
   heavy ops to run them, and what adopting it costs on MDV's deck and luma upgrade path. This is
   the same conversation with upstream as the shared device.
-- **Multi-node datasources.** The worked example has two nodes writing one datasource. A
-  join-on-key across nodes is simple. Whether a derived datasource may also have stored columns,
+- **Multi-node datasources.** The worked example has two nodes writing one datasource; the
+  join on key is done (step 5). Whether a derived datasource may also have stored columns,
   such as user annotations of patches, depends on what happens to those annotations when the
   patch size changes and the keys change.
 - **Spatial elements as outputs.** The `element` output and its layer are sketched above. Still
