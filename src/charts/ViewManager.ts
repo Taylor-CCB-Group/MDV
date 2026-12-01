@@ -1,5 +1,6 @@
 import _ from "lodash";
 import { action, observable, reaction, toJS } from "mobx";
+import type { ComputedGraph } from "@/computed/computedSpec";
 import { getPostData, getProjectRoot } from "@/dataloaders/DataLoaderUtil";
 import { convertLegacyChartsSetting } from "@/lib/browserSettings";
 import screenshot from "@/utilities/Screenshot";
@@ -38,6 +39,8 @@ export type State =
           updatedColumns: UpdatedColumns;
           metadata: MetaData;
           chartErrors?: ChartError[];
+          /** Sent only when this runtime may write it: see `ProjectComputed.savedGraph`. */
+          computed_graph?: ComputedGraph;
       }
     | undefined;
 
@@ -531,8 +534,11 @@ class ViewManager {
             console.log("inside prevState", prevState);
         }
         // nb, we should consider updatedColumns, maybe some other things...
-        // but not the entire state (e.g. not all_views)
-        return !_.isEqual(currentState.view, prevState.view);
+        // but not the entire state (e.g. not all_views). The computed graph is saved with the view.
+        return (
+            !_.isEqual(currentState.view, prevState.view) ||
+            !_.isEqual(currentState.computed_graph, prevState.computed_graph)
+        );
     }
 }
 

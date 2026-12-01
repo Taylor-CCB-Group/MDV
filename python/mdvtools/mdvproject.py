@@ -245,6 +245,29 @@ def datasource_display_name(datasource: dict) -> str:
     return datasource["name"]
 
 
+def check_computed_graph(graph) -> None:
+    """Raise ValueError unless `graph` has the computed graph's outer shape.
+
+    The frontend owns the schema (`src/computed/computedSpec.ts`) and checks nodes, edges and
+    versions itself; the server checks only what it needs to store the graph safely.
+    """
+    if not isinstance(graph, dict):
+        raise ValueError("computed_graph must be an object")
+    version = graph.get("schemaVersion")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise ValueError("computed_graph.schemaVersion must be a positive integer")
+    nodes = graph.get("nodes")
+    if not isinstance(nodes, list):
+        raise ValueError("computed_graph.nodes must be a list")
+    ids = set()
+    for node in nodes:
+        if not isinstance(node, dict) or not isinstance(node.get("id"), str) or not node["id"]:
+            raise ValueError("every computed node needs a string id")
+        if node["id"] in ids:
+            raise ValueError(f"computed node id '{node['id']}' is not unique")
+        ids.add(node["id"])
+
+
 class MDVProject:
     def __init__(
         self,
@@ -267,6 +290,9 @@ class MDVProject:
         self.datasourcesfile = join(dir, "datasources.json")
         self.statefile = join(dir, "state.json")
         self.viewsfile = join(dir, "views.json")
+        # the project's computed graph (docs/design/computed-columns.md): beside the datasources
+        # list, not in it, so runtimes that predate it never read a derived datasource
+        self.computedgraphfile = join(dir, "computed_graph.json")
         self.readmefile = join(dir, 'README.md')
         self.imagefolder = join(dir, "images")
         self.trackfolder = join(dir, "tracks")
@@ -335,6 +361,28 @@ class MDVProject:
     @state.setter
     def state(self, value):
         save_json(self.statefile, value ,self.safe_file_save)
+
+    @property
+    def computed_graph(self) -> dict | None:
+        """The project's computed graph (`computed_graph.json`), or None if it has none.
+
+        Nodes, params and edges only: results are recomputed by the frontend, never stored here.
+        """
+        if not exists(self.computedgraphfile):
+            return None
+        return get_json(self.computedgraphfile)
+
+    @computed_graph.setter
+    def computed_graph(self, value: dict):
+        check_computed_graph(value)
+        current = self.computed_graph
+        current_version = current.get("schemaVersion") if isinstance(current, dict) else None
+        if isinstance(current_version, int) and current_version > value["schemaVersion"]:
+            raise ValueError(
+                f"The computed graph was saved by a newer MDV (schema version {current_version}); "
+                f"not replacing it with version {value['schemaVersion']}"
+            )
+        save_json(self.computedgraphfile, value, self.safe_file_save)
 
     def set_editable(self, edit=True):
         unwritable_paths = self.unwritable_paths
@@ -2405,6 +2453,11 @@ class MDVProject:
         columns come as string[] from ChartManager getMd() (Uint8Array decoded by
         stringLength). set_column_with_raw_data() expects that form (no int/float).
         """
+        # Checked before anything is written, so an invalid graph leaves the project as it was.
+        # Absent (an older frontend, or one that could not read the stored graph): left alone.
+        graph = state.get("computed_graph")
+        if graph is not None:
+            check_computed_graph(graph)
         # update/add or view
         # view will be deleted if view is null
         if state.get("currentView"):
@@ -2430,6 +2483,8 @@ class MDVProject:
                 for param in md[ds]:
                     datasource[param] = md[ds][param]
                 self.set_datasource_metadata(datasource)
+        if graph is not None:
+            self.computed_graph = graph
 
     def add_image_set(self, datasource, setname, column, folder, type="png",large=False):
         """Adds a set of images to a datasource. The images should be in a folder, with the same name as the column

@@ -1,6 +1,6 @@
 import { action, makeObservable, observable, reaction, runInAction } from "mobx";
 import type DataStore from "@/datastore/DataStore";
-import { type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
+import { type ComputedGraph, type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
 import { type DerivedTable, derivedDataStore, isDerivedTable, updateDerivedDataStore } from "./derivedTable";
 import type { ComputedGraphRuntime } from "./graphRuntime";
 
@@ -179,10 +179,26 @@ export class ProjectComputed {
     constructor(
         readonly runtime: ComputedGraphRuntime,
         private readonly host: DerivedDataSourceHost,
+        /** Whether the project has a stored graph, so an emptied one must be saved to empty it. */
+        private stored = false,
     ) {}
 
     isDerived(name: string) {
         return this.runtime.derived.has(name);
+    }
+
+    /**
+     * The graph to save with the project, or undefined when nothing should be written:
+     *
+     * - when the stored graph could not be read (made by a newer MDV, or invalid), so saving
+     *   would replace what this runtime does not understand;
+     * - when the project has never had a graph and still has no nodes, so no empty file appears.
+     */
+    savedGraph(): ComputedGraph | undefined {
+        if (this.runtime.loadError) return undefined;
+        const graph = this.runtime.toJSON();
+        if (graph.nodes.length > 0) this.stored = true;
+        return this.stored ? graph : undefined;
     }
 
     /**

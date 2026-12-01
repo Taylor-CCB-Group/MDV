@@ -176,8 +176,8 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
                 {!editing && (
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                         Square patches over {cells?.name}'s cells (SIMBA's grid, at half-size stride), kept when they
-                        hold enough cells. The table is computed in this session and recomputes as you change it; it is
-                        not saved with the project yet.
+                        hold enough cells. The table recomputes as you change it. Saving the view saves how it is made,
+                        not its rows: it is computed again when the project opens.
                     </Typography>
                 )}
                 {regions.length > 0 && (

@@ -311,8 +311,9 @@ Both are observable, so a node that binds an input re-keys when it changes.
 ### Where specs are stored
 
 - **Every node lives in one project-level registry**, the project's computed graph:
-  `{ schemaVersion, nodes: ComputedNodeSpec[] }`. It sits beside the datasources list rather than
-  in it; why is explained under schema versions, below. Node ids are unique across the project,
+  `{ schemaVersion, nodes: ComputedNodeSpec[] }`, stored as `computed_graph.json` beside
+  `datasources.json`. It sits beside the datasources list rather than in it; why is explained
+  under schema versions, below. Node ids are unique across the project,
   so any node can be the end of an edge, wherever its output lands.
 - **Derived datasources are not listed separately.** They are the `datasource` outputs of nodes in
   the graph, assembled by name and joined on their `key`. A derived datasource has no `size`
@@ -773,10 +774,20 @@ Each step is useful alone:
    - **On demand.** A view's derived datasources are computed when the view loads, and those it
      no longer uses stop being followed (their store stays, with its last rows). One that fails
      is left out of the view with its charts, like any missing datasource.
-   - **Where the graph is stored**: read from the project state's `computed_graph`, beside the
-     datasources list. Saving it is not done yet: it needs `save_state` on the server to write
-     it. Until then, a derived datasource lasts for the session, and a view saved with one shows
-     it as missing after a reload (its charts are kept).
+   - **Where the graph is stored**: `computed_graph.json` in the project folder, beside
+     `datasources.json`. It is loaded with the project (a missing file is an empty graph) and
+     saved with the view: `getState` adds `computed_graph`, and `MDVProject.save_state` writes it
+     (`MDVProject.computed_graph`). Editing the graph counts as an unsaved change to the view.
+     - Only the nodes are saved; results are recomputed when the project opens (materialising is
+       step 7).
+     - The server checks only the outer shape (a positive integer `schemaVersion`, nodes with
+       unique string ids), before writing anything, so an invalid graph fails the whole save.
+       The frontend owns the schema.
+     - A graph this runtime could not read (made by a newer MDV, invalid, or unreadable) is not
+       sent, so it is not saved over; the server also refuses to replace a graph with one of a
+       lower `schemaVersion`. A project that never had a graph gets no file until it has nodes.
+     - Older frontends do not send the key, so they leave the file alone. Static exports copy it
+       with the rest of the project folder.
    - Joining several nodes into one derived datasource on `key` is not done: such a datasource
      reports an error.
 5. **`patchGrid` → `zonalStats` → `anchorScreen` as ops.** They need an adapter from SpatialData

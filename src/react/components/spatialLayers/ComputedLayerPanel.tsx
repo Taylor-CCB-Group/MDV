@@ -61,8 +61,8 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
     if (!computed || !options) {
         return (
             <Alert severity="warning">
-                What this layer draws is not in this project's computed graph, so it cannot be drawn. (Computed graphs
-                are not saved with the project yet.)
+                What this layer draws is not in this project's computed graph, so it cannot be drawn. Its node may have
+                been removed, or not saved with the project.
             </Alert>
         );
     }
@@ -99,7 +99,7 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
             <ComputedTableSummary nodeId={nodeId} />
             <Typography variant="caption" color="text.secondary">
                 SIMBA's square patches over a datasource's cells, at half-size stride, kept when they hold enough cells.
-                Recomputed as you edit; not saved with the project yet.
+                Recomputed as you edit. Saving the view saves how it is made, not its rows.
             </Typography>
             <Labeled id={`${entryId}-source`} label="Cells">
                 <Select labelId={`${entryId}-source`} label="Cells" value={options.cells} onChange={setSource}>
