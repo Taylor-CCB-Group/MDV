@@ -352,24 +352,35 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
     );
 }
 
-const holder = document.getElementById("holder");
-if (!holder) {
-    throw new Error("Could not find #holder bootstrap container.");
+function start() {
+    const holder = document.getElementById("holder");
+    if (!holder) {
+        throw new Error("Could not find #holder bootstrap container.");
+    }
+
+    const bootstrapOverlayContainer = document.createElement("div");
+    bootstrapOverlayContainer.id = "mdv_bootstrap_overlay";
+    document.body.appendChild(bootstrapOverlayContainer);
+
+    const bootstrapRoot = createRoot(bootstrapOverlayContainer);
+    const closeBootstrapOverlay = () => {
+        bootstrapRoot.unmount();
+        bootstrapOverlayContainer.remove();
+    };
+
+    // Before the project loads, so a framed page without isolation explains itself instead of
+    // failing on data loading.
+    offerOwnTabIfFramed();
+    // Started early, so Faro is running for as much of the project load as possible.
+    void startBrowserTelemetry();
+    bootstrapRoot.render(<BootstrapApp onComplete={closeBootstrapOverlay} />);
 }
 
-const bootstrapOverlayContainer = document.createElement("div");
-bootstrapOverlayContainer.id = "mdv_bootstrap_overlay";
-document.body.appendChild(bootstrapOverlayContainer);
-
-const bootstrapRoot = createRoot(bootstrapOverlayContainer);
-const closeBootstrapOverlay = () => {
-    bootstrapRoot.unmount();
-    bootstrapOverlayContainer.remove();
-};
-
-// Before the project loads, so a framed page without isolation explains itself instead of
-// failing on data loading.
-offerOwnTabIfFramed();
-// Started early, so Faro is running for as much of the project load as possible.
-void startBrowserTelemetry();
-bootstrapRoot.render(<BootstrapApp onComplete={closeBootstrapOverlay} />);
+// In the dev server, an edit to this module (or one only it imports) runs it again, as React
+// Fast Refresh accepts it. The app it starts can't be built twice in one page (#706), so reload.
+if (import.meta.hot?.data.started) {
+    window.location.reload();
+} else {
+    if (import.meta.hot) import.meta.hot.data.started = true;
+    start();
+}

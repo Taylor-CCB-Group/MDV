@@ -209,9 +209,14 @@ const legacyConversions: Record<string, LegacyConversion[]> = {
     VivMdvRegionReact: [
         { to: "SpatialDataMdvRegionReact", canConvert: isSpatialDataVivRegion, adapt: adaptVivToSpatialData },
     ],
-    // `param: [value, category]` becomes `values` and `categories`; the rest reads the same
+    // `param: [value, category]` becomes `values` and `categories`; the rest reads the same. The
+    // classic chart is gone, and its type is registered as the React one.
     multi_line_chart: [
-        { to: "multi_line_chart_react", adapt: (config) => Object.assign(config, adaptMultiLineConfig(config)) },
+        {
+            to: "multi_line_chart_react",
+            adapt: (config) => Object.assign(config, adaptMultiLineConfig(config)),
+            always: true,
+        },
     ],
     density_scatter_plot: [
         {

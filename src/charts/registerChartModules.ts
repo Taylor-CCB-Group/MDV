@@ -10,7 +10,6 @@ import "./HeatMap.js";
 import "./ViolinPlot.js";
 import "./BoxPlot.js";
 import "./SankeyChart.js";
-import "./MultiLineChart.js";
 import "./DensityScatterPlot";
 import "./StackedRowChart";
 import "./TreeDiagram";

@@ -10,7 +10,7 @@ import "./SortableDimension.js";
 import "./DeepToolsDimension.js";
 import { quantileSorted } from "d3-array";
 import { scaleLinear, scaleSymlog } from "d3-scale";
-import { action, makeObservable, observable } from "mobx";
+import { action, makeObservable, observable, runInAction } from "mobx";
 import { formatDateDays, isDateColumn } from "@/lib/dateFormat";
 import { getMultitextCapacity, getMultitextDelimiter, getMultitextJoinDelimiter } from "@/lib/multitext";
 import { isDatatypeNumeric } from "@/lib/utils";
@@ -25,6 +25,7 @@ import {
     toColumnMetadata,
     updateColumnMetadata,
 } from "./columnMetadataUtils";
+import { getColumnByteLength, viewColumnStorage } from "./columnTypes";
 import { writeFilteredIndices } from "./filteredIndexEval";
 
 class DataStore {
@@ -79,6 +80,19 @@ class DataStore {
          * @type {{[k: string]: import("@/charts/charts.js").DataColumn<DataType> | undefined}} */
         this.columnIndex = {};
         this.listeners = {};
+        /**
+         * Bumped on every 'filtered' event: part of a computed node's key when it follows filters.
+         * @type {number}
+         */
+        this.filterGeneration = 0;
+        /**
+         * Per-column data versions, bumped when a column's data changes or it is removed. Read
+         * through {@link DataStore#columnVersion}, which also folds in row additions.
+         * @type {Map<string, number>}
+         */
+        this._columnVersions = new Map();
+        /** Bumped when rows are added, which changes every column. */
+        this._rowsVersion = 0;
         this.indexes = {};
         this.filterBuffer = new SharedArrayBuffer(size);
         this.filterArray = new Uint8Array(this.filterBuffer);
@@ -108,6 +122,9 @@ class DataStore {
         // so for now, rather than using makeAutoObservable, we'll just manually add the mobx stuff we need:
         makeObservable(this, {
             _filteredIndicesPromise: observable,
+            filterGeneration: observable,
+            _columnVersions: observable,
+            _rowsVersion: observable,
             invalidateFilteredIndices: action,
             _callListeners: action,
             //columns: observable, //will probably have clone issues...
@@ -255,7 +272,29 @@ class DataStore {
         delete this.listeners[id];
     }
 
+    /**
+     * Version of a column's data: changes whenever its values do (`dataChanged`, removal, added
+     * rows), so it can stand in for the data in a content key. Loading a column's data for the
+     * first time does not change it. Observable.
+     * @param {string} field
+     * @returns {number}
+     */
+    columnVersion(field) {
+        return this._rowsVersion + (this._columnVersions.get(field) ?? 0);
+    }
+
+    _bumpVersions(type, data) {
+        if (type === "filtered") this.filterGeneration++;
+        else if (type === "data_added") this._rowsVersion++;
+        else if (type === "data_changed") for (const c of data.columns) this._bumpColumn(c);
+    }
+
+    _bumpColumn(field) {
+        this._columnVersions.set(field, (this._columnVersions.get(field) ?? 0) + 1);
+    }
+
     _callListeners(type, data) {
+        this._bumpVersions(type, data);
         for (const id in this.listeners) {
             try {
                 this.listeners[id](type, data);
@@ -484,6 +523,8 @@ class DataStore {
         if (notify) {
             this._callListeners("column_removed", column);
         }
+        // whether or not listeners are told: a column added later under this name is new data
+        runInAction(() => this._bumpColumn(column));
         c.data = null;
         c.buffer = null;
         c.originalData = null;
@@ -1319,8 +1360,8 @@ class DataStore {
             buffer = data;
         }
         c.buffer = buffer;
-        if (c.datatype === "integer" || c.datatype === "double" || c.datatype === "int32") {
-            c.data = c.datatype === "int32" ? new Int32Array(buffer) : new Float32Array(buffer);
+        c.data = viewColumnStorage(c, buffer);
+        if (isDatatypeNumeric(c.datatype)) {
             if (!c.minMax) {
                 console.log(`Calculating min/max for ${c.name}`);
                 const computed = this._computeMinMaxFromData(c);
@@ -1334,10 +1375,6 @@ class DataStore {
                     c.quantiles[q] = [quantileSorted(a, q), quantileSorted(a, 1 - q)];
                 }
             }
-        } else if (c.datatype === "multitext" || c.datatype === "text16") {
-            c.data = new Uint16Array(buffer);
-        } else {
-            c.data = new Uint8Array(buffer);
         }
         this.columnsWithData.push(column);
     }
@@ -1345,25 +1382,10 @@ class DataStore {
     //experimental
     appendColumnData(column, data, newSize) {
         const c = this.columnIndex[column];
-        // handy utility type - ideally we wouldn't import this from luma.gl
-        /** @type {import("@luma.gl/core").TypedArrayConstructor} */
-        let arrType = Uint8Array;
-        let size = newSize;
-        if (c.datatype === "integer" || c.datatype === "double") {
-            size = size * 4;
-            // not what's expected for "integer"... or "double", for that matter.
-            arrType = Float32Array;
-        } else if (c.datatype === "int32") {
-            size = size * 4;
-            arrType = Int32Array;
-        } else if (c.datatype === "unique") {
-            size = size * c.stringLength;
-        }
-
-        const newBuffer = new SharedArrayBuffer(size);
-        const newArr = new arrType(newBuffer);
+        const newBuffer = new SharedArrayBuffer(getColumnByteLength(c, newSize));
+        const newArr = viewColumnStorage(c, newBuffer);
         newArr.set(c.data);
-        newArr.set(new arrType(data), c.data.length);
+        newArr.set(viewColumnStorage(c, data), c.data.length);
         c.data = newArr;
         c.buffer = newBuffer;
     }

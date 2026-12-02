@@ -27,13 +27,13 @@ const registry: SchemaRegistry = new Map();
 /**
  * Register a chart configuration schema
  *
- * @param type - The chart type identifier (e.g., "scatter_plot", "multi_line_chart")
+ * @param type - The chart type identifier (a key of `BaseChart.types`, e.g. "DeckScatter", "multi_line_chart")
  * @param schema - The Zod schema for this chart type
  * @param options - Optional version and migration function
  *
  * @example
  * ```ts
- * registerChartConfigSchema("scatter_plot", ScatterPlotConfigSchema, { version: "1" });
+ * registerChartConfigSchema("wgl_scatter_plot", ScatterPlotConfigSchema, { version: "1" });
  * ```
  */
 export function registerChartConfigSchema(
