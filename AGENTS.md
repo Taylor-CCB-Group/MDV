@@ -12,8 +12,10 @@
 On the `docs/workspace-redesign-plan` (PR #719) branch, the workspace redesign is planned and
 built in `docs/design/workspace/`. Read `docs/design/workspace/README.md` and
 `docs/design/workspace/PLAN.md` before working on it. The prototype is the visual starting
-point; durable decisions become ADRs that are superseded rather than silently edited, and
-nothing merges to main until the team has tried the showcase and its checkpoints are resolved.
+point; durable decisions become ADRs that are superseded rather than silently edited. The
+workspace merges to main behind the Workspace preview setting once the preview-off behaviour is
+unchanged; making it the default is the v2 release. See "Merging and the v2 release" in
+`PLAN.md`.
 
 ## Agent skills
 

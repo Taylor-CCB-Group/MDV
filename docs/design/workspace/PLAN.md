@@ -269,7 +269,7 @@ block the initial visual and interaction showcase. It does block a mergeable pre
 
 ## After the showcase
 
-- The team runs the branch and reacts. We iterate on the branch, as many rounds as needed, before anything merges.
+- The team runs the preview and reacts, on the branch and then on `main` behind the preview setting. We iterate, as many rounds as needed, before it becomes the default.
 - Decisions the team weighs in on with the real thing in front of them:
   - scrolling grid, tiling or a hybrid
   - the saved format
@@ -279,7 +279,7 @@ block the initial visual and interaction showcase. It does block a mergeable pre
   - how filters are shown
   - MDV-wide theming
   - undo
-  - when (and whether) the preview merges, then becomes the default
+  - when the preview becomes the default (the v2 release, below)
 - Only then: the PRD and build issues for the rest, if the verdict is yes.
 
 ## Decision backlog
@@ -378,9 +378,39 @@ than per-store row bitmaps; a stable category identity separate from its label.
 - What becomes the one token source across legacy CSS, Tailwind/shadcn and MUI?
 - Where is light/dark stored, and which existing variables map to the new tokens?
 - Does first-release undo cover only layout, or also chart creation, settings and filters?
-- What evidence is required before the preview becomes the default?
+- What evidence is required before the preview becomes the default? Start from the v2 checklist below.
 - What evidence is required before the pane workspace and `views.json` can be retired?
 - Can the static build consume the new workspace format before retirement?
 
-Nothing merges to main until the team has tried the branch, the layout and persistence
-checkpoints are resolved, and the plan has been iterated from that feedback.
+## Merging and the v2 release
+
+Two separate gates. Feedback is gathered between them, by more people once the preview is on
+`main`.
+
+### Gate 1: merge to `main` behind the preview setting
+
+Nothing changes for anyone who has not turned on Workspace preview. The design need not be final;
+people building on it need to be able to rely on `main`.
+
+- CI passes on the branch with `main` merged in.
+- With the preview off, the shared code behaves as before: the selection-tool Playwright specs
+  (`scatter_selection_tools`, `density_grid_selection`) pass.
+- The dev server hot-reloads as on `main` (#706, fixed in #740).
+- The layout lab and its libraries (dockview, mosaic, gridstack 14) stay out of the production
+  build.
+- The pull request lists every change to shared code.
+
+### Gate 2: make it the default (the v2 release)
+
+This changes the UI and the saved view format, so it is a major release, coordinated across
+PyPI, the docs and the website.
+
+- **Tried.** The showcase checkpoints are resolved, each naming who tried it and on which of
+  their own projects.
+- **Saved views.** The new view format is settled, and old views convert. Demo projects should
+  look right, not only load.
+- **Docs.** `docs/extradocs/views.md` and `datasource.md` rewritten; the Sphinx docs checked for
+  panes and title-bar icons; `mdvtools` docs and examples for building views in code.
+- **Release.** A `Changed` entry in `CHANGELOG.md` explaining the switch, and whether the old
+  layout can still be chosen; an off-schedule 2.0.0 of `mdvtools` (see `docs/RELEASING.md`).
+- **Website.** Updated with the release. It is not in this repository, so it needs an owner.

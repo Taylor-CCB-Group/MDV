@@ -70,8 +70,10 @@ decisions and an ordered set of build-slice issues.
 
 ## Working rules
 
-- Work on `docs/workspace-redesign-plan` (PR #719). Nothing merges to `main` until the team has
-  tried the showcase and the layout and persistence checkpoints are resolved.
+- Two gates (see "Merging and the v2 release" in [PLAN.md](PLAN.md)): the workspace merges to
+  `main` behind the preview setting once nothing changes for people who have not opted in, and
+  becomes the default only in the v2 release, once the team has tried it and the layout and
+  persistence checkpoints are resolved.
 - ADR 0019 applies: extract legacy UI into React in place; restyling is a separate change.
 - Keep engine details behind the layout seam and find cards in tests by roles and
   `data-chart-id`, not engine classes.
