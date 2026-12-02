@@ -47,6 +47,14 @@ in TypeScript and its Python counterpart, ideally generated from one source.
 - **Column kind:** numeric, categorical, unique or multi-valued, which is what charts and filters
   ask about. It is derived from the other two, never stored on its own.
 
+Dates are not a fourth part. A date column (#527) is numeric: its values are days since the Unix
+epoch (UTC), stored as float32 `double`, and its `is_date`/`date_unit` metadata changes only how
+values are displayed. Charts, filters and sorting use the numbers, which keeps them in date order.
+Every writer converts the same way: pandas and polars imports, and `set_column`. The contract keeps
+that split: `is_date` stays separate metadata, not a stored type or a kind. zarr v3's core data
+types have no date or time type either, so when the zarr loader meets dates in a source store it
+has to decide how they arrive. Converting to days at load time, as import does now, is the default.
+
 `datatype` stays as a legacy field derived from these, so existing code and h5 projects keep
 working, and it is what the upgrade and downgrade scripts translate. Any narrowing, such as
 float64 to float32 in the DataStore, happens at load time in one place and is reported.

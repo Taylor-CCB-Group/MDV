@@ -362,6 +362,14 @@ export const LinksConfigSchema = z
 export const DataSourceSchema = z
     .object({
         name: z.string().describe("Human-readable name for the datasource"),
+        schemaVersion: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe(
+                "Version of this entry's shape; absent means 1. A runtime leaves out entries newer than it reads (see dataSourceSchemaVersion.ts)",
+            ),
         display_name: z
             .string()
             .optional()

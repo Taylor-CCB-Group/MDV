@@ -1,23 +1,19 @@
 import { action } from "mobx";
 import { observer } from "mobx-react-lite";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { crossPcfNodeSpec, crossPcfOp } from "@/computed/ops/crossPcf";
+import { useComputedNode } from "@/computed/useComputedNode";
 import { useDataStore } from "../react/context";
 import { useChartSize, useConfig } from "../react/hooks";
-import { withPhysicalUnit } from "./analysisFrame";
 import type { CrossPcfConfig } from "./CrossPcfChart";
 import { CrossPcfCurves, type CurvePair, PAIR_COLOURS, PairLegend } from "./CrossPcfCurves";
 import { CrossPcfMatrix, matrixAt, type PaintEvent } from "./CrossPcfMatrix";
-import { type CrossPcfResult, computeCrossPCF, resolveAnalysisFrame } from "./crossPcf";
+import { type CrossPcfResult, defaultTypeColumn } from "./crossPcf";
 import { domainSourceEnv } from "./domainSourceEnv";
 import { defaultDomainSourceRef, resolveDomainSourceRef } from "./domainSourceRef";
 import { labelGutter, panelLayout } from "./layout";
 import { continuePaint, type PaintMode, removePair, resolvePairs, startPaint } from "./pairSelection";
 import { addBin, clampBins, moveBin, type RBin, rColour, removeBin, toSelection } from "./rBins";
-
-type State =
-    | { status: "idle" | "running" }
-    | { status: "done"; result: CrossPcfResult }
-    | { status: "error"; message: string };
 
 export const CrossPcfChartComponent = observer(() => {
     const config = useConfig<CrossPcfConfig>();
@@ -27,50 +23,28 @@ export const CrossPcfChartComponent = observer(() => {
     // Reading the source here (inside `observer`) tracks the other chart's selection and the gate map.
     const env = domainSourceEnv(dataStore);
     const source = resolveDomainSourceRef(config.domain_source ?? defaultDomainSourceRef(env), env);
-    const typeColumn = config.type_column || undefined;
-    const { r_max: rMax, n_bins: nBins, edge_corrected: edgeCorrected, um_per_unit: umPerUnit } = config;
 
-    const [state, setState] = useState<State>({ status: "idle" });
-    // The last finished result stays on screen while a newer one computes (lasso drags edit the source often).
-    const [shown, setShown] = useState<CrossPcfResult | null>(null);
-
-    useEffect(() => {
-        if (!source) {
-            setState({ status: "idle" });
-            setShown(null);
-            return;
-        }
-        const abort = new AbortController();
-        setState({ status: "running" });
-        (async () => {
-            const resolved = await resolveAnalysisFrame(dataStore, source.region);
-            const frame =
-                umPerUnit > 0 && resolved.unit !== "µm"
-                    ? withPhysicalUnit(resolved, umPerUnit, "chart setting")
-                    : resolved;
-            return computeCrossPCF(dataStore, source, {
-                typeColumn,
-                frame,
-                rMax,
-                nBins,
-                edgeCorrected,
-                signal: abort.signal,
-            });
-        })().then(
-            (result) => {
-                if (abort.signal.aborted) return;
-                setState({ status: "done", result });
-                setShown(result);
-            },
-            (e) => {
-                if (!abort.signal.aborted)
-                    setState({ status: "error", message: e instanceof Error ? e.message : String(e) });
-            },
-        );
-        return () => abort.abort();
-    }, [dataStore, source, typeColumn, rMax, nBins, edgeCorrected, umPerUnit]);
-
-    const res = shown;
+    // The last finished result stays on screen, marked stale, while a newer one computes (lasso drags
+    // edit the source often); results are cached by key, so returning to an earlier window is free.
+    const run = useComputedNode(crossPcfOp, () => {
+        const env = domainSourceEnv(dataStore);
+        const domain = config.domain_source ?? defaultDomainSourceRef(env);
+        const typeColumn = config.type_column || defaultTypeColumn(dataStore);
+        if (!typeColumn) throw new Error("No categorical cell-type column found: pick one in settings");
+        return crossPcfNodeSpec({
+            id: config.id,
+            datasource: dataStore.name,
+            domain,
+            source: resolveDomainSourceRef(domain, env),
+            typeColumn,
+            regionField: dataStore.regions?.region_field,
+            rMax: config.r_max,
+            nBins: config.n_bins,
+            edgeCorrected: config.edge_corrected,
+            micrometresPerUnit: config.um_per_unit,
+        });
+    }, [dataStore, config]);
+    const res = run.result;
     const inside = res ? res.candidates - (res.outside ?? 0) : 0;
     const headerH = 52;
 
@@ -79,8 +53,8 @@ export const CrossPcfChartComponent = observer(() => {
             <div className="px-2 pt-1" style={{ height: headerH }}>
                 <div className="truncate">
                     {source ? source.label : "No domain: draw a selection or save a gate, or pick one in settings"}
-                    {state.status === "running" && " — computing…"}
-                    {state.status === "error" && <span className="text-red-500"> — {state.message}</span>}
+                    {run.status === "running" && " — computing…"}
+                    {run.status === "error" && <span className="text-red-500"> — {run.error}</span>}
                 </div>
                 {res && (
                     <div className="flex items-center gap-2 opacity-80">

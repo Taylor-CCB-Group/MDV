@@ -39,12 +39,9 @@ export type CrossPcfResponse = PcfMatrixBinnedResult & {
 
 /**
  * The cells handed to intraspatial: positions already in the analysis frame, as typed arrays.
- *
- * intraspatial's `LabelledCells` is `readonly number[]` today, so this is the one place MDV copies to
- * a JS array. Once it takes `Coords` / integer typed arrays, this becomes `({ xs, ys, typeId })`.
  */
 export function labelledCells(xs: Float64Array, ys: Float64Array, typeId: Uint16Array): LabelledCells {
-    return { xs: Array.from(xs), ys: Array.from(ys), typeId: Array.from(typeId) };
+    return { xs, ys, typeId };
 }
 
 /**

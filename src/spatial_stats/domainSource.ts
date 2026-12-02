@@ -1,5 +1,6 @@
 import type { SimpleFeatureCollection } from "@deck.gl-community/editable-layers";
 import { type Domain, polygonDomain } from "intraspatial/spatial/domain";
+import { digest, stableJSON } from "@/computed/digest";
 import type { Gate } from "@/react/gates/types";
 import { type AnalysisFrame, affine2, applyAffine2 } from "./analysisFrame";
 
@@ -14,6 +15,11 @@ import { type AnalysisFrame, affine2, applyAffine2 } from "./analysisFrame";
 export interface DomainSource {
     /** For debug output / UI. */
     readonly label: string;
+    /**
+     * Stands for the geometry's content in a computed node's key: equal for the same window,
+     * whatever it was drawn or saved as. The frame is keyed separately.
+     */
+    readonly key: string;
     /** The position columns the geometry is expressed in (and the cells are read from). */
     readonly columns: readonly [string, string];
     /** Restrict cells to rows whose `regions.region_field` equals this. */
@@ -26,8 +32,8 @@ type Ring = [number, number][];
 
 /**
  * Every ring of every Polygon / MultiPolygon feature, in the geometry's own frame. Holes and
- * disjoint parts are kept; `polygonDomain` treats the set as an even–odd region, so ring order and
- * winding don't matter.
+ * disjoint parts are kept; `polygonGeometryDomain` reads the set as an even–odd region, so ring order
+ * and winding don't matter.
  */
 export function featureRings(geometry: SimpleFeatureCollection): Ring[] {
     const rings: Ring[] = [];
@@ -43,12 +49,13 @@ export function featureRings(geometry: SimpleFeatureCollection): Ring[] {
 }
 
 /** Polygon geometry in the data-column frame → `polygonDomain` in the analysis frame. An affine maps
- *  polygons to polygons, so this is exact under rotation and shear too. */
+ *  polygons to polygons, so this is exact under rotation and shear too. Rings are read even–odd, so a
+ *  hand-drawn lasso that crosses itself is a region rather than an error. */
 export function polygonGeometryDomain(geometry: SimpleFeatureCollection, frame: AnalysisFrame): Domain {
     const m = affine2(frame);
     const rings = featureRings(geometry).map((ring) => ring.map(([x, y]) => applyAffine2(m, x, y)));
     if (rings.length === 0) throw new Error("Geometry has no polygon rings");
-    return polygonDomain(rings);
+    return polygonDomain(rings, { fillRule: "evenodd" });
 }
 
 export function geometryDomainSource(
@@ -57,7 +64,8 @@ export function geometryDomainSource(
     columns: readonly [string, string],
     region?: string,
 ): DomainSource {
-    return { label, columns, region, toDomain: (frame) => polygonGeometryDomain(geometry, frame) };
+    const key = `rings:${digest(stableJSON({ columns, region, rings: featureRings(geometry) }))}`;
+    return { label, key, columns, region, toDomain: (frame) => polygonGeometryDomain(geometry, frame) };
 }
 
 /** A saved gate. */

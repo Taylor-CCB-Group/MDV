@@ -23,6 +23,12 @@ import "./registerChartModules";
 import { action, makeObservable, observable } from "mobx";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
+import {
+    keepWithheldCharts,
+    partitionBySchemaVersion,
+    splitViewByAvailability,
+    unavailableMessage,
+} from "@/datastore/dataSourceSchemaVersion";
 import ValidationFindingsStore from "@/lib/ValidationFindingsStore";
 import DataSourceMenuBar from "@/react/components/DataSourceMenuBar";
 import ErrorComponentReactWrapper from "@/react/components/ErrorComponentReactWrapper";
@@ -36,6 +42,7 @@ import { deserialiseParam, getConcreteFieldNames, withLoadedColumns } from "./ch
 import ViewDialogWrapper from "./dialogs/ViewDialogWrapper";
 import { ensureLazyChartTypeRegistered } from "./lazyChartRegistrations";
 import ViewManager from "./ViewManager";
+import { appendChartConfigs, copyChartConfig, FailedCharts } from "./viewChartConfigs";
 import {
     allSettledWithin,
     linkCycleMembers,
@@ -170,7 +177,20 @@ export class ChartManager {
         // Aggregated validation/schema findings for UI + reporting.
         // Created before React mounts the menu bar so observers track it from first render.
         this.validationFindings = new ValidationFindingsStore();
-        for (const d of dataSources) {
+        const { readable, unavailable } = partitionBySchemaVersion(dataSources);
+        /**
+         * Datasources written by a newer MDV, left out so they are not misread; views that use them say so.
+         * @type {import("@/datastore/dataSourceSchemaVersion").UnavailableDataSource[]}
+         */
+        this.unavailableDataSources = unavailable;
+        for (const u of unavailable) {
+            const message = unavailableMessage(u);
+            console.warn(message);
+            this.validationFindings.addDatasourceFinding(u.name, {
+                issues: [{ path: "schemaVersion", message, code: "newer_schema_version" }],
+            });
+        }
+        for (const d of readable) {
             const ds = {
                 name: d.name,
                 dataStore: new DataStore(d.size, d, dataLoader),
@@ -263,6 +283,8 @@ export class ChartManager {
         //  dataSource - the data source associated with it
         /** @type {{[id: string]: {chart: import("./charts").Chart, win: Window | null, dataSource: import("./charts").DataSource}}} */
         this.charts = {};
+        /** Charts in the current view that failed to build, so that saving the view keeps them */
+        this.failedCharts = new FailedCharts();
 
         const c = this.config;
         c.chart_color = c.chart_color || "white";
@@ -275,9 +297,11 @@ export class ChartManager {
         /** @type {Record<string, ContextMenu>} the "Change layout" menu of each datasource */
         this.layoutMenus = {};
 
-        if (dataLoader.files) {
-            this.filesToLoad = dataLoader.files.length;
-            for (const item of dataLoader.files) {
+        // files for a datasource this runtime left out (newer schema, or missing) have nowhere to go
+        const files = dataLoader.files?.filter((f) => this.dsIndex[f.dataSource]) ?? [];
+        if (files.length) {
+            this.filesToLoad = files.length;
+            for (const item of files) {
                 this.loadFile(item, () => {
                     this.filesToLoad--;
                     if (this.filesToLoad === 0) {
@@ -301,10 +325,11 @@ export class ChartManager {
             const links = ds.dataStore.links;
             if (links) {
                 for (const ods in links) {
-                    const _ods = this.dsIndex[ods].dataStore;
+                    const _ods = this.dsIndex[ods]?.dataStore;
                     if (!_ods) {
+                        // e.g. one written by a newer MDV, which was left out
                         console.warn(`datasource ${ds.name} has link to non-existent datasource ${ods}`);
-                        return;
+                        continue;
                     }
                     // pjt: could there be cases where we want more than one of a given type of link between two data sources?
                     // if so, we can support that by making these functions undertand how to interpret the links object appropriately.
@@ -645,6 +670,8 @@ export class ChartManager {
     }
 
     async _init(view, firstTime = false) {
+        // the view's charts are built again below, and any that fail are recorded again
+        this.failedCharts.clear();
         //no initial view just make one with all available
         //DataSources but no charts
         if (!view) {
@@ -671,12 +698,26 @@ export class ChartManager {
             ds.contentDiv = undefined;
             ds.menuBar = undefined;
         }
-        const dsToView = Object.keys(this.viewData.dataSources);
+        // A datasource this runtime does not have (written by a newer MDV, or missing) is left out with its
+        // charts, and the view says so; its charts are put back when the view is saved.
+        const {
+            shown: dsToView,
+            withheld,
+            charts: chartsToLoad,
+        } = splitViewByAvailability(this.viewData, (name) => !!this.dsIndex[name]);
+        this._withheldDataSources = withheld;
+        for (const name of withheld) {
+            const u = this.unavailableDataSources.find((d) => d.name === name);
+            const message = u ? unavailableMessage(u) : `This view uses "${name}", which this project doesn't have`;
+            console.warn(message);
+            this.createInfoAlert(message, { type: "warning", duration: 10000 });
+        }
 
-        let widths = [];
+        // saved widths are for every datasource in the view: with some left out, split the panes evenly
+        let widths = withheld.length ? null : [];
         for (const ds of dsToView) {
             const w = this.viewData.dataSources[ds].panelWidth;
-            if (!w) {
+            if (!widths || !w) {
                 widths = null;
                 break;
             }
@@ -684,11 +725,13 @@ export class ChartManager {
         }
         this.dsPanes = {};
 
-        //add all the appropriate panes (one per datasource)
-        const panes = splitPane(this.contentDiv, {
-            number: dsToView.length,
-            sizes: widths,
-        });
+        //add all the appropriate panes (one per datasource); splitPane makes two when asked for none
+        const panes = dsToView.length
+            ? splitPane(this.contentDiv, {
+                  number: dsToView.length,
+                  sizes: widths,
+              })
+            : [];
         //thinking about adding an optional index to the view so we can control the order
         for (let n = 0; n < dsToView.length; n++) {
             const p = panes[n];
@@ -751,7 +794,7 @@ export class ChartManager {
                 //phasing out
                 //todo ^^ PJT this 'phasing out' comment was written a year ago as of 24-01-15...
                 //and this code can cause problems.
-                if (d.column_link_to) {
+                if (d.column_link_to && this.dsIndex[d.column_link_to.dataSource]) {
                     this._sync_colors(
                         d.column_link_to.columns,
                         this.dsIndex[d.column_link_to.dataSource].dataStore,
@@ -770,7 +813,7 @@ export class ChartManager {
 
         //need to create a set to create track of
         //charts loaded
-        const charts = view ? view.initialCharts || {} : {};
+        const charts = chartsToLoad;
         this._toLoadCharts = new Set();
         for (const ds in charts) {
             for (const ch of charts[ds]) {
@@ -1123,14 +1166,16 @@ export class ChartManager {
         const initialCharts = {};
         const updatedColumns = {};
         const metadata = {};
-        const chartErrors = [];
         // const twidth = this.contentDiv.offsetWidth;
         for (const ds of this.dataSources) {
             if (ds.contentDiv) {
                 initialCharts[ds.name] = [];
-                const w = this.dsPanes[ds.name].style.width;
-                const re2 = /calc\((.+)%.+/;
-                this.viewData.dataSources[ds.name].panelWidth = Number.parseFloat(w.match(re2)[1]);
+                // with datasources left out, the panes are not the view's layout, so keep the saved widths
+                if (!this._withheldDataSources?.length) {
+                    const w = this.dsPanes[ds.name].style.width;
+                    const re2 = /calc\((.+)%.+/;
+                    this.viewData.dataSources[ds.name].panelWidth = Number.parseFloat(w.match(re2)[1]);
+                }
             }
 
             updatedColumns[ds.name] = this._getUpdatedColumns(ds.dataStore);
@@ -1143,29 +1188,15 @@ export class ChartManager {
                 }
             }
         }
-        for (const chid in this.charts) {
-            const chInfo = this.charts[chid];
-            const chart = chInfo.chart;
-            try {
-                // as of now, some charts throw errors when calling getConfig()
-                // in particular, if they haven't finished loading properly
-                const config = chart.getConfig();
-                const div = chart.getDiv();
-                const d = this.viewData.dataSources[chInfo.dataSource.name];
-                if (d?.layout === "gridstack") {
-                    //this is handled by gridstack now
-                } else {
-                    config.position = [div.offsetLeft, div.offsetTop];
-                }
-                initialCharts[chInfo.dataSource.name].push(config);
-            } catch (error) {
-                console.error(`chart ${chid} failed to getConfig - ${error.message}`);
-                chartErrors.push(error);
-            }
-        }
+        const chartErrors = appendChartConfigs(
+            initialCharts,
+            this.charts,
+            this.failedCharts,
+            (dsName) => this.viewData.dataSources[dsName]?.layout === "gridstack",
+        );
 
         const view = JSON.parse(JSON.stringify(this.viewData));
-        view.initialCharts = initialCharts;
+        view.initialCharts = keepWithheldCharts(initialCharts, this.viewData, this._withheldDataSources ?? []);
         for (const ds of this.dataSources) {
             const h = ds.dataStore.getHighlightedData?.();
             // adding empty entries to view.dataSources here is no-bueno.
@@ -1585,31 +1616,21 @@ export class ChartManager {
     }
 
     /**
-     * Adds a chart to the app. Returns asyncronously when needed columns have loaded and the chart has been added
-     * (will reject if there is an error)
+     * Adds a chart to the app. Returns asyncronously when needed columns have loaded and the chart has been added.
+     * If the chart cannot be built - including when its type is unknown - an error placeholder is shown in its place
+     * and its config is kept in `failedCharts`, so that saving the view keeps it.
      * @param {string} dataSource The name of the chart's data source
      * @param {any} config The chart's config
      * @param {boolean} [notify=false] If true any listeners will be informed that
      * a chart has been loaded
      */
     async addChart(dataSource, config, notify = false) {
-        if (!BaseChart.types[config.type]) {
-            await ensureLazyChartTypeRegistered(config.type);
-        }
-        if (!BaseChart.types[config.type]) {
-            this.createInfoAlert(`Tried to add unknown chart type '${config.type}'`, {
-                type: "danger",
-                duration: 2000,
-            });
-            throw `Unknown chart type ${config.type}`;
-        }
+        // building the chart changes its config, so keep it as it was in case the chart fails to build
+        const originalConfig = copyChartConfig(config);
         if (typeof config.param === "string") {
             console.error(`Unexpected param string '${config.param}' for ${config.name} - expected array`);
             config.param = [config.param];
         }
-        //check if columns need loading
-        const neededCols = this._getColumnsRequiredForChart(config);
-        //check which columns need loading
         if (
             config.location &&
             typeof config.location.x === "number" &&
@@ -1678,7 +1699,16 @@ export class ChartManager {
             },
             div,
         );
+        let neededCols = [];
         try {
+            if (!BaseChart.types[config.type]) {
+                await ensureLazyChartTypeRegistered(config.type);
+            }
+            if (!BaseChart.types[config.type]) {
+                // e.g. a chart type added by a newer MDV than this one
+                throw new Error(`Unknown chart type '${config.type}'`);
+            }
+            neededCols = this._getColumnsRequiredForChart(config);
             // this can go wrong if the dataSource doesn't have data or a dynamic dataLoader.
             // when it goes wrong, it can cause problems outside the creation of this chart
             // - other charts wanting to use similar neededCols end up not having data?
@@ -1695,6 +1725,8 @@ export class ChartManager {
                 error,
             });
             this.clearInfoAlerts();
+            // a chart that failed after it was added is saved from this.charts like any other
+            const failedChart = this.charts[config.id] ? null : this.failedCharts.add(dataSource, originalConfig, div);
             spinner.remove();
             ellipsis.remove();
             div.style.border = "1px solid var(--border_menu_bar_color)";
@@ -1759,6 +1791,7 @@ export class ChartManager {
                         if (this.charts[config.id] && this.charts[config.id].chart) {
                             this.removeChart(this.charts[config.id].chart);
                         }
+                        if (failedChart) this.failedCharts.remove(failedChart);
                         div.remove();
                     },
                 },
@@ -1888,6 +1921,12 @@ export class ChartManager {
         if (dStore.links) {
             for (const ods in dStore.links) {
                 const link = dStore.links[ods];
+                if (link.columns && !this.dsIndex[ods]) {
+                    // the linked datasource was left out (newer schema, or missing): its columns can't be
+                    // loaded, so don't wait on them; callers find them missing
+                    columns = columns.filter((c) => link.columns.indexOf(c) === -1);
+                    continue;
+                }
                 if (link.columns) {
                     const otherCols = [];
                     const thisCols = [];
@@ -2181,6 +2220,11 @@ export class ChartManager {
         this.viewData.links.splice(linkIndex, 1);
     }
 
+    /** Removes the error placeholder of a chart that failed to build, so that it is not saved either. */
+    removeFailedChart(id) {
+        this.failedCharts.take(id)?.element?.remove();
+    }
+
     /**
      * Removes all charts from the ChartManager.
      * If `dataSources` is provided, only charts associated with those data sources will be removed.
@@ -2195,6 +2239,7 @@ export class ChartManager {
             }
             allCharts.push([ch.chart, ch.window]);
         }
+        this.failedCharts.clear(dataSources ?? undefined);
         for (const ci of allCharts) {
             try {
                 if (ci[1]) {

@@ -626,9 +626,8 @@ export function getRowsAsColumnsLinks(dataStore: DataStore) {
                 // Are there any crazy edge cases we should consider - like indirect links? links to self?
                 // !! this should be ok now, but we should test with multiple links.
                 const linkedDs = dataSources.find((ds) => ds.name === linkedDsName);
-                if (!linkedDs) {
-                    throw new Error();
-                }
+                // not loaded, e.g. written by a newer MDV: queries on it fail on their own (`Link not found`)
+                if (!linkedDs) return [];
                 // todo make sure the link is reasonably typed
                 const link = links.rows_as_columns as RowsAsColslink;
                 // we could be lazier about this, especially if we have a lot of links.

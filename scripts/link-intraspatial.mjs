@@ -33,8 +33,8 @@ const PACKAGE_DIRS = {
  * override. Keep in step with package.json: this is a separate copy of the range.
  */
 const PUBLISHED_RANGES = {
-    intraspatial: "^0.2.0",
-    "@intraspatial/deck": "^0.1.2",
+    intraspatial: "^0.4.0",
+    "@intraspatial/deck": "^0.2.0",
 };
 
 function expandHome(p) {

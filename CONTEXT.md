@@ -146,6 +146,11 @@ How charts and filters treat a column: numeric, categorical, unique or multi-val
 its Stored type and encoding.
 _Avoid_: datatype, column type
 
+**Date column**:
+A numeric column whose values are calendar dates, counted in days. It is shown as dates, while
+charts and filters treat it as numbers.
+_Avoid_: datetime column, date type
+
 **Legacy h5 project**:
 A project whose columns are in `datafile.h5`. Opened as before until it is upgraded.
 _Avoid_: old project, classic project
