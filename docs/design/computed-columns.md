@@ -831,6 +831,12 @@ Each step is useful alone:
    be read, every node is kept. A table no node writes any more is unregistered, freeing its
    name. Nodes are not swept otherwise: one just made and not yet placed is left alone.
 
+   Making a patch grid is a **feature preview**: "Patch grid…" in the layers panel and "New patch
+   table" in the menu bar are offered only while Settings › Preferences › Feature previews is on,
+   and are marked Preview, as is the layer's details panel (`canMakePatchGrid`). As with preview
+   chart types, what a saved view already has loads, draws and can be edited either way, and the
+   graph is saved whatever the setting.
+
    Not yet: picking (hover, click to highlight a patch), a legend, renaming the table when its
    source changes, and the in-memory sd.js
    element, upstream. A chart whose frame falls back to `regions.scale` µm and a source in a

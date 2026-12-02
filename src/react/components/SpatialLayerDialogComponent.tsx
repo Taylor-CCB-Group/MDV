@@ -43,7 +43,7 @@ import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "r
 import { ErrorBoundary } from "react-error-boundary";
 import type { GridBySpec } from "@/charts/charts";
 import { appViewSource, pruneComputedNodes } from "@/computed/pruneNodes";
-import { patchGridSources } from "@/computed/ui/patchGridControls";
+import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import { addPatchGridNode } from "@/computed/ui/patchGridLayer";
 import { dataQualityNotesSetting } from "@/lib/browserSettings";
 import type { ColumnTypes } from "@/react/colorFields";
@@ -83,6 +83,7 @@ import { useChartSpatialData } from "@/react/spatialdata/shared_spatial_data";
 import { useElementTableAssociation } from "@/react/spatialdata/table_association";
 import { useChart, useDataStore } from "../context";
 import { useChartManager, useConfig, useDataSources } from "../hooks";
+import { PreviewChip } from "./BrowserSettingsSection";
 import { colorGridSplitFor } from "./colorGridUtils";
 import EntryStatusDetails from "./EntryStatusDetails";
 import ErrorComponentReactWrapper from "./ErrorComponentReactWrapper";
@@ -766,6 +767,11 @@ const SpatialLayerDialogComponent = observer(() => {
         }),
     );
 
+    // read here, not in the memo, so this observer re-renders when "Feature previews" is turned on
+    const canPatchGrid = canMakePatchGrid(
+        chartManager.computed,
+        chartManager.dataSources.map((d) => d.dataStore),
+    );
     const insertOptions = useMemo<InsertOption[]>(() => {
         if (!stack || !spatialData) return [];
         const options: InsertOption[] = [GROUP_INSERT_OPTION];
@@ -788,12 +794,11 @@ const SpatialLayerDialogComponent = observer(() => {
             }
         }
         const [group, ...elements] = options;
-        const computedOptions: InsertOption[] =
-            chartManager.computed && patchGridSources(chartManager.dataSources.map((d) => d.dataStore)).length
-                ? [{ kind: "computed", op: "patchGrid", label: "Patch grid…" }]
-                : [];
+        const computedOptions: InsertOption[] = canPatchGrid
+            ? [{ kind: "computed", op: "patchGrid", label: "Patch grid…" }]
+            : [];
         return [group, ...elements.sort((a, b) => a.label.localeCompare(b.label)), ...computedOptions];
-    }, [chartManager, coordinateSystem, spatialData, stack]);
+    }, [chartManager, coordinateSystem, spatialData, stack, canPatchGrid]);
 
     // Memoized by hand: the React Compiler does not optimize observer()-wrapped
     // components — it doesn't recognize mobx-react-lite's `observer` HOC, so every
@@ -1141,6 +1146,7 @@ const SpatialLayerDialogComponent = observer(() => {
                         >
                             {option.kind === "group" ? "Group (drag layers into it)" : option.label}
                             {table && <ElementTableMenuHint summary={table} />}
+                            {option.kind === "computed" && <PreviewChip />}
                         </MenuItem>
                     );
                     return newSection

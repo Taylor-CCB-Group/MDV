@@ -6,7 +6,7 @@ import { AnnotationDialogReact } from "@/charts/dialogs/AnnotationDialogReact";
 import ColorPaletteWrapper from "@/charts/dialogs/ColorPaletteWrapper";
 import RenameDatasourceDialog from "@/charts/dialogs/RenameDatasourceDialog";
 import { isPatchGridDataSource, PatchGridDialog } from "@/computed/ui/PatchGridDialog";
-import { cellsOf } from "@/computed/ui/patchGridControls";
+import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import type DataStore from "@/datastore/DataStore";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import { useChartManager } from "../hooks";
@@ -93,7 +93,8 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
     const isEditable = cm.config.permission === "edit" && !dataSource.derived;
     const computed = cm.computed;
     const isPatchTable = !!dataSource.derived && !!computed && isPatchGridDataSource(computed, name);
-    const canMakePatches = !dataSource.derived && !!computed && cellsOf(dataStore) !== undefined;
+    // a new patch table is a feature preview; an existing one can be edited either way
+    const canMakePatches = !dataSource.derived && canMakePatchGrid(computed, [dataStore]);
 
     const size = dataStore.size;
     const filterSize = useFilterSize(dataStore);

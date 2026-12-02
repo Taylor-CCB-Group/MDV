@@ -12,10 +12,11 @@ import {
     Typography,
 } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import DebugErrorComponent from "@/charts/dialogs/DebugErrorComponent";
 import type DataStore from "@/datastore/DataStore";
+import { PreviewChip } from "@/react/components/BrowserSettingsSection";
 import { createMdvPortal } from "@/react/react_utils";
 import { BaseDialog } from "@/utilities/Dialog";
 import type { ProjectComputed } from "../derivedDataSources";
@@ -171,7 +172,10 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
             }}
             PaperProps={{ sx: { pointerEvents: "auto", width: 360, m: 2 } }}
         >
-            <DialogTitle>{editing ? `Patch grid: ${editing}` : "New patch table"}</DialogTitle>
+            <DialogTitle>
+                {editing ? `Patch grid: ${editing}` : "New patch table"}
+                <PreviewChip />
+            </DialogTitle>
             <DialogContent dividers>
                 {!editing && (
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>

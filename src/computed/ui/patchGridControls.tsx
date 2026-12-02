@@ -1,6 +1,7 @@
 import { Slider, TextField, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
 import type DataStore from "@/datastore/DataStore";
+import { showFeaturePreviews } from "@/lib/browserSettings";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
 import { outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
@@ -34,6 +35,15 @@ export function patchGridSources(dataStores: Iterable<DataStore>): Cells[] {
         const cells = cellsOf(ds);
         return cells ? [cells] : [];
     });
+}
+
+/**
+ * Whether a new patch grid is offered over any of `dataStores`. Computed elements are a feature
+ * preview, so only while previews show; a patch grid a saved view already has loads and can be
+ * edited either way.
+ */
+export function canMakePatchGrid(computed: ProjectComputed | undefined, dataStores: Iterable<DataStore>): boolean {
+    return computed !== undefined && showFeaturePreviews() && patchGridSources(dataStores).length > 0;
 }
 
 function regionFile(dataStore: DataStore, region: string | undefined): string | undefined {

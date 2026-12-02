@@ -23,6 +23,7 @@ import { DEFAULT_COMPUTED_COLOR_BY } from "@/react/spatialdata/computed_element_
 import { useRenderStackEntry } from "@/react/spatialdata/render_stack_control";
 import { useChart } from "../../context";
 import { useChartManager } from "../../hooks";
+import { PreviewChip } from "../BrowserSettingsSection";
 import type { SpatialDataMdvReact, SpatialDataMdvReactConfig } from "../SpatialDataMDVReact";
 import { ComputedTableSummary } from "./ElementTableBadge";
 
@@ -100,6 +101,9 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
             <Typography variant="caption" color="text.secondary">
                 SIMBA's square patches over a datasource's cells, at half-size stride, kept when they hold enough cells.
                 Recomputed as you edit. Saving the view saves how it is made, not its rows.
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+                <PreviewChip /> Still taking shape: its behaviour and how it is saved may change.
             </Typography>
             <Labeled id={`${entryId}-source`} label="Cells">
                 <Select labelId={`${entryId}-source`} label="Cells" value={options.cells} onChange={setSource}>
