@@ -4,7 +4,7 @@ import type { RuntimeEvent } from "../types";
 export type LegacyViews = {
     /** The view asked for last. ViewManager sets it before the view loads, and keeps it if loading fails. */
     current(): string;
-    /** Clears the shown view and loads another; resolves to whether it loaded. */
+    /** Clears the shown view and loads another; resolves to whether it loaded. A rejection counts as not loaded. */
     change(viewId: string): Promise<boolean>;
 };
 
@@ -29,8 +29,11 @@ export class ViewSwitch {
         // a view that failed to load is current but not shown, so it can be asked for again
         if (viewId === this.loaded && viewId === this.views.current()) return;
         this.emit({ type: "view-loading" });
-        void this.views.change(viewId).then((loaded) => {
-            if (!loaded) this.emit({ type: "view-failed", viewId });
-        });
+        void this.views
+            .change(viewId)
+            .catch(() => false)
+            .then((loaded) => {
+                if (!loaded) this.emit({ type: "view-failed", viewId });
+            });
     }
 }

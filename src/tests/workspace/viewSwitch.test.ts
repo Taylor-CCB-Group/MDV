@@ -2,8 +2,11 @@ import { describe, expect, test } from "vitest";
 import { ViewSwitch } from "@/react/workspace/legacy/viewSwitch";
 import type { RuntimeEvent } from "@/react/workspace/types";
 
-/** Like ViewManager: the view asked for becomes current before it loads, and stays current if it fails. */
-function switchWith(load: (viewId: string) => boolean) {
+/**
+ * Like ViewManager: the view asked for becomes current before it loads, and stays current if it fails. `load` says
+ * whether it loaded, or "throws" for a view that fails to build and rejects.
+ */
+function switchWith(load: (viewId: string) => boolean | "throws") {
     let current = "a";
     const events: RuntimeEvent["type"][] = [];
     const views = new ViewSwitch(
@@ -12,6 +15,7 @@ function switchWith(load: (viewId: string) => boolean) {
             change: async (viewId) => {
                 current = viewId;
                 const loaded = load(viewId);
+                if (loaded === "throws") throw new Error(`view '${viewId}' failed to build`);
                 if (loaded) views.viewLoaded();
                 return loaded;
             },
@@ -60,5 +64,33 @@ describe("opening a view", () => {
         views.open("b");
         await settle();
         expect(events).toEqual(["view-loading"]);
+    });
+
+    test("reports a view that rejects, and can retry it or open another", async () => {
+        let b: boolean | "throws" = "throws";
+        const { views, events } = switchWith((viewId) => (viewId === "b" ? b : true));
+        views.open("b");
+        await settle();
+        expect(events).toEqual(["view-loading", "view-failed"]);
+        b = true;
+        views.open("b");
+        await settle();
+        expect(events).toEqual(["view-loading", "view-failed", "view-loading"]);
+        b = "throws";
+        views.open("c");
+        await settle();
+        views.open("b");
+        await settle();
+        expect(events).toEqual([
+            "view-loading",
+            "view-failed",
+            "view-loading",
+            "view-loading",
+            "view-loading",
+            "view-failed",
+        ]);
+        views.open("c");
+        await settle();
+        expect(events.at(-1)).toBe("view-loading");
     });
 });

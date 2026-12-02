@@ -245,28 +245,31 @@ class ViewManager {
             // the next view's conversions are counted afresh
             this.legacyConversionAlert = undefined;
             this.setView(view);
-            return this.cm.viewLoader(view).then(
-                async (data: object) => {
-                    await this.cm._init(data);
-                    const state = this.cm.getState();
-                    this.setLastSavedState(state);
-                    // todo: uncomment when we fix state issues
-                    // check for anything that might escape our more formal logic
-                    // setTimeout(() => {
-                    //     if (this.hasUnsavedChanges()) {
-                    //         // this happens when changing to a view with gridstack layout
-                    //         console.warn("Unexpected unsaved changes shortly after changing view");
-                    //         this.hasUnsavedChanges(true);
-                    //     } else {
-                    //         console.log("✅ View changed without unexpected unsaved changes being detected");
-                    //     }
-                    // }, 500);
-                    return true;
-                },
-                (error: unknown) => {
-                    console.error(`error while loading view '${view}'`, error);
-                    return false;
-                },
+            return (
+                this.cm
+                    .viewLoader(view)
+                    .then(async (data: object) => {
+                        await this.cm._init(data);
+                        const state = this.cm.getState();
+                        this.setLastSavedState(state);
+                        // todo: uncomment when we fix state issues
+                        // check for anything that might escape our more formal logic
+                        // setTimeout(() => {
+                        //     if (this.hasUnsavedChanges()) {
+                        //         // this happens when changing to a view with gridstack layout
+                        //         console.warn("Unexpected unsaved changes shortly after changing view");
+                        //         this.hasUnsavedChanges(true);
+                        //     } else {
+                        //         console.log("✅ View changed without unexpected unsaved changes being detected");
+                        //     }
+                        // }, 500);
+                        return true;
+                    })
+                    // after the `then`, so it also catches the view failing to build, not only to load
+                    .catch((error: unknown) => {
+                        console.error(`error while loading view '${view}'`, error);
+                        return false;
+                    })
             );
         } catch (error) {
             console.error("error while changing view", error);
