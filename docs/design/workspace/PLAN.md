@@ -145,22 +145,28 @@ the showcase:
 
 ## Code changes
 
-All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab already sits here in `src/react/prototypes/layoutLab/`: the showcase builds from it, and the lab is deleted once the showcase has replaced it.
+All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab sits in `src/react/prototypes/layoutLab/`; the showcase built on it, and it is kept for now as a quick comparison.
 
-### New: `src/react/workspace/`
+### New code
 
-| File | What it does |
+Folders are named for what they do. Only `workspace/` assumes there is a workspace. Dependencies
+point one way: `workspace/` uses `inspector/`, `chartCard/` and `layout/`, never the reverse, and
+each of those defines the small interface it needs from the runtime. Only `workspace/legacy/`, and
+the startup code in `workspace/index.ts`, know about `ChartManager`, so replacing the legacy
+runtime later should mostly mean replacing that folder. Each folder keeps its own styles.
+
+| Folder | What it holds |
 |---|---|
-| `layout/engine.ts` | `compact`, `flow`, `findSpot`, breakpoints, from the lab. Unit-tested |
-| `layout/Grid.tsx` | The in-house engine behind the ADR 0027 seam: takes charts and the 12-column layout, reports the new layout after each gesture |
-| `ChartCard.tsx` | Card frame and header, and the lab's `ChartHost`, which moves the chart's own div into the card and resizes it after a gesture |
-| `Workspace.tsx` | The frame: app bar, toolbar, filter bar, rail, canvas, inspector, status bar |
-| `Inspector.tsx` | Tabs for chart settings (the existing `SettingsDialogComponent` docked), the chart list and data sources |
-| `FilterBar.tsx`, `ToolRail.tsx`, `ViewTabs.tsx` | As in the prototype, wired to the existing data stores, drag setting and view manager |
-| `convert.ts` | Pane view to the internal workspace model, from the lab's `convertPaneView` |
-| `WorkspaceSession.ts` | Owns the current view, layout, selection, dirty state and a persistence boundary |
-| `LegacyChartAdapter.ts` | The minimum compatibility operations over existing chart machinery |
-| `workspace.css` | The prototype's tokens and styles, scoped to the workspace root, with the dark variant |
+| `src/react/layout/` | The grid engine and its layout functions (`engine.ts`, unit-tested), the grid component (`Grid.tsx`, behind the ADR 0027 seam), gestures and their measurement, and the first tiling of a view (`tiling.ts`) |
+| `src/react/chartCard/` | A chart's card header, the host that moves the chart's own div into the card and resizes it after a gesture, and what a card needs from the runtime (`CardRuntime`) |
+| `src/react/inspector/` | The docked inspector and its Chart, Charts and Data tabs, using the existing `SettingsDialogComponent`; `InspectorRuntime` |
+| `src/react/workspace/` | `Workspace.tsx` (the frame, canvas and inspector together), `WorkspaceSession.ts` (current view, layout, selection, dirty state, persistence boundary), `WorkspaceRuntime` in `types.ts`, full screen, the theme tokens |
+| `src/react/workspace/shell/` | App bar menus, selection toolbar, tool rail, view tabs and status bar |
+| `src/react/workspace/legacy/` | `LegacyChartAdapter` (the compatibility operations over existing chart machinery) and the pane-view conversions for the grid and for tiling |
+
+The layout lab stays in `src/react/prototypes/layoutLab/` as a quick way to compare engines on a
+project. It uses the workspace's engine and conversions; its gridstack, dockview and mosaic modes
+are its own.
 
 ### Changed, small hooks
 
