@@ -23,7 +23,7 @@ export interface InspectorRuntime {
 
 /** What the inspector shows: the view's charts, where they are, and its data sources. */
 export type InspectorState = {
-    status: "loading" | "ready";
+    status: "loading" | "ready" | "failed";
     charts: readonly ChartSummary[];
     dataSources: readonly DataSourceSummary[];
     layout: Layout12;

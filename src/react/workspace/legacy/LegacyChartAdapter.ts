@@ -17,6 +17,7 @@ import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
 import { convertPaneView, type LegacyChart } from "./convertPaneView";
+import { ViewSwitch } from "./viewSwitch";
 
 /** What `ContextMenu` accepts. */
 type LegacyMenuItem = {
@@ -65,12 +66,22 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     /** new chart id to the chart it is a copy of, while the copy loads */
     private copies = new Map<string, string>();
     private toolHosts = new Map<string, HTMLElement>();
+    private views: ViewSwitch;
 
     constructor(private readonly cm: ChartManager) {
+        this.views = new ViewSwitch(
+            {
+                current: () => cm.viewManager.current_view,
+                change: (viewId) => cm.viewManager.checkAndChangeView(viewId),
+            },
+            (event) => this.emit(event),
+        );
         const id = `workspace-adapter-${nextListenerId++}`;
         this.cm.addListener(id, (type: string, _cm: ChartManager, value: BaseChart<any>) => {
-            if (type === "view_loaded") this.emit({ type: "view-ready" });
-            else if (type === "filtered") this.emit({ type: "data-changed" });
+            if (type === "view_loaded") {
+                this.views.viewLoaded();
+                this.emit({ type: "view-ready" });
+            } else if (type === "filtered") this.emit({ type: "data-changed" });
             else if (type === "chart_removed") this.emit({ type: "chart-removed", chartId: value.config.id });
             else if (type === "chart_added") {
                 const chart = this.summary(value.config.id);
@@ -284,9 +295,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     }
 
     openView(viewId: string) {
-        if (viewId === this.cm.viewManager.current_view) return;
-        this.emit({ type: "view-loading" });
-        this.cm.changeView(viewId);
+        this.views.open(viewId);
     }
 
     /** The element a hosted chart puts its selection tools in; empty if it has none. */

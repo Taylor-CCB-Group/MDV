@@ -20,6 +20,17 @@
     place-items: center;
     color: var(--lab-muted);
 }
+.workspace-load-failed {
+    display: grid;
+    max-width: 32rem;
+    justify-items: center;
+    gap: 12px;
+    padding: 16px;
+    text-align: center;
+}
+.workspace-load-failed strong {
+    color: var(--lab-fg);
+}
 /* ---------- full screen: one card, with its header and the two docks ---------- */
 .workspace-prototype.is-fullscreen {
     position: fixed;

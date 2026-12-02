@@ -17,7 +17,8 @@ const DEFAULT_SIZE = { w: 4, h: 7 };
 
 export type WorkspaceSnapshot = {
     generation: number;
-    status: "loading" | "ready";
+    /** `failed`: a view did not load. `viewId` is that view, and the view it replaced is gone. */
+    status: "loading" | "ready" | "failed";
     viewId: string;
     availableViews: readonly string[];
     dataSources: readonly DataSourceSummary[];
@@ -63,6 +64,25 @@ export class WorkspaceSession {
 
     beginViewChange() {
         this.state = { ...this.state, generation: this.state.generation + 1, status: "loading" };
+        this.emit();
+    }
+
+    /** The view being loaded did not load. Its predecessor's charts are already gone, so none are shown. */
+    failViewChange(viewId: string) {
+        if (this.state.status !== "loading") return;
+        this.state = {
+            ...this.state,
+            generation: this.state.generation + 1,
+            status: "failed",
+            viewId,
+            charts: [],
+            layout: {},
+            selectedChartIds: [],
+            lockedChartIds: new Set(),
+            hiddenCharts: new Map(),
+            dirty: false,
+        };
+        this.vacated.clear();
         this.emit();
     }
 

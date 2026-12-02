@@ -120,3 +120,47 @@ describe("WorkspaceSession charts", () => {
         expect([...hiddenCharts.keys()]).toEqual(["a", "c"]);
     });
 });
+
+describe("a view that fails to load", () => {
+    test("leaves loading with no charts, naming the view that failed", () => {
+        const session = newSession();
+        session.selectChart("a");
+        session.beginViewChange();
+        session.failViewChange("w");
+        const s = session.getSnapshot();
+        expect(s.status).toBe("failed");
+        expect(s.viewId).toBe("w");
+        expect(s.charts).toEqual([]);
+        expect(s.layout).toEqual({});
+        expect(s.selectedChartIds).toEqual([]);
+    });
+    test("is ignored when no view is loading", () => {
+        const session = newSession();
+        session.failViewChange("w");
+        expect(session.getSnapshot().status).toBe("ready");
+        expect(session.getSnapshot().charts).toHaveLength(3);
+    });
+    test("can be followed by loading a view", () => {
+        const session = newSession();
+        session.beginViewChange();
+        session.failViewChange("w");
+        session.beginViewChange();
+        expect(session.getSnapshot().status).toBe("loading");
+        session.replaceView({
+            viewId: "w",
+            availableViews: ["v", "w"],
+            dataSources: [],
+            charts: [chart("d")],
+            layout: {},
+        });
+        expect(session.getSnapshot().status).toBe("ready");
+        expect(session.getSnapshot().charts.map(({ id }) => id)).toEqual(["d"]);
+    });
+    test("does not take charts added while it is shown", () => {
+        const session = newSession();
+        session.beginViewChange();
+        session.failViewChange("w");
+        session.addChart(chart("d"));
+        expect(session.getSnapshot().charts).toEqual([]);
+    });
+});

@@ -213,20 +213,23 @@ class ViewManager {
 
     // Check for any unsaved changes and change view
     @action
-    checkAndChangeView(view: string, _isDelete = false) {
+    checkAndChangeView(view: string, _isDelete = false): Promise<boolean> {
         // todo: uncomment if else when we fix state issues
         // if (this.hasUnsavedChanges() && !isDelete) {
         //     this.cm.showSaveViewDialog(() => {
         //         this.changeView(view);
         //     });
         // } else {
-        this.changeView(view);
+        return this.changeView(view);
         // }
     }
 
-    // Change the current view
+    /**
+     * Change the current view. Resolves to whether the new view loaded. The old view is cleared and `current_view`
+     * set before the new one is fetched, so after a failure neither view is shown.
+     */
     @action
-    changeView(view: string) {
+    changeView(view: string): Promise<boolean> {
         // coderabbit had a comment about potential undefined state if there is an error here
         // I think it is somewhat ok for now, but more robust rollback logic is worth considering
         try {
@@ -242,24 +245,32 @@ class ViewManager {
             // the next view's conversions are counted afresh
             this.legacyConversionAlert = undefined;
             this.setView(view);
-            this.cm.viewLoader(view).then(async (data: object) => {
-                await this.cm._init(data);
-                const state = this.cm.getState();
-                this.setLastSavedState(state);
-                // todo: uncomment when we fix state issues
-                // check for anything that might escape our more formal logic
-                // setTimeout(() => {
-                //     if (this.hasUnsavedChanges()) {
-                //         // this happens when changing to a view with gridstack layout
-                //         console.warn("Unexpected unsaved changes shortly after changing view");
-                //         this.hasUnsavedChanges(true);
-                //     } else {
-                //         console.log("✅ View changed without unexpected unsaved changes being detected");
-                //     }
-                // }, 500);
-            });
+            return this.cm.viewLoader(view).then(
+                async (data: object) => {
+                    await this.cm._init(data);
+                    const state = this.cm.getState();
+                    this.setLastSavedState(state);
+                    // todo: uncomment when we fix state issues
+                    // check for anything that might escape our more formal logic
+                    // setTimeout(() => {
+                    //     if (this.hasUnsavedChanges()) {
+                    //         // this happens when changing to a view with gridstack layout
+                    //         console.warn("Unexpected unsaved changes shortly after changing view");
+                    //         this.hasUnsavedChanges(true);
+                    //     } else {
+                    //         console.log("✅ View changed without unexpected unsaved changes being detected");
+                    //     }
+                    // }, 500);
+                    return true;
+                },
+                (error: unknown) => {
+                    console.error(`error while loading view '${view}'`, error);
+                    return false;
+                },
+            );
         } catch (error) {
             console.error("error while changing view", error);
+            return Promise.resolve(false);
         }
     }
 

@@ -15,7 +15,9 @@ export type RuntimeEvent =
     | { type: "view-loading" | "view-ready" | "data-changed" }
     | { type: "chart-added"; chart: ChartSummary; copyOf?: string }
     | { type: "chart-changed"; chart: ChartSummary }
-    | { type: "chart-removed"; chartId: string };
+    | { type: "chart-removed"; chartId: string }
+    /** a view asked for with `openView` did not load; the view it replaced is already gone */
+    | { type: "view-failed"; viewId: string };
 
 /** The parts of the saved-view candidate (ADR 0026) that the runtime owns. */
 export type ExportedView = {

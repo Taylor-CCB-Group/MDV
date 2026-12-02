@@ -60,6 +60,8 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                         return session.beginViewChange();
                     case "view-ready":
                         return session.replaceView(runtime.snapshot());
+                    case "view-failed":
+                        return session.failViewChange(event.viewId);
                     case "data-changed":
                         return session.updateDataSources(runtime.dataSourceSummaries());
                     case "chart-changed":
@@ -136,7 +138,8 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
         window.location.reload();
     };
     const toggleTheme = () => setTheme(runtime.toggleTheme());
-    const loading = snapshot.status === "loading";
+    // no view is shown while one loads, or after one failed to
+    const loading = snapshot.status !== "ready";
     const noChart = loading || !selectedChart;
     const menus: AppMenu[] = [
         {
@@ -257,7 +260,23 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
             <div className="workspace-main">
                 <ToolRail chart={selectedChart} runtime={runtime} />
                 <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
-                    {loading ? (
+                    {snapshot.status === "failed" ? (
+                        <div className="workspace-loading" role="alert">
+                            <div className="workspace-load-failed">
+                                <p>
+                                    The view <strong>{snapshot.viewId}</strong> could not be loaded. Try again, or
+                                    choose another view.
+                                </p>
+                                <button
+                                    type="button"
+                                    className="workspace-button"
+                                    onClick={() => runtime.openView(snapshot.viewId)}
+                                >
+                                    Try again
+                                </button>
+                            </div>
+                        </div>
+                    ) : loading ? (
                         <div className="workspace-loading" role="status">
                             Loading view…
                         </div>
