@@ -154,10 +154,10 @@ class ViewManager {
         if (!convertLegacyChartConfigNow(config, chart.dataStore)) return false;
         const dataSource = chart.dataStore.name;
         const links = snapshotChartLinks(this.cm.viewData.links, config.id);
-        this.removeChart(chart);
+        this.cm.removeChart(chart);
         let converted = false;
         try {
-            await this.cm.addChart(dataSource, config);
+            await this.cm.addChart(dataSource, config, true);
             converted = !!this.cm.charts[config.id]?.chart;
         } catch (error) {
             console.error(`Could not convert chart '${original.title}'`, error);
@@ -166,7 +166,7 @@ class ViewManager {
             // the converted chart's error placeholder gives way to the original
             this.cm.removeFailedChart(config.id);
             // `addChart` does not convert, so this puts back what was there
-            await this.cm.addChart(dataSource, original);
+            await this.cm.addChart(dataSource, original, true);
             this.cm.createInfoAlert(`Could not convert '${original.title}'; it has been left as it was`, {
                 type: "danger",
                 duration: 4000,
@@ -182,16 +182,6 @@ class ViewManager {
             );
         }
         return true;
-    }
-
-    /** Removes a chart and everything the manager holds for it, as its remove button does. */
-    private removeChart(chart: BaseChart<any>) {
-        chart.remove();
-        chart.getDiv().remove();
-        // links are looked up through the chart, so it is removed from them first
-        this.cm._removeLinks(chart);
-        delete this.cm.charts[chart.config.id];
-        this.cm._callListeners("chart_removed", chart);
     }
 
     // Setters
@@ -226,20 +216,23 @@ class ViewManager {
 
     // Check for any unsaved changes and change view
     @action
-    checkAndChangeView(view: string, _isDelete = false) {
+    checkAndChangeView(view: string, _isDelete = false): Promise<boolean> {
         // todo: uncomment if else when we fix state issues
         // if (this.hasUnsavedChanges() && !isDelete) {
         //     this.cm.showSaveViewDialog(() => {
         //         this.changeView(view);
         //     });
         // } else {
-        this.changeView(view);
+        return this.changeView(view);
         // }
     }
 
-    // Change the current view
+    /**
+     * Change the current view. Resolves to whether the new view loaded. The old view is cleared and `current_view`
+     * set before the new one is fetched, so after a failure neither view is shown.
+     */
     @action
-    changeView(view: string) {
+    changeView(view: string): Promise<boolean> {
         // coderabbit had a comment about potential undefined state if there is an error here
         // I think it is somewhat ok for now, but more robust rollback logic is worth considering
         try {
@@ -255,24 +248,35 @@ class ViewManager {
             // the next view's conversions are counted afresh
             this.legacyConversionAlert = undefined;
             this.setView(view);
-            this.cm.viewLoader(view).then(async (data: object) => {
-                await this.cm._init(data);
-                const state = this.cm.getState();
-                this.setLastSavedState(state);
-                // todo: uncomment when we fix state issues
-                // check for anything that might escape our more formal logic
-                // setTimeout(() => {
-                //     if (this.hasUnsavedChanges()) {
-                //         // this happens when changing to a view with gridstack layout
-                //         console.warn("Unexpected unsaved changes shortly after changing view");
-                //         this.hasUnsavedChanges(true);
-                //     } else {
-                //         console.log("✅ View changed without unexpected unsaved changes being detected");
-                //     }
-                // }, 500);
-            });
+            return (
+                this.cm
+                    .viewLoader(view)
+                    .then(async (data: object) => {
+                        await this.cm._init(data);
+                        const state = this.cm.getState();
+                        this.setLastSavedState(state);
+                        // todo: uncomment when we fix state issues
+                        // check for anything that might escape our more formal logic
+                        // setTimeout(() => {
+                        //     if (this.hasUnsavedChanges()) {
+                        //         // this happens when changing to a view with gridstack layout
+                        //         console.warn("Unexpected unsaved changes shortly after changing view");
+                        //         this.hasUnsavedChanges(true);
+                        //     } else {
+                        //         console.log("✅ View changed without unexpected unsaved changes being detected");
+                        //     }
+                        // }, 500);
+                        return true;
+                    })
+                    // after the `then`, so it also catches the view failing to build, not only to load
+                    .catch((error: unknown) => {
+                        console.error(`error while loading view '${view}'`, error);
+                        return false;
+                    })
+            );
         } catch (error) {
             console.error("error while changing view", error);
+            return Promise.resolve(false);
         }
     }
 

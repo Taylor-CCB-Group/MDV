@@ -1861,11 +1861,7 @@ export class ChartManager {
                     },
                     func: () => {
                         if (this.charts[config.id] && this.charts[config.id].chart) {
-                            const chart = this.charts[config.id].chart;
-                            chart.remove();
-                            delete this.charts[chart.config.id];
-                            this._removeLinks(chart);
-                            this._callListeners("chart_removed", chart);
+                            this.removeChart(this.charts[config.id].chart);
                         }
                         if (failedChart) this.failedCharts.remove(failedChart);
                         div.remove();
@@ -2154,13 +2150,7 @@ export class ChartManager {
                 this._popOutChart(chart);
             },
         });
-        chart.addMenuIcon("fas fa-times", "remove chart").addEventListener("click", () => {
-            chart.remove();
-            div.remove();
-            delete this.charts[chart.config.id];
-            this._removeLinks(chart);
-            this._callListeners("chart_removed", chart);
-        });
+        chart.addMenuIcon("fas fa-times", "remove chart").addEventListener("click", () => this.removeChart(chart));
 
         // @ts-expect-error
         if (chart.setupLinks) {
@@ -2242,6 +2232,19 @@ export class ChartManager {
                 addChartLink(link, this);
                 break;
         }
+    }
+
+    /**
+     * Removes a chart and everything the manager holds for it.
+     * @param {import("./BaseChart").default<any>} chart
+     */
+    removeChart(chart) {
+        chart.remove();
+        chart.getDiv().remove();
+        // links are looked up through the chart, so it is removed from them first
+        this._removeLinks(chart);
+        delete this.charts[chart.config.id];
+        this._callListeners("chart_removed", chart);
     }
 
     //if a chart has been removed, work out which links need to be removed

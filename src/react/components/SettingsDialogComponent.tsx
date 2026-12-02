@@ -1071,11 +1071,17 @@ export function SettingsGuiList({ specs }: { specs: AnyGuiSpec[] }) {
     );
 }
 
-export default observer(<T extends BaseConfig>({ chart }: { chart: BaseChart<T> }) => {
+type SettingsProps<T extends BaseConfig> = {
+    chart: BaseChart<T>;
+    /** shown in a panel that stays open and scrolls by itself, so it must not take the focus or limit its height */
+    docked?: boolean;
+};
+
+export default observer(<T extends BaseConfig>({ chart, docked = false }: SettingsProps<T>) => {
     const [dialogState, setDialogState] = useState<SettingsDialogState>(() => getInitialSettingsDialogState(chart));
     const { searchTerm, folderStates } = dialogState;
     // The search box is focused when the dialog opens; show a hint briefly so people know what it's for.
-    const [searchHintOpen, setSearchHintOpen] = useState(true);
+    const [searchHintOpen, setSearchHintOpen] = useState(!docked);
     useEffect(() => {
         const timer = setTimeout(() => setSearchHintOpen(false), SEARCH_HINT_DURATION_MS);
         return () => clearTimeout(timer);
@@ -1134,7 +1140,7 @@ export default observer(<T extends BaseConfig>({ chart }: { chart: BaseChart<T> 
         <ChartProvider chart={chart}>
             <SettingsSearchContext.Provider value={searchTerm}>
                 <SettingsFolderStateContext.Provider value={{ folderStates, setFolderStates }}>
-                    <div className="w-full max-h-[80vh]">
+                    <div className={docked ? "w-full" : "w-full max-h-[80vh]"}>
                         <CustomTooltip
                             tooltipText="Start typing to find a setting by name or folder"
                             tooltipProps={{
@@ -1146,7 +1152,7 @@ export default observer(<T extends BaseConfig>({ chart }: { chart: BaseChart<T> 
                         >
                             <Box sx={{ p: 1 }}>
                                 <TextField
-                                    autoFocus
+                                    autoFocus={!docked}
                                     fullWidth
                                     size="small"
                                     variant="outlined"
