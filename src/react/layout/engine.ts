@@ -93,6 +93,16 @@ export function rearrange(items: Item[], changed: Item, cols: number, locked: Re
     return compact(pushed, cols, locked);
 }
 
+/**
+ * Places a dropped item among `current`, the items as they are when the drag ends. A drag works out its drop from
+ * the items it started with, so if a chart was added or removed meanwhile, the drop is made again here. Null if the
+ * item is gone or its place is now taken by a locked item.
+ */
+export function rebaseDrop(current: Item[], dropped: Item, cols: number, locked: ReadonlySet<string>): Item[] | null {
+    if (!current.some((o) => o.i === dropped.i)) return null;
+    return rearrange(current, dropped, cols, locked);
+}
+
 /** The layout shown at `cols` columns. Locked items keep their place at 12; narrower layouts are derived. */
 export const layoutAt = (layout: Layout12, cols: number, locked: ReadonlySet<string> = new Set()): Item[] =>
     cols === COLS ? compact(toItems(layout), COLS, locked) : flow(layout, cols);

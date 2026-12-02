@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ChartSummary } from "@/react/chartCard/types";
-import { COLS, findSpot, hit, type Layout12, rearrange, toItems } from "@/react/layout/engine";
+import { COLS, findSpot, hit, type Layout12, rearrange, rebaseDrop, toItems } from "@/react/layout/engine";
 import { WorkspaceSession } from "@/react/workspace/WorkspaceSession";
 
 const chart = (id: string): ChartSummary => ({
@@ -162,5 +162,31 @@ describe("a view that fails to load", () => {
         session.failViewChange("w");
         session.addChart(chart("d"));
         expect(session.getSnapshot().charts).toEqual([]);
+    });
+});
+
+describe("a drop made after the layout changed during the drag", () => {
+    // `a` was dragged to the right of `b`; the drop was worked out before the change
+    const dropped = { i: "a", x: 6, y: 4, w: 6, h: 4 };
+    const ids = (items: { i: string }[] | null) => items?.map(({ i }) => i).sort();
+
+    test("keeps a chart that arrived meanwhile, and still moves the dragged one", () => {
+        const now = toItems({ ...layout, d: { x: 6, y: 4, w: 6, h: 4 } });
+        const next = rebaseDrop(now, dropped, COLS, new Set());
+        expect(ids(next)).toEqual(["a", "b", "c", "d"]);
+        expect(next?.find(({ i }) => i === "a")).toMatchObject({ x: 6, w: 6, h: 4 });
+        expect(next && overlaps(Object.fromEntries(next.map(({ i, ...r }) => [i, r])))).toBe(false);
+    });
+    test("does not bring back a chart removed meanwhile", () => {
+        const { c: _removed, ...rest } = layout;
+        expect(ids(rebaseDrop(toItems(rest), dropped, COLS, new Set()))).toEqual(["a", "b"]);
+    });
+    test("drops nothing when the dragged chart was removed", () => {
+        const { a: _removed, ...rest } = layout;
+        expect(rebaseDrop(toItems(rest), dropped, COLS, new Set())).toBeNull();
+    });
+    test("drops nothing when a locked chart now holds the place", () => {
+        const now = toItems({ ...layout, d: { x: 6, y: 4, w: 6, h: 4 } });
+        expect(rebaseDrop(now, dropped, COLS, new Set(["d"]))).toBeNull();
     });
 });

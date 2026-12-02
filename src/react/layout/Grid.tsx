@@ -15,6 +15,7 @@ import {
     type Rect,
     ROW_PX,
     rearrange,
+    rebaseDrop,
     toLayout,
     toPx,
 } from "./engine";
@@ -50,6 +51,8 @@ type Gesture = {
     py: number;
     scroll0: number;
     base: Item[];
+    /** the layout the gesture started from; if it has changed by the drop, the drop is made again on the new one */
+    layout: Layout12;
     it: Item;
     box: Box;
     started: boolean;
@@ -106,6 +109,9 @@ export default function Grid({
     const editable = cols === COLS;
     useEffect(() => onColumnsChange?.(cols), [cols, onColumnsChange]);
     const items = useMemo(() => layoutAt(layout, cols, lockedIds), [layout, cols, lockedIds]);
+    // a gesture's window listeners keep the render they started in, so the drop reads the layout through this
+    const latest = useRef({ layout, items, lockedIds });
+    latest.current = { layout, items, lockedIds };
     const boxOf = (r: Rect): Box => toPx(r, width, cols);
     const bottomOf = (list: Item[]) => Math.max(0, ...list.map((it) => boxOf(it).top + boxOf(it).height)) + GAP_PX;
     (window as unknown as { __labCols?: number }).__labCols = cols;
@@ -222,7 +228,15 @@ export default function Grid({
         g.el.classList.remove("lift");
         gridRef.current?.classList.remove("moving");
         if (!g.started) return;
-        const final = commit && g.preview ? g.preview : g.base;
+        let final = commit && g.preview ? g.preview : g.base;
+        let dropped = commit ? g.preview : null;
+        const now = latest.current;
+        if (now.layout !== g.layout) {
+            // a chart arrived or left during the drag: make the drop on the layout as it is now, or drop nothing
+            const it = dropped?.find((o) => o.i === g.id);
+            dropped = it ? rebaseDrop(now.items, it, cols, now.lockedIds) : null;
+            final = dropped ?? now.items;
+        }
         // React will not touch a card whose committed place equals what it last rendered, so put
         // every card where it belongs now, rather than leaving the dragged one where it was let go
         for (const o of final) {
@@ -230,7 +244,7 @@ export default function Grid({
             if (el) place(el, boxOf(o));
         }
         setGridHeight(final, 0);
-        if (commit && g.preview) onLayoutChange(toLayout(g.preview));
+        if (dropped) onLayoutChange(toLayout(dropped));
         gestureStop();
         void meterStop(`in-house ${g.kind}${commit ? "" : " (cancelled)"} @ ${cols} cols`).then(onMeasured);
     };
@@ -258,6 +272,7 @@ export default function Grid({
             py: e.clientY,
             scroll0: scroll.scrollTop,
             base: items,
+            layout,
             it,
             box: boxOf(it),
             started: false,
