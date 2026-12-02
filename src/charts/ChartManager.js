@@ -692,7 +692,9 @@ export class ChartManager {
     removeDerivedDataSource(name) {
         const ds = this.dsIndex[name];
         if (!ds?.derived || this.viewData?.dataSources?.[name]) return;
-        this.dataSources = this.dataSources.filter((d) => d !== ds);
+        // in place: the array stays the one object anything holding or observing it has
+        const i = this.dataSources.indexOf(ds);
+        if (i >= 0) this.dataSources.splice(i, 1);
         delete this.dsIndex[name];
         delete this.columnsLoading[name];
     }
