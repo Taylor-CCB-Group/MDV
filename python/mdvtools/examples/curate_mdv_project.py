@@ -150,6 +150,9 @@ ROLE_BY_NAME = {
     "presence of inflammation": "inflammation",
     "treatment": "treatment",
     "major cell type": "cell_type",
+    # This project has no annotated cell type. The sheet keeps Leiden resolution 1
+    # under this display name, and the existing atlas colours cell type with it.
+    "cluster leiden_res1": "cell_type",
     "tnf treatment response": "response",
     "responder (r/nr)": "response",
     "response": "response",

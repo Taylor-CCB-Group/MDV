@@ -213,6 +213,7 @@ def test_unrenamed_cell_fields_and_prot_table_are_recognized():
     assert column_role({"name": "bucket"}) == "cell_group"
     assert column_role({"name": "sub_bucket"}) == "cell_subgroup"
     assert column_role({"name": "annotation"}) == "cell_type"
+    assert column_role({"name": "Cluster Leiden_res1"}) == "cell_type"
     assert table_kind("prot") == 2
     assert table_kind("protein") == 2
     assert table_kind("rna") == 0
