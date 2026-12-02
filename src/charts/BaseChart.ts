@@ -41,6 +41,7 @@ import type { ColorLegendSpec } from "@/react/legend/color_legend/types";
 import { createMdvPortal } from "@/react/react_utils";
 import { ensureLazyChartTypeRegistered } from "./lazyChartRegistrations";
 import { getLegacyConversionTarget } from "./legacyCharts";
+import type { PaneGeometry } from "./viewChartConfigs";
 import { StoredFilters } from "./viewFilterReadiness";
 
 /** The legend's minimised form: its title and a few colours. */
@@ -154,6 +155,8 @@ class BaseChart<T extends BaseConfig> {
     isFullscreen = false;
     /** Set by a host that lays the chart out itself: called on leaving full screen instead of restoring the pane's size. */
     onFullscreenExit?: () => void;
+    /** Set by a host that shows the chart outside its pane: where it was in the pane, which saving the view keeps. */
+    paneGeometry?: PaneGeometry;
     fullscreenIcon: HTMLSpanElement;
     _fullscreenChangeHandler: () => void;
     // activeQueries: Record<string, (string | MultiColumnQuery)[]> = {};

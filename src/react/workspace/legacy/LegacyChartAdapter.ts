@@ -5,8 +5,10 @@
 import { runInAction } from "mobx";
 import { createElement, type ReactNode } from "react";
 import type BaseChart from "@/charts/BaseChart";
+import type { BaseConfig } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
+import type { PaneGeometry } from "@/charts/viewChartConfigs";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
@@ -37,6 +39,12 @@ const WORKSPACE_OWNED_ICONS = new Set([
     "lock position",
 ]);
 let nextListenerId = 0;
+
+/** Where a chart sits in its pane: what a legacy save would have measured before the card moved it. */
+function notePaneGeometry(chart: BaseChart<BaseConfig>, div: HTMLElement): PaneGeometry {
+    const size = chart.config.size;
+    return { position: [div.offsetLeft, div.offsetTop], size: size ? [size[0], size[1]] : undefined };
+}
 
 /** A title bar icon's label is only held by its tooltip; see `BaseChart.addMenuIcon`. */
 function iconLabel(icon: Element): string {
@@ -318,6 +326,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         const home = div.parentElement;
         const next = div.nextSibling;
         const saved = STYLE_KEYS.map((key) => div.style[key]);
+        // a legacy save measures the chart's div: note its place in the pane before the card moves it
+        chart.paneGeometry ??= notePaneGeometry(chart, div);
 
         removeDraggable(div);
         removeResizable(div);
@@ -346,6 +356,10 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
                 runInAction(() => {
                     chart.observable.toolHost = undefined;
                 });
+                const pane = chart.paneGeometry;
+                chart.paneGeometry = undefined;
+                // the card resized the chart, which recorded the card's size as its own
+                if (pane?.size) chart.config.size = [...pane.size];
                 // a deleted chart, or one whose view has closed, has no pane to go back to
                 if (this.cm.charts[chartId]?.chart !== chart) return;
                 STYLE_KEYS.forEach((key, index) => {
