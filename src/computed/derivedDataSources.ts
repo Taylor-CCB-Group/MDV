@@ -43,7 +43,8 @@ export class DerivedDataSourceBinding {
     readonly ready = this.readiness.promise;
     private readonly stops: (() => void)[] = [];
     private latest: Settled | undefined;
-    private applying: Promise<void> | undefined;
+    /** A drain is running; cleared in the same turn its loop ends, so no result waits unapplied. */
+    private applying = false;
     private disposed = false;
 
     constructor(
@@ -121,25 +122,30 @@ export class DerivedDataSourceBinding {
 
     private enqueue(s: Settled) {
         this.latest = s;
-        this.applying ??= this.drain().finally(() => {
-            this.applying = undefined;
-        });
+        if (this.applying) return;
+        this.applying = true;
+        void this.drain();
     }
 
     private async drain() {
-        while (this.latest && !this.disposed) {
-            const s = this.latest;
-            this.latest = undefined;
-            try {
-                await this.apply(s);
-                this.setStatus("ready");
-                this.readiness.resolve();
-            } catch (e) {
-                const message = e instanceof Error ? e.message : String(e);
-                console.error(`Derived datasource "${this.name}":`, e);
-                if (!this.host.derivedDataStore(this.name)) this.fail(message);
-                else this.setStatus("error", message);
+        try {
+            while (this.latest && !this.disposed) {
+                const s = this.latest;
+                this.latest = undefined;
+                try {
+                    await this.apply(s);
+                    this.setStatus("ready");
+                    this.readiness.resolve();
+                } catch (e) {
+                    const message = e instanceof Error ? e.message : String(e);
+                    console.error(`Derived datasource "${this.name}":`, e);
+                    if (!this.host.derivedDataStore(this.name)) this.fail(message);
+                    else this.setStatus("error", message);
+                }
             }
+        } finally {
+            // in the turn the loop sees nothing waiting, so a result enqueued after starts a drain
+            this.applying = false;
         }
     }
 
