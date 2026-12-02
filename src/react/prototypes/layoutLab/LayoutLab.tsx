@@ -6,15 +6,17 @@
 import { type JSX, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type ChartManager from "@/charts/ChartManager";
 import type DataStore from "@/datastore/DataStore";
+import { type Layout12, sameLayout } from "@/react/layout/engine";
+import Grid from "@/react/layout/Grid";
+import type { Measurement } from "@/react/layout/gestures";
+import { convertPaneView, panesOf } from "@/react/workspace/legacy/convertPaneView";
 import ChartHost from "./ChartHost";
-import { type Layout12, sameLayout } from "./engine";
+import "@/react/workspace/theme.css";
 import GridstackMode from "./GridstackMode";
-import InHouseMode from "./InHouseMode";
-import { clearSaved, collectCharts, convertPaneView, loadSaved, type Measurement, save, storageKey } from "./labShared";
+import { clearSaved, collectCharts, loadSaved, save, storageKey } from "./labShared";
 import MosaicMode from "./MosaicMode";
 import { clearTilings } from "./TilingFrame";
 import TilingMode from "./TilingMode";
-import { panesOf } from "./tilingTree";
 import "./layoutLab.css";
 
 export type LabMode = "inhouse" | "gridstack" | "tiling" | "mosaic";
@@ -115,7 +117,7 @@ export default function LayoutLab({ cm, initialMode }: { cm: ChartManager; initi
     const layoutKey = `${mode}-${version}-${gen}`;
     const engine = (
         {
-            inhouse: <InHouseMode key={layoutKey} {...props} />,
+            inhouse: <Grid key={layoutKey} {...props} />,
             gridstack: <GridstackMode key={layoutKey} {...props} />,
             tiling: <TilingMode key={layoutKey} {...tilingProps} />,
             mosaic: <MosaicMode key={layoutKey} {...tilingProps} />,

@@ -1,105 +1,35 @@
 /**
- * PROTOTYPE — workspace frame around the first real-chart vertical slice.
- * Persistence and the inspector are deliberately deferred.
+ * PROTOTYPE — the workspace: its frame around the canvas, the canvas, and the inspector. Saving
+ * waits for the persistence checkpoint.
  */
+// styles in cascade order: tokens, the canvas and its cards, then each part (each imports its own), the frame last
+import "./theme.css";
+import "@/react/layout/layout.css";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { workspacePreviewSetting } from "@/lib/browserSettings";
-import InHouseMode from "@/react/prototypes/layoutLab/InHouseMode";
-import type { Measurement } from "@/react/prototypes/layoutLab/labShared";
-import type { LegacyChartAdapter, LegacyDataSourceSummary } from "./LegacyChartAdapter";
+import CardHeader from "@/react/chartCard/CardHeader";
+import ChartHost from "@/react/chartCard/ChartHost";
+import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
+import Grid from "@/react/layout/Grid";
+import type { Measurement } from "@/react/layout/gestures";
+import AppMenus, { type AppMenu } from "./shell/AppMenus";
+import SelectionToolbar from "./shell/SelectionToolbar";
+import StatusBar from "./shell/StatusBar";
+import ToolRail from "./shell/ToolRail";
+import type { WorkspaceRuntime } from "./types";
 import { useFullscreen } from "./useFullscreen";
-import WorkspaceCardHeader from "./WorkspaceCardHeader";
-import WorkspaceChartHost from "./WorkspaceChartHost";
-import WorkspaceInspector, { type InspectorTab } from "./WorkspaceInspector";
-import WorkspaceMenus, { type WorkspaceMenu } from "./WorkspaceMenus";
-import { WorkspaceSession, type WorkspaceSnapshot } from "./WorkspaceSession";
-import WorkspaceToolbar from "./WorkspaceToolbar";
-import WorkspaceToolRail from "./WorkspaceToolRail";
-import "@/react/prototypes/layoutLab/layoutLab.css";
-import "./workspacePrototype.css";
+import { WorkspaceSession } from "./WorkspaceSession";
+import "./workspace.css";
 
 /** At least this wide, the grid keeps its 12 columns beside the inspector; below, the inspector lies over it. */
 const INSPECTOR_DOCKS = "(min-width: 1360px)";
 
-function ViewControls({ adapter, snapshot }: { adapter: LegacyChartAdapter; snapshot: WorkspaceSnapshot }) {
-    return (
-        <nav className="workspace-viewtabs" aria-label="Project views">
-            <button type="button" className="workspace-status-icon" title="Add view" onClick={() => adapter.addView()}>
-                <span aria-hidden="true">＋</span>
-                <span className="sr-only">Add view</span>
-            </button>
-            <details className="workspace-status-menu">
-                <summary className="workspace-status-icon" title="All views" aria-label="All views">
-                    ☰
-                </summary>
-                <div className="workspace-popover workspace-view-list" role="menu">
-                    {snapshot.availableViews.map((viewId) => (
-                        <button
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={viewId === snapshot.viewId}
-                            key={viewId}
-                            disabled={snapshot.status === "loading"}
-                            onClick={() => adapter.openView(viewId)}
-                        >
-                            {viewId}
-                        </button>
-                    ))}
-                </div>
-            </details>
-            <div className="workspace-viewtab-strip" role="tablist">
-                {snapshot.availableViews.map((viewId) => (
-                    <button
-                        type="button"
-                        role="tab"
-                        key={viewId}
-                        aria-selected={viewId === snapshot.viewId}
-                        disabled={snapshot.status === "loading"}
-                        title={viewId}
-                        onClick={() => adapter.openView(viewId)}
-                    >
-                        {viewId}
-                    </button>
-                ))}
-            </div>
-        </nav>
-    );
-}
-
-function DataSourceSummary({ dataSources }: { dataSources: readonly LegacyDataSourceSummary[] }) {
-    return (
-        <details className="workspace-status-menu workspace-data-menu">
-            <summary title="Data-source row counts">
-                {dataSources.length} data source{dataSources.length === 1 ? "" : "s"}
-            </summary>
-            <div className="workspace-popover workspace-data-list">
-                {dataSources.map((dataSource) => {
-                    const percent = dataSource.total ? (100 * dataSource.filtered) / dataSource.total : 0;
-                    return (
-                        <div className="workspace-data-row" key={dataSource.name}>
-                            <div>
-                                <strong>{dataSource.label}</strong>
-                                <span>
-                                    {dataSource.filtered.toLocaleString()} / {dataSource.total.toLocaleString()}
-                                </span>
-                            </div>
-                            <span className="workspace-data-bar">
-                                <i style={{ width: `${percent}%` }} />
-                            </span>
-                        </div>
-                    );
-                })}
-            </div>
-        </details>
-    );
-}
-
-export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAdapter }) {
-    const [session] = useState(() => new WorkspaceSession(adapter.snapshot()));
+export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
+    const [session] = useState(() => new WorkspaceSession(runtime.snapshot()));
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const [measurement, setMeasurement] = useState<Measurement>();
     const [copied, setCopied] = useState(false);
-    const [theme, setTheme] = useState(adapter.getTheme());
+    const [theme, setTheme] = useState(runtime.getTheme());
     const [columns, setColumns] = useState(12);
     const canvasRef = useRef<HTMLElement>(null);
     const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia(INSPECTOR_DOCKS).matches);
@@ -124,14 +54,14 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
 
     useEffect(
         () =>
-            adapter.subscribe((event) => {
+            runtime.subscribe((event) => {
                 switch (event.type) {
                     case "view-loading":
                         return session.beginViewChange();
                     case "view-ready":
-                        return session.replaceView(adapter.snapshot());
+                        return session.replaceView(runtime.snapshot());
                     case "data-changed":
-                        return session.updateDataSources(adapter.dataSourceSummaries());
+                        return session.updateDataSources(runtime.dataSourceSummaries());
                     case "chart-changed":
                         return session.updateChart(event.chart);
                     case "chart-removed":
@@ -142,7 +72,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         requestAnimationFrame(() => reveal(event.chart.id));
                 }
             }),
-        [adapter, session, reveal],
+        [runtime, session, reveal],
     );
 
     const selectedId = snapshot.selectedChartIds[0] ?? "";
@@ -151,7 +81,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     const fullId = fullscreen.active && selectedId ? selectedId : undefined;
     const toggleFullscreen = (chartId: string) => {
         if (fullscreen.active) return fullscreen.exit();
-        if (!adapter.canFullscreen(chartId)) return;
+        if (!runtime.canFullscreen(chartId)) return;
         session.selectChart(chartId);
         fullscreen.enter();
     };
@@ -163,16 +93,16 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     }, [fullscreen.active, session, reveal]);
 
     const toggleHidden = (chartId: string) => {
-        if (snapshot.hiddenCharts.has(chartId) || adapter.canHide(chartId)) session.toggleHidden(chartId);
+        if (snapshot.hiddenCharts.has(chartId) || runtime.canHide(chartId)) session.toggleHidden(chartId);
     };
     const renderChart = (chartId: string) => {
         const chart = snapshot.charts.find(({ id }) => id === chartId);
         return (
             <>
                 {chart && (
-                    <WorkspaceCardHeader
+                    <CardHeader
                         chart={chart}
-                        adapter={adapter}
+                        runtime={runtime}
                         locked={snapshot.lockedChartIds.has(chartId)}
                         fullscreen={fullId === chartId}
                         onToggleLock={() => session.toggleLock(chartId)}
@@ -184,7 +114,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                         onHide={() => toggleHidden(chartId)}
                     />
                 )}
-                <WorkspaceChartHost adapter={adapter} chartId={chartId} />
+                <ChartHost runtime={runtime} chartId={chartId} />
             </>
         );
     };
@@ -197,7 +127,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
     const projectTitle = document.title.replace(/^MDV\s*-\s*/, "") || "MDV project";
     const selectedChart = snapshot.charts.find((chart) => chart.id === snapshot.selectedChartIds[0]);
     const copyJson = () => {
-        void navigator.clipboard?.writeText(JSON.stringify(session.copyableState(adapter.exportView()), null, 2));
+        void navigator.clipboard?.writeText(JSON.stringify(session.copyableState(runtime.exportView()), null, 2));
         setCopied(true);
         window.setTimeout(() => setCopied(false), 1200);
     };
@@ -205,15 +135,15 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         workspacePreviewSetting.set("off");
         window.location.reload();
     };
-    const toggleTheme = () => setTheme(adapter.toggleTheme());
+    const toggleTheme = () => setTheme(runtime.toggleTheme());
     const loading = snapshot.status === "loading";
     const noChart = loading || !selectedChart;
-    const menus: WorkspaceMenu[] = [
+    const menus: AppMenu[] = [
         {
             name: "File",
             items: [
-                ...(adapter.editable
-                    ? [{ label: "Upload data…", disabled: loading, run: () => void adapter.openUpload() }]
+                ...(runtime.editable
+                    ? [{ label: "Upload data…", disabled: loading, run: () => void runtime.openUpload() }]
                     : []),
                 { label: "Copy view as JSON", disabled: loading, run: copyJson },
                 { label: "Leave preview", run: leavePreview },
@@ -226,13 +156,13 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                 {
                     label: "Duplicate chart",
                     disabled: noChart,
-                    run: () => void adapter.duplicateChart(selectedId),
+                    run: () => void runtime.duplicateChart(selectedId),
                 },
                 {
                     label: "Delete chart",
                     disabled: noChart,
                     danger: true,
-                    run: () => adapter.deleteChart(selectedId),
+                    run: () => runtime.deleteChart(selectedId),
                 },
             ],
         },
@@ -263,18 +193,18 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
         {
             name: "Insert",
             items: [
-                ...adapter.chartSources().map(({ name, label }, _, sources) => ({
+                ...runtime.chartSources().map(({ name, label }, _, sources) => ({
                     label: sources.length > 1 ? `Chart from ${label}…` : "Chart…",
                     disabled: loading,
-                    run: () => adapter.openAddChart(name),
+                    run: () => runtime.openAddChart(name),
                 })),
-                ...(adapter.editable ? [{ label: "New view…", disabled: loading, run: () => adapter.addView() }] : []),
+                ...(runtime.editable ? [{ label: "New view…", disabled: loading, run: () => runtime.addView() }] : []),
             ],
         },
         {
             name: "Data",
             items: [
-                { label: "Reset all filters", disabled: loading, run: () => adapter.resetFilters() },
+                { label: "Reset all filters", disabled: loading, run: () => runtime.resetFilters() },
                 { label: "Data sources", run: () => openInspector("data") },
             ],
         },
@@ -290,7 +220,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                     <span className="workspace-prototype-mark">Workspace preview</span>
                     <strong>{projectTitle}</strong>
                 </div>
-                <WorkspaceMenus menus={menus} />
+                <AppMenus menus={menus} />
                 <span className={`workspace-save-state${snapshot.dirty ? " is-dirty" : ""}`}>
                     {snapshot.dirty ? "Unsaved layout" : "Converted view"}
                 </span>
@@ -317,22 +247,22 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                 </button>
             </header>
 
-            <WorkspaceToolbar
+            <SelectionToolbar
                 chart={selectedChart}
-                adapter={adapter}
+                runtime={runtime}
                 inspectorOpen={inspectorOpen}
                 onOpenSettings={() => openInspector("chart")}
                 onToggleInspector={() => setInspectorOpen(!inspectorOpen)}
             />
             <div className="workspace-main">
-                <WorkspaceToolRail chart={selectedChart} adapter={adapter} />
+                <ToolRail chart={selectedChart} runtime={runtime} />
                 <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
                     {loading ? (
                         <div className="workspace-loading" role="status">
                             Loading view…
                         </div>
                     ) : (
-                        <InHouseMode
+                        <Grid
                             key={`${snapshot.viewId}-${snapshot.generation}`}
                             charts={snapshot.charts.map((chart) => ({
                                 id: chart.id,
@@ -352,9 +282,9 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                     )}
                 </main>
                 {inspectorOpen && (
-                    <WorkspaceInspector
-                        adapter={adapter}
-                        snapshot={snapshot}
+                    <Inspector
+                        runtime={runtime}
+                        state={snapshot}
                         tab={inspectorTab}
                         onTab={setInspectorTab}
                         onClose={() => setInspectorOpen(false)}
@@ -365,15 +295,7 @@ export default function WorkspacePrototype({ adapter }: { adapter: LegacyChartAd
                 )}
             </div>
 
-            <footer className="workspace-statusbar">
-                <ViewControls adapter={adapter} snapshot={snapshot} />
-                <span className="workspace-layout-status">{columns}-column grid</span>
-                <DataSourceSummary dataSources={snapshot.dataSources} />
-                <span className="workspace-count">
-                    {snapshot.charts.length} charts
-                    {snapshot.hiddenCharts.size > 0 && ` · ${snapshot.hiddenCharts.size} hidden`}
-                </span>
-            </footer>
+            <StatusBar runtime={runtime} snapshot={snapshot} columns={columns} />
         </div>
     );
 }

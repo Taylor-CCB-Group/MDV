@@ -1,18 +1,19 @@
 /** PROTOTYPE — actions on the selected chart. Per-type quick fields wait. */
 import { CopyIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
-import type { LegacyChartAdapter, LegacyChartSummary } from "./LegacyChartAdapter";
-import { chartIcon } from "./WorkspaceCardHeader";
+import { chartIcon } from "@/react/chartCard/chartIcon";
+import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
+import "./shell.css";
 
 type Props = {
-    chart?: LegacyChartSummary;
-    adapter: LegacyChartAdapter;
+    chart?: ChartSummary;
+    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart">;
     inspectorOpen: boolean;
     onOpenSettings: () => void;
     onToggleInspector: () => void;
 };
 
-export default function WorkspaceToolbar({ chart, adapter, inspectorOpen, onOpenSettings, onToggleInspector }: Props) {
+export default function SelectionToolbar({ chart, runtime, inspectorOpen, onOpenSettings, onToggleInspector }: Props) {
     const [duplicating, setDuplicating] = useState(false);
     const Icon = chart && chartIcon(chart.type);
     return (
@@ -41,7 +42,7 @@ export default function WorkspaceToolbar({ chart, adapter, inspectorOpen, onOpen
                         disabled={duplicating}
                         onClick={async () => {
                             setDuplicating(true);
-                            await adapter.duplicateChart(chart.id);
+                            await runtime.duplicateChart(chart.id);
                             setDuplicating(false);
                         }}
                     >
@@ -53,7 +54,7 @@ export default function WorkspaceToolbar({ chart, adapter, inspectorOpen, onOpen
                         className="is-danger"
                         aria-label="Delete the selected chart"
                         title="Delete"
-                        onClick={() => adapter.deleteChart(chart.id)}
+                        onClick={() => runtime.deleteChart(chart.id)}
                     >
                         <Trash2Icon aria-hidden="true" />
                         <span>Delete</span>

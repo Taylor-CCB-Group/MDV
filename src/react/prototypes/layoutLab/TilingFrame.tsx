@@ -1,7 +1,7 @@
 /** PROTOTYPE (layout lab) — throwaway. What both tiling modes share: the first tiling, the scrolling canvas, saving. */
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { gestureStart, gestureStop, type Measurement, meterStart, meterStop } from "./labShared";
-import { type Pane, type Tiling, tilePanes } from "./tilingTree";
+import { gestureStart, gestureStop, type Measurement, meterStart, meterStop } from "@/react/layout/gestures";
+import { type Pane, type Tiling, tilePanes } from "@/react/layout/tiling";
 
 const storageName = (engine: string, key: string) => `mdv.layoutLab.${engine}2.${key}`;
 

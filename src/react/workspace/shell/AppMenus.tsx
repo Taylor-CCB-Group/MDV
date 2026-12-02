@@ -2,10 +2,11 @@
 import { ListItemIcon, ListSubheader, Menu, MenuItem } from "@mui/material";
 import { CheckIcon } from "lucide-react";
 import { type MouseEvent, useState } from "react";
-import type { Point } from "./LegacyChartAdapter";
-import { pointOf } from "./WorkspaceCardHeader";
+import { pointOf } from "@/react/chartCard/chartIcon";
+import type { Point } from "@/react/chartCard/types";
+import "./shell.css";
 
-export type WorkspaceMenuItem = {
+export type AppMenuItem = {
     label: string;
     disabled?: boolean;
     danger?: boolean;
@@ -13,9 +14,9 @@ export type WorkspaceMenuItem = {
     checked?: boolean;
     run(at: Point): void;
 };
-export type WorkspaceMenu = { name: string; items: WorkspaceMenuItem[] };
+export type AppMenu = { name: string; items: AppMenuItem[] };
 
-export default function WorkspaceMenus({ menus }: { menus: readonly WorkspaceMenu[] }) {
+export default function AppMenus({ menus }: { menus: readonly AppMenu[] }) {
     // the menus are looked up by name as they render, so an open one follows the workspace
     const [open, setOpen] = useState<{ name: string; anchor: HTMLElement; at: Point }>();
     const show = (name: string) => (e: MouseEvent<HTMLElement>) =>

@@ -292,7 +292,7 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                         changeURLParam("view", cm.viewManager.current_view);
                         if (workspaceModule && !workspaceStarted) {
                             workspaceStarted = true;
-                            void workspaceModule.then(({ startWorkspacePrototype }) => startWorkspacePrototype(cm));
+                            void workspaceModule.then(({ startWorkspace }) => startWorkspace(cm));
                         }
                     }
                 };

@@ -1,22 +1,24 @@
 /** PROTOTYPE — the selected chart's own selection tools, which it renders here instead of over its plot. */
 import { useEffect, useRef } from "react";
-import type { LegacyChartAdapter, LegacyChartSummary } from "./LegacyChartAdapter";
+import type { ChartSummary } from "@/react/chartCard/types";
+import type { WorkspaceRuntime } from "../types";
+import "./shell.css";
 
-export default function WorkspaceToolRail({
+export default function ToolRail({
     chart,
-    adapter,
+    runtime,
 }: {
-    chart?: LegacyChartSummary;
-    adapter: LegacyChartAdapter;
+    chart?: ChartSummary;
+    runtime: Pick<WorkspaceRuntime, "toolHost">;
 }) {
     const railRef = useRef<HTMLElement>(null);
     const chartId = chart?.id;
     useEffect(() => {
         if (!chartId) return;
-        const host = adapter.toolHost(chartId);
+        const host = runtime.toolHost(chartId);
         railRef.current?.prepend(host);
         return () => host.remove();
-    }, [adapter, chartId]);
+    }, [runtime, chartId]);
 
     return (
         <nav

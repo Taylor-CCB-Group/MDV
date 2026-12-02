@@ -17,10 +17,11 @@ import {
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { useRef, useSyncExternalStore } from "react";
+import type { Measurement } from "@/react/layout/gestures";
+import { MIN_TILE, type Pane, type Tile, type Tiling } from "@/react/layout/tiling";
 import ChartHost from "./ChartHost";
-import type { LabChart, Measurement } from "./labShared";
+import type { LabChart } from "./labShared";
 import TilingFrame, { loadTiling, saveTiling, startGesture } from "./TilingFrame";
-import { MIN_TILE, type Pane, type Tile, type Tiling } from "./tilingTree";
 
 export type TilingProps = {
     charts: LabChart[];

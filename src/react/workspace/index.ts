@@ -2,10 +2,10 @@
 import { createElement } from "react";
 import type ChartManager from "@/charts/ChartManager";
 import { createMdvPortal } from "@/react/react_utils";
-import { LegacyChartAdapter } from "./LegacyChartAdapter";
-import WorkspacePrototype from "./WorkspacePrototype";
+import { LegacyChartAdapter } from "./legacy/LegacyChartAdapter";
+import Workspace from "./Workspace";
 
-export function startWorkspacePrototype(cm: ChartManager) {
+export function startWorkspace(cm: ChartManager) {
     const adapter = new LegacyChartAdapter(cm);
     let mounted = false;
     const mount = () => {
@@ -23,7 +23,7 @@ export function startWorkspacePrototype(cm: ChartManager) {
             zIndex: "50",
         });
         cm.containerDiv.appendChild(host);
-        createMdvPortal(createElement(WorkspacePrototype, { adapter }), host, undefined, cm);
+        createMdvPortal(createElement(Workspace, { runtime: adapter }), host, undefined, cm);
     };
 
     mount();

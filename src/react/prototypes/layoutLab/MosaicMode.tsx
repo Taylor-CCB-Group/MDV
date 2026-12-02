@@ -7,11 +7,12 @@
 import { useRef, useState } from "react";
 import { Mosaic, type MosaicChangeMeta, type MosaicNode, MosaicWindow } from "react-mosaic-component";
 import "react-mosaic-component/react-mosaic-component.css";
+import type { Measurement } from "@/react/layout/gestures";
+import { MIN_TILE, type Tile, type Tiling } from "@/react/layout/tiling";
 import ChartHost from "./ChartHost";
-import type { LabChart, Measurement } from "./labShared";
+import type { LabChart } from "./labShared";
 import TilingFrame, { loadTiling, saveTiling, startGesture } from "./TilingFrame";
 import type { TilingProps } from "./TilingMode";
-import { MIN_TILE, type Tile, type Tiling } from "./tilingTree";
 
 type Tree = MosaicNode<string> | null;
 

@@ -1,0 +1,28 @@
+import { useDeferredValue } from "react";
+import { ErrorBoundary } from "react-error-boundary";
+import { chartIcon } from "@/react/chartCard/chartIcon";
+import type { ChartSummary } from "@/react/chartCard/types";
+import type { InspectorRuntime } from "./types";
+
+/** The selected chart's settings. */
+export default function ChartTab({ chart, runtime }: { chart?: ChartSummary; runtime: InspectorRuntime }) {
+    // building a chart's settings can be slow, and a chart is selected as it starts to be dragged
+    const shown = useDeferredValue(chart);
+    if (!shown) return <p className="workspace-inspector-note">Select a chart to change its settings here.</p>;
+    const Icon = chartIcon(shown.type);
+    return (
+        <>
+            <div className="workspace-inspector-chart">
+                <Icon aria-hidden="true" />
+                <strong title={shown.title}>{shown.title}</strong>
+                <span className="workspace-card-ds">{shown.dataSource}</span>
+            </div>
+            <ErrorBoundary
+                key={shown.id}
+                fallback={<p className="workspace-inspector-note">This chart’s settings could not be shown.</p>}
+            >
+                {runtime.settingsPanel(shown.id)}
+            </ErrorBoundary>
+        </>
+    );
+}

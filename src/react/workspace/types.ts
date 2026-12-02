@@ -1,0 +1,45 @@
+/** PROTOTYPE — what the workspace needs from the runtime that owns its charts and data. */
+import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
+import type { DataSourceSummary, InspectorRuntime } from "@/react/inspector/types";
+import type { Layout12 } from "@/react/layout/engine";
+
+export type ViewSnapshot = {
+    viewId: string;
+    availableViews: readonly string[];
+    dataSources: readonly DataSourceSummary[];
+    charts: readonly ChartSummary[];
+    layout: Layout12;
+};
+
+export type RuntimeEvent =
+    | { type: "view-loading" | "view-ready" | "data-changed" }
+    | { type: "chart-added"; chart: ChartSummary; copyOf?: string }
+    | { type: "chart-changed"; chart: ChartSummary }
+    | { type: "chart-removed"; chartId: string };
+
+/** The parts of the saved-view candidate (ADR 0026) that the runtime owns. */
+export type ExportedView = {
+    dataSources: Record<string, Record<string, never>>;
+    charts: { id: string; dataSource: string; config: unknown }[];
+    links: unknown[];
+};
+
+export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
+    readonly editable: boolean;
+    snapshot(): ViewSnapshot;
+    subscribe(listener: (event: RuntimeEvent) => void): () => void;
+    dataSourceSummaries(): DataSourceSummary[];
+    exportView(): ExportedView;
+    /** The element a hosted chart puts its selection tools in; empty if it has none. */
+    toolHost(chartId: string): HTMLElement;
+    canHide(chartId: string): boolean;
+    canFullscreen(chartId: string): boolean;
+    /** The data sources a chart can be added from. */
+    chartSources(): { name: string; label: string }[];
+    openAddChart(dataSource: string): void;
+    openUpload(): Promise<void>;
+    openView(viewId: string): void;
+    addView(): void;
+    getTheme(): "dark" | "light";
+    toggleTheme(): "dark" | "light";
+}

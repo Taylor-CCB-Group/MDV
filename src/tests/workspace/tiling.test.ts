@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MIN_TILE, type Pane, tileIds, tilePanes } from "@/react/prototypes/layoutLab/tilingTree";
+import { MIN_TILE, type Pane, tileIds, tilePanes } from "@/react/layout/tiling";
 
 const canvas = { width: 1200, height: 800 };
 const chart = (id: string, x: number, y: number, w: number, h: number) => ({ id, x, y, w, h });

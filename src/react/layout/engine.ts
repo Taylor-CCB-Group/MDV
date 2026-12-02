@@ -1,7 +1,6 @@
 /**
- * PROTOTYPE (layout lab) — throwaway. The grid model both engines are judged against
- * (ADR 0026): one saved 12-column layout in grid units; 6- and 1-column layouts derived
- * from it in reading order and never stored. The in-house engine also uses `compact`.
+ * The grid model (ADR 0026): one saved 12-column layout in grid units; 6- and 1-column layouts
+ * derived from it in reading order and never stored.
  */
 
 export type Rect = { x: number; y: number; w: number; h: number };
@@ -116,4 +115,11 @@ export function sameLayout(a: Layout12, b: Layout12) {
     const kb = Object.keys(b).sort();
     if (ka.join() !== kb.join()) return false;
     return ka.every((k) => ["x", "y", "w", "h"].every((p) => a[k][p as keyof Rect] === b[k][p as keyof Rect]));
+}
+
+/** The items the layout places, from top left to bottom right. */
+export function inReadingOrder<T extends { id: string }>(items: readonly T[], layout: Layout12): T[] {
+    return items
+        .filter(({ id }) => layout[id])
+        .sort((a, b) => layout[a.id].y - layout[b.id].y || layout[a.id].x - layout[b.id].x);
 }

@@ -8,9 +8,10 @@
 import { GridStack, type GridStackWidget } from "gridstack14";
 import "gridstack14/dist/gridstack.min.css";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { COLS, flow, GAP_PX, type Layout12, ROW_PX } from "@/react/layout/engine";
+import { gestureStart, gestureStop, type Measurement, meterStart, meterStop } from "@/react/layout/gestures";
 import ChartHost from "./ChartHost";
-import { COLS, flow, GAP_PX, type Layout12, ROW_PX } from "./engine";
-import { gestureStart, gestureStop, type LabChart, type Measurement, meterStart, meterStop } from "./labShared";
+import type { LabChart } from "./labShared";
 
 type Props = {
     charts: LabChart[];

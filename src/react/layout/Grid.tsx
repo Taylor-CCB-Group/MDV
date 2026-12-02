@@ -1,6 +1,5 @@
 /**
- * PROTOTYPE (layout lab) — throwaway. The workspace prototype's own grid engine hosting real
- * charts, with the prototype's gesture handling: the card lifts and follows the pointer, a
+ * The workspace's grid engine (ADR 0027), with the prototype's gesture handling: the card lifts and follows the pointer, a
  * placeholder shows where it will land, other cards slide out of the way, the grid grows and
  * scrolls while dragging near an edge, and charts redraw once on drop. Esc cancels. Alt+arrows
  * move the focused card and Shift+Alt+arrows resize it. Editing only at 12 columns (ADR 0026).
@@ -19,9 +18,10 @@ import {
     toLayout,
     toPx,
 } from "./engine";
-import { gestureStart, gestureStop, type LabChart, type Measurement, meterStart, meterStop } from "./labShared";
+import { gestureStart, gestureStop, type Measurement, meterStart, meterStop } from "./gestures";
+import "./layout.css";
 
-type GridChart = Pick<LabChart, "id" | "title" | "dsName">;
+type GridChart = { id: string; title: string; dsName: string };
 
 type Props = {
     charts: GridChart[];
@@ -70,7 +70,7 @@ function place(el: HTMLElement, b: Box) {
     el.style.height = `${b.height}px`;
 }
 
-export default function InHouseMode({
+export default function Grid({
     charts,
     layout,
     onLayoutChange,

@@ -1,19 +1,17 @@
 /** PROTOTYPE — in-memory workspace state. No persistence by design. */
+import type { ChartSummary } from "@/react/chartCard/types";
+import type { DataSourceSummary } from "@/react/inspector/types";
 import {
     COLS,
     compact,
     findSpot,
+    inReadingOrder,
     type Layout12,
     type Rect,
     toItems,
     toLayout,
-} from "@/react/prototypes/layoutLab/engine";
-import type {
-    LegacyChartAdapter,
-    LegacyChartSummary,
-    LegacyDataSourceSummary,
-    LegacyViewSnapshot,
-} from "./LegacyChartAdapter";
+} from "@/react/layout/engine";
+import type { ExportedView, ViewSnapshot } from "./types";
 
 const DEFAULT_SIZE = { w: 4, h: 7 };
 
@@ -22,8 +20,8 @@ export type WorkspaceSnapshot = {
     status: "loading" | "ready";
     viewId: string;
     availableViews: readonly string[];
-    dataSources: readonly LegacyDataSourceSummary[];
-    charts: readonly LegacyChartSummary[];
+    dataSources: readonly DataSourceSummary[];
+    charts: readonly ChartSummary[];
     layout: Layout12;
     selectedChartIds: readonly string[];
     /** charts that keep their place; others flow around them */
@@ -33,14 +31,7 @@ export type WorkspaceSnapshot = {
     dirty: boolean;
 };
 
-/** The charts on the grid, from top left to bottom right. */
-export function inReadingOrder(charts: readonly LegacyChartSummary[], layout: Layout12): LegacyChartSummary[] {
-    return charts
-        .filter(({ id }) => layout[id])
-        .sort((a, b) => layout[a.id].y - layout[b.id].y || layout[a.id].x - layout[b.id].x);
-}
-
-function initialSelection({ charts, layout }: Pick<LegacyViewSnapshot, "charts" | "layout">): string[] {
+function initialSelection({ charts, layout }: Pick<ViewSnapshot, "charts" | "layout">): string[] {
     const chartId = inReadingOrder(charts, layout)[0]?.id;
     return chartId ? [chartId] : [];
 }
@@ -51,7 +42,7 @@ export class WorkspaceSession {
     /** where removed charts were, so one that is replaced under the same id (a legacy conversion) goes back */
     private vacated = new Map<string, Rect>();
 
-    constructor(snapshot: LegacyViewSnapshot) {
+    constructor(snapshot: ViewSnapshot) {
         this.state = {
             generation: 0,
             status: "ready",
@@ -75,7 +66,7 @@ export class WorkspaceSession {
         this.emit();
     }
 
-    replaceView(snapshot: LegacyViewSnapshot) {
+    replaceView(snapshot: ViewSnapshot) {
         this.state = {
             generation: this.state.generation + 1,
             status: "ready",
@@ -90,7 +81,7 @@ export class WorkspaceSession {
     }
 
     /** Places a new chart in the first free spot, the size of the chart it copies if it is a copy. */
-    addChart(chart: LegacyChartSummary, copyOf?: string) {
+    addChart(chart: ChartSummary, copyOf?: string) {
         // charts arriving while a view loads are in the snapshot that ends the load
         if (this.state.status !== "ready" || this.state.charts.some(({ id }) => id === chart.id)) return;
         const { layout, lockedChartIds } = this.state;
@@ -139,7 +130,7 @@ export class WorkspaceSession {
         this.emit();
     }
 
-    updateChart(chart: LegacyChartSummary) {
+    updateChart(chart: ChartSummary) {
         if (!this.state.charts.some(({ id }) => id === chart.id)) return;
         this.state = { ...this.state, charts: this.state.charts.map((old) => (old.id === chart.id ? chart : old)) };
         this.emit();
@@ -173,7 +164,7 @@ export class WorkspaceSession {
         this.emit();
     }
 
-    updateDataSources(dataSources: readonly LegacyDataSourceSummary[]) {
+    updateDataSources(dataSources: readonly DataSourceSummary[]) {
         this.state = { ...this.state, dataSources };
         this.emit();
     }
@@ -190,7 +181,7 @@ export class WorkspaceSession {
     }
 
     /** The view in the candidate saved shape (ADR 0026), plus which charts are locked or hidden. Highlights are left out. */
-    copyableState(exported: ReturnType<LegacyChartAdapter["exportView"]>) {
+    copyableState(exported: ExportedView) {
         const { viewId, layout, lockedChartIds, hiddenCharts } = this.state;
         return {
             version: 2,
@@ -213,7 +204,7 @@ export class WorkspaceSession {
     /** What changes when a chart leaves the grid: `rest` closes up, and the selection moves on. */
     private without(
         chartId: string,
-        charts: readonly LegacyChartSummary[],
+        charts: readonly ChartSummary[],
         rest: Layout12,
         lockedChartIds: ReadonlySet<string>,
     ) {

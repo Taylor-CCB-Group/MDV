@@ -9,8 +9,8 @@
  */
 import { useLayoutEffect, useRef } from "react";
 import type BaseChart from "@/charts/BaseChart";
+import { countSetSize, isGestureActive, onGestureEnd } from "@/react/layout/gestures";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
-import { countSetSize, isGestureActive, onGestureEnd } from "./labShared";
 
 const STYLE_KEYS = ["position", "left", "top", "width", "height"] as const;
 

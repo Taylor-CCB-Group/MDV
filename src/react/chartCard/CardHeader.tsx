@@ -1,41 +1,25 @@
-/** PROTOTYPE — the workspace's own chart header, in place of the chart's legacy title bar. */
+/** PROTOTYPE — a card's header, in place of the chart's legacy title bar. */
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import { Divider, ListItemIcon, Menu, MenuItem } from "@mui/material";
 import {
-    ChartBarIcon,
-    ChartNoAxesColumnIcon,
-    ChartScatterIcon,
     CopyIcon,
     EllipsisIcon,
     EyeOffIcon,
     LockIcon,
     LockOpenIcon,
     SlidersHorizontalIcon,
-    Table2Icon,
     Trash2Icon,
-    TypeIcon,
     XIcon,
 } from "lucide-react";
-import { type MouseEvent, useState } from "react";
-import type { LegacyChartAction, LegacyChartAdapter, LegacyChartSummary, Point } from "./LegacyChartAdapter";
-
-export function chartIcon(type: string) {
-    if (/scatter|viv|spatial|umap/i.test(type)) return ChartScatterIcon;
-    if (/table/i.test(type)) return Table2Icon;
-    if (/text|markdown/i.test(type)) return TypeIcon;
-    if (/row|bar|histogram/i.test(type)) return ChartBarIcon;
-    return ChartNoAxesColumnIcon;
-}
-
-export const pointOf = (e: MouseEvent): Point => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return { x: rect.left, y: rect.bottom };
-};
+import { useState } from "react";
+import { chartIcon, pointOf } from "./chartIcon";
+import type { CardRuntime, ChartAction, ChartSummary, Point } from "./types";
+import "./chartCard.css";
 
 type Props = {
-    chart: LegacyChartSummary;
-    adapter: LegacyChartAdapter;
+    chart: ChartSummary;
+    runtime: CardRuntime;
     locked: boolean;
     fullscreen: boolean;
     onToggleLock: () => void;
@@ -44,9 +28,9 @@ type Props = {
     onHide: () => void;
 };
 
-export default function WorkspaceCardHeader({
+export default function CardHeader({
     chart,
-    adapter,
+    runtime,
     locked,
     fullscreen,
     onToggleLock,
@@ -54,7 +38,7 @@ export default function WorkspaceCardHeader({
     onOpenSettings,
     onHide,
 }: Props) {
-    const [menu, setMenu] = useState<{ at: Point; actions: LegacyChartAction[] }>();
+    const [menu, setMenu] = useState<{ at: Point; actions: ChartAction[] }>();
     const [duplicating, setDuplicating] = useState(false);
     const Icon = chartIcon(chart.type);
     const fullscreenLabel = fullscreen ? "Exit full screen" : "Full screen";
@@ -69,7 +53,7 @@ export default function WorkspaceCardHeader({
     };
     const duplicate = async () => {
         setDuplicating(true);
-        await adapter.duplicateChart(chart.id);
+        await runtime.duplicateChart(chart.id);
         setDuplicating(false);
     };
 
@@ -86,7 +70,7 @@ export default function WorkspaceCardHeader({
                     className="workspace-card-filter"
                     aria-label={`Remove the filter from ${chart.title}`}
                     title="Remove this chart's filter"
-                    onClick={() => adapter.clearFilter(chart.id)}
+                    onClick={() => runtime.clearFilter(chart.id)}
                 >
                     <span>Filtering</span>
                     <XIcon aria-hidden="true" />
@@ -122,7 +106,7 @@ export default function WorkspaceCardHeader({
                     aria-haspopup="menu"
                     aria-expanded={!!menu}
                     title="More"
-                    onClick={(e) => setMenu({ at: pointOf(e), actions: adapter.chartActions(chart.id) })}
+                    onClick={(e) => setMenu({ at: pointOf(e), actions: runtime.chartActions(chart.id) })}
                 >
                     <EllipsisIcon aria-hidden="true" />
                 </button>
@@ -170,7 +154,7 @@ export default function WorkspaceCardHeader({
                     </MenuItem>
                 ))}
                 <Divider />
-                <MenuItem dense onClick={choose(() => adapter.deleteChart(chart.id))} sx={{ color: "error.main" }}>
+                <MenuItem dense onClick={choose(() => runtime.deleteChart(chart.id))} sx={{ color: "error.main" }}>
                     <ListItemIcon sx={{ color: "inherit" }}>
                         <Trash2Icon size={16} />
                     </ListItemIcon>

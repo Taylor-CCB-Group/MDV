@@ -1,0 +1,136 @@
+/* PROTOTYPE — a chart's card in the workspace: selected, and its header. */
+.workspace-prototype .lab-card.selected {
+    outline: 2px solid var(--lab-accent);
+    outline-offset: -2px;
+    border-color: var(--lab-accent);
+    box-shadow:
+        0 0 0 3px var(--lab-accent-soft),
+        var(--lab-shadow-1);
+}
+
+/* ---------- card header ---------- */
+.workspace-prototype .lab-card {
+    container: workspace-card / inline-size;
+}
+.workspace-card-head {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 6px;
+    height: 36px;
+    padding: 0 4px 0 8px;
+    border-bottom: 1px solid var(--lab-border);
+    background: var(--lab-surface);
+    color: var(--lab-fg);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+.lab-card.selected .workspace-card-head {
+    background: var(--lab-accent-soft);
+}
+.lab-card.lift .workspace-card-head {
+    cursor: grabbing;
+}
+.lab-card.locked .workspace-card-head,
+.lab-grid:not([data-cols="12"]) .workspace-card-head {
+    cursor: default;
+}
+.workspace-card-head svg {
+    width: 15px;
+    height: 15px;
+}
+/* Material leaves more space round its glyph than lucide, so it needs a bigger box to look the same size */
+.workspace-card-head svg.workspace-fullscreen-icon,
+.MuiListItemIcon-root > svg.workspace-fullscreen-icon {
+    width: 22px;
+    height: 22px;
+    margin: 0 -3px;
+}
+.workspace-card-type,
+.workspace-card-lock {
+    flex: none;
+    color: var(--lab-faint);
+}
+.workspace-card-head h3 {
+    overflow: hidden;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.workspace-card-ds {
+    overflow: hidden;
+    max-width: 35%;
+    padding: 1px 6px;
+    border: 1px solid var(--lab-border);
+    border-radius: 4px;
+    background: var(--lab-canvas);
+    color: var(--lab-muted);
+    font:
+        11px ui-monospace,
+        monospace;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.workspace-card-filter {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 4px;
+    height: 22px;
+    padding: 0 5px 0 8px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--lab-accent-soft);
+    color: var(--lab-accent);
+    cursor: pointer;
+    font-size: 11.5px;
+    font-weight: 500;
+}
+.workspace-card-actions {
+    display: flex;
+    align-items: center;
+    flex: none;
+}
+.workspace-card-actions button {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--lab-muted);
+    cursor: pointer;
+}
+.workspace-card-actions button:hover {
+    background: var(--lab-accent-soft);
+    color: var(--lab-fg);
+}
+@media (hover: hover) {
+    .lab-card:not(:hover, .selected, :focus-within) .workspace-card-actions .is-optional {
+        opacity: 0;
+    }
+}
+@container workspace-card (max-width: 320px) {
+    .workspace-card-ds,
+    .workspace-card-actions .is-fullscreen {
+        display: none;
+    }
+}
+@container workspace-card (max-width: 240px) {
+    .workspace-card-filter span {
+        display: none;
+    }
+}
+/* The workspace header replaces the chart's title bar. One that holds an input of its own (the
+   genome browser's location box) stays, for that input alone. */
+.workspace-prototype .lab-card .ciview-chart-titlebar:not(:has(input, select)),
+.workspace-prototype .lab-card .ciview-chart-titlebar .ciview-chart-title,
+.workspace-prototype .lab-card .ciview-chart-menuspace > span {
+    display: none;
+}

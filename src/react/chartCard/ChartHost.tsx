@@ -1,16 +1,16 @@
-/** PROTOTYPE — hosts one opaque legacy chart through LegacyChartAdapter. */
+/** PROTOTYPE — shows a chart in its card, and redraws it once the card's size settles. */
 import { useLayoutEffect, useRef } from "react";
-import { isGestureActive, onGestureEnd } from "@/react/prototypes/layoutLab/labShared";
-import type { LegacyChartAdapter } from "./LegacyChartAdapter";
+import { isGestureActive, onGestureEnd } from "@/react/layout/gestures";
+import type { CardRuntime } from "./types";
 
-export default function WorkspaceChartHost({ adapter, chartId }: { adapter: LegacyChartAdapter; chartId: string }) {
+export default function ChartHost({ runtime, chartId }: { runtime: CardRuntime; chartId: string }) {
     const slotRef = useRef<HTMLDivElement>(null);
 
     useLayoutEffect(() => {
         const slot = slotRef.current;
         if (!slot) return;
-        const hosted = adapter.hostChart(chartId, slot);
-        const unwatch = adapter.watchChart(chartId);
+        const hosted = runtime.hostChart(chartId, slot);
+        const unwatch = runtime.watchChart(chartId);
         let timer = 0;
         let pending = false;
         const redraw = () => {
@@ -38,7 +38,7 @@ export default function WorkspaceChartHost({ adapter, chartId }: { adapter: Lega
             window.clearTimeout(timer);
             hosted.release();
         };
-    }, [adapter, chartId]);
+    }, [runtime, chartId]);
 
     return <div ref={slotRef} className="lab-slot" />;
 }

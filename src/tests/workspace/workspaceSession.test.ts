@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { COLS, findSpot, hit, type Layout12, rearrange, toItems } from "@/react/prototypes/layoutLab/engine";
-import type { LegacyChartSummary } from "@/react/workspace/LegacyChartAdapter";
+import type { ChartSummary } from "@/react/chartCard/types";
+import { COLS, findSpot, hit, type Layout12, rearrange, toItems } from "@/react/layout/engine";
 import { WorkspaceSession } from "@/react/workspace/WorkspaceSession";
 
-const chart = (id: string): LegacyChartSummary => ({
+const chart = (id: string): ChartSummary => ({
     id,
     title: id,
     type: "row_chart",

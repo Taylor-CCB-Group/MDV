@@ -8,25 +8,13 @@ import type BaseChart from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
+import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
-import type { Layout12 } from "@/react/prototypes/layoutLab/engine";
-import { convertPaneView, type LabChart } from "@/react/prototypes/layoutLab/labShared";
+import type { DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
-
-export type LegacyChartSummary = {
-    id: string;
-    title: string;
-    type: string;
-    dataSource: string;
-    /** the author's description of the chart, if there is one */
-    description: string;
-    /** whether the chart is filtering its data source */
-    filtering: boolean;
-};
-
-/** Something a chart offers that the workspace has no control of its own for. */
-export type LegacyChartAction = { id: string; label: string; disabled: boolean; run(at: Point): void };
+import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
+import { convertPaneView, type LegacyChart } from "./convertPaneView";
 
 /** What `ContextMenu` accepts. */
 type LegacyMenuItem = {
@@ -34,36 +22,6 @@ type LegacyMenuItem = {
     ghosted?: boolean;
     subitems?: LegacyMenuItem[];
     func?: (e: MouseEvent) => void;
-};
-
-export type Point = { x: number; y: number };
-
-export type LegacyDataSourceSummary = {
-    name: string;
-    /** what it is shown as, where that differs from `name` */
-    label: string;
-    columnCount: number;
-    filtered: number;
-    total: number;
-};
-
-export type LegacyViewSnapshot = {
-    viewId: string;
-    availableViews: readonly string[];
-    dataSources: readonly LegacyDataSourceSummary[];
-    charts: readonly LegacyChartSummary[];
-    layout: Layout12;
-};
-
-export type LegacyRuntimeEvent =
-    | { type: "view-loading" | "view-ready" | "data-changed" }
-    | { type: "chart-added"; chart: LegacyChartSummary; copyOf?: string }
-    | { type: "chart-changed"; chart: LegacyChartSummary }
-    | { type: "chart-removed"; chartId: string };
-
-export type HostedLegacyChart = {
-    notifySizeSettled(): void;
-    release(): void;
 };
 
 const STYLE_KEYS = ["position", "left", "top", "width", "height"] as const;
@@ -93,8 +51,8 @@ function iconLabel(icon: Element): string {
 const clickAt = ({ x, y }: Point) => new MouseEvent("click", { bubbles: true, clientX: x, clientY: y });
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-export class LegacyChartAdapter {
-    private listeners = new Set<(event: LegacyRuntimeEvent) => void>();
+export class LegacyChartAdapter implements WorkspaceRuntime {
+    private listeners = new Set<(event: RuntimeEvent) => void>();
 
     /** new chart id to the chart it is a copy of, while the copy loads */
     private copies = new Map<string, string>();
@@ -113,8 +71,8 @@ export class LegacyChartAdapter {
         });
     }
 
-    snapshot(): LegacyViewSnapshot {
-        const internalCharts: LabChart[] = Object.entries(this.cm.charts).map(([id, state]) => ({
+    snapshot(): ViewSnapshot {
+        const internalCharts: LegacyChart[] = Object.entries(this.cm.charts).map(([id, state]) => ({
             id,
             title: state.chart.config.title || state.chart.config.type,
             dsName: state.dataSource.name,
@@ -129,7 +87,7 @@ export class LegacyChartAdapter {
         };
     }
 
-    private summary(chartId: string): LegacyChartSummary | undefined {
+    private summary(chartId: string): ChartSummary | undefined {
         const state = this.cm.charts[chartId];
         if (!state) return undefined;
         const { chart } = state;
@@ -174,10 +132,10 @@ export class LegacyChartAdapter {
     }
 
     /** What the chart's own title bar and menu offer, apart from what the workspace does itself. */
-    chartActions(chartId: string): LegacyChartAction[] {
+    chartActions(chartId: string): ChartAction[] {
         const chart = this.cm.charts[chartId]?.chart;
         if (!chart) return [];
-        const actions: LegacyChartAction[] = [];
+        const actions: ChartAction[] = [];
         for (const icon of chart.menuSpace.children) {
             const label = iconLabel(icon);
             if (!label || WORKSPACE_OWNED_ICONS.has(label.toLowerCase()) || icon === chart.legendIcon) continue;
@@ -249,7 +207,7 @@ export class LegacyChartAdapter {
     }
 
     /** The parts of the saved-view candidate (ADR 0026) that the legacy runtime owns. */
-    exportView() {
+    exportView(): ExportedView {
         const panes: Record<string, unknown> = this.cm.viewData?.dataSources ?? {};
         const names = new Set(Object.keys(panes));
         const charts = Object.entries(this.cm.charts).map(([id, { chart, dataSource }]) => {
@@ -273,12 +231,12 @@ export class LegacyChartAdapter {
         };
     }
 
-    subscribe(listener: (event: LegacyRuntimeEvent) => void): () => void {
+    subscribe(listener: (event: RuntimeEvent) => void): () => void {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
     }
 
-    dataSourceSummaries(): LegacyDataSourceSummary[] {
+    dataSourceSummaries(): DataSourceSummary[] {
         return this.cm.dataSources.map(({ name, dataStore }) => ({
             name,
             label: getDataSourceDisplayName(dataStore),
@@ -348,11 +306,11 @@ export class LegacyChartAdapter {
         return next;
     }
 
-    private emit(event: LegacyRuntimeEvent) {
+    private emit(event: RuntimeEvent) {
         for (const listener of this.listeners) listener(event);
     }
 
-    hostChart(chartId: string, slot: HTMLElement): HostedLegacyChart {
+    hostChart(chartId: string, slot: HTMLElement): HostedChart {
         const state = this.cm.charts[chartId];
         if (!state) throw new Error(`Cannot host missing chart '${chartId}'.`);
         const chart = state.chart;

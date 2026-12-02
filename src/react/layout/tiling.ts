@@ -1,12 +1,10 @@
 /**
- * PROTOTYPE (layout lab) — the first tiling of a view, built from its old panes rather than from the
- * 12-column grid, which has already flattened panes into rows. Panes become columns, and each is cut
- * wherever a straight line passes between its charts. It is plain data, so any tiling library can
- * be given it.
+ * The first tiling of a view, built from its old panes rather than from the 12-column grid, which
+ * has already flattened panes into rows. Panes become columns, and each is cut wherever a straight
+ * line passes between its charts. It is plain data, so any tiling library can be given it. Reading
+ * the panes from a legacy view is `panesOf` in the workspace's legacy folder.
  */
-import type ChartManager from "@/charts/ChartManager";
 import type { Rect } from "./engine";
-import type { LabChart } from "./labShared";
 
 /** A chart, or a split of the space it is given: `sizes` are percentages. */
 export type Tile = string | TileSplit;
@@ -14,7 +12,7 @@ export type TileSplit = { split: "row" | "column"; sizes: number[]; children: Ti
 /** `height` is what the tiles need; more than the canvas has means it scrolls. */
 export type Tiling = { root: Tile; height: number };
 
-type Placed = Rect & { id: string };
+export type Placed = Rect & { id: string };
 /** `size` is the pane's share of the width, in any unit all the panes use. */
 export type Pane = { size: number; charts: Placed[] };
 type Split = { split: "row" | "column"; sizes: number[]; children: Node[] };
@@ -24,7 +22,6 @@ export const MIN_TILE = { width: 200, height: 180 };
 const MAX_TILE_HEIGHT = 700;
 /** A tall view has its charts made shorter, though not below the minimum, to stay within this many screens. */
 const MAX_SCREENS = 3;
-const GS_ROW_PX = 150;
 /** Charts may overlap this much and still be cut apart; the least that works is used. */
 const TOLERANCES = [8, 30, 60];
 const AXES = [
@@ -35,35 +32,6 @@ type Axis = (typeof AXES)[number];
 
 const total = (list: readonly number[]) => list.reduce((sum, n) => sum + n, 0);
 const isSplit = (node: Node): node is Split => "split" in node;
-
-export function panesOf(cm: ChartManager, charts: readonly LabChart[]): Pane[] {
-    const saved: Record<string, { layout?: string; panelWidth?: number } | undefined> = cm.viewData?.dataSources ?? {};
-    const names = new Set([...Object.keys(saved), ...charts.map(({ dsName }) => dsName)]);
-    const panes = [...names]
-        .map((name) => {
-            const own = charts.filter(({ dsName }) => dsName === name);
-            const width = Math.max(
-                600,
-                ...own.map(({ chart: { config } }) => (config.position?.[0] ?? 0) + (config.size?.[0] ?? 0)),
-            );
-            const grid = saved[name]?.layout === "gridstack";
-            const placed = own.map(({ id, chart: { config } }): Placed => {
-                if (grid && config.gsposition && config.gssize) {
-                    const unit = width / 12;
-                    const [x, y] = config.gsposition;
-                    const [w, h] = config.gssize;
-                    return { id, x: x * unit, y: y * GS_ROW_PX, w: w * unit, h: h * GS_ROW_PX };
-                }
-                const [x = 0, y = 0] = config.position ?? [];
-                const [w = 0, h = 0] = config.size ?? [];
-                return { id, x, y, w: w > 0 ? w : 400, h: h > 0 ? h : 300 };
-            });
-            return { charts: placed, width, share: saved[name]?.panelWidth };
-        })
-        .filter((pane) => pane.charts.length > 0);
-    const shared = panes.every(({ share }) => share);
-    return panes.map(({ charts, width, share }) => ({ charts, size: (shared && share) || width }));
-}
 
 function extent(charts: readonly Placed[], { at, size }: Axis) {
     const from = Math.min(...charts.map((c) => c[at]));
