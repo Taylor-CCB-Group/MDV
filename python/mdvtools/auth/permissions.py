@@ -53,6 +53,11 @@ def can_view(role: Optional[ProjectRole]) -> bool:
     return bool(role) and bool(role["can_read"] or role["can_write"] or role["is_owner"])
 
 
+def can_edit(role: Optional[ProjectRole]) -> bool:
+    """Whether a role lets its holder change the project."""
+    return bool(role) and bool(role["can_write"] or role["is_owner"])
+
+
 def project_owner_emails(project_ids: Iterable[int]) -> dict[int, list[str]]:
     """The sorted email addresses of each project's owners, keyed by project ID.
 

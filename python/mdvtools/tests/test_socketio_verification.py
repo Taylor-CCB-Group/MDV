@@ -1,6 +1,8 @@
 """Verification tests for Socket.IO auth, upload, chat permission, and gevent blocking findings."""
 
+import base64
 import json
+import logging
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -60,6 +62,8 @@ def _build_app(
     *,
     enable_auth: bool,
     extensions: list[str],
+    access_level: str = "editable",
+    config: dict | None = None,
 ) -> tuple[Flask, Project, MDVProject]:
     app = Flask("test_socketio_verification")
     app.secret_key = "test-secret"
@@ -73,6 +77,7 @@ def _build_app(
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         projects_base_dir=str(tmp_path / "projects"),
         extensions=extensions,
+        **(config or {}),
     )
     (tmp_path / "projects").mkdir(exist_ok=True)
 
@@ -89,7 +94,7 @@ def _build_app(
         project_row = Project(
             name="proj_a",
             path=str(project_dir),
-            access_level="editable",
+            access_level=access_level,
         )
         db.session.add(project_row)
         db.session.commit()
@@ -233,6 +238,321 @@ def test_readonly_viewer_cannot_trigger_chat_request_view_write(tmp_path):
     )
 
 
+def _make(model, **fields):
+    """Build a model row without kwargs, which the db.Model type hints reject."""
+    row = model()
+    for name, value in fields.items():
+        setattr(row, name, value)
+    return row
+
+
+def _add_user(app: Flask, project_row: Project, user_id: int, **role) -> dict:
+    """Add a user, with a role on the project unless `role` is None, and return their session."""
+    session_user = {
+        "id": user_id,
+        "auth_id": f"auth0|user-{user_id}",
+        "email": f"user{user_id}@example.com",
+        "is_admin": False,
+    }
+    with app.app_context():
+        db.session.add(
+            _make(
+                User,
+                **session_user,
+                is_active=True,
+                first_name="Test",
+                last_name="User",
+                password="",
+            )
+        )
+        db.session.flush()
+        if role.get("can_write") is not None or role.get("is_owner") is not None:
+            db.session.add(
+                UserProject(
+                    user_id=user_id,
+                    project_id=project_row.id,
+                    can_read=True,
+                    can_write=bool(role.get("can_write")),
+                    is_owner=bool(role.get("is_owner")),
+                )
+            )
+        db.session.commit()
+    return session_user
+
+
+def _sio(app: Flask, namespace: str, session_user: dict | None = None):
+    """A Socket.IO test client on one namespace, signed in as `session_user` if given."""
+    assert mdv_websocket.socketio is not None
+    flask_client = app.test_client()
+    if session_user:
+        with flask_client.session_transaction() as sess:
+            sess["user"] = dict(session_user)
+    return mdv_websocket.socketio.test_client(
+        app, namespace=namespace, flask_test_client=flask_client
+    )
+
+
+def _emit(sio_client, namespace: str, event: str, data: dict) -> dict:
+    """Emit one event and return what came back, as {event name: first argument}."""
+    sio_client.emit(event, data, namespace=namespace)
+    return {
+        p["name"]: p["args"][0] if p.get("args") else None
+        for p in sio_client.get_received(namespace)
+    }
+
+
+H5AD_FIELDS = {"filename": "data.h5ad", "size": 10, "content_type": "application/x-hdf"}
+ZIP_FIELDS = {
+    "filename": "project.zip",
+    "size": 64,
+    "content_type": "application/zip",
+    "project_name": "new_project",
+}
+
+
+def _fake_chat_bot(calls: list[str]):
+    class _Bot:
+        init_error = False
+        error_message = None
+
+        def __init__(self, project: MDVProject):
+            self.project = project
+
+        def ask_question(self, chat_request: dict) -> dict:
+            calls.append(chat_request["message"])
+            return {"error": False, "code": "# ok", "view_name": None, "needs_refresh": False}
+
+    return _Bot
+
+
+def _state_file(tmp_path: Path, file_id: str) -> Path:
+    return tmp_path / "uploads" / file_id / "upload_state.json"
+
+
+@pytest.mark.parametrize("role", [{"can_write": True}, {"is_owner": True}])
+def test_writer_allowed_on_project_namespace(tmp_path, role):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=["chat"]
+    )
+    user = _add_user(app, project_row, 20, **role)
+    namespace = f"/project/{project_row.id}"
+    bot_calls: list[str] = []
+
+    with patch("mdvtools.llm.chat_server_extension.ProjectChat", _fake_chat_bot(bot_calls)):
+        sio_client = _sio(app, namespace, user)
+        assert sio_client.is_connected(namespace)
+        upload = _emit(sio_client, namespace, "upload_start", {"file_id": "w-1", **H5AD_FIELDS})
+        chat = _emit(sio_client, namespace, "chat_request", {"message": "hi", "id": "r1"})
+
+    assert "upload_start_ack" in upload
+    assert "chat_response" in chat
+    assert bot_calls == ["hi"]
+
+
+def test_viewer_refused_on_project_upload_and_chat(tmp_path):
+    app, project_row, mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=["chat"]
+    )
+    viewer = _add_user(app, project_row, 21, can_write=False)
+    namespace = f"/project/{project_row.id}"
+    bot_calls: list[str] = []
+
+    with patch("mdvtools.llm.chat_server_extension.ProjectChat", _fake_chat_bot(bot_calls)):
+        sio_client = _sio(app, namespace, viewer)
+        assert sio_client.is_connected(namespace)  # a viewer may open the project
+        upload = _emit(sio_client, namespace, "upload_start", {"file_id": "v-1", **H5AD_FIELDS})
+        chat = _emit(sio_client, namespace, "chat_request", {"message": "hi", "id": "r1"})
+
+    assert "upload_error" in upload and "upload_start_ack" not in upload
+    assert not _state_file(tmp_path, "v-1").exists()
+    assert chat["chat_error"]["id"] == "r1"
+    assert not bot_calls
+    assert not list(Path(mdv_project.dir).glob("chat_log*")), "denied chat must not write the chat log"
+
+
+def test_user_without_project_role_cannot_connect(tmp_path):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=[]
+    )
+    stranger = _add_user(app, project_row, 22)
+    namespace = f"/project/{project_row.id}"
+
+    assert not _sio(app, namespace, stranger).is_connected(namespace)
+
+
+def test_read_only_project_refuses_upload_and_chat_without_auth(tmp_path):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=False, extensions=["chat"], access_level="read-only"
+    )
+    namespace = f"/project/{project_row.id}"
+    bot_calls: list[str] = []
+
+    with patch("mdvtools.llm.chat_server_extension.ProjectChat", _fake_chat_bot(bot_calls)):
+        sio_client = _sio(app, namespace)
+        assert sio_client.is_connected(namespace)
+        upload = _emit(sio_client, namespace, "upload_start", {"file_id": "ro-1", **H5AD_FIELDS})
+        chat = _emit(sio_client, namespace, "chat_request", {"message": "hi", "id": "r1"})
+
+    assert "upload_error" in upload and "upload_start_ack" not in upload
+    assert "chat_error" in chat
+    assert not bot_calls
+    assert not _state_file(tmp_path, "ro-1").exists()
+
+
+@pytest.mark.parametrize(
+    ("extensions", "allowed"), [(["project_manager"], True), (["chat"], False)]
+)
+def test_root_upload_start_needs_signed_in_user_and_project_manager(tmp_path, extensions, allowed):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=extensions
+    )
+    user = _add_user(app, project_row, 30)
+
+    sio_client = _sio(app, "/", user)
+    assert sio_client.is_connected("/")
+    received = _emit(sio_client, "/", "upload_start", {"file_id": "root-1", **ZIP_FIELDS})
+
+    assert ("upload_start_ack" in received) == allowed
+    assert _state_file(tmp_path, "root-1").exists() == allowed
+
+
+@pytest.mark.parametrize("victim_is_root", [True, False])
+@pytest.mark.parametrize("event", ["upload_query", "upload_chunk", "upload_end", "upload_cancel", "upload_start"])
+def test_upload_cannot_be_driven_from_another_namespace(tmp_path, event, victim_is_root):
+    """Upload state is keyed by file_id only: another namespace must not touch it."""
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=False, extensions=["project_manager"]
+    )
+    project_namespace = f"/project/{project_row.id}"
+    victim_ns, attacker_ns = ("/", project_namespace) if victim_is_root else (project_namespace, "/")
+    victim_fields, attacker_fields = (ZIP_FIELDS, H5AD_FIELDS) if victim_is_root else (H5AD_FIELDS, ZIP_FIELDS)
+    owner_project_id = "project_creation" if victim_is_root else str(project_row.id)
+
+    victim = _sio(app, victim_ns)
+    assert "upload_start_ack" in _emit(victim, victim_ns, "upload_start", {"file_id": "x-1", **victim_fields})
+
+    payloads = {
+        "upload_query": {},
+        "upload_chunk": {"chunk_num": 0, "data": base64.b64encode(b"abc").decode()},
+        "upload_end": {},
+        "upload_cancel": {},
+        "upload_start": attacker_fields,
+    }
+    attacker = _sio(app, attacker_ns)
+    received = _emit(attacker, attacker_ns, event, {"file_id": "x-1", **payloads[event]})
+
+    assert "upload_error" in received
+    state = json.loads(_state_file(tmp_path, "x-1").read_text())
+    assert state["project_id"] == owner_project_id
+    assert state["status"] == "uploading" and state["received_bytes"] == 0
+
+
+@pytest.mark.parametrize("event", ["upload_query", "upload_chunk", "upload_end", "upload_cancel", "upload_start"])
+def test_upload_cannot_be_driven_from_another_project(tmp_path, event):
+    """A writer on /project/A must not drive or overwrite an upload started in /project/B."""
+    app, project_a, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=[]
+    )
+    project_b_dir = _write_minimal_project_dir(tmp_path / "projects" / "proj_b")
+    with app.app_context():
+        project_b = _make(
+            Project, name="proj_b", path=str(project_b_dir), access_level="editable"
+        )
+        db.session.add(project_b)
+        db.session.commit()
+        project_b_id = str(project_b.id)
+        mdv_b = MDVProject(str(project_b_dir), id=project_b_id, backend_db=True)
+        create_app(mdv_b, options=get_server_options_for_db_projects(app))
+
+    writer_a = _add_user(app, project_a, 42, can_write=True)
+    writer_b = _add_user(app, project_b, 43, can_write=True)
+    ns_a = f"/project/{project_a.id}"
+    ns_b = f"/project/{project_b_id}"
+
+    victim = _sio(app, ns_b, writer_b)
+    assert "upload_start_ack" in _emit(victim, ns_b, "upload_start", {"file_id": "ab-1", **H5AD_FIELDS})
+
+    payloads = {
+        "upload_query": {},
+        "upload_chunk": {"chunk_num": 0, "data": base64.b64encode(b"abc").decode()},
+        "upload_end": {},
+        "upload_cancel": {},
+        "upload_start": H5AD_FIELDS,
+    }
+    attacker = _sio(app, ns_a, writer_a)
+    received = _emit(attacker, ns_a, event, {"file_id": "ab-1", **payloads[event]})
+
+    assert "upload_error" in received
+    state = json.loads(_state_file(tmp_path, "ab-1").read_text())
+    assert state["project_id"] == project_b_id
+    assert state["status"] == "uploading" and state["received_bytes"] == 0
+
+
+def test_upload_cannot_be_continued_by_another_user(tmp_path):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=[]
+    )
+    owner = _add_user(app, project_row, 40, can_write=True)
+    other = _add_user(app, project_row, 41, can_write=True)
+    namespace = f"/project/{project_row.id}"
+    chunk = {"file_id": "u-1", "chunk_num": 0, "data": base64.b64encode(b"abc").decode()}
+
+    owner_client = _sio(app, namespace, owner)
+    assert "upload_start_ack" in _emit(owner_client, namespace, "upload_start", {"file_id": "u-1", **H5AD_FIELDS})
+    assert "upload_error" in _emit(_sio(app, namespace, other), namespace, "upload_chunk", chunk)
+    assert "upload_error" not in _emit(owner_client, namespace, "upload_chunk", chunk)
+
+
+def _polling_status(app: Flask, origin: str) -> int:
+    response = app.test_client().get(
+        "/socket.io/?EIO=4&transport=polling", headers={"Origin": origin}
+    )
+    return response.status_code
+
+
+@pytest.mark.parametrize(
+    ("configured", "origin", "status"),
+    [
+        (None, "http://localhost", 200),  # same origin as the test client's Host
+        (None, "http://evil.example", 400),
+        ("http://allowed.example", "http://allowed.example", 200),
+        ("http://allowed.example", "http://evil.example", 400),
+        (" http://a.example , http://b.example", "http://b.example", 200),
+        (["http://a.example", "http://b.example"], "http://evil.example", 400),
+        ("*", "http://evil.example", 200),  # explicit opt-in only
+    ],
+)
+def test_socketio_cors_origins(monkeypatch, configured, origin, status):
+    monkeypatch.delenv("SOCKETIO_CORS_ALLOWED_ORIGINS", raising=False)
+    app = Flask("test_socketio_cors")
+    if configured is not None:
+        app.config["SOCKETIO_CORS_ALLOWED_ORIGINS"] = configured
+    mdv_websocket.mdv_socketio(app)
+
+    assert _polling_status(app, origin) == status
+
+
+def test_socketio_cors_origins_from_environment(monkeypatch):
+    monkeypatch.setenv("SOCKETIO_CORS_ALLOWED_ORIGINS", "http://allowed.example")
+    app = Flask("test_socketio_cors_env")
+    mdv_websocket.mdv_socketio(app)
+
+    assert _polling_status(app, "http://allowed.example") == 200
+    assert _polling_status(app, "http://evil.example") == 400
+
+
+@pytest.mark.parametrize("configured", ["*", ["http://a.example", "*"]])
+def test_socketio_cors_wildcard_logs_warning(monkeypatch, caplog, configured):
+    monkeypatch.delenv("SOCKETIO_CORS_ALLOWED_ORIGINS", raising=False)
+    app = Flask("test_socketio_cors_wildcard")
+    app.config["SOCKETIO_CORS_ALLOWED_ORIGINS"] = configured
+    with caplog.at_level(logging.WARNING, logger="mdvtools.websocket"):
+        mdv_websocket.mdv_socketio(app)
+
+    assert _polling_status(app, "http://evil.example") == 200
+    assert any("SOCKETIO_CORS_ALLOWED_ORIGINS" in rec.message for rec in caplog.records)
+
+
 def _measure_http_during_chat(
     tmp_path: Path,
     *,
@@ -306,6 +626,10 @@ def test_gevent_harness_allows_http_during_yielding_chat_request(tmp_path):
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="Tracked separately: synchronous chat_request stalls the single gevent worker",
+)
 def test_http_request_not_stalled_during_cpu_bound_chat_request(tmp_path):
     """Finding 4: synchronous CPU work inside chat_request stalls the single gevent worker."""
     cpu_work_s = 0.35

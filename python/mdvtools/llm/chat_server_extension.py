@@ -12,13 +12,13 @@ from mdvtools.mdvproject import MDVProject
 from mdvtools.project_router import ProjectBlueprintProtocol
 # from mdvtools.dbutils.config import config
 from flask import Flask, request
-from flask_socketio import join_room, leave_room
+from flask_socketio import emit, join_room, leave_room
 from mdvtools.logging_config import get_logger
 from mdvtools.llm.chatlog import log_chat_item
 from mdvtools.llm.datasource_roles import build_chat_datasource_catalog
 from mdvtools.llm.llm_providers import discover_models
 from mdvtools.server_extension import MDVProjectServerExtension
-from mdvtools.auth.authutils import is_authenticated
+from mdvtools.auth.authutils import can_edit_project
 
 logger = get_logger(__name__)
 logger.info("chat server extension loading...")
@@ -33,19 +33,6 @@ class MDVProjectChatServerExtension(MDVProjectServerExtension):
         from mdvtools.websocket import socketio
         if socketio is None:
             raise Exception("socketio is not initialized")
-        @socketio.on("connect", namespace=f"/project/{project.id}")
-        def chat_connect():
-            """
-            Handle WebSocket connections for the chat extension.
-            This could be used to initialize a chat session or perform other setup tasks.
-            We should check authentication here,
-            **nb the coupling of sockets and "chat" should be removed.**
-            """
-            ok, reason = is_authenticated(project_id=project.id)
-            if not ok:
-                if reason:
-                    logger.info("WebSocket connect rejected: %s", reason)
-                return False
         bot: Optional[ProjectChatProtocol] = None
         @project_bp.route("/chat_init", access_level='editable', methods=["POST"])
         def chat_init():
@@ -85,13 +72,21 @@ class MDVProjectChatServerExtension(MDVProjectServerExtension):
 
         @socketio.on("chat_request", namespace=f"/project/{project.id}")
         def chat(data):
-            ok, _reason = is_authenticated(project_id=project.id)
+            # Same bar as /chat_init: chat can write views, so a viewer is refused.
+            ok, reason = can_edit_project(project.id, backend_db=project.backend_db)
             if not ok:
+                emit(
+                    "chat_error",
+                    {
+                        "message": reason or "Write access required.",
+                        "error": True,
+                        "id": data.get("id") if isinstance(data, dict) else None,
+                    },
+                )
                 return
 
             nonlocal bot
             sid = request.sid # type: ignore - flask_socketio.request.sid
-            # todo - auth (via custom decorator? see comments above)
 
             message = data.get("message")
             id = data.get("id")

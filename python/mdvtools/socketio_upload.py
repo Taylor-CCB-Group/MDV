@@ -3,15 +3,15 @@ import json
 import uuid
 import threading
 import tempfile
-import time
 import shutil
 import base64
 from datetime import datetime, timedelta, timezone
-from flask import Flask, request
+from flask import Flask, current_app, session
 from flask_socketio import SocketIO, emit
 from werkzeug.utils import secure_filename
 from typing import Dict, Optional, Any, List
 
+from mdvtools.auth.authutils import can_edit_project, is_authenticated
 from mdvtools.mdvproject import MDVProject
 from mdvtools.file_processing import datasource_processing, validate_datasource, anndata_processing, validate_anndata, mdv_project_processing, validate_mdv_project
 
@@ -60,9 +60,9 @@ class FileUploadManager:
         upload_log(f"FileUploadManager initialized. Base temp dir: {self.base_temp_dir}, TTL: {self.upload_ttl}")
         
         # Start background workers
+        self.cleanup_stop_event = threading.Event()
         self.worker_thread = threading.Thread(target=self._process_queue, daemon=True)
         self.worker_thread.start()
-        self.cleanup_stop_event = threading.Event()
         self.cleanup_thread = threading.Thread(target=self._cleanup_abandoned_uploads, daemon=True)
         self.cleanup_thread.start()
 
@@ -285,7 +285,7 @@ class FileUploadManager:
 
     def _process_queue(self):
         """Background worker to process uploaded files."""
-        while True:
+        while not self.cleanup_stop_event.is_set():
             processing_info = None
             with self.lock:
                 if self.processing_queue:
@@ -413,7 +413,7 @@ class FileUploadManager:
                     except Exception as emit_error:
                         upload_log(f"Failed to emit error for {file_id}: {emit_error}")
             else:
-                time.sleep(1.0)
+                self.cleanup_stop_event.wait(1.0)
 
     def _cleanup_abandoned_uploads(self):
         """Periodically clean up expired uploads."""
@@ -459,7 +459,79 @@ class FileUploadManager:
         except Exception as e:
             upload_log(f"Error notifying client {sid}: {e}")
 
-class ProjectCreationUploadAPI:
+def _session_user_id() -> Optional[int]:
+    """The signed-in user's id when auth is enabled, else None."""
+    if not current_app.config.get("ENABLE_AUTH", False):
+        return None
+    return (session.get("user") or {}).get("id")
+
+
+def _uploader_extra_data() -> Dict[str, Any]:
+    """Upload state recording who started the upload, so only they can continue it."""
+    user_id = _session_user_id()
+    return {} if user_id is None else {'uploader_user_id': user_id}
+
+
+class _GuardedUploadAPI:
+    """Authorisation shared by the upload event handlers of a Socket.IO namespace.
+
+    Upload state is keyed by file_id alone, so besides checking the caller's
+    permission, an event naming an existing upload is refused unless that upload was
+    started in this namespace (and, with auth enabled, by this user). Otherwise a
+    user with write access to one project could finish an upload into another.
+    """
+
+    upload_manager: FileUploadManager
+    upload_project_id: str  # the project_id recorded in upload state
+
+    def _authorize(self) -> tuple[bool, Optional[str]]:
+        raise NotImplementedError
+
+    def _refused(self, data: Any) -> bool:
+        """Emit upload_error and return True when the event must not be handled."""
+        file_id = data.get('file_id') if isinstance(data, dict) else None
+        reason = self._denial_reason(file_id)
+        if reason:
+            emit('upload_error', {'file_id': file_id, 'message': reason})
+        return reason is not None
+
+    def _denial_reason(self, file_id: Any) -> Optional[str]:
+        try:
+            ok, reason = self._authorize()
+        except Exception as e:
+            upload_log(f"Upload authorisation failed: {e}")
+            return "Authorisation failed."
+        if not ok:
+            return reason or "Not authorised."
+        if not file_id:
+            return None
+        if not isinstance(file_id, str):
+            return "Invalid file_id."
+        try:
+            state = self.upload_manager._load_upload_state(file_id)
+        except ValueError:
+            return "Invalid file_id."
+        if state is None:
+            return None
+        if str(state.get('project_id')) != str(self.upload_project_id):
+            return "This upload belongs to another project."
+        user_id = _session_user_id()
+        if user_id is not None and state.get('uploader_user_id') != user_id:
+            return "This upload belongs to another user."
+        return None
+
+
+def _can_create_projects() -> tuple[bool, Optional[str]]:
+    """Same bar as the HTTP /import_project route: signed in, with project_manager enabled."""
+    ok, reason = is_authenticated()
+    if not ok:
+        return (False, reason)
+    if "project_manager" not in (current_app.config.get("extensions") or []):
+        return (False, "Project creation is not enabled.")
+    return (True, None)
+
+
+class ProjectCreationUploadAPI(_GuardedUploadAPI):
     """SocketIO-based file upload API for creating new projects (zip uploads)."""
     
     def __init__(self, app: Flask, socketio: SocketIO, upload_manager: FileUploadManager):
@@ -467,17 +539,33 @@ class ProjectCreationUploadAPI:
         self.socketio = socketio
         self.upload_manager = upload_manager
         self.namespace = "/"  # Use main namespace for project creation
+        self.upload_project_id = "project_creation"
         
         # Register event handlers
         self._register_upload_events()
         upload_log(f"ProjectCreationUploadAPI initialized for project creation uploads")
 
+    def _authorize(self) -> tuple[bool, Optional[str]]:
+        return _can_create_projects()
+
     def _register_upload_events(self):
         """Register SocketIO event handlers for project creation upload operations."""
-        
+
+        @self.socketio.on('connect', namespace=self.namespace)
+        def handle_connect():
+            try:
+                ok, _reason = is_authenticated()
+            except Exception as e:
+                upload_log(f"Connect rejected, auth check failed: {e}")
+                return False
+            if not ok:
+                return False
+
         @self.socketio.on('upload_query', namespace=self.namespace)
         def handle_upload_query(data):
             """Handle upload status query for project creation."""
+            if self._refused(data):
+                return
             file_id = data.get('file_id')
             if not file_id:
                 emit('upload_error', {'message': 'file_id required for query'})
@@ -515,6 +603,8 @@ class ProjectCreationUploadAPI:
         @self.socketio.on('upload_start', namespace=self.namespace)
         def handle_upload_start(data):
             """Handle upload start for project creation."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id') or str(uuid.uuid4())
                 filename = secure_filename(data.get('filename', f'file_{file_id}'))
@@ -529,7 +619,7 @@ class ProjectCreationUploadAPI:
                     })
                     return
                 
-                extra_data = {}
+                extra_data = _uploader_extra_data()
                 
                 # Validate MDV project zip file
                 try:
@@ -575,6 +665,8 @@ class ProjectCreationUploadAPI:
         @self.socketio.on('upload_chunk', namespace=self.namespace)
         def handle_upload_chunk(data):
             """Handle file chunk upload for project creation."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id')
                 chunk_num = int(data.get('chunk_num', 0))
@@ -611,6 +703,8 @@ class ProjectCreationUploadAPI:
         @self.socketio.on('upload_end', namespace=self.namespace)
         def handle_upload_end(data):
             """Handle upload completion for project creation."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -647,6 +741,8 @@ class ProjectCreationUploadAPI:
         @self.socketio.on('upload_cancel', namespace=self.namespace)
         def handle_upload_cancel(data):
             """Handle upload cancellation for project creation."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -666,7 +762,7 @@ class ProjectCreationUploadAPI:
             """Handle ping for connection testing."""
             emit('pong', {'message': 'pong'})
 
-class UploadSocketAPI:
+class UploadSocketAPI(_GuardedUploadAPI):
     """SocketIO-based file upload API for a specific project."""
     
     def __init__(self, project: MDVProject, socketio: SocketIO, upload_manager: FileUploadManager):
@@ -674,10 +770,14 @@ class UploadSocketAPI:
         self.socketio = socketio
         self.upload_manager = upload_manager
         self.namespace = f"/project/{project.id}"
-        
+        self.upload_project_id = project.id
+
         # Register event handlers
         self._register_upload_events()
         upload_log(f"UploadSocketAPI initialized for project {project.id}")
+
+    def _authorize(self) -> tuple[bool, Optional[str]]:
+        return can_edit_project(self.project.id, backend_db=self.project.backend_db)
 
     def _register_upload_events(self):
         """Register SocketIO event handlers for upload operations."""
@@ -685,6 +785,8 @@ class UploadSocketAPI:
         @self.socketio.on('upload_query', namespace=self.namespace)
         def handle_upload_query(data):
             """Handle upload status query."""
+            if self._refused(data):
+                return
             file_id = data.get('file_id')
             if not file_id:
                 emit('upload_error', {'message': 'file_id required for query'})
@@ -716,13 +818,15 @@ class UploadSocketAPI:
         @self.socketio.on('upload_start', namespace=self.namespace)
         def handle_upload_start(data):
             """Handle upload start."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id') or str(uuid.uuid4())
                 filename = secure_filename(data.get('filename', f'file_{file_id}'))
                 total_size = int(data.get('size', 0))
                 content_type = data.get('content_type', 'application/octet-stream')
                 
-                extra_data = {}
+                extra_data = _uploader_extra_data()
                 
                 # Validation based on content type
                 if _is_tabular_datasource_upload(content_type, filename):
@@ -779,6 +883,8 @@ class UploadSocketAPI:
         @self.socketio.on('upload_chunk', namespace=self.namespace)
         def handle_upload_chunk(data):
             """Handle file chunk upload."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id')
                 chunk_num = int(data.get('chunk_num', 0))
@@ -815,6 +921,8 @@ class UploadSocketAPI:
         @self.socketio.on('upload_end', namespace=self.namespace)
         def handle_upload_end(data):
             """Handle upload completion."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -851,6 +959,8 @@ class UploadSocketAPI:
         @self.socketio.on('upload_cancel', namespace=self.namespace)
         def handle_upload_cancel(data):
             """Handle upload cancellation."""
+            if self._refused(data):
+                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -891,30 +1001,36 @@ def initialize_socketio_upload(app: Flask, base_temp_dir: Optional[str] = None) 
     """
     global _upload_manager, _socketio_instance, _project_creation_api
     
-    if _upload_manager is not None:
-        upload_log("Upload system already initialized")
-        return _upload_manager
-    
     # Get the SocketIO instance from the app extensions
     # This assumes mdv_socketio(app) was called first
     if hasattr(app, 'extensions') and 'socketio' in app.extensions:
-        _socketio_instance = app.extensions['socketio']
+        socketio_instance = app.extensions['socketio']
     else:
         # Fallback: try to import from mdvtools.websocket
         try:
             from mdvtools.websocket import socketio as imported_socketio
-            _socketio_instance = imported_socketio
+            socketio_instance = imported_socketio
             upload_log("Retrieved SocketIO instance from mdvtools.websocket")
         except ImportError:
             raise RuntimeError("SocketIO not found. Make sure mdv_socketio(app) is called before initialize_socketio_upload(app)")
     
-    if _socketio_instance is None:
+    if socketio_instance is None:
         raise RuntimeError("SocketIO instance not available. Call mdv_socketio(app) first.")
-    
-    _upload_manager = FileUploadManager(app, _socketio_instance, base_temp_dir)
+
+    if _upload_manager is not None:
+        if _socketio_instance is socketio_instance:
+            upload_log("Upload system already initialized")
+            return _upload_manager
+        # Left over from an app with a different SocketIO instance: replace it.
+        upload_log("Replacing upload system bound to a different SocketIO instance")
+        _upload_manager.cleanup_stop_event.set()
+        _upload_projects_map.clear()
+
+    _socketio_instance = socketio_instance
+    _upload_manager = FileUploadManager(app, socketio_instance, base_temp_dir)
     
     # Initialize project creation upload API for the main namespace
-    _project_creation_api = ProjectCreationUploadAPI(app, _socketio_instance, _upload_manager)
+    _project_creation_api = ProjectCreationUploadAPI(app, socketio_instance, _upload_manager)
     
     upload_log("SocketIO upload system initialized successfully")
     return _upload_manager

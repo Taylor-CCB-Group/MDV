@@ -53,7 +53,6 @@ def create_flask_app(config_name=None):
         # Set a default for testing to avoid startup errors.
         app.config['DEFAULT_AUTH_METHOD'] = 'dummy'
 
-    mdv_socketio(app)
     # this was causing a number of issues with various routes, changing this here seems to be the best way to fix it
     # as there isn't a clear single point of front-end that would consistently guarantee fixing it
     app.url_map.strict_slashes = False
@@ -72,7 +71,10 @@ def create_flask_app(config_name=None):
     except Exception as e:
         logger.exception(f"Error loading configuration: {e}")
         raise e
-    
+
+    # After load_config: the CORS origins come from its config.
+    mdv_socketio(app)
+
     try:
         logger.info("Creating base directory")
         create_base_directory(app)
@@ -270,6 +272,7 @@ def load_config(app, config_name=None, enable_auth=False):
             app.config['upload_folder'] = config.get('upload_folder', '')
             app.config['projects_base_dir'] = config.get('projects_base_dir', '')
             app.config['db_host'] = config.get('db_container', '')
+            app.config['SOCKETIO_CORS_ALLOWED_ORIGINS'] = os.getenv('SOCKETIO_CORS_ALLOWED_ORIGINS') or config.get('SOCKETIO_CORS_ALLOWED_ORIGINS')
             # Control expensive per-file database sync during project serve
             sync_env = os.getenv('ENABLE_FILE_SYNC')
             if sync_env is not None:

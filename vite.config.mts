@@ -311,14 +311,12 @@ const proxy = [
     "/secondary_logo",
     // biome-ignore lint/performance/noAccumulatingSpread: don't care about performance in vite config
 ].reduce((acc, route) => ({ ...acc, [route]: proxyOptions }), {}) as Record<string, ProxyOptions>;
-// (failed) attempt to let this proxy without cors_allowed_origins wildcard on server
-// using more specific socketio in python for now
+// The Flask Socket.IO server only accepts same-origin requests by default: Origin must
+// match the Host header. So Host is left as the Vite dev server's (no changeOrigin).
+// xfwd would send `X-Forwarded-Proto: ws` on upgrades, which does not match an http Origin.
 proxy["/socket.io"] = {
     target: flaskURL.replace("http:", "ws:"),
-    changeOrigin: true,
     ws: true,
-    // rewriteWsOrigin: true, // copilot says this is not needed in the current version of socket.io
-    // ^^ not helping either way...
 };
 
 export default defineConfig(async (): Promise<UserConfig> => {
