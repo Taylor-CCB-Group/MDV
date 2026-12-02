@@ -98,14 +98,15 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
     const sourceStore = existing ? cm.dsIndex[existing.cells]?.dataStore : undefined;
     const source = cells ?? (sourceStore ? cellsOf(sourceStore) : undefined);
     const regions = source?.regions ?? (existing?.region ? [existing.region] : []);
-    // a create still computing when the dialog closes is abandoned, not added to the view
+    // a create still computing when the dialog closes is abandoned, not added to the view;
+    // set on mount too, as StrictMode runs the cleanup once before mounting again
     const closed = useRef(false);
-    useEffect(
-        () => () => {
+    useEffect(() => {
+        closed.current = false;
+        return () => {
             closed.current = true;
-        },
-        [],
-    );
+        };
+    }, []);
 
     const unit = useFrameUnit(existing?.cells ?? cells?.name, region || undefined);
 
