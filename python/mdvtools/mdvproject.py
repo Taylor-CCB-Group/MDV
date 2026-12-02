@@ -385,6 +385,13 @@ class MDVProject:
 
     @computed_graph.setter
     def computed_graph(self, value: dict):
+        self.check_computed_graph_replaceable(value)
+        save_json(self.computedgraphfile, value, self.safe_file_save)
+
+    def check_computed_graph_replaceable(self, value) -> None:
+        """Raise ValueError unless `value` is a valid graph that may replace the stored one:
+        a graph saved by a newer MDV (a higher schema version) is never replaced by an older one.
+        """
         check_computed_graph(value)
         current = self.computed_graph
         current_version = current.get("schemaVersion") if isinstance(current, dict) else None
@@ -393,7 +400,6 @@ class MDVProject:
                 f"The computed graph was saved by a newer MDV (schema version {current_version}); "
                 f"not replacing it with version {value['schemaVersion']}"
             )
-        save_json(self.computedgraphfile, value, self.safe_file_save)
 
     def set_editable(self, edit=True):
         unwritable_paths = self.unwritable_paths
@@ -2468,7 +2474,7 @@ class MDVProject:
         # Absent (an older frontend, or one that could not read the stored graph): left alone.
         graph = state.get("computed_graph")
         if graph is not None:
-            check_computed_graph(graph)
+            self.check_computed_graph_replaceable(graph)
         # update/add or view
         # view will be deleted if view is null
         if state.get("currentView"):

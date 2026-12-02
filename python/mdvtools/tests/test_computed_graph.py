@@ -90,6 +90,20 @@ def test_a_graph_from_a_newer_mdv_is_not_replaced_by_an_older_one(tmp_path):
     assert project.computed_graph == graph("future", version=2)
 
 
+def test_a_save_with_an_older_graph_writes_nothing(tmp_path):
+    project = MDVProject(str(tmp_path / "p"))
+    project.computed_graph = graph("future", version=2)
+    view = {"dataSources": {}, "initialCharts": {}}
+    with pytest.raises(ValueError, match="newer MDV"):
+        project.save_state({"currentView": "v", "view": view, "computed_graph": graph("past", version=1)})
+    assert "v" not in project.views
+    assert project.computed_graph == graph("future", version=2)
+    # the same version, or no graph at all, saves as before
+    project.save_state({"currentView": "v", "view": view, "computed_graph": graph("next", version=2)})
+    assert "v" in project.views
+    assert project.computed_graph == graph("next", version=2)
+
+
 # --- through the server: what the frontend does ------------------------------------------------
 
 @pytest.fixture

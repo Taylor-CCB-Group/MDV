@@ -26,6 +26,7 @@ import {
 } from "@/react/spatialdata/host_overlay_ids";
 import { flattenLayerTree, projectLayerTreeDrop } from "@/react/spatialdata/layer_tree";
 import {
+    createMdvHostLayerResolver,
     createRenderStackLayerInputsCache,
     resolveCachedHostDeckLayers,
     syncRenderStackLayerInputs,
@@ -885,5 +886,28 @@ describe("computed element entries", () => {
         const ids = stack.entries.map((e) => e.id);
         expect(ids.indexOf(image ?? "")).toBe(ids.indexOf(computed ?? "") + 1);
         expect(ids.indexOf(image ?? "")).toBeLessThan(ids.indexOf(deckHostLayerId(DECK_OVERLAY_IDS[0])));
+    });
+
+    test("resolve by host id: deck overlays to MDV's layers, computed entries to theirs", () => {
+        const stack = createHostOnlyRenderStack();
+        const id = insertComputedRenderStackEntry(stack, "patches_grid") ?? "";
+        const computedEntry = findRenderStackEntry(stack, id);
+        const scatterEntry = findRenderStackEntry(stack, deckHostLayerId("scatter"));
+        const scatter = fakeDeckLayer("scatter").sourceLayer;
+        const patches = fakeDeckLayer(id).sourceLayer;
+        const resolve = createMdvHostLayerResolver(
+            { grey_scatter: null, scatter, density: null, gate_display: null, selection: null, gate_labels: null },
+            { [id]: patches },
+        );
+        expect(scatterEntry?.kind === "host" && resolve(scatterEntry)).toBe(scatter);
+        expect(computedEntry?.kind === "host" && resolve(computedEntry)).toBe(patches);
+        const unknown = {
+            kind: "host" as const,
+            id: "computed:gone",
+            visible: true,
+            source: { hostLayerId: "computed:gone" },
+            props: {},
+        };
+        expect(resolve(unknown)).toBeNull();
     });
 });

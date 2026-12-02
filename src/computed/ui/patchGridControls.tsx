@@ -86,6 +86,8 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
         size: params.data.size,
         stride: params.data.stride,
         minCells: params.data.minCells,
+        resolution: params.data.resolution,
+        live: spec.live,
     };
 }
 

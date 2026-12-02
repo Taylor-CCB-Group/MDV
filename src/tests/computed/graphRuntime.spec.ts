@@ -197,6 +197,19 @@ describe("ComputedGraphRuntime", () => {
         expect(rt.isObserved("s2")).toBe(true);
     });
 
+    test("a node removed and re-added with another op computes with the new op", async () => {
+        const { rt, observe, done } = setup(sumNode("n", 2));
+        const release = observe("n");
+        await done("n");
+        release();
+        rt.removeNode("n");
+        rt.addNode(sumNode("s", 1));
+        rt.addNode(addNode("n", "s"));
+        observe("n");
+        await done("n");
+        expect(rt.run("n")?.result).toBe(7);
+    });
+
     test("an invalid edit throws and leaves the graph as it was", () => {
         const { rt } = setup(sumNode(), addNode("a", "s"));
         const before = rt.graph;

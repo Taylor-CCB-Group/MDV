@@ -3,7 +3,7 @@ import { Matrix4 } from "@math.gl/core";
 import type { RenderStack, RenderStackHostEntry } from "@spatialdata/layers";
 import { walkRenderStackEntries } from "@spatialdata/layers";
 import { PolygonLayer } from "deck.gl";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { outputTable } from "@/computed/computedSpec";
 import type { ProjectComputed } from "@/computed/derivedDataSources";
 import type DataStore from "@/datastore/DataStore";
@@ -45,17 +45,23 @@ export function useFrameToChartMatrix(
     region: string | undefined,
     dataToWorld: Matrix4,
 ): Matrix4 | undefined {
-    const [frame, setFrame] = useState<{ toAnalysis: readonly number[] }>();
+    // kept with what it was resolved for, so a frame for another store or region is never used
+    const [resolved, setResolved] = useState<{
+        dataStore: DataStore;
+        region: string | undefined;
+        frame: { toAnalysis: readonly number[] };
+    }>();
     useEffect(() => {
         let current = true;
         resolveAnalysisFrame(dataStore, region).then(
-            (f) => current && setFrame(f),
+            (frame) => current && setResolved({ dataStore, region, frame }),
             (e) => console.error("Computed layers: no analysis frame for this chart", e),
         );
         return () => {
             current = false;
         };
     }, [dataStore, region]);
+    const frame = resolved?.dataStore === dataStore && resolved.region === region ? resolved.frame : undefined;
     return useMemo(() => frame && frameToChartMatrix(frame, dataToWorld), [frame, dataToWorld]);
 }
 
@@ -106,14 +112,21 @@ export function useComputedElementLayers(
     });
     const tablesKey = [...new Set(tables.filter((t) => t !== undefined))].sort().join("\0");
 
-    // hold each table while a layer draws it
+    // hold each table while a layer draws it: the new set is acquired before the old is released,
+    // so a table in both keeps its binding (and the result it has applied) across the change
+    const held = useRef<(() => void)[]>([]);
     useEffect(() => {
-        if (!computed || !tablesKey) return;
-        const releases = tablesKey.split("\0").map((name) => computed.acquire(name).release);
-        return () => {
-            for (const release of releases) release();
-        };
+        const previous = held.current;
+        held.current = computed && tablesKey ? tablesKey.split("\0").map((name) => computed.acquire(name).release) : [];
+        for (const release of previous) release();
     }, [computed, tablesKey]);
+    useEffect(
+        () => () => {
+            for (const release of held.current) release();
+            held.current = [];
+        },
+        [],
+    );
 
     const stores = tables.map((name) => (name ? host.dsIndex[name]?.dataStore : undefined));
     const filterVersion = useFilterVersion(stores);
@@ -126,7 +139,8 @@ export function useComputedElementLayers(
             ? quadGeometry(computed?.binding(name)?.applied, draw === "shapes" ? "shapes" : "tiles")
             : undefined;
         return {
-            id: entry.id,
+            // keyed as `createMdvHostLayerResolver` looks them up
+            id: entry.source.hostLayerId,
             store: store && geometry && geometry.length === store.size * 8 ? store : undefined,
             geometry,
             opacity: typeof opacity === "number" ? opacity : DEFAULT_COMPUTED_OPACITY,
@@ -209,7 +223,8 @@ function useFilterVersion(stores: (DataStore | undefined)[]): number {
             if (!store) continue;
             const id = `computed-element-layer-${nextListenerId++}`;
             store.addListener(id, (type: string) => {
-                if (type === "filtered" || type === "data_changed") setVersion((v) => v + 1);
+                if (type === "filtered" || type === "data_changed" || type === "column_removed")
+                    setVersion((v) => v + 1);
             });
             listeners.push([store, id]);
         }

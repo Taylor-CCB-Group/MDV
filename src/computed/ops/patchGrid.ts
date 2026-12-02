@@ -81,6 +81,9 @@ export type PatchGridNodeOptions = {
     size: number;
     stride?: number;
     minCells?: number;
+    /** Kept when a node is rebuilt from its spec; no editor sets these yet. */
+    resolution?: number;
+    live?: ComputedNodeSpec["live"];
 };
 
 /** A patch-grid node over one datasource's cells: the element `name`, annotated by the table `name`. */
@@ -101,8 +104,10 @@ export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
             size: o.size,
             ...(o.stride ? { stride: o.stride } : {}),
             minCells: o.minCells ?? 1,
+            ...(o.resolution !== undefined && o.resolution !== 1 ? { resolution: o.resolution } : {}),
             ...(regionField ? { region: o.region } : {}),
         },
+        ...(o.live ? { live: o.live } : {}),
         output: {
             kind: "element",
             elementType: "shapes",

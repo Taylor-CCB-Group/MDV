@@ -93,8 +93,19 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
     const [creating, setCreating] = useState(false);
     const [error, setError] = useState<string>();
 
-    const regions = cells?.regions ?? (existing?.region ? [existing.region] : []);
     const cm = window.mdv.chartManager;
+    // editing a patch table: its source's regions, so another can be chosen
+    const sourceStore = existing ? cm.dsIndex[existing.cells]?.dataStore : undefined;
+    const source = cells ?? (sourceStore ? cellsOf(sourceStore) : undefined);
+    const regions = source?.regions ?? (existing?.region ? [existing.region] : []);
+    // a create still computing when the dialog closes is abandoned, not added to the view
+    const closed = useRef(false);
+    useEffect(
+        () => () => {
+            closed.current = true;
+        },
+        [],
+    );
 
     const unit = useFrameUnit(existing?.cells ?? cells?.name, region || undefined);
 
@@ -137,6 +148,11 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
                     minCells,
                 }),
             );
+            if (closed.current) {
+                held.release();
+                computed.removeNodes([id]);
+                return;
+            }
             // the view holds it once it is in the view
             await cm.viewManager.addDataSourceToView(name, defaultCharts(name)).finally(held.release);
             setEditing(name);

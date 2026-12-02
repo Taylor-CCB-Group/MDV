@@ -306,6 +306,8 @@ export class ProjectComputed {
             await held.binding.ready;
         } catch (e) {
             held.release();
+            // a node that never made its table is not kept: a retry starts clean
+            this.removeNodes([spec.id]);
             throw e;
         }
         return held;

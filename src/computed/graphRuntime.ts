@@ -123,6 +123,8 @@ export class ComputedGraphRuntime {
 
     removeNode(id: string) {
         this.apply(this.graph.nodes.filter((n) => n.id !== id));
+        // its run goes with it unless something still observes it; see `entry`
+        if (this.entries.get(id)?.observers === 0) this.entries.delete(id);
     }
 
     private apply(nodes: ComputedNodeSpec[]) {
@@ -145,8 +147,13 @@ export class ComputedGraphRuntime {
 
     private entry(id: string, create = false): Entry | undefined {
         let e = this.entries.get(id);
+        const spec = this.spec(id);
+        // a node re-added under the same id with another op gets a new run, once nothing observes the old one
+        if (create && e && e.observers === 0 && spec && spec.op !== e.run.op.id) {
+            this.entries.delete(id);
+            e = undefined;
+        }
         if (!e && create) {
-            const spec = this.spec(id);
             const op = (spec && this.ops(spec.op)) ?? missingOp(spec?.op ?? id);
             e = { run: new ComputedNodeRun(op, this.env), observers: 0 };
             this.entries.set(id, e);

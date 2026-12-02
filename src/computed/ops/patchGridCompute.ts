@@ -113,8 +113,13 @@ export function patchGridCompute(req: PatchGridRequest): PatchGridResponse {
     const oy = Math.floor(minY / resolution) * resolution;
     const width = Math.floor((maxX - ox) / resolution) + 1;
     const height = Math.floor((maxY - oy) / resolution) + 1;
-    const px = ux.map((v) => (v - ox) / resolution);
-    const py = uy.map((v) => (v - oy) / resolution);
+    // into canvas pixels in place: the frame coordinates are not needed again
+    for (let i = 0; i < ux.length; i++) {
+        ux[i] = (ux[i] - ox) / resolution;
+        uy[i] = (uy[i] - oy) / resolution;
+    }
+    const px = ux;
+    const py = uy;
 
     const grid = patchGrid({
         footprint: fullMask(width, height),
