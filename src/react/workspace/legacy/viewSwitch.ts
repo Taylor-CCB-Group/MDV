@@ -8,10 +8,15 @@ export type LegacyViews = {
     change(viewId: string): Promise<boolean>;
 };
 
-/** Opens views, telling the workspace when one starts loading and when one fails to. */
+/**
+ * Opens views, telling the workspace when one starts loading, is ready, or fails. A switch is decided by how it
+ * ends, not by the runtime's `view_loaded`: that can arrive while the view is still being built, before it fails.
+ */
 export class ViewSwitch {
-    /** The view whose charts are shown. */
-    private loaded: string;
+    /** The view whose charts are shown; none while a switch runs or after one failed. */
+    private loaded: string | undefined;
+    /** The switch running now; one that ends after another started is ignored. */
+    private pending: object | undefined;
 
     constructor(
         private readonly views: LegacyViews,
@@ -20,20 +25,29 @@ export class ViewSwitch {
         this.loaded = views.current();
     }
 
-    /** Call when the runtime reports a view has loaded, by whatever route. */
+    /** Call when the runtime reports a view has loaded. Outside a switch (a view added, say), that view is ready. */
     viewLoaded() {
+        if (this.pending) return;
         this.loaded = this.views.current();
+        this.emit({ type: "view-ready" });
     }
 
     open(viewId: string) {
-        // a view that failed to load is current but not shown, so it can be asked for again
-        if (viewId === this.loaded && viewId === this.views.current()) return;
+        if (!this.pending && viewId === this.loaded && viewId === this.views.current()) return;
+        const pending = {};
+        this.pending = pending;
+        this.loaded = undefined;
         this.emit({ type: "view-loading" });
         void this.views
             .change(viewId)
             .catch(() => false)
-            .then((loaded) => {
-                if (!loaded) this.emit({ type: "view-failed", viewId });
+            .then((ok) => {
+                if (this.pending !== pending) return;
+                this.pending = undefined;
+                if (ok) {
+                    this.loaded = viewId;
+                    this.emit({ type: "view-ready" });
+                } else this.emit({ type: "view-failed", viewId });
             });
     }
 }

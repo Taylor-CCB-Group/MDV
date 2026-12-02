@@ -78,10 +78,9 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         );
         const id = `workspace-adapter-${nextListenerId++}`;
         this.cm.addListener(id, (type: string, _cm: ChartManager, value: BaseChart<any>) => {
-            if (type === "view_loaded") {
-                this.views.viewLoaded();
-                this.emit({ type: "view-ready" });
-            } else if (type === "filtered") this.emit({ type: "data-changed" });
+            // the switch says when a view it opened is ready
+            if (type === "view_loaded") this.views.viewLoaded();
+            else if (type === "filtered") this.emit({ type: "data-changed" });
             else if (type === "chart_removed") this.emit({ type: "chart-removed", chartId: value.config.id });
             else if (type === "chart_added") {
                 const chart = this.summary(value.config.id);
