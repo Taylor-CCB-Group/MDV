@@ -165,15 +165,22 @@ def is_authenticated(project_id=None):
 
     return (True, None)
 
-def can_edit_project(project_id, *, backend_db: bool = True) -> tuple[bool, Optional[str]]:
+def can_edit_project(
+    project_id,
+    *,
+    backend_db: bool = True,
+    file_permission: Optional[str] = None,
+) -> tuple[bool, Optional[str]]:
     """Whether the current user may change a project: the write check for Socket.IO events.
 
-    Mirrors project_pre_dispatch_checks for `access_level='editable'` routes. A project
-    that is not editable is refused even when auth is disabled. Fails closed on any
-    database error. Returns (ok, reason), like is_authenticated.
+    Mirrors project_pre_dispatch_checks for `access_level='editable'` routes when
+    `backend_db` is True, and checks `state.json` `permission == 'edit'` for
+    file-backed projects when `backend_db` is False. A project that is not editable
+    is refused even when auth is disabled. Fails closed on any database error.
+    Returns (ok, reason), like is_authenticated.
     """
-    # Imported lazily: dbmodels needs the optional `app` extra.
     if backend_db:
+        # Imported lazily: dbservice imports dbmodels, which needs the optional `app` extra.
         from mdvtools.dbutils.dbservice import ProjectService
 
         try:
@@ -183,6 +190,8 @@ def can_edit_project(project_id, *, backend_db: bool = True) -> tuple[bool, Opti
             return (False, "Project unavailable.")
         if project is None or project.is_deleted or project.access_level != "editable":
             return (False, "This project is not editable.")
+    elif file_permission != "edit":
+        return (False, "This project is not editable.")
 
     if not current_app.config.get("ENABLE_AUTH", False):
         return (True, None)
@@ -190,6 +199,7 @@ def can_edit_project(project_id, *, backend_db: bool = True) -> tuple[bool, Opti
     ok, reason = is_authenticated(project_id=project_id)
     if not ok:
         return (False, reason)
+    # Imported lazily: permissions imports dbmodels, which needs the optional `app` extra.
     from mdvtools.auth.permissions import can_edit, project_role
 
     user_id = (session.get("user") or {}).get("id")

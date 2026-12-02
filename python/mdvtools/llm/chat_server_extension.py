@@ -73,7 +73,17 @@ class MDVProjectChatServerExtension(MDVProjectServerExtension):
         @socketio.on("chat_request", namespace=f"/project/{project.id}")
         def chat(data):
             # Same bar as /chat_init: chat can write views, so a viewer is refused.
-            ok, reason = can_edit_project(project.id, backend_db=project.backend_db)
+            file_permission: Optional[str] = None
+            if not project.backend_db:
+                try:
+                    file_permission = project.state.get("permission")
+                except Exception:
+                    file_permission = None
+            ok, reason = can_edit_project(
+                project.id,
+                backend_db=project.backend_db,
+                file_permission=file_permission,
+            )
             if not ok:
                 emit(
                     "chat_error",

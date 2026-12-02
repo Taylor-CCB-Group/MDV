@@ -5,11 +5,12 @@ import threading
 import tempfile
 import shutil
 import base64
+from functools import wraps
 from datetime import datetime, timedelta, timezone
 from flask import Flask, current_app, session
 from flask_socketio import SocketIO, emit
 from werkzeug.utils import secure_filename
-from typing import Dict, Optional, Any, List
+from typing import Callable, Dict, Optional, Any, List
 
 from mdvtools.auth.authutils import can_edit_project, is_authenticated
 from mdvtools.mdvproject import MDVProject
@@ -131,66 +132,80 @@ class FileUploadManager:
             except OSError as e:
                 upload_log(f"Error deleting directory {upload_dir}: {e}")
 
-    def initialize_upload(self, file_id: str, filename: str, total_size: int, project_id: str, content_type: str, extra_data: Dict) -> Dict:
+    def initialize_upload(
+        self,
+        file_id: str,
+        filename: str,
+        total_size: int,
+        project_id: str,
+        content_type: str,
+        extra_data: Dict,
+        expected_uploader_id: Optional[int] = None,
+    ) -> Dict:
         """Initialize or resume an upload session."""
         upload_dir = self._get_upload_dir(file_id)
         data_filename = secure_filename(filename)
         data_filepath = os.path.join(upload_dir, data_filename)
-        state = self._load_upload_state(file_id)
+        with self.lock:
+            state = self._load_upload_state(file_id)
 
-        if state:
-            upload_log(f"Resuming/Re-initializing upload for file_id: {file_id}")
-            # Update metadata from the new 'start' message, but preserve key resume state
-            state['project_id'] = project_id
-            state['filename'] = filename
-            state['total_size'] = total_size
-            state['content_type'] = content_type
-            state['data_filepath'] = data_filepath
-            state.update(extra_data)
+            if state:
+                if str(state.get('project_id')) != str(project_id):
+                    raise PermissionError("This upload belongs to another project.")
+                if expected_uploader_id is not None and state.get('uploader_user_id') != expected_uploader_id:
+                    raise PermissionError("This upload belongs to another user.")
+                upload_log(f"Resuming/Re-initializing upload for file_id: {file_id}")
+                # Update metadata from the new 'start' message, but preserve key resume state
+                state['project_id'] = project_id
+                state['filename'] = filename
+                state['total_size'] = total_size
+                state['content_type'] = content_type
+                state['data_filepath'] = data_filepath
+                state.update(extra_data)
 
-            # Only adjust file and received_bytes if not already completed/queued/processing
-            if state.get('status') not in ['completed', 'queued', 'processing']:
-                state['status'] = 'resuming'
-                expected_offset = state.get('received_bytes', 0)
+                # Only adjust file and received_bytes if not already completed/queued/processing
+                if state.get('status') not in ['completed', 'queued', 'processing']:
+                    state['status'] = 'resuming'
+                    expected_offset = state.get('received_bytes', 0)
 
+                    if os.path.exists(data_filepath):
+                        try:
+                            actual_size = os.path.getsize(data_filepath)
+                            if actual_size > expected_offset:
+                                upload_log(f"Resuming {file_id}: Truncating file from {actual_size} to {expected_offset}")
+                                with open(data_filepath, 'r+b') as f:
+                                    f.truncate(expected_offset)
+                            elif actual_size < expected_offset:
+                                upload_log(f"Resuming {file_id}: File size inconsistent. Resetting.")
+                                state['received_bytes'] = 0
+                                try:
+                                    os.remove(data_filepath)
+                                except OSError:
+                                    pass
+                        except OSError as e:
+                            upload_log(f"Error during resume file check: {e}")
+                            state['status'] = 'error'
+                            state['error_message'] = f"File system error on resume: {e}"
+
+                self._update_last_activity(file_id, state)
+            else:
+                upload_log(f"Initializing new upload for file_id: {file_id}, filename: {filename}")
+                os.makedirs(upload_dir, exist_ok=True)
+
+                # Clean up any orphaned files
                 if os.path.exists(data_filepath):
                     try:
-                        actual_size = os.path.getsize(data_filepath)
-                        if actual_size > expected_offset:
-                            upload_log(f"Resuming {file_id}: Truncating file from {actual_size} to {expected_offset}")
-                            with open(data_filepath, 'r+b') as f:
-                                f.truncate(expected_offset)
-                        elif actual_size < expected_offset:
-                            upload_log(f"Resuming {file_id}: File size inconsistent. Resetting.")
-                            state['received_bytes'] = 0
-                            try:
-                                os.remove(data_filepath)
-                            except OSError:
-                                pass
-                    except OSError as e:
-                        upload_log(f"Error during resume file check: {e}")
-                        state['status'] = 'error'
-                        state['error_message'] = f"File system error on resume: {e}"
+                        os.remove(data_filepath)
+                    except OSError:
+                        pass
 
-            self._update_last_activity(file_id, state)
-        else:
-            upload_log(f"Initializing new upload for file_id: {file_id}, filename: {filename}")
-            os.makedirs(upload_dir, exist_ok=True)
-
-            # Clean up any orphaned files
-            if os.path.exists(data_filepath):
-                try:
-                    os.remove(data_filepath)
-                except OSError:
-                    pass
-
-            state = {
-                'file_id': file_id, 'filename': filename, 'original_filename': filename,
-                'data_filepath': data_filepath, 'total_size': total_size, 'received_bytes': 0,
-                'project_id': project_id, 'content_type': content_type, 'status': 'uploading',
-                'start_time_iso': datetime.now(timezone.utc).isoformat(), **extra_data
-            }
-            self._update_last_activity(file_id, state)
+                state = {
+                    'file_id': file_id, 'filename': filename, 'original_filename': filename,
+                    'data_filepath': data_filepath, 'total_size': total_size, 'received_bytes': 0,
+                    'project_id': project_id, 'content_type': content_type, 'status': 'uploading',
+                    'start_time_iso': datetime.now(timezone.utc).isoformat(), **extra_data
+                }
+                self._update_last_activity(file_id, state)
         return state
 
     def write_chunk(self, file_id: str, chunk_data: bytes) -> Optional[Dict]:
@@ -472,53 +487,58 @@ def _uploader_extra_data() -> Dict[str, Any]:
     return {} if user_id is None else {'uploader_user_id': user_id}
 
 
-class _GuardedUploadAPI:
-    """Authorisation shared by the upload event handlers of a Socket.IO namespace.
-
-    Upload state is keyed by file_id alone, so besides checking the caller's
-    permission, an event naming an existing upload is refused unless that upload was
-    started in this namespace (and, with auth enabled, by this user). Otherwise a
-    user with write access to one project could finish an upload into another.
-    """
-
-    upload_manager: FileUploadManager
-    upload_project_id: str  # the project_id recorded in upload state
-
-    def _authorize(self) -> tuple[bool, Optional[str]]:
-        raise NotImplementedError
-
-    def _refused(self, data: Any) -> bool:
-        """Emit upload_error and return True when the event must not be handled."""
-        file_id = data.get('file_id') if isinstance(data, dict) else None
-        reason = self._denial_reason(file_id)
-        if reason:
-            emit('upload_error', {'file_id': file_id, 'message': reason})
-        return reason is not None
-
-    def _denial_reason(self, file_id: Any) -> Optional[str]:
-        try:
-            ok, reason = self._authorize()
-        except Exception as e:
-            upload_log(f"Upload authorisation failed: {e}")
-            return "Authorisation failed."
-        if not ok:
-            return reason or "Not authorised."
-        if not file_id:
-            return None
-        if not isinstance(file_id, str):
-            return "Invalid file_id."
-        try:
-            state = self.upload_manager._load_upload_state(file_id)
-        except ValueError:
-            return "Invalid file_id."
-        if state is None:
-            return None
-        if str(state.get('project_id')) != str(self.upload_project_id):
-            return "This upload belongs to another project."
-        user_id = _session_user_id()
-        if user_id is not None and state.get('uploader_user_id') != user_id:
-            return "This upload belongs to another user."
+def _denial_reason(
+    upload_manager: FileUploadManager,
+    upload_project_id: str,
+    authorize: Callable[[], tuple[bool, Optional[str]]],
+    file_id: Any,
+) -> Optional[str]:
+    """Return a denial message when an upload event must not be handled, else None."""
+    try:
+        ok, reason = authorize()
+    except Exception as e:
+        upload_log(f"Upload authorisation failed: {e}")
+        return "Authorisation failed."
+    if not ok:
+        return reason or "Not authorised."
+    if not file_id:
         return None
+    if not isinstance(file_id, str):
+        return "Invalid file_id."
+    try:
+        state = upload_manager._load_upload_state(file_id)
+    except ValueError:
+        return "Invalid file_id."
+    if state is None:
+        return None
+    if str(state.get('project_id')) != str(upload_project_id):
+        return "This upload belongs to another project."
+    user_id = _session_user_id()
+    if user_id is not None and state.get('uploader_user_id') != user_id:
+        return "This upload belongs to another user."
+    return None
+
+
+def _guarded_upload_event(
+    socketio: SocketIO,
+    namespace: str,
+    event: str,
+    upload_manager: FileUploadManager,
+    expected_project_id: str,
+    authorize: Callable[[], tuple[bool, Optional[str]]],
+):
+    """Register a Socket.IO upload handler guarded by caller auth and upload ownership."""
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(data, *args, **kwargs):
+            file_id = data.get('file_id') if isinstance(data, dict) else None
+            reason = _denial_reason(upload_manager, expected_project_id, authorize, file_id)
+            if reason:
+                emit('upload_error', {'file_id': file_id, 'message': reason})
+                return
+            return fn(data, *args, **kwargs)
+        return socketio.on(event, namespace=namespace)(wrapper)
+    return decorator
 
 
 def _can_create_projects() -> tuple[bool, Optional[str]]:
@@ -531,7 +551,7 @@ def _can_create_projects() -> tuple[bool, Optional[str]]:
     return (True, None)
 
 
-class ProjectCreationUploadAPI(_GuardedUploadAPI):
+class ProjectCreationUploadAPI:
     """SocketIO-based file upload API for creating new projects (zip uploads)."""
     
     def __init__(self, app: Flask, socketio: SocketIO, upload_manager: FileUploadManager):
@@ -539,17 +559,22 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
         self.socketio = socketio
         self.upload_manager = upload_manager
         self.namespace = "/"  # Use main namespace for project creation
-        self.upload_project_id = "project_creation"
         
         # Register event handlers
         self._register_upload_events()
         upload_log(f"ProjectCreationUploadAPI initialized for project creation uploads")
 
-    def _authorize(self) -> tuple[bool, Optional[str]]:
-        return _can_create_projects()
-
     def _register_upload_events(self):
         """Register SocketIO event handlers for project creation upload operations."""
+        def _on(event: str):
+            return _guarded_upload_event(
+                self.socketio,
+                self.namespace,
+                event,
+                self.upload_manager,
+                "project_creation",
+                _can_create_projects,
+            )
 
         @self.socketio.on('connect', namespace=self.namespace)
         def handle_connect():
@@ -561,11 +586,9 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
             if not ok:
                 return False
 
-        @self.socketio.on('upload_query', namespace=self.namespace)
+        @_on('upload_query')
         def handle_upload_query(data):
             """Handle upload status query for project creation."""
-            if self._refused(data):
-                return
             file_id = data.get('file_id')
             if not file_id:
                 emit('upload_error', {'message': 'file_id required for query'})
@@ -600,11 +623,10 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
             else:
                 emit('upload_not_found', {'file_id': file_id})
 
-        @self.socketio.on('upload_start', namespace=self.namespace)
+        @_on('upload_start')
         def handle_upload_start(data):
             """Handle upload start for project creation."""
-            if self._refused(data):
-                return
+            file_id = None
             try:
                 file_id = data.get('file_id') or str(uuid.uuid4())
                 filename = secure_filename(data.get('filename', f'file_{file_id}'))
@@ -639,7 +661,13 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
                     return
                 
                 state = self.upload_manager.initialize_upload(
-                    file_id, filename, total_size, "project_creation", content_type, extra_data
+                    file_id,
+                    filename,
+                    total_size,
+                    "project_creation",
+                    content_type,
+                    extra_data,
+                    expected_uploader_id=_session_user_id(),
                 )
                 
                 if state:
@@ -658,15 +686,15 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
                 else:
                     emit('upload_error', {'file_id': file_id, 'message': 'Failed to initialize project creation upload'})
                     
+            except PermissionError as perm_err:
+                emit('upload_error', {'file_id': file_id, 'message': str(perm_err)})
             except Exception as e:
                 upload_log(f"Error in project creation upload_start: {e}")
                 emit('upload_error', {'message': f'Upload start error: {str(e)}'})
 
-        @self.socketio.on('upload_chunk', namespace=self.namespace)
+        @_on('upload_chunk')
         def handle_upload_chunk(data):
             """Handle file chunk upload for project creation."""
-            if self._refused(data):
-                return
             try:
                 file_id = data.get('file_id')
                 chunk_num = int(data.get('chunk_num', 0))
@@ -700,11 +728,9 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
                 upload_log(f"Error in project creation upload_chunk: {e}")
                 emit('upload_error', {'message': f'Chunk upload error: {str(e)}'})
 
-        @self.socketio.on('upload_end', namespace=self.namespace)
+        @_on('upload_end')
         def handle_upload_end(data):
             """Handle upload completion for project creation."""
-            if self._refused(data):
-                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -738,11 +764,9 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
                 upload_log(f"Error in project creation upload_end: {e}")
                 emit('upload_error', {'message': f'Upload end error: {str(e)}'})
 
-        @self.socketio.on('upload_cancel', namespace=self.namespace)
+        @_on('upload_cancel')
         def handle_upload_cancel(data):
             """Handle upload cancellation for project creation."""
-            if self._refused(data):
-                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -762,7 +786,7 @@ class ProjectCreationUploadAPI(_GuardedUploadAPI):
             """Handle ping for connection testing."""
             emit('pong', {'message': 'pong'})
 
-class UploadSocketAPI(_GuardedUploadAPI):
+class UploadSocketAPI:
     """SocketIO-based file upload API for a specific project."""
     
     def __init__(self, project: MDVProject, socketio: SocketIO, upload_manager: FileUploadManager):
@@ -770,23 +794,39 @@ class UploadSocketAPI(_GuardedUploadAPI):
         self.socketio = socketio
         self.upload_manager = upload_manager
         self.namespace = f"/project/{project.id}"
-        self.upload_project_id = project.id
 
         # Register event handlers
         self._register_upload_events()
         upload_log(f"UploadSocketAPI initialized for project {project.id}")
 
     def _authorize(self) -> tuple[bool, Optional[str]]:
-        return can_edit_project(self.project.id, backend_db=self.project.backend_db)
+        file_permission: Optional[str] = None
+        if not self.project.backend_db:
+            try:
+                file_permission = self.project.state.get("permission")
+            except Exception:
+                file_permission = None
+        return can_edit_project(
+            self.project.id,
+            backend_db=self.project.backend_db,
+            file_permission=file_permission,
+        )
 
     def _register_upload_events(self):
         """Register SocketIO event handlers for upload operations."""
-        
-        @self.socketio.on('upload_query', namespace=self.namespace)
+        def _on(event: str):
+            return _guarded_upload_event(
+                self.socketio,
+                self.namespace,
+                event,
+                self.upload_manager,
+                self.project.id,
+                self._authorize,
+            )
+
+        @_on('upload_query')
         def handle_upload_query(data):
             """Handle upload status query."""
-            if self._refused(data):
-                return
             file_id = data.get('file_id')
             if not file_id:
                 emit('upload_error', {'message': 'file_id required for query'})
@@ -815,11 +855,10 @@ class UploadSocketAPI(_GuardedUploadAPI):
             else:
                 emit('upload_not_found', {'file_id': file_id})
 
-        @self.socketio.on('upload_start', namespace=self.namespace)
+        @_on('upload_start')
         def handle_upload_start(data):
             """Handle upload start."""
-            if self._refused(data):
-                return
+            file_id = None
             try:
                 file_id = data.get('file_id') or str(uuid.uuid4())
                 filename = secure_filename(data.get('filename', f'file_{file_id}'))
@@ -857,7 +896,13 @@ class UploadSocketAPI(_GuardedUploadAPI):
                         return
                 
                 state = self.upload_manager.initialize_upload(
-                    file_id, filename, total_size, self.project.id, content_type, extra_data
+                    file_id,
+                    filename,
+                    total_size,
+                    self.project.id,
+                    content_type,
+                    extra_data,
+                    expected_uploader_id=_session_user_id(),
                 )
                 
                 if state:
@@ -876,15 +921,15 @@ class UploadSocketAPI(_GuardedUploadAPI):
                 else:
                     emit('upload_error', {'file_id': file_id, 'message': 'Failed to initialize upload'})
                     
+            except PermissionError as perm_err:
+                emit('upload_error', {'file_id': file_id, 'message': str(perm_err)})
             except Exception as e:
                 upload_log(f"Error in upload_start: {e}")
                 emit('upload_error', {'message': f'Upload start error: {str(e)}'})
 
-        @self.socketio.on('upload_chunk', namespace=self.namespace)
+        @_on('upload_chunk')
         def handle_upload_chunk(data):
             """Handle file chunk upload."""
-            if self._refused(data):
-                return
             try:
                 file_id = data.get('file_id')
                 chunk_num = int(data.get('chunk_num', 0))
@@ -918,11 +963,9 @@ class UploadSocketAPI(_GuardedUploadAPI):
                 upload_log(f"Error in upload_chunk: {e}")
                 emit('upload_error', {'message': f'Chunk upload error: {str(e)}'})
 
-        @self.socketio.on('upload_end', namespace=self.namespace)
+        @_on('upload_end')
         def handle_upload_end(data):
             """Handle upload completion."""
-            if self._refused(data):
-                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -956,11 +999,9 @@ class UploadSocketAPI(_GuardedUploadAPI):
                 upload_log(f"Error in upload_end: {e}")
                 emit('upload_error', {'message': f'Upload end error: {str(e)}'})
 
-        @self.socketio.on('upload_cancel', namespace=self.namespace)
+        @_on('upload_cancel')
         def handle_upload_cancel(data):
             """Handle upload cancellation."""
-            if self._refused(data):
-                return
             try:
                 file_id = data.get('file_id')
                 if not file_id:

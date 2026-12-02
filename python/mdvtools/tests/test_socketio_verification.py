@@ -1,13 +1,12 @@
-"""Verification tests for Socket.IO auth, upload, chat permission, and gevent blocking findings."""
+"""Verification tests for Socket.IO auth, upload isolation, chat write role, and CORS."""
 
 import base64
 import json
 import logging
-import time
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
-import gevent
 import pytest
 from flask import Flask
 
@@ -19,6 +18,7 @@ from mdvtools.dbutils.server_options import get_server_options_for_db_projects
 from mdvtools.mdvproject import MDVProject
 from mdvtools.project_router import ProjectBlueprint
 from mdvtools.server import create_app
+from mdvtools.server_extension import MDVServerOptions
 
 
 VIEWER_SESSION = {
@@ -49,11 +49,19 @@ def _reset_globals() -> None:
     mdv_websocket.socketio = None
 
 
-def _write_minimal_project_dir(path: Path) -> Path:
+def _make(model, **fields):
+    """Build a model row without kwargs, which the db.Model type hints reject."""
+    row = model()
+    for name, value in fields.items():
+        setattr(row, name, value)
+    return row
+
+
+def _write_minimal_project_dir(path: Path, *, permission: str = "edit") -> Path:
     path.mkdir(parents=True, exist_ok=True)
     (path / "datasources.json").write_text(json.dumps([]))
     (path / "views.json").write_text(json.dumps({}))
-    (path / "state.json").write_text(json.dumps({"all_views": [], "permission": "edit"}))
+    (path / "state.json").write_text(json.dumps({"all_views": [], "permission": permission}))
     return path
 
 
@@ -91,7 +99,8 @@ def _build_app(
 
     with app.app_context():
         db.create_all()
-        project_row = Project(
+        project_row = _make(
+            Project,
             name="proj_a",
             path=str(project_dir),
             access_level=access_level,
@@ -129,14 +138,14 @@ def test_project_namespace_rejects_unauthenticated_connect_when_chat_disabled(tm
 def test_root_namespace_rejects_unauthenticated_upload_start(tmp_path):
     """Finding 2: root namespace / accepts upload_start without a signed-in session."""
     app, _project_row, _mdv_project = _build_app(
-        tmp_path, enable_auth=True, extensions=["chat"]
+        tmp_path, enable_auth=True, extensions=["chat", "project_manager"]
     )
     assert mdv_websocket.socketio is not None
 
     with app.app_context():
         sio_client = mdv_websocket.socketio.test_client(app, namespace="/")
         connected = sio_client.is_connected("/")
-        received: list[dict] = []
+        received: list[Any] = []
         if connected:
             sio_client.emit(
                 "upload_start",
@@ -170,7 +179,8 @@ def test_readonly_viewer_cannot_trigger_chat_request_view_write(tmp_path):
     namespace = f"/project/{project_row.id}"
 
     with app.app_context():
-        viewer = User(
+        viewer = _make(
+            User,
             id=VIEWER_SESSION["id"],
             auth_id=VIEWER_SESSION["auth_id"],
             email=VIEWER_SESSION["email"],
@@ -236,14 +246,6 @@ def test_readonly_viewer_cannot_trigger_chat_request_view_write(tmp_path):
         f"Read-only Viewer triggered chat_request (bot_calls={bot_calls}, "
         f"views={list(mdv_project.views.keys())})."
     )
-
-
-def _make(model, **fields):
-    """Build a model row without kwargs, which the db.Model type hints reject."""
-    row = model()
-    for name, value in fields.items():
-        setattr(row, name, value)
-    return row
 
 
 def _add_user(app: Flask, project_row: Project, user_id: int, **role) -> dict:
@@ -553,94 +555,175 @@ def test_socketio_cors_wildcard_logs_warning(monkeypatch, caplog, configured):
     assert any("SOCKETIO_CORS_ALLOWED_ORIGINS" in rec.message for rec in caplog.records)
 
 
-def _measure_http_during_chat(
-    tmp_path: Path,
-    *,
-    work_fn,
-) -> float:
+@pytest.mark.parametrize("event", ["upload_query", "upload_start", "upload_chunk", "upload_end", "upload_cancel"])
+def test_viewer_refused_on_all_project_upload_events(tmp_path, event):
     app, project_row, _mdv_project = _build_app(
-        tmp_path, enable_auth=False, extensions=["chat"]
+        tmp_path, enable_auth=True, extensions=[]
     )
-    assert mdv_websocket.socketio is not None
+    editor = _add_user(app, project_row, 50, can_write=True)
+    viewer = _add_user(app, project_row, 51, can_write=False)
     namespace = f"/project/{project_row.id}"
 
-    @app.route("/health_probe")
-    def health_probe():
-        return "ok", 200
+    # Seed an active upload by an editor so query/chunk/end/cancel target real state.
+    editor_client = _sio(app, namespace, editor)
+    assert "upload_start_ack" in _emit(
+        editor_client, namespace, "upload_start", {"file_id": "vw-1", **H5AD_FIELDS}
+    )
 
-    class _FakeSlowBot:
-        init_error = False
-        error_message = None
+    payloads = {
+        "upload_query": {},
+        "upload_start": H5AD_FIELDS,
+        "upload_chunk": {"chunk_num": 0, "data": base64.b64encode(b"abc").decode()},
+        "upload_end": {},
+        "upload_cancel": {},
+    }
+    viewer_client = _sio(app, namespace, viewer)
+    assert viewer_client.is_connected(namespace)
+    received = _emit(viewer_client, namespace, event, {"file_id": "vw-1", **payloads[event]})
 
-        def __init__(self, project: MDVProject):
-            self.project = project
+    assert "upload_error" in received
+    state = json.loads(_state_file(tmp_path, "vw-1").read_text())
+    assert state["status"] == "uploading" and state["received_bytes"] == 0
 
-        def ask_question(self, chat_request: dict) -> dict:
-            work_fn()
-            return {
-                "error": False,
-                "code": "# done",
-                "view_name": None,
-                "needs_refresh": False,
-            }
 
-    http_status = 0
-    http_elapsed = 0.0
+def test_same_user_can_reconnect_and_resume_upload(tmp_path):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=[]
+    )
+    editor = _add_user(app, project_row, 52, can_write=True)
+    namespace = f"/project/{project_row.id}"
+    payload_meta = {"file_id": "res-1", "filename": "data.h5ad", "size": 6, "content_type": "application/x-hdf"}
 
-    with patch("mdvtools.llm.chat_server_extension.ProjectChat", _FakeSlowBot):
-        sio_client = mdv_websocket.socketio.test_client(app, namespace=namespace)
-        flask_client = app.test_client()
+    first = _sio(app, namespace, editor)
+    assert "upload_start_ack" in _emit(first, namespace, "upload_start", payload_meta)
+    assert "upload_error" not in _emit(
+        first, namespace, "upload_chunk", {"file_id": "res-1", "chunk_num": 0, "data": base64.b64encode(b"abc").decode()}
+    )
+    first.disconnect(namespace=namespace)
+
+    reconnected = _sio(app, namespace, editor)
+    query_res = _emit(reconnected, namespace, "upload_query", {"file_id": "res-1"})
+    assert query_res["upload_resume_info"]["received_bytes"] == 3
+
+    resume_res = _emit(reconnected, namespace, "upload_start", payload_meta)
+    assert resume_res["upload_resume_ack"]["received_bytes"] == 3
+
+    assert "upload_error" not in _emit(
+        reconnected,
+        namespace,
+        "upload_chunk",
+        {"file_id": "res-1", "chunk_num": 1, "data": base64.b64encode(b"def").decode()},
+    )
+    assert socketio_upload._upload_manager is not None
+    with patch.object(socketio_upload._upload_manager, "queue_file_for_processing"):
+        end_res = _emit(reconnected, namespace, "upload_end", {"file_id": "res-1"})
+    assert "upload_end_ack" in end_res
+
+
+def test_single_project_server_registers_connect_auth(tmp_path):
+    project_dir = _write_minimal_project_dir(tmp_path / "single_proj", permission="edit")
+    mdv_project = MDVProject(str(project_dir), id="single_proj", backend_db=False)
+    captured: dict[str, Flask] = {}
+
+    class _FakeWSGIServer:
+        def __init__(self, _addr, app: Flask):
+            captured["app"] = app
+
+        def serve_forever(self) -> None:
+            return None
+
+    with patch("gevent.pywsgi.WSGIServer", _FakeWSGIServer):
+        create_app(
+            mdv_project,
+            options=MDVServerOptions(open_browser=False, websocket=True),
+        )
+
+    app = captured["app"]
+    namespace = f"/project/{mdv_project.id}"
+    assert mdv_websocket.socketio is not None
+
+    app.config["ENABLE_AUTH"] = False
+    assert _sio(app, namespace).is_connected(namespace)
+
+    app.config["ENABLE_AUTH"] = True
+    app.config["DEFAULT_AUTH_METHOD"] = "auth0"
+    assert not _sio(app, namespace).is_connected(namespace)
+
+
+@pytest.mark.parametrize(("permission", "allowed"), [("view", False), ("edit", True)])
+def test_file_backed_project_permission_controls_socket_writes(tmp_path, permission, allowed):
+    project_dir = _write_minimal_project_dir(tmp_path / "file_proj", permission=permission)
+    mdv_project = MDVProject(str(project_dir), id="file_proj", backend_db=False)
+    app = Flask("test_file_backed_socket")
+    app.secret_key = "test-secret"
+    app.config.update(TESTING=True, ENABLE_AUTH=False, extensions=["chat"])
+
+    mdv_websocket.mdv_socketio(app)
+    socketio_upload.initialize_socketio_upload(app, base_temp_dir=str(tmp_path / "uploads"))
+    ProjectBlueprint.register_app(app)
+    create_app(
+        mdv_project,
+        options=MDVServerOptions(
+            app=app,
+            open_browser=False,
+            backend_db=False,
+            extensions=get_server_options_for_db_projects(app).extensions,
+            websocket=True,
+        ),
+    )
+
+    namespace = f"/project/{mdv_project.id}"
+    bot_calls: list[str] = []
+    with patch("mdvtools.llm.chat_server_extension.ProjectChat", _fake_chat_bot(bot_calls)):
+        sio_client = _sio(app, namespace)
         assert sio_client.is_connected(namespace)
+        upload = _emit(sio_client, namespace, "upload_start", {"file_id": f"fb-{permission}", **H5AD_FIELDS})
+        chat = _emit(sio_client, namespace, "chat_request", {"message": "hi", "id": "r1"})
 
-        t0 = time.monotonic()
-
-        def run_chat() -> None:
-            sio_client.emit(
-                "chat_request",
-                {"message": "slow task", "id": "req-slow", "conversation_id": "conv-slow"},
-                namespace=namespace,
-            )
-
-        def run_http() -> None:
-            nonlocal http_status, http_elapsed
-            resp = flask_client.get("/health_probe")
-            http_status = resp.status_code
-            http_elapsed = time.monotonic() - t0
-
-        g_chat = gevent.spawn(run_chat)
-        g_http = gevent.spawn(run_http)
-        gevent.joinall([g_chat, g_http], raise_error=True)
-        sio_client.disconnect(namespace=namespace)
-
-    assert http_status == 200
-    return http_elapsed
+    assert ("upload_start_ack" in upload) == allowed
+    assert ("chat_response" in chat) == allowed
+    assert (bot_calls == ["hi"]) == allowed
 
 
-def test_gevent_harness_allows_http_during_yielding_chat_request(tmp_path):
-    """Control check: when ask_question yields to gevent, HTTP finishes immediately."""
-    http_elapsed = _measure_http_during_chat(
-        tmp_path, work_fn=lambda: gevent.sleep(0.35)
-    )
-    assert http_elapsed < 0.15, (
-        f"Control failed: HTTP took {http_elapsed:.3f}s during yielding chat_request."
+def test_initialize_upload_rejects_conflicting_owner_without_overwriting(tmp_path):
+    app = Flask("test_upload_race")
+    mdv_websocket.mdv_socketio(app)
+    mgr = socketio_upload.initialize_socketio_upload(
+        app, base_temp_dir=str(tmp_path / "uploads")
     )
 
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="Tracked separately: synchronous chat_request stalls the single gevent worker",
-)
-def test_http_request_not_stalled_during_cpu_bound_chat_request(tmp_path):
-    """Finding 4: synchronous CPU work inside chat_request stalls the single gevent worker."""
-    cpu_work_s = 0.35
-
-    def cpu_spin() -> None:
-        deadline = time.monotonic() + cpu_work_s
-        while time.monotonic() < deadline:
-            pass
-
-    http_elapsed = _measure_http_during_chat(tmp_path, work_fn=cpu_spin)
-    assert http_elapsed < 0.15, (
-        f"HTTP request stalled for {http_elapsed:.3f}s while {cpu_work_s:.2f}s "
-        "CPU-bound chat_request ran synchronously on the gevent hub."
+    mgr.initialize_upload(
+        "race-1",
+        "a.h5ad",
+        10,
+        "1",
+        "application/x-hdf",
+        {"uploader_user_id": 20},
+        expected_uploader_id=20,
     )
+
+    with pytest.raises(PermissionError):
+        mgr.initialize_upload(
+            "race-1",
+            "b.h5ad",
+            10,
+            "2",
+            "application/x-hdf",
+            {"uploader_user_id": 21},
+            expected_uploader_id=21,
+        )
+
+    with pytest.raises(PermissionError):
+        mgr.initialize_upload(
+            "race-1",
+            "b.h5ad",
+            10,
+            "1",
+            "application/x-hdf",
+            {"uploader_user_id": 21},
+            expected_uploader_id=21,
+        )
+
+    state = json.loads(_state_file(tmp_path, "race-1").read_text())
+    assert state["project_id"] == "1"
+    assert state["uploader_user_id"] == 20

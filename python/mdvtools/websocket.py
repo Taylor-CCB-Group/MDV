@@ -37,7 +37,7 @@ def _cors_allowed_origins(app: Flask) -> Union[None, str, list[str]]:
     X-Forwarded-Host header must match the Origin header). The value is a comma
     separated list of origins, or "*" to allow any origin (not for production).
     """
-    raw = app.config.get("SOCKETIO_CORS_ALLOWED_ORIGINS") or os.getenv("SOCKETIO_CORS_ALLOWED_ORIGINS")
+    raw = os.getenv("SOCKETIO_CORS_ALLOWED_ORIGINS") or app.config.get("SOCKETIO_CORS_ALLOWED_ORIGINS")
     if isinstance(raw, str):
         raw = raw.split(",")
     origins = [o.strip() for o in raw or [] if o and o.strip()]

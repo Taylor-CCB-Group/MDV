@@ -272,7 +272,7 @@ def load_config(app, config_name=None, enable_auth=False):
             app.config['upload_folder'] = config.get('upload_folder', '')
             app.config['projects_base_dir'] = config.get('projects_base_dir', '')
             app.config['db_host'] = config.get('db_container', '')
-            app.config['SOCKETIO_CORS_ALLOWED_ORIGINS'] = os.getenv('SOCKETIO_CORS_ALLOWED_ORIGINS') or config.get('SOCKETIO_CORS_ALLOWED_ORIGINS')
+            app.config['SOCKETIO_CORS_ALLOWED_ORIGINS'] = config.get('SOCKETIO_CORS_ALLOWED_ORIGINS')
             # Control expensive per-file database sync during project serve
             sync_env = os.getenv('ENABLE_FILE_SYNC')
             if sync_env is not None:
