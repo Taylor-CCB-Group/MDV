@@ -110,8 +110,8 @@ export default function Grid({
     useEffect(() => onColumnsChange?.(cols), [cols, onColumnsChange]);
     const items = useMemo(() => layoutAt(layout, cols, lockedIds), [layout, cols, lockedIds]);
     // a gesture's window listeners keep the render they started in, so the drop reads the layout through this
-    const latest = useRef({ layout, items, lockedIds });
-    latest.current = { layout, items, lockedIds };
+    const latest = useRef({ layout, lockedIds });
+    latest.current = { layout, lockedIds };
     const boxOf = (r: Rect): Box => toPx(r, width, cols);
     const bottomOf = (list: Item[]) => Math.max(0, ...list.map((it) => boxOf(it).top + boxOf(it).height)) + GAP_PX;
     (window as unknown as { __labCols?: number }).__labCols = cols;
@@ -232,10 +232,12 @@ export default function Grid({
         let dropped = commit ? g.preview : null;
         const now = latest.current;
         if (now.layout !== g.layout) {
-            // a chart arrived or left during the drag: make the drop on the layout as it is now, or drop nothing
+            // a chart arrived or left during the drag: make the drop on the layout as it is now, or drop nothing.
+            // Gestures run at 12 columns, so rebase on the 12-column layout even if the canvas narrowed meanwhile
+            const current = layoutAt(now.layout, COLS, now.lockedIds);
             const it = dropped?.find((o) => o.i === g.id);
-            dropped = it ? rebaseDrop(now.items, it, cols, now.lockedIds) : null;
-            final = dropped ?? now.items;
+            dropped = it ? rebaseDrop(current, it, COLS, now.lockedIds) : null;
+            final = dropped ?? current;
         }
         // React will not touch a card whose committed place equals what it last rendered, so put
         // every card where it belongs now, rather than leaving the dragged one where it was let go
