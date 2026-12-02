@@ -1,7 +1,12 @@
+import FunctionsIcon from "@mui/icons-material/Functions";
 import TableChartOutlinedIcon from "@mui/icons-material/TableChartOutlined";
 import { Typography } from "@mui/material";
 import type { RenderStackSpatialElementType } from "@spatialdata/layers";
-import { useDataSources } from "@/react/hooks";
+import { observer } from "mobx-react-lite";
+import { outputTable } from "@/computed/computedSpec";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
+import type DataStore from "@/datastore/DataStore";
+import { useChartManager, useDataSources } from "@/react/hooks";
 import { useChartSpatialData } from "@/react/spatialdata/shared_spatial_data";
 import {
     type DataSourceAssociationCandidate,
@@ -12,7 +17,37 @@ import {
 export type ElementTableSummary =
     | { status: "none" }
     | { status: "ambiguous"; detail: string }
-    | { status: "resolved"; tableName: string; dataSourceName: string };
+    | { status: "resolved"; tableName: string; dataSourceName: string }
+    /** A computed element's table: a derived datasource its node makes, with its rows so far. */
+    | {
+          status: "computed";
+          tableName: string;
+          nodeId: string;
+          rows: number | undefined;
+          state: "computing" | "ready" | "error";
+          error?: string;
+      };
+
+/** The table a computed element's node makes, as the layer list shows it. Read from an observer. */
+export function computedTableSummary(
+    computed: ProjectComputed | undefined,
+    dsIndex: Record<string, { dataStore: DataStore } | undefined>,
+    nodeId: string,
+): ElementTableSummary | null {
+    const spec = computed?.runtime.spec(nodeId);
+    const table = spec && outputTable(spec);
+    if (!computed || !table) return null;
+    const run = computed.runtime.run(nodeId);
+    const state = run?.error ? "error" : run?.status === "done" ? "ready" : "computing";
+    return {
+        status: "computed",
+        tableName: table.name,
+        nodeId,
+        rows: dsIndex[table.name]?.dataStore.size,
+        state,
+        error: run?.error,
+    };
+}
 
 type AssociationSource = Parameters<typeof resolveAssociatedElementTable>[0]["spatialData"];
 
@@ -66,6 +101,16 @@ export function elementTableDescription(summary: ElementTableSummary): string {
             return `Ambiguous table: ${summary.detail}, so there are no columns to colour by or show.`;
         case "resolved":
             return `Annotated by datasource '${summary.dataSourceName}' (table '${summary.tableName}'): colour by its columns and show them in tooltips.`;
+        case "computed": {
+            const rows = summary.rows === undefined ? "" : `, ${summary.rows.toLocaleString()} rows`;
+            const state =
+                summary.state === "computing"
+                    ? " Computing…"
+                    : summary.state === "error"
+                      ? ` Failed: ${summary.error}`
+                      : " Recomputed when its parameters change.";
+            return `Annotated by the computed table '${summary.tableName}' (made by node '${summary.nodeId}'${rows}): colour by its columns, or chart it like any datasource.${state}`;
+        }
     }
 }
 
@@ -73,6 +118,25 @@ export function elementTableDescription(summary: ElementTableSummary): string {
 export function ElementTableIcon({ summary }: { summary: ElementTableSummary }) {
     if (summary.status === "none") return null;
     const description = elementTableDescription(summary);
+    if (summary.status === "computed") {
+        // a computed table: the table icon with a function mark, dimmed while it computes
+        return (
+            <span
+                className="flex shrink-0 items-center gap-0.5"
+                title={description}
+                role="img"
+                aria-label={description}
+                style={{ opacity: summary.state === "computing" ? 0.5 : 1 }}
+            >
+                <TableChartOutlinedIcon
+                    fontSize="small"
+                    color={summary.state === "error" ? "error" : "info"}
+                    sx={{ fontSize: 16 }}
+                />
+                <FunctionsIcon color={summary.state === "error" ? "error" : "info"} sx={{ fontSize: 12 }} />
+            </span>
+        );
+    }
     return (
         <span className="flex shrink-0" title={description} role="img" aria-label={description}>
             <TableChartOutlinedIcon
@@ -83,6 +147,34 @@ export function ElementTableIcon({ summary }: { summary: ElementTableSummary }) 
         </span>
     );
 }
+
+/**
+ * The head of a computed layer's details: the table its node makes, how many rows it has, and
+ * whether it is computing, as a line a user can read at a glance.
+ */
+export const ComputedTableSummary = observer(function ComputedTableSummary({ nodeId }: { nodeId: string }) {
+    const cm = useChartManager();
+    const summary = computedTableSummary(cm.computed, cm.dsIndex, nodeId);
+    if (summary?.status !== "computed") return null;
+    return (
+        <div
+            className="flex items-center gap-2 rounded border px-2 py-1"
+            style={{ borderColor: "var(--mui-palette-info-main, #0288d1)" }}
+        >
+            <ElementTableIcon summary={summary} />
+            <Typography variant="body2" sx={{ minWidth: 0 }}>
+                Computed table <b>{summary.tableName}</b>
+                {summary.rows !== undefined && ` · ${summary.rows.toLocaleString()} rows`}
+                {summary.state === "computing" && " · computing…"}
+            </Typography>
+            {summary.state === "error" && (
+                <Typography variant="caption" color="error" sx={{ minWidth: 0 }}>
+                    {summary.error}
+                </Typography>
+            )}
+        </div>
+    );
+});
 
 /** The add menu's note on an element: the annotating datasource, "ambiguous table", or "no table". */
 export function ElementTableMenuHint({ summary }: { summary: ElementTableSummary }) {

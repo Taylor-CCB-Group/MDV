@@ -26,6 +26,15 @@ const ProjectStateHandler = ({ root, data, staticFolder, permission }: ProjectSt
             if (resp.success) {
                 cm.createInfoAlert("State saved", { duration: 2000 });
                 cm.setAllColumnsClean();
+                // a server that predates computed graphs saves the view but drops the graph
+                if (data.computed_graph && !resp.computed_graph_saved) {
+                    cm.createInfoAlert(
+                        "The view was saved, but this server did not save the computed graph: it is older than " +
+                            "this version of MDV. Layers and tables computed from data will not load when the project " +
+                            "is reopened.",
+                        { type: "warning", duration: 15000 },
+                    );
+                }
             } else {
                 throw new Error("An error occurred while saving state. Please try again later.");
             }

@@ -71,3 +71,19 @@ export function deckIdFromHostLayerId(hostLayerId: string): DeckOverlayId | null
     const deckId = hostLayerId.slice("deck:".length) as DeckOverlayId;
     return DECK_OVERLAY_IDS.includes(deckId) ? deckId : null;
 }
+
+/**
+ * Host entries that draw a computed element (see `docs/design/computed-columns.md`, Computed
+ * spatial elements and layers): `computed:<node id>`. Unlike the `deck:` overlays, they are
+ * added and removed by the user and listed with the SpatialData layers.
+ */
+const COMPUTED_HOST_PREFIX = "computed:";
+
+export function computedHostLayerId(nodeId: string): string {
+    return `${COMPUTED_HOST_PREFIX}${nodeId}`;
+}
+
+/** The node a computed host entry draws, or null for any other host id. */
+export function nodeIdFromComputedHostLayerId(hostLayerId: string): string | null {
+    return hostLayerId.startsWith(COMPUTED_HOST_PREFIX) ? hostLayerId.slice(COMPUTED_HOST_PREFIX.length) : null;
+}

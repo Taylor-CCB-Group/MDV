@@ -20,7 +20,7 @@ from flask import (
 )
 
 from werkzeug.security import safe_join
-from mdvtools.mdvproject import MDVProject
+from mdvtools.mdvproject import MDVProject, save_state_response
 from mdvtools.ucsc_proxy_extension import UcscProxyServerExtension
 
 from mdvtools.server_utils import (
@@ -183,12 +183,13 @@ def create_app(
     @app.route("/save_state", methods=["POST"])
     def save_data():
         success = True
+        state = None
         try:
             state = request.json
             project.save_state(state)
         except Exception:
             success = False
-        return jsonify({"success": success})
+        return jsonify(save_state_response(success, state))
         
     # Register app-wide `/ucsc_proxy` via the extension.
     UcscProxyServerExtension().register_global_routes(app, app.config)

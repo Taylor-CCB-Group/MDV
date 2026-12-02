@@ -10,7 +10,13 @@ export type RunContext = {
 /** Where an op can run: a CPU op in the compute worker, a GPU op on the main thread, or trivially on main. */
 export type Runtime = "worker" | "gpu" | "main";
 
-export type RunFn<P, R> = (ctx: RunContext, inputs: ResolvedInputs, params: P) => Promise<R>;
+/**
+ * Declared as a method, so it is bivariant in `P`: an op over specific params can be held as an
+ * `AnyComputedOp` in the registry. Its params are parsed by its own schema before `run` is called.
+ */
+export type RunFn<P, R> = {
+    run(ctx: RunContext, inputs: ResolvedInputs, params: P): Promise<R>;
+}["run"];
 
 /**
  * An op: what a node runs. Its params are validated by its own schema, so each op's params need
@@ -27,6 +33,9 @@ export type ComputedOp<P, R> = {
     /** Results by content key. */
     readonly cache: ResultCache<R>;
 };
+
+/** An op whose params and result types are not known statically: what the registry holds. */
+export type AnyComputedOp = ComputedOp<unknown, unknown>;
 
 export function defineOp<P, R>(op: Omit<ComputedOp<P, R>, "cache"> & { cacheEntries?: number }): ComputedOp<P, R> {
     return { ...op, cache: new ResultCache<R>(op.cacheEntries) };

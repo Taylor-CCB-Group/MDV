@@ -1,4 +1,4 @@
-import type { WorkerOpId, WorkerOps, WorkerRequest } from "./workerOps";
+import type { WorkerOpId, WorkerOps, WorkerRequestOf } from "./workerOps";
 
 export type WorkerOpResultOf<K extends WorkerOpId> = ReturnType<WorkerOps[K]>["result"];
 
@@ -14,7 +14,7 @@ export function runInWorker<K extends WorkerOpId>(
 ): Promise<WorkerOpResultOf<K>> {
     signal?.throwIfAborted();
     const worker = new Worker(new URL("./computeWorker.ts", import.meta.url), { type: "module" });
-    const request: WorkerRequest = { op, payload };
+    const request: WorkerRequestOf<K> = { op, payload };
     return new Promise<WorkerOpResultOf<K>>((resolve, reject) => {
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
         // the worker answers `op`'s result (see computeWorker.ts)

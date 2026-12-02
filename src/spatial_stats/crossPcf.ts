@@ -119,13 +119,13 @@ export async function computeCrossPCF(
 }
 
 /** The array DataStore built for a numeric column, whatever its datatype maps to. */
-function numericData(col: { name: string; data?: unknown }): NumericArray {
+export function numericData(col: { name: string; data?: unknown }): NumericArray {
     const { data } = col;
     if (data instanceof Float32Array || data instanceof Int32Array) return data;
     throw new Error(`${col.name} is not a numeric column`);
 }
 
-function codeData(col: { name: string; data?: unknown }): CodeArray {
+export function codeData(col: { name: string; data?: unknown }): CodeArray {
     const { data } = col;
     if (data instanceof Uint8Array || data instanceof Uint16Array) return data;
     throw new Error(`${col.name} is not a categorical column`);

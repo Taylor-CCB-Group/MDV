@@ -21,7 +21,7 @@ import webbrowser
 import json
 from werkzeug.security import safe_join
 from mdvtools.websocket import mdv_socketio
-from mdvtools.mdvproject import MDVProject, datasource_display_name
+from mdvtools.mdvproject import MDVProject, datasource_display_name, save_state_response
 from mdvtools.project_router import (
     ProjectBlueprint as Blueprint,
     SingleProjectShim
@@ -462,6 +462,7 @@ def create_app(
         success = True
         event_type = None
         changed_view = None
+        state = None
         try:
             state = request.json
             # Classified before the save, because afterwards project.views no
@@ -476,7 +477,7 @@ def create_app(
             record_usage_event(
                 project.id, event_type, options.backend_db, view_name=changed_view
             )
-        return jsonify({"success": success})
+        return jsonify(save_state_response(success, state))
 
     @project_bp.route("/rename_view", access_level='editable', methods=["POST"])
     def rename_view():

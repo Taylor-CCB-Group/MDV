@@ -20,6 +20,7 @@ import {
     DECK_OVERLAY_IDS,
     DECK_OVERLAY_VISIBILITY_FOLLOWERS,
     deckHostLayerId,
+    isDeckHostLayerId,
 } from "./host_overlay_ids";
 
 function elementsForCoordinateSystem<T extends SpatialElement>(
@@ -150,8 +151,11 @@ export function createDefaultRenderStack(
  * above SpatialData layers, so new spatial layers go below the first of these.
  */
 export function isOverlayEntry(entry: RenderStackEntry): boolean {
-    if (entry.kind === "host") return true;
-    return entry.kind === "group" && Array.from(walkRenderStackEntries(entry.children)).some((e) => e.kind === "host");
+    if (entry.kind === "host") return isDeckHostLayerId(entry.id);
+    return (
+        entry.kind === "group" &&
+        Array.from(walkRenderStackEntries(entry.children)).some((e) => e.kind === "host" && isDeckHostLayerId(e.id))
+    );
 }
 
 /** Insert the first available image layer when the stack has no image entries yet. */
