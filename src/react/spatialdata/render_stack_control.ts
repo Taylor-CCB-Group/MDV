@@ -17,11 +17,13 @@ import { useChart } from "@/react/context";
 import { useConfig } from "@/react/hooks";
 import { getRandomString } from "@/utilities/Utilities";
 import {
+    computedHostLayerId,
     DATA_POINTS_GROUP_ID,
     DATA_POINTS_GROUP_MEMBERS,
     type DeckOverlayId,
     deckHostLayerId,
     deckIdFromHostLayerId,
+    nodeIdFromComputedHostLayerId,
 } from "./host_overlay_ids";
 
 export { DATA_POINTS_GROUP_ID };
@@ -170,6 +172,19 @@ export function insertSpatialRenderStackEntry(
         { kind: "spatial", id, visible: true, source: { elementType, elementKey }, props: { opacity: 1, ...props } },
         parentId,
     );
+    return id;
+}
+
+/** Add a layer drawing a computed element (see `insertNewEntry`). Returns its id. */
+export function insertComputedRenderStackEntry(
+    stack: RenderStack,
+    nodeId: string,
+    props: Record<string, unknown> = {},
+    parentId: string | null = null,
+): string | null {
+    const id = computedHostLayerId(nodeId);
+    if (findRenderStackEntry(stack, id)) return null;
+    insertNewEntry(stack, { kind: "host", id, visible: true, source: { hostLayerId: id }, props }, parentId);
     return id;
 }
 
@@ -377,7 +392,8 @@ export function setDataPointsCompositing(stack: RenderStack, props: CompositingP
 
 export function isRemovableRenderStackEntry(entry: RenderStackEntry): boolean {
     if (entry.kind === "host") {
-        return deckIdFromHostLayerId(entry.source.hostLayerId) !== null;
+        const id = entry.source.hostLayerId;
+        return deckIdFromHostLayerId(id) !== null || nodeIdFromComputedHostLayerId(id) !== null;
     }
     return entry.kind === "spatial";
 }

@@ -200,6 +200,27 @@ describe("the project's computed graph", () => {
         expect(patches?.columns.find((c) => c.field === "sample")?.node).toBe("patches");
     });
 
+    it("treat an element's table as a derived datasource, joined with others on its key", () => {
+        const asElement = edit("patches", (n) => {
+            if (n.output.kind !== "datasource") throw new Error("expected a datasource output");
+            const { name, key, columns } = n.output;
+            return {
+                ...n,
+                output: {
+                    kind: "element",
+                    elementType: "shapes",
+                    name: "collagen_patch_grid",
+                    coordinates: { datasource: "cells" },
+                    table: { name, key, columns },
+                },
+            };
+        });
+        const r = parseComputedGraph({ schemaVersion: 1, nodes: asElement });
+        if (!r.ok) throw new Error(r.reason === "invalid" ? r.error.message : r.reason);
+        expect(r.derived.get("collagen_patches")?.nodes).toEqual(["patch_stats", "patches"]);
+        expect(r.derived.get("collagen_patches")?.columns.find((c) => c.field === "sample")?.node).toBe("patches");
+    });
+
     it("refuse a newer schema version without reading its shape", () => {
         const newer = { schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1, nodes: "not yet invented" };
         expect(parseComputedGraph(newer)).toEqual({

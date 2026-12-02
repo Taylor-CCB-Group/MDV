@@ -1,0 +1,203 @@
+/* PROTOTYPE — the docked inspector. */
+/* ---------- inspector ---------- */
+.workspace-inspector {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: 340px;
+    min-height: 0;
+    border-left: 1px solid var(--lab-border);
+    background: var(--lab-chrome);
+    color: var(--lab-fg);
+    font-size: 13px;
+}
+.workspace-inspector-head {
+    display: flex;
+    align-items: center;
+    flex: none;
+    border-bottom: 1px solid var(--lab-border);
+}
+.workspace-inspector-body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden auto;
+    padding-bottom: 16px;
+}
+.workspace-inspector svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+}
+.workspace-inspector-head > button,
+.workspace-chart-list button {
+    display: grid;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--lab-muted);
+    cursor: pointer;
+    font: inherit;
+}
+.workspace-inspector-head > button {
+    margin: 0 6px;
+}
+.workspace-inspector-head > button:hover,
+.workspace-chart-list button:hover {
+    background: var(--lab-accent-soft);
+    color: var(--lab-fg);
+}
+.workspace-inspector-note {
+    margin: 0;
+    padding: 10px 12px;
+    color: var(--lab-muted);
+    font-size: 12px;
+}
+.workspace-inspector-chart {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px 4px;
+}
+.workspace-inspector-chart strong,
+.workspace-chart-name {
+    overflow: hidden;
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.workspace-chart-list,
+.workspace-column-list {
+    margin: 0;
+    padding: 6px;
+    list-style: none;
+}
+.workspace-chart-list li {
+    display: flex;
+    align-items: center;
+    border-radius: 6px;
+}
+.workspace-chart-list li.is-selected {
+    background: var(--lab-accent-soft);
+}
+.workspace-chart-list li.is-hidden .workspace-chart-row {
+    opacity: 0.55;
+}
+.workspace-chart-list button.workspace-chart-row {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    gap: 6px;
+    width: auto;
+    min-width: 0;
+    padding: 0 4px;
+    color: var(--lab-fg);
+}
+.workspace-chart-list button:disabled {
+    cursor: default;
+    opacity: 0.3;
+}
+.workspace-chart-list button[aria-pressed="true"] {
+    color: var(--lab-accent);
+}
+.workspace-chart-filtering {
+    flex: none;
+    color: var(--lab-accent);
+    font-size: 11px;
+}
+.workspace-data-card {
+    display: grid;
+    gap: 8px;
+    margin: 10px;
+    padding: 10px;
+    border: 1px solid var(--lab-border);
+    border-radius: 8px;
+    background: var(--lab-surface);
+}
+.workspace-data-card h4,
+.workspace-data-card p {
+    overflow: hidden;
+    margin: 0;
+    text-overflow: ellipsis;
+}
+.workspace-data-card p {
+    color: var(--lab-muted);
+    font-size: 12px;
+}
+.workspace-data-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.workspace-data-actions button,
+.workspace-data-card input {
+    padding: 4px 8px;
+    border: 1px solid var(--lab-border);
+    border-radius: 6px;
+    background: var(--lab-surface);
+    color: var(--lab-fg);
+    font: inherit;
+    font-size: 12px;
+}
+.workspace-data-actions button {
+    cursor: pointer;
+}
+.workspace-data-actions button:hover {
+    border-color: var(--lab-accent);
+}
+.workspace-column-list {
+    overflow-y: auto;
+    max-height: 260px;
+    padding: 0;
+}
+.workspace-column-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0;
+}
+.workspace-column-name {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.workspace-column-list small {
+    flex: none;
+    color: var(--lab-faint);
+}
+/* the settings were laid out for a 500px dialog */
+.workspace-inspector-body .MuiPaper-outlined {
+    padding-inline: 8px;
+}
+.workspace-inspector-body .MuiPaper-outlined .grid {
+    padding-inline: 0;
+}
+@media (max-width: 1359.98px) {
+    .workspace-inspector {
+        position: absolute;
+        z-index: 40;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        max-width: calc(100% - 44px);
+        box-shadow: var(--lab-shadow-2);
+    }
+}
+.workspace-data-bar {
+    height: 5px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--lab-canvas);
+}
+.workspace-data-bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--lab-accent);
+}

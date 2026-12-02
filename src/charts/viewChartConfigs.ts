@@ -1,6 +1,13 @@
+/** Where a chart was in its pane, noted by a host that shows it somewhere else (the workspace preview). */
+export type PaneGeometry = { readonly position: [number, number]; readonly size?: [number, number] };
+
 /** The parts of a chart that saving a view needs. */
 export type SavableChart = {
-    readonly chart: { getConfig(): Record<string, unknown>; getDiv(): { offsetLeft: number; offsetTop: number } };
+    readonly chart: {
+        getConfig(): Record<string, unknown>;
+        getDiv(): { offsetLeft: number; offsetTop: number };
+        readonly paneGeometry?: PaneGeometry;
+    };
     readonly dataSource: { readonly name: string };
 };
 
@@ -21,10 +28,13 @@ export function appendChartConfigs(
             // as of now, some charts throw errors when calling getConfig()
             // in particular, if they haven't finished loading properly
             const config = chart.getConfig();
+            // a chart shown outside its pane saves the pane's geometry, not that of where it is shown
+            const pane = chart.paneGeometry;
+            if (pane?.size) config.size = [...pane.size];
             // with gridstack the position is kept in the config already
             if (!usesGridstack(dataSource.name)) {
                 const div = chart.getDiv();
-                config.position = [div.offsetLeft, div.offsetTop];
+                config.position = pane ? [...pane.position] : [div.offsetLeft, div.offsetTop];
             }
             initialCharts[dataSource.name].push(config);
         } catch (error) {

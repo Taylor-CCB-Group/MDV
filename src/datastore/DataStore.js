@@ -1379,6 +1379,43 @@ class DataStore {
         this.columnsWithData.push(column);
     }
 
+    /**
+     * Replace a column's data with new values for the same rows, recomputing its range and
+     * quantiles. Does not notify: call {@link DataStore#dataChanged} once every column is written.
+     * @param {string} column
+     * @param {Array} data
+     */
+    replaceColumnData(column, data) {
+        const c = this.columnIndex[column];
+        if (!c) {
+            throw new Error(`column ${column} is not present in data store`);
+        }
+        c.minMax = undefined;
+        c.quantiles = undefined;
+        this.columnsWithData = this.columnsWithData.filter((f) => f !== column);
+        this.setColumnData(column, data);
+    }
+
+    /**
+     * A store whose rows are all in memory, such as a derived datasource's: every column is given
+     * with its data, and nothing is fetched.
+     * @param {string} name
+     * @param {number} size
+     * @param {{field: string, name?: string, datatype: import("@/charts/charts").DataType, data: Array}[]} columns
+     * @returns {DataStore}
+     */
+    static fromColumns(name, size, columns) {
+        const store = new DataStore(size, {
+            name,
+            size,
+            columns: columns.map(({ field, name, datatype }) => ({ field, name: name ?? field, datatype })),
+        });
+        for (const c of columns) {
+            store.setColumnData(c.field, c.data);
+        }
+        return store;
+    }
+
     //experimental
     appendColumnData(column, data, newSize) {
         const c = this.columnIndex[column];

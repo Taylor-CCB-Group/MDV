@@ -134,6 +134,21 @@ export const featurePreviewsSetting = defineChoiceSetting<"hide" | "show">({
 
 export const showFeaturePreviews = () => featurePreviewsSetting.get() === "show";
 
+/** Whether projects open in the workspace preview instead of the panes; see `src/react/workspace/`. */
+export const workspacePreviewSetting = defineChoiceSetting<"off" | "on">({
+    key: "mdv.settings.workspacePreview",
+    label: "Workspace preview",
+    preview: true,
+    description:
+        "Show the first one-view workspace prototype with real project charts. This is an in-memory preview; " +
+        "changes are not saved, and switching it on or off takes effect after reloading the project.",
+    choices: [
+        { value: "off", label: "Off" },
+        { value: "on", label: "On (after reload)" },
+    ],
+    defaultValue: "off",
+});
+
 /** Whether charts of a `legacy` type are loaded as their current equivalent; see `src/charts/legacyCharts.ts`. */
 export const convertLegacyChartsSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.convertLegacyCharts",
@@ -198,6 +213,7 @@ export const browserSettings: readonly BrowserSetting[] = [
     dataQualityNotesSetting,
     legacyChartsSetting,
     featurePreviewsSetting,
+    workspacePreviewSetting,
     convertLegacyChartsSetting,
 ];
 

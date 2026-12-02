@@ -171,7 +171,10 @@ const linkedFsAllow = [...spatialdataFsAllow, ...(intraspatialRoot ? [intraspati
  const version =process.env.mdv_version ? "-" + process.env.mdv_version : "";
 
 
-const flaskURL = "http://127.0.0.1:5055";
+// The MDV server the dev server proxies to: the Docker app by default. It runs the Python of the
+// checkout it mounts, so testing server changes from a worktree means running that worktree's
+// server and pointing this at it (MDV_FLASK_URL=http://127.0.0.1:<port>).
+const flaskURL = process.env.MDV_FLASK_URL || "http://127.0.0.1:5055";
 const port = Number(process.env.PORT || process.env.VITE_PORT || 5170);
 const build = (process.env.build || "desktop_pt") as "production" | "dev_pt" | "desktop" | "desktop_pt";
 // setting output path: use --outDir

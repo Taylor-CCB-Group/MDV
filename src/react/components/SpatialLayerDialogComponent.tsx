@@ -42,8 +42,12 @@ import { observer } from "mobx-react-lite";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { GridBySpec } from "@/charts/charts";
+import { appViewSource, pruneComputedNodes } from "@/computed/pruneNodes";
+import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
+import { addPatchGridNode } from "@/computed/ui/patchGridLayer";
 import { dataQualityNotesSetting } from "@/lib/browserSettings";
 import type { ColumnTypes } from "@/react/colorFields";
+import { DEFAULT_COMPUTED_OPACITY } from "@/react/spatialdata/computed_element_layers";
 import {
     DECK_OVERLAY_VISIBILITY_FOLLOWERS,
     type DeckOverlayId,
@@ -51,10 +55,12 @@ import {
     deckIdFromHostLayerId,
     isDeckHostLayerId,
     LISTED_DECK_OVERLAYS,
+    nodeIdFromComputedHostLayerId,
 } from "@/react/spatialdata/host_overlay_ids";
 import { flattenLayerTree, projectLayerTreeDrop } from "@/react/spatialdata/layer_tree";
 import {
     findRenderStackSiblings,
+    insertComputedRenderStackEntry,
     insertRenderStackGroup,
     insertSpatialRenderStackEntry,
     isRemovableRenderStackEntry,
@@ -76,7 +82,8 @@ import {
 import { useChartSpatialData } from "@/react/spatialdata/shared_spatial_data";
 import { useElementTableAssociation } from "@/react/spatialdata/table_association";
 import { useChart, useDataStore } from "../context";
-import { useConfig, useDataSources } from "../hooks";
+import { useChartManager, useConfig, useDataSources } from "../hooks";
+import { PreviewChip } from "./BrowserSettingsSection";
 import { colorGridSplitFor } from "./colorGridUtils";
 import EntryStatusDetails from "./EntryStatusDetails";
 import ErrorComponentReactWrapper from "./ErrorComponentReactWrapper";
@@ -84,18 +91,35 @@ import { GridByIcon } from "./GridByControl";
 import { fillColumnName, griddedEntry, layerFillGrid, layerFillGridConfig } from "./layerFillGridUtils";
 import type { SpatialDataMdvReact, SpatialDataMdvReactConfig } from "./SpatialDataMDVReact";
 import { CompositingButton, hasCompositing } from "./spatialLayers/CompositingButton";
+import ComputedLayerPanel from "./spatialLayers/ComputedLayerPanel";
 import DeckOverlayLayerPanel from "./spatialLayers/DeckOverlayLayerPanel";
-import { ElementTableIcon, ElementTableMenuHint, useElementTableSummary } from "./spatialLayers/ElementTableBadge";
+import {
+    computedTableSummary,
+    ElementTableIcon,
+    ElementTableMenuHint,
+    useElementTableSummary,
+} from "./spatialLayers/ElementTableBadge";
 import GroupLayerPanel from "./spatialLayers/GroupLayerPanel";
 import ImageLayerPanel from "./spatialLayers/ImageLayerPanel";
 import LabelsLayerPanel from "./spatialLayers/LabelsLayerPanel";
 import PointsLayerPanel from "./spatialLayers/PointsLayerPanel";
 import ShapesLayerPanel from "./spatialLayers/ShapesLayerPanel";
 
-/** SpatialData elements, or an empty group: MDV overlays are always in the stack, shown or hidden. */
+/**
+ * SpatialData elements, an element computed from the chart's data (a new node in the project's
+ * computed graph), or an empty group: MDV overlays are always in the stack, shown or hidden.
+ */
 type InsertOption =
     | { kind: "spatial"; type: RenderStackSpatialElementType; elementKey: string; label: string }
+    | { kind: "computed"; op: "patchGrid"; label: string }
     | { kind: "group"; label: string };
+
+/** The add menu's headings, before the first option of each kind. */
+const INSERT_SECTION: Record<InsertOption["kind"], string | null> = {
+    group: null,
+    spatial: "SpatialData elements",
+    computed: "Computed from the project's data",
+};
 
 const GROUP_INSERT_OPTION: InsertOption = { kind: "group", label: "Group" };
 
@@ -243,6 +267,8 @@ const LayerDetails = observer(function LayerDetails({ entryId }: { entryId: stri
     if (!entry) return null;
 
     if (entry.kind === "host") {
+        const nodeId = nodeIdFromComputedHostLayerId(entry.source.hostLayerId);
+        if (nodeId) return <ComputedLayerPanel entryId={entryId} nodeId={nodeId} />;
         const deckId = deckIdFromHostLayerId(entry.source.hostLayerId);
         if (!deckId) return null;
         return <DeckOverlayLayerPanel deckId={deckId} />;
@@ -355,7 +381,9 @@ const LayerHeader = observer(function LayerHeader({ entryId }: { entryId: string
         entry.kind === "spatial"
             ? `SpatialData ${entry.source.elementType} element '${entry.source.elementKey}'`
             : entry.kind === "host"
-              ? "MDV overlay"
+              ? nodeIdFromComputedHostLayerId(entry.source.hostLayerId)
+                  ? "Shapes computed from the project's data"
+                  : "MDV overlay"
               : "Layer group";
     return (
         <div className="grid gap-1 mb-3">
@@ -435,13 +463,22 @@ const LayerTreeRow = observer(function LayerTreeRow({
     const failure = chart.layerFailures.get(entryId);
     const { status } = chart.visibleEntryStatus(entryId);
     const tableSummary = useElementTableSummary();
+    const chartManager = useChartManager();
 
     if (!entry) return null;
 
     const layerOpacity = typeof entry.props.opacity === "number" ? entry.props.opacity : 1;
-    const supportsOpacity = entry.kind === "spatial" || entry.kind === "group";
+    // a computed element's layer is the user's, like a SpatialData one: faded and removed alike
+    const computed = entry.kind === "host" && nodeIdFromComputedHostLayerId(entry.source.hostLayerId) !== null;
+    const supportsOpacity = entry.kind === "spatial" || entry.kind === "group" || computed;
     const name = renderStackEntryDisplayName(entry, config.renderStack);
-    const table = entry.kind === "spatial" ? tableSummary(entry.source.elementType, entry.source.elementKey) : null;
+    const computedNodeId = entry.kind === "host" ? nodeIdFromComputedHostLayerId(entry.source.hostLayerId) : null;
+    const table =
+        entry.kind === "spatial"
+            ? tableSummary(entry.source.elementType, entry.source.elementKey)
+            : computedNodeId
+              ? computedTableSummary(chartManager.computed, chartManager.dsIndex, computedNodeId)
+              : null;
     const gridded = griddedEntry(config);
     // a collapsed group stands in for the gridded layer it hides
     const hiddenGridLayer =
@@ -593,7 +630,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
                     <LayersClearIcon fontSize="small" />
                 </IconButton>
             )}
-            {entry.kind === "spatial" && isRemovableRenderStackEntry(entry) && (
+            {(entry.kind === "spatial" || computed) && isRemovableRenderStackEntry(entry) && (
                 <IconButton
                     size="small"
                     sx={{ flexShrink: 0 }}
@@ -700,6 +737,7 @@ function SortableLayerTreeRow(props: {
 
 const SpatialLayerDialogComponent = observer(() => {
     const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
+    const chartManager = useChartManager();
     const config = useConfig<SpatialDataMdvReactConfig>();
     const { spatialData } = useChartSpatialData();
     const stack = config.renderStack;
@@ -729,6 +767,11 @@ const SpatialLayerDialogComponent = observer(() => {
         }),
     );
 
+    // read here, not in the memo, so this observer re-renders when "Feature previews" is turned on
+    const canPatchGrid = canMakePatchGrid(
+        chartManager.computed,
+        chartManager.dataSources.map((d) => d.dataStore),
+    );
     const insertOptions = useMemo<InsertOption[]>(() => {
         if (!stack || !spatialData) return [];
         const options: InsertOption[] = [GROUP_INSERT_OPTION];
@@ -751,8 +794,11 @@ const SpatialLayerDialogComponent = observer(() => {
             }
         }
         const [group, ...elements] = options;
-        return [group, ...elements.sort((a, b) => a.label.localeCompare(b.label))];
-    }, [coordinateSystem, spatialData, stack]);
+        const computedOptions: InsertOption[] = canPatchGrid
+            ? [{ kind: "computed", op: "patchGrid", label: "Patch grid…" }]
+            : [];
+        return [group, ...elements.sort((a, b) => a.label.localeCompare(b.label)), ...computedOptions];
+    }, [chartManager, coordinateSystem, spatialData, stack, canPatchGrid]);
 
     // Memoized by hand: the React Compiler does not optimize observer()-wrapped
     // components — it doesn't recognize mobx-react-lite's `observer` HOC, so every
@@ -797,17 +843,38 @@ const SpatialLayerDialogComponent = observer(() => {
     const onInsert = useCallback(
         (option: InsertOption, parentId: string | null) => {
             let id: string | null = null;
+            const named = new Set(
+                stack
+                    ? Array.from(walkRenderStackEntries(stack.entries)).flatMap((e) => {
+                          const n = e.kind === "host" ? nodeIdFromComputedHostLayerId(e.source.hostLayerId) : null;
+                          return n ? [n] : [];
+                      })
+                    : [],
+            );
+            const nodeId =
+                option.kind === "computed" ? addPatchGridNode(chartManager.computed, chart, config, named) : null;
             mutateStack((current) => {
                 id =
                     option.kind === "group"
                         ? insertRenderStackGroup(current, parentId)
-                        : insertSpatialRenderStackEntry(
-                              current,
-                              option.type,
-                              option.elementKey,
-                              defaultPropsForSpatialElement(option.type),
-                              parentId,
-                          );
+                        : option.kind === "computed"
+                          ? nodeId &&
+                            insertComputedRenderStackEntry(
+                                current,
+                                nodeId,
+                                {
+                                    [DISPLAY_NAME_PROP]: option.label.replace("…", ""),
+                                    opacity: DEFAULT_COMPUTED_OPACITY,
+                                },
+                                parentId,
+                            )
+                          : insertSpatialRenderStackEntry(
+                                current,
+                                option.type,
+                                option.elementKey,
+                                defaultPropsForSpatialElement(option.type),
+                                parentId,
+                            );
             });
             if (parentId) {
                 // show what was just added to it
@@ -820,7 +887,7 @@ const SpatialLayerDialogComponent = observer(() => {
             }
             if (id) setSelectedEntryId(id);
         },
-        [mutateStack],
+        [chart, chartManager, config, mutateStack, stack],
     );
     const onAddInto = useCallback((groupId: string, anchor: HTMLElement) => {
         setAddMenu({ anchor, parentId: groupId });
@@ -837,7 +904,19 @@ const SpatialLayerDialogComponent = observer(() => {
                 (removed.id === gridded ||
                     (removed.kind === "group" &&
                         Array.from(walkRenderStackEntries(removed.children)).some((e) => e.id === gridded)));
+            // the nodes drawn by what is removed, checked once it is gone: see `pruneComputedNodes`
+            const nodes = removed
+                ? Array.from(walkRenderStackEntries([removed])).flatMap((e) => {
+                      const node = e.kind === "host" ? nodeIdFromComputedHostLayerId(e.source.hostLayerId) : null;
+                      return node ? [node] : [];
+                  })
+                : [];
             mutateStack((current) => removeRenderStackEntry(current, id));
+            if (nodes.length && chartManager.computed) {
+                pruneComputedNodes(chartManager.computed, nodes, appViewSource(chartManager)).catch((e) =>
+                    console.error("Removing unused computed nodes failed:", e),
+                );
+            }
             if (removesGridded) {
                 action(() => {
                     config.grid = null;
@@ -846,7 +925,7 @@ const SpatialLayerDialogComponent = observer(() => {
             chart.clearLayerFailure(id);
             if (selectedEntryId === id) setSelectedEntryId(null);
         },
-        [chart, config, stack, mutateStack, selectedEntryId],
+        [chart, chartManager, config, stack, mutateStack, selectedEntryId],
     );
 
     if (!stack?.entries.length) {
@@ -861,7 +940,9 @@ const SpatialLayerDialogComponent = observer(() => {
     // overlays (the data points' group): those are listed with the overlays they hold.
     const spatialEntries = stack.entries.filter((entry) =>
         entry.kind === "group"
-            ? !Array.from(walkRenderStackEntries(entry.children)).some((child) => child.kind === "host")
+            ? !Array.from(walkRenderStackEntries(entry.children)).some(
+                  (child) => child.kind === "host" && isDeckHostLayerId(child.id),
+              )
             : !isDeckHostLayerId(entry.id),
     );
     // While a group is dragged its children go with it, so they are not rows of their own.
@@ -1050,6 +1131,8 @@ const SpatialLayerDialogComponent = observer(() => {
                 slotProps={{ paper: { sx: { maxHeight: 360 } } }}
             >
                 {insertOptions.flatMap((option, index) => {
+                    const section = INSERT_SECTION[option.kind];
+                    const newSection = section && INSERT_SECTION[insertOptions[index - 1]?.kind ?? "group"] !== section;
                     const table = option.kind === "spatial" ? tableSummary(option.type, option.elementKey) : null;
                     const item = (
                         <MenuItem
@@ -1063,12 +1146,13 @@ const SpatialLayerDialogComponent = observer(() => {
                         >
                             {option.kind === "group" ? "Group (drag layers into it)" : option.label}
                             {table && <ElementTableMenuHint summary={table} />}
+                            {option.kind === "computed" && <PreviewChip />}
                         </MenuItem>
                     );
-                    return index === 1
+                    return newSection
                         ? [
-                              <Divider key="divider" />,
-                              <ListSubheader key="elements">SpatialData elements</ListSubheader>,
+                              <Divider key={`divider-${option.kind}`} />,
+                              <ListSubheader key={`section-${option.kind}`}>{section}</ListSubheader>,
                               item,
                           ]
                         : [item];

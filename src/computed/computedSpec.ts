@@ -70,6 +70,7 @@ export const ColumnSpecSchema = z.object({
     name: z.string().optional(),
     datatype: DataTypeSchema,
 });
+export type ColumnSpec = z.infer<typeof ColumnSpecSchema>;
 
 /** Declared from params and input metadata, before running, so pickers can list the columns. */
 export const OutputSpecSchema = z.discriminatedUnion("kind", [
@@ -83,6 +84,19 @@ export const OutputSpecSchema = z.discriminatedUnion("kind", [
     }),
     /** A value a chart draws (a cross-PCF tensor); not columns. */
     z.object({ kind: z.literal("value"), type: z.string() }),
+    /**
+     * New geometry and the table that annotates it: row i of the table is feature i. The table
+     * is a derived datasource like any other. The geometry is in the analysis frame of
+     * `coordinates.datasource`'s region (its SpatialData coordinate system, else `regions.scale`
+     * µm), so a chart on any datasource in that frame can draw it.
+     */
+    z.object({
+        kind: z.literal("element"),
+        elementType: z.literal("shapes"),
+        name: z.string(),
+        coordinates: z.object({ datasource: z.string(), region: z.string().optional() }),
+        table: z.object({ name: z.string(), key: z.string(), columns: z.array(ColumnSpecSchema) }),
+    }),
 ]);
 
 export const ComputedNodeSpecSchema = z.object({
@@ -119,7 +133,7 @@ export const ComputedGraphSchema = z.object({
 });
 export type ComputedGraph = z.infer<typeof ComputedGraphSchema>;
 
-/** A derived datasource, assembled from the nodes that write it, joined on `key`. */
+/** A derived datasource (or an element's table), assembled from the nodes that write it, joined on `key`. */
 export type DerivedDataSource = {
     name: string;
     key: string;
@@ -133,27 +147,37 @@ export type ComputedGraphParse =
     | { ok: false; reason: "newer"; schemaVersion: number }
     | { ok: false; reason: "invalid"; error: Error };
 
+/** The rows a node's output adds to or makes: a derived datasource's, or an element's table. */
+export function outputTable(spec: ComputedNodeSpec): { name: string; key: string; columns: ColumnSpec[] } | undefined {
+    const o = spec.output;
+    if (o.kind === "datasource") return o;
+    if (o.kind === "element") return o.table;
+    return undefined;
+}
+
 function outputDatasource(spec: ComputedNodeSpec) {
     const o = spec.output;
-    return o.kind === "columns" ? o.datasource : o.kind === "datasource" ? o.name : undefined;
+    return o.kind === "columns" ? o.datasource : outputTable(spec)?.name;
 }
 
 function outputColumns(spec: ComputedNodeSpec) {
-    return spec.output.kind === "value" ? [] : spec.output.columns;
+    const o = spec.output;
+    return o.kind === "columns" ? o.columns : (outputTable(spec)?.columns ?? []);
 }
 
 /** Derived datasources by name. Throws if the nodes writing one disagree on its key or a column. */
 export function derivedDataSources(nodes: readonly ComputedNodeSpec[]): Map<string, DerivedDataSource> {
     const derived = new Map<string, DerivedDataSource>();
     for (const node of nodes) {
-        if (node.output.kind !== "datasource") continue;
-        const { name, key } = node.output;
+        const table = outputTable(node);
+        if (!table) continue;
+        const { name, key } = table;
         const ds = derived.get(name) ?? { name, key, columns: [], nodes: [] };
         if (ds.key !== key) {
             throw new Error(`Derived datasource "${name}": node "${node.id}" keys on "${key}", not "${ds.key}"`);
         }
         ds.nodes.push(node.id);
-        ds.columns.push(...node.output.columns.map((c) => ({ ...c, node: node.id })));
+        ds.columns.push(...table.columns.map((c) => ({ ...c, node: node.id })));
         derived.set(name, ds);
     }
     return derived;
@@ -183,7 +207,7 @@ function checkReads(nodes: readonly ComputedNodeSpec[]) {
     for (const n of nodes) {
         const ds = outputDatasource(n);
         if (ds === undefined) continue;
-        if (n.output.kind === "datasource") writers.set(ds, [...(writers.get(ds) ?? []), n.id]);
+        if (outputTable(n)) writers.set(ds, [...(writers.get(ds) ?? []), n.id]);
         for (const c of outputColumns(n)) {
             const k = `${ds}\0${c.field}`;
             const other = producer.get(k);

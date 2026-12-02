@@ -94,3 +94,38 @@ describe("saving the charts of a view", () => {
         ]);
     });
 });
+
+describe("saving a chart shown outside its pane", () => {
+    // the workspace preview moves a chart's div into a card at [0, 0], and the card's size becomes the chart's
+    function hostedChart(paneGeometry?: { position: [number, number]; size?: [number, number] }): SavableChart {
+        return {
+            chart: {
+                getConfig: () => ({ id: "c", type: "table_chart", param: ["x"], size: [800, 600] }),
+                getDiv: () => ({ offsetLeft: 0, offsetTop: 0 }),
+                paneGeometry,
+            },
+            dataSource: { name: "cells" },
+        };
+    }
+
+    test("keeps its position and size in a free pane", () => {
+        const chart = hostedChart({ position: [120, 80], size: [400, 300] });
+        const { initialCharts } = savedCharts({ c: chart }, new FailedCharts(), false);
+
+        expect(initialCharts.cells[0]).toMatchObject({ position: [120, 80], size: [400, 300] });
+    });
+
+    test("keeps its size in a gridstack pane, where the position is already in the config", () => {
+        const chart = hostedChart({ position: [0, 0], size: [400, 300] });
+        const { initialCharts } = savedCharts({ c: chart }, new FailedCharts(), true);
+
+        expect(initialCharts.cells[0]).toMatchObject({ size: [400, 300] });
+        expect(initialCharts.cells[0]).not.toHaveProperty("position");
+    });
+
+    test("is measured as before when nothing hosts it", () => {
+        const { initialCharts } = savedCharts({ c: hostedChart() }, new FailedCharts(), false);
+
+        expect(initialCharts.cells[0]).toMatchObject({ position: [0, 0], size: [800, 600] });
+    });
+});

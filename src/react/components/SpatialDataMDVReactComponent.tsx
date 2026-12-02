@@ -25,6 +25,7 @@ import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 
 import { getCombinedScatterTooltip } from "@/lib/scatterTooltip";
 import { GatedOrthographicController } from "@/lib/viewGestureGate";
+import { useComputedElementLayers, useFrameToChartMatrix } from "@/react/spatialdata/computed_element_layers";
 import {
     type DeckErrorHandlers,
     resolveDeckBackend,
@@ -67,7 +68,7 @@ import { useColorFieldsLegend } from "../colorFields";
 import { useChart } from "../context";
 import type { DualContourLegacyConfig, HoveredContour } from "../contour_state";
 import { useCategoryContourLegend, useFieldContourLegend } from "../contour_state";
-import { useChartID, useChartSize, useConfig, useRegion } from "../hooks";
+import { useChartID, useChartManager, useChartSize, useConfig, useRegion } from "../hooks";
 import { useColorGridCells } from "../hooks/useColorGridCells";
 import { useDensityGridCells } from "../hooks/useDensityGridCells";
 import useGateLayers from "../hooks/useGateLayers";
@@ -501,7 +502,8 @@ const SpatialDataViewer = observer(
         const [width, height] = useChartSize();
         const id = useChartID();
         const deckContainerRef = useRef<HTMLElement | null>(null);
-        const { scatterProps, selectionLayer } = useSpatialLayers();
+        const { scatterProps, selectionLayer, selectionProps } = useSpatialLayers();
+        const chartManager = useChartManager();
         const { scatterplotLayer, greyScatterplotLayer, densityLayer, getTooltip, setScatterKeyboardActive } =
             scatterProps;
         const { gateLabelLayer, gateDisplayLayer, controllerOptions } = useGateLayers();
@@ -605,7 +607,19 @@ const SpatialDataViewer = observer(
             [gateLabelLayer, gateDisplayLayer, scatterplotLayer, greyScatterplotLayer, densityLayer, selectionLayer],
         );
 
-        const hostLayerResolver = useMemo(() => createMdvHostLayerResolver(deckOverlaySources), [deckOverlaySources]);
+        // computed elements (a patch grid) are in an analysis frame: through this chart's frame to
+        // its datasource's positions, then placed as the scatter is
+        const frameToChart = useFrameToChartMatrix(chart.dataStore, config.region, selectionProps.modelMatrix);
+        const computedLayers = useComputedElementLayers(
+            config.renderStack,
+            chartManager.computed,
+            chartManager,
+            frameToChart,
+        );
+        const hostLayerResolver = useMemo(
+            () => createMdvHostLayerResolver(deckOverlaySources, computedLayers),
+            [deckOverlaySources, computedLayers],
+        );
 
         const {
             layers: baseLayers,

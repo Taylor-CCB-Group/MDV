@@ -1,4 +1,5 @@
 import { type CrossPcfRequest, crossPcfInDomain } from "@/spatial_stats/crossPcfCompute";
+import { type PatchGridRequest, patchGridCompute } from "./ops/patchGridCompute";
 
 /** What a worker op returns: its result, and the buffers to transfer rather than copy back. */
 export type WorkerOpResult<R> = { result: R; transfer?: Transferable[] };
@@ -15,10 +16,19 @@ export const workerOps = {
         const result = crossPcfInDomain(req);
         return { result, transfer: [result.g.buffer, result.pairs.buffer] };
     },
+    patchGrid(req: PatchGridRequest) {
+        const result = patchGridCompute(req);
+        const { x0, y0, x1, y1, cx, cy, edge, n_cells } = result.columns;
+        return {
+            result,
+            transfer: [result.geometry, result.tiles, x0, y0, x1, y1, cx, cy, edge, n_cells].map((a) => a.buffer),
+        };
+    },
 } satisfies Record<string, (payload: never) => WorkerOpResult<unknown>>;
 
 export type WorkerOps = typeof workerOps;
 export type WorkerOpId = keyof WorkerOps;
 
-export type WorkerRequest = { [K in WorkerOpId]: { op: K; payload: Parameters<WorkerOps[K]>[0] } }[WorkerOpId];
+export type WorkerRequestOf<K extends WorkerOpId> = { op: K; payload: Parameters<WorkerOps[K]>[0] };
+export type WorkerRequest = { [K in WorkerOpId]: WorkerRequestOf<K> }[WorkerOpId];
 export type WorkerResponse = { result: unknown } | { error: string };
