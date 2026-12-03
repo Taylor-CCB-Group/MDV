@@ -72,6 +72,12 @@ export function convertPaneView(cm: ChartManager, charts: readonly LegacyChart[]
     return toLayout(compact(items, COLS));
 }
 
+/** Where a chart is in its pane. A hosted chart's config has its card's size, so the pane's is noted on hosting. */
+function paneOf(chart: BaseChart<any>): { position?: number[]; size?: number[] } {
+    const { position, size } = chart.config;
+    return { position: chart.paneGeometry?.position ?? position, size: chart.paneGeometry?.size ?? size };
+}
+
 export function panesOf(cm: ChartManager, charts: readonly LegacyChart[]): Pane[] {
     const saved: Record<string, { layout?: string; panelWidth?: number } | undefined> = cm.viewData?.dataSources ?? {};
     const names = new Set([...Object.keys(saved), ...charts.map(({ dsName }) => dsName)]);
@@ -80,18 +86,19 @@ export function panesOf(cm: ChartManager, charts: readonly LegacyChart[]): Pane[
             const own = charts.filter(({ dsName }) => dsName === name);
             const width = Math.max(
                 600,
-                ...own.map(({ chart: { config } }) => (config.position?.[0] ?? 0) + (config.size?.[0] ?? 0)),
+                ...own.map(({ chart }) => (paneOf(chart).position?.[0] ?? 0) + (paneOf(chart).size?.[0] ?? 0)),
             );
             const grid = saved[name]?.layout === "gridstack";
-            const placed = own.map(({ id, chart: { config } }): Placed => {
+            const placed = own.map(({ id, chart }): Placed => {
+                const { config } = chart;
                 if (grid && config.gsposition && config.gssize) {
                     const unit = width / COLS;
                     const [x, y] = config.gsposition;
                     const [w, h] = config.gssize;
                     return { id, x: x * unit, y: y * GS_ROW_PX, w: w * unit, h: h * GS_ROW_PX };
                 }
-                const [x = 0, y = 0] = config.position ?? [];
-                const [w = 0, h = 0] = config.size ?? [];
+                const [x = 0, y = 0] = paneOf(chart).position ?? [];
+                const [w = 0, h = 0] = paneOf(chart).size ?? [];
                 return { id, x, y, w: w > 0 ? w : 400, h: h > 0 ? h : 300 };
             });
             return { charts: placed, width, share: saved[name]?.panelWidth };

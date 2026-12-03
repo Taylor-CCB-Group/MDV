@@ -25,8 +25,10 @@
     align-items: center;
     gap: 9px;
     min-width: 0;
+    overflow: hidden;
 }
 .workspace-brand strong {
+    min-width: 0;
     overflow: hidden;
     max-width: 280px;
     text-overflow: ellipsis;
@@ -398,4 +400,61 @@
     .workspace-toolbar button span {
         display: none;
     }
+}
+/* ---------- layout mode switch ---------- */
+.workspace-mode-switch {
+    display: inline-flex;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    flex: none;
+    border: 1px solid var(--lab-border);
+    border-radius: 6px;
+    overflow: hidden;
+}
+.workspace-mode-switch button {
+    padding: 1px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--lab-muted);
+    font: inherit;
+    cursor: pointer;
+}
+.workspace-mode-switch button + button {
+    border-left: 1px solid var(--lab-border);
+}
+.workspace-mode-switch button[aria-pressed="true"] {
+    background: var(--lab-accent-soft);
+    color: var(--lab-accent);
+}
+.workspace-mode-switch button:disabled {
+    cursor: default;
+}
+/* ---------- the host app's actions ---------- */
+.workspace-app-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    color: var(--lab-fg);
+}
+.workspace-permission {
+    display: inline-flex;
+    margin: 0 6px;
+    color: var(--lab-muted);
+}
+/* the toolbar's one primary action, as in the prototype */
+.workspace-toolbar button.workspace-primary-button {
+    padding: 0 10px;
+    border: 1px solid var(--lab-accent);
+    border-radius: 8px;
+    background: var(--lab-accent);
+    color: var(--lab-accent-fg);
+    font-weight: 500;
+}
+.workspace-toolbar button.workspace-primary-button:hover {
+    background: var(--lab-accent-strong);
+}
+.workspace-toolbar button.workspace-primary-button:disabled {
+    cursor: default;
 }
