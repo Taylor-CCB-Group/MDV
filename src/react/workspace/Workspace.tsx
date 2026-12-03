@@ -16,6 +16,7 @@ import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
 import ToolRail from "./shell/ToolRail";
+import ViewBar from "./shell/ViewBar";
 import type { WorkspaceRuntime } from "./types";
 import { useFullscreen } from "./useFullscreen";
 import { WorkspaceSession } from "./WorkspaceSession";
@@ -257,6 +258,7 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                 onOpenSettings={() => openInspector("chart")}
                 onToggleInspector={() => setInspectorOpen(!inspectorOpen)}
             />
+            {!loading && <ViewBar runtime={runtime} />}
             <div className="workspace-main">
                 <ToolRail chart={selectedChart} runtime={runtime} />
                 <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">

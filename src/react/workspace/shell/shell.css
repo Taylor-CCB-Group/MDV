@@ -399,3 +399,22 @@
         display: none;
     }
 }
+.workspace-viewbar {
+    display: flex;
+    align-items: center;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 16px;
+    min-height: 36px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--lab-border);
+    background: var(--lab-chrome);
+    color: var(--lab-fg);
+    font-size: 13px;
+}
+/* the control's own sizes suit the pane menu bars; the view bar is the frame's, so larger */
+.workspace-viewbar fieldset,
+.workspace-viewbar select {
+    color: inherit;
+    font-size: 13px;
+}

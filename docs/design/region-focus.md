@@ -67,8 +67,9 @@ What a follower does with its regions:
 
 1. **A region control**: `‹ region ▾ ›` with previous and next, one per slot, plus `+` to add a
    slot for a comparison and `×` to remove one. Previous and next move only that slot. In the pane
-   workspace it sits in the cell datasource's menu bar; in the Workspace preview, in the frame's
-   filter bar (the status bar until the filter bar lands). It is shown when the view has a follower.
+   workspace it sits in the cell datasource's menu bar. In the Workspace preview it sits in a view
+   bar above the canvas, where the prototype puts the filter bar; the view bar stays in full screen,
+   where stepping through regions is most useful. It is shown when the view has a follower.
 2. **A grid-by-region chart**: clicking a cell's label focuses that region alone; shift-click adds it
    to, or removes it from, the focus. The canvas is left to the selection tools. Focused cells are
    marked with their slot.
@@ -83,11 +84,28 @@ What a follower does with its regions:
 - **View state, not layout or chart state.** In the pane workspace it is saved in `views.json` with
   the highlight. It works the same with the Workspace preview on or off. It adds nothing to `WorkspaceSession`;
   the legacy adapter only lists the datasources that have regions (`regionFocusSources`) so the
-  status bar can show the control, so the preview-off behaviour (gate 1) is unchanged.
+  view bar can show the control, so the preview-off behaviour (gate 1) is unchanged.
   When the workspace persists view state (`views_v2`), the focus moves there beside highlights.
 - **Persistence checkpoint.** The focus refers to regions by key. It joins the open question of how
   saved views refer to tables and categories, and is one of the things a card's data binding
   resolves through (below).
+
+## How it fits the dataflow graph
+
+Region focus is a value shared between charts, which is what [dataflow-graph.md](dataflow-graph.md)
+gives a place: it lists region selection as one of its nodes, and "a second chart group in one view"
+as a first step. The aim is for shared settings like this to be part of that wider dataflow rather
+than one more mechanism beside it. This change is shaped so that it can move there:
+
+- the focus is a value of its own (a list of region keys per datasource, above the runtime), not
+  copied into each chart; it would become a view-level node of kind `categories(region_field)`;
+- `follow_region_focus` is a binding by reference, not a copy: a slot or `"all"` of the default
+  focus. It would become a `ValueRef` to that node, or to one slot of it;
+- the setters (the control, the grid's labels, a samples table's highlight) and the followers only
+  read and write the store, so the store can be replaced by a node without changing them.
+
+What the graph would add: more than one focus per datasource in a view (two chart groups, each with
+its own regions), and other shared settings (a gene set, a colour scale) through the same binding.
 
 ## How it fits table switching from zarr
 
@@ -147,6 +165,14 @@ Two things follow later, not in this change:
   filters the cells to every highlighted sample. Since the focus highlights its regions' rows,
   such a link narrows every chart on the cells, followers or not. Open: whether highlights made by
   the focus should skip that filter.
+
+## Possible next steps
+
+- **A chart or dialog for choosing regions.** A variant of the SpatialData chart whose interaction is
+  picking regions rather than selecting cells: thumbnails or outlines of every region, laid out or
+  sorted by a samples-table column, where a click focuses a region and shift-click adds one. A dialog
+  with the same content would serve views without room for it. The grid-by-region chart's label
+  click is the small version of this.
 
 ## Not in this change
 
