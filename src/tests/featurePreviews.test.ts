@@ -6,16 +6,16 @@ import { createProjectComputed } from "@/computed/projectComputedApp";
 import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import DataStore from "@/datastore/DataStore";
 import {
-    convertLegacyChartsSetting,
     featurePreviewsSetting,
     isSettingListed,
     showFeaturePreviews,
+    workspacePreviewSetting,
 } from "@/lib/browserSettings";
 
 describe("feature previews", () => {
     afterEach(() => {
         featurePreviewsSetting.set("hide");
-        convertLegacyChartsSetting.set("off");
+        workspacePreviewSetting.set("off");
     });
 
     test("are hidden by default", () => {
@@ -30,13 +30,13 @@ describe("feature previews", () => {
 
     test("a preview setting is listed only while previews show, unless it has been changed", () => {
         expect(isSettingListed(featurePreviewsSetting)).toBe(true);
-        expect(isSettingListed(convertLegacyChartsSetting)).toBe(false);
+        expect(isSettingListed(workspacePreviewSetting)).toBe(false);
         featurePreviewsSetting.set("show");
-        expect(isSettingListed(convertLegacyChartsSetting)).toBe(true);
-        convertLegacyChartsSetting.set("on");
+        expect(isSettingListed(workspacePreviewSetting)).toBe(true);
+        workspacePreviewSetting.set("on");
         featurePreviewsSetting.set("hide");
         // still listed, so it can be turned back off
-        expect(isSettingListed(convertLegacyChartsSetting)).toBe(true);
+        expect(isSettingListed(workspacePreviewSetting)).toBe(true);
     });
 });
 

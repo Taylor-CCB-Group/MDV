@@ -323,6 +323,11 @@ export type GuiSpec<T extends GuiSpecType> = {
      */
     gridBy?: T extends "multicolumn" ? GridBySpec : never;
     /**
+     * Makes a `"column"` setting optional: its picker can be cleared, which calls this rather
+     * than `func`.
+     */
+    clear?: T extends "column" ? () => void : never;
+    /**
      * For a `"grid_layout"` widget: the chart's grid area and cells now, which its preview lays out
      * with the options being edited; undefined while the chart has no size.
      */
@@ -379,6 +384,8 @@ export type ExtraControl<T extends GuiSpecType> = {
      * has no column (or "None").
      */
     columnControl?: T extends "category_selection" ? string : never;
+    /** For `"column"`: the column can be left unchosen, and the picker cleared. Its value is then `""`. */
+    optional?: T extends "column" ? boolean : never;
 };
 /// --- some type-testing code, could be in actual tests...
 // const a: GuiSpec<'dropdown'> = {

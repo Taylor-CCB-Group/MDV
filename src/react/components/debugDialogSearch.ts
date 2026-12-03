@@ -57,6 +57,8 @@ export type JsonSection = {
     json: unknown;
     /** For a group (see `splitJsonSections`): the sections nested inside it. `json` is unused for groups. */
     children?: JsonSection[];
+    /** Set by `filterJsonSection` when `json` was cut down to the search's matches, rather than kept whole. */
+    pruned?: boolean;
 };
 
 /**
@@ -103,5 +105,5 @@ export function filterJsonSection(
         return children.length > 0 ? { ...section, children } : null;
     }
     const filtered = filterJSON({ [section.title]: section.json }, query, ancestors)[section.title];
-    return filtered === undefined ? null : { title: section.title, json: filtered };
+    return filtered === undefined ? null : { title: section.title, json: filtered, pruned: true };
 }

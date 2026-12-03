@@ -28,6 +28,9 @@ import {
 import { getColumnByteLength, viewColumnStorage } from "./columnTypes";
 import { writeFilteredIndices } from "./filteredIndexEval";
 
+/** The code that fills a multitext row's unused slots. */
+const MULTITEXT_ABSENT = 65535;
+
 class DataStore {
     /**
      * Creates a data store object based on the given configuration. Does not
@@ -596,8 +599,10 @@ class DataStore {
         if (!c.field) {
             c.field = column.name;
         }
+        // No labels yet: placeholders are made when the data arrive (see _checkCategoryCodes),
+        // and the schema has already reported a datasources.json column like this.
         if (isColumnText(column) && !c.values) {
-            c.values = [""];
+            c.values = [];
         }
 
         // Normalize minMax for numeric columns if provided
@@ -1361,6 +1366,10 @@ class DataStore {
         }
         c.buffer = buffer;
         c.data = viewColumnStorage(c, buffer);
+        // an array has just had its labels worked out from it; codes from elsewhere are checked against them
+        if (buffer === data && isColumnText(c)) {
+            this._checkCategoryCodes(c);
+        }
         if (isDatatypeNumeric(c.datatype)) {
             if (!c.minMax) {
                 console.log(`Calculating min/max for ${c.name}`);
@@ -1377,6 +1386,48 @@ class DataStore {
             }
         }
         this.columnsWithData.push(column);
+    }
+
+    /**
+     * Check a categorical column's codes against its `values` once its data have arrived. A column
+     * with no labels gets placeholders (`<field>_<code>`) up to its largest code, so its categories
+     * can still be told apart; either problem is recorded as a validation finding for the datasource.
+     * @param {Column} c
+     */
+    _checkCategoryCodes(c) {
+        const absent = c.datatype === "multitext" ? MULTITEXT_ABSENT : -1;
+        let max = -1;
+        const data = c.data;
+        for (let i = 0; i < data.length; i++) {
+            const code = data[i];
+            if (code !== absent && code > max) max = code;
+        }
+        if (max < 0) return;
+        const count = c.values?.length ?? 0;
+        if (count === 0) {
+            c.values = Array.from({ length: max + 1 }, (_, i) => `${c.field}_${i}`);
+            this._recordColumnFinding(c, {
+                code: "missing_values",
+                message: `Column '${c.field}' has no values list: its ${max + 1} categories are shown as ${c.field}_0 to ${c.field}_${max}`,
+            });
+        } else if (max >= count) {
+            this._recordColumnFinding(c, {
+                code: "codes_out_of_range",
+                message: `Column '${c.field}' has codes up to ${max} but only ${count} values, so some rows have no label`,
+            });
+        }
+    }
+
+    /**
+     * @param {Column} c
+     * @param {{code: string, message: string}} issue
+     */
+    _recordColumnFinding(c, issue) {
+        logValidationError({
+            context: "datasource",
+            name: this.name,
+            error: { issues: [{ ...issue, path: ["columns", c.field, "values"] }] },
+        });
     }
 
     /**
@@ -1405,15 +1456,12 @@ class DataStore {
      * @returns {DataStore}
      */
     static fromColumns(name, size, columns) {
-        const store = new DataStore(size, {
+        // the data go in with the columns, so their labels are worked out as each is added
+        return new DataStore(size, {
             name,
             size,
-            columns: columns.map(({ field, name, datatype }) => ({ field, name: name ?? field, datatype })),
+            columns: columns.map(({ field, name, datatype, data }) => ({ field, name: name ?? field, datatype, data })),
         });
-        for (const c of columns) {
-            store.setColumnData(c.field, c.data);
-        }
-        return store;
     }
 
     //experimental

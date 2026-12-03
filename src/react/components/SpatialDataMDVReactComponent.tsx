@@ -1,7 +1,12 @@
 import { ColorPaletteExtension } from "@hms-dbmi/viv";
 import { Button } from "@mui/material";
 import { viewStateFromBounds } from "@spatialdata/core";
-import { AlphaFromIntensityExtension, findRenderStackEntry, getRenderStackEntryIds } from "@spatialdata/layers";
+import {
+    AlphaFromIntensityExtension,
+    findRenderStackEntry,
+    getRenderStackEntryIds,
+    walkRenderStackEntries,
+} from "@spatialdata/layers";
 import type { EntryStatus, RenderStackLayerInputs } from "@spatialdata/vis";
 import {
     resolvePickedEntryId,
@@ -34,6 +39,12 @@ import { deckHostLayerId } from "@/react/spatialdata/host_overlay_ids";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
 import { applyIsolatedGroupFix } from "@/react/spatialdata/isolated_group_fix";
 import { LayerFailureTracker } from "@/react/spatialdata/layer_failures";
+import {
+    resetSpatialChartOpened,
+    skipSpatialFirstLoad,
+    useMarkSpatialChartOpened,
+    useSpatialLoadTiming,
+} from "@/react/spatialdata/load_timing";
 import { onSpatialProfilerRender } from "@/react/spatialdata/perf";
 import { createPointsLayerRegistry } from "@/react/spatialdata/points_layer_registry";
 import { describeGpu } from "@/react/spatialdata/render_report";
@@ -162,6 +173,17 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
     const deckRef = useRef<DeckGLRef | null>(null);
     useRebindDeckEvents(deckRef);
 
+    const describeLoad = useCallback(() => {
+        let layers = 0;
+        let imageLayers = 0;
+        for (const entry of walkRenderStackEntries(stack?.entries ?? [])) {
+            if (entry.kind === "group") continue;
+            layers++;
+            if (entry.kind === "spatial" && entry.source.elementType === "image") imageLayers++;
+        }
+        return { layers: String(layers), image_layers: String(imageLayers) };
+    }, [stack]);
+
     const vivPassthrough = useSpatialVivPassthrough(stack);
 
     // What sd.js reports about each layer, for the chart's status and the layer dialog, which
@@ -284,6 +306,25 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
         [coordinateSystem, onFeatureHover, onFeatureHoverEnd, renderer, spatialData],
     );
 
+    const onAfterRenderTiming = useSpatialLoadTiming(
+        deckRef,
+        chart,
+        describeLoad,
+        renderer.isLoading,
+        Boolean(cellGrid),
+    );
+
+    const timedDeckProps = useMemo(
+        () => ({
+            ...deckProps,
+            onAfterRender: (context: Parameters<NonNullable<DeckGLProps["onAfterRender"]>>[0]) => {
+                deckProps.onAfterRender?.(context);
+                onAfterRenderTiming();
+            },
+        }),
+        [deckProps, onAfterRenderTiming],
+    );
+
     if (!stack?.entries.length) {
         return <div className="h-full w-full p-2">Preparing layer stack…</div>;
     }
@@ -324,7 +365,7 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
             // with `undefined` and feature tooltips never appear. Only `info`: deck also
             // passes its event, which `handleHover` would take for the tooltip's anchor.
             onHover={(info) => handleHover(info)}
-            deckProps={deckProps}
+            deckProps={timedDeckProps}
             deckRef={deckRef}
         />
     );
@@ -347,6 +388,9 @@ const SpatialRegionGridFromRenderStack = observer(function SpatialRegionGridFrom
     void chart.renderStackGeneration;
     const stackStructure = useRenderStackStructure(stack);
     const vivPassthrough = useSpatialVivPassthrough(stack);
+    useEffect(() => {
+        skipSpatialFirstLoad(chart);
+    }, [chart]);
     return (
         <SpatialRegionGrid
             host={host}
@@ -360,6 +404,7 @@ const SpatialRegionGridFromRenderStack = observer(function SpatialRegionGridFrom
 
 function SpatialDataChartRoot() {
     const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
+    useMarkSpatialChartOpened(chart);
     const { vivStores } = chart;
     return (
         <VivProvider vivStores={vivStores}>
@@ -830,7 +875,13 @@ const SpatialDataViewer = observer(
             return (
                 <div className="h-full w-full p-2">
                     Failed to load SpatialData store: {error.message}
-                    <Button size="small" onClick={() => chart.spatialDataReader.retry()}>
+                    <Button
+                        size="small"
+                        onClick={() => {
+                            resetSpatialChartOpened(chart);
+                            chart.spatialDataReader.retry();
+                        }}
+                    >
                         Retry
                     </Button>
                 </div>

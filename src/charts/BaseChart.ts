@@ -141,6 +141,8 @@ class BaseChart<T extends BaseConfig> {
     moreIcon: HTMLSpanElement;
     menuPip: MenuPip | null = null;
     legend: HTMLDivElement | undefined;
+    /** What the color legend's frame was last drawn with; see `setColorLegend`. */
+    private colorLegendFrameKey?: string;
     colorLegendWrapper: LegendWrapper<ColorLegendSpec, T>;
     /** The strip between the title bar and the plot that holds the legends when they're on top. */
     legendBand: HTMLDivElement;
@@ -823,6 +825,25 @@ class BaseChart<T extends BaseConfig> {
             this.legend = undefined;
             return;
         }
+        const spec = this.getColorLegendSpec();
+        // Only categorical legends filter. Brushing a continuous legend was confusing
+        // (in heat maps and dot plots it doesn't map to what the colours show), so it
+        // is off for now, and a range filter saved in an older view isn't restored.
+        const filterable = !!spec && this.isColorLegendFilterable() && spec.kind === "categorical";
+        if (spec && filterable) {
+            restoreColorLegendFilter(this, spec);
+        }
+        // What the legend's frame was drawn with. While that's unchanged, new contents (another
+        // colour column, a filter, a scale option) are shown in place: redrawing it would remount
+        // it, which blinks, loses its hover state, and happens on every step of a slider.
+        const frameKey = spec
+            ? [spec.kind, filterable, this.isColorLegendResizable(), cl.minimized === true, this.legendsOnTop()].join()
+            : undefined;
+        // (some charts take the legend's element out of the page themselves, which needs a redraw)
+        if (spec && this.legend?.isConnected && frameKey === this.colorLegendFrameKey) {
+            this.colorLegendWrapper.update(spec, colorLegendSummary(spec));
+            return;
+        }
         let size: [number, number] | undefined;
         if (this.legend) {
             size = this.colorLegendWrapper.getUserSize() ?? undefined;
@@ -830,13 +851,13 @@ class BaseChart<T extends BaseConfig> {
         } else {
             size = isLegendSize(cl.size) ? cl.size : undefined;
         }
+        this.colorLegendFrameKey = frameKey;
         if (!cl.pos) {
             const box = this._getContentDimensions();
             cl.pos = [box.left, box.top];
         }
         const ll = `${cl.pos[0]}px`;
         const lt = `${cl.pos[1]}px`;
-        const spec = this.getColorLegendSpec();
         if (!spec) {
             console.warn("no color legend");
             // keep the user's resize for when a colour is chosen again
@@ -847,22 +868,17 @@ class BaseChart<T extends BaseConfig> {
             this.legend = undefined;
             return;
         }
-        // Only categorical legends filter. Brushing a continuous legend was confusing
-        // (in heat maps and dot plots it doesn't map to what the colours show), so it
-        // is off for now, and a range filter saved in an older view isn't restored.
-        const filterable = this.isColorLegendFilterable() && spec.kind === "categorical";
-        if (filterable) {
-            restoreColorLegendFilter(this, spec);
-        }
+        // reads the spec it's drawn with, which `update` replaces
         const ColorLegendWithInteractions = (props: LegendWrapperComponentProps<ColorLegendSpec>) =>
             createElement(ColorLegend, {
                 ...props,
                 ...(filterable && {
-                    activeCategoricalValue: getActiveCategoricalColorLegendValue(this, spec),
-                    onCategoricalItemClick: (value: string) => toggleCategoricalColorLegendFilter(this, spec, value),
-                    activeContinuousRange: getActiveContinuousColorLegendRange(this, spec),
+                    activeCategoricalValue: getActiveCategoricalColorLegendValue(this, props.spec),
+                    onCategoricalItemClick: (value: string) =>
+                        toggleCategoricalColorLegendFilter(this, props.spec, value),
+                    activeContinuousRange: getActiveContinuousColorLegendRange(this, props.spec),
                     onContinuousRangeChange: (range: [number, number] | null) =>
-                        setContinuousColorLegendFilter(this, spec, range),
+                        setContinuousColorLegendFilter(this, props.spec, range),
                 }),
             });
         this.colorLegendWrapper.render(spec, { left: ll, top: lt, size }, ColorLegendWithInteractions, {
@@ -1149,9 +1165,10 @@ class BaseChart<T extends BaseConfig> {
                     type: "slider",
                     //@ts-expect -error default 0 probably ok here, but maybe review
                     current_value: c.color_overlay || 0,
+                    // the colour function doesn't change, so it isn't rebuilt on every step;
+                    // charts with an overlay read it from the config as they draw
                     func: (x) => {
                         c.color_overlay = x;
-                        this.reapplyColorBy();
                     },
                 });
             }

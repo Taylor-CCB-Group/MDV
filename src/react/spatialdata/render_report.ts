@@ -67,7 +67,7 @@ export function formatRenderReport(input: RenderReportInput): string {
         "",
         input.trace
             ? `WebGPU call trace:\n${indent(input.trace)}`
-            : "WebGPU call tracing: off (Debug dialog > Browser settings)",
+            : "WebGPU call tracing: off (Settings › Debug and diagnostics › Technical settings)",
     );
     return `${lines.join("\n")}\n`;
 }

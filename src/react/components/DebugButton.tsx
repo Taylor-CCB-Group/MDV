@@ -40,7 +40,7 @@ const DebugButton = observer(() => {
                     buildInfo,
                 },
                 undefined,
-                { showValidationSection: true, groupKeys: ["project"] },
+                { showValidationSection: true, groupKeys: ["project"], dataKeys: ["project"] },
             );
         } catch (err) {
             setError(

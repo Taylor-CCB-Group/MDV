@@ -258,6 +258,10 @@ function controlToGuiSpec<T extends keyof GuiValueTypes>(
     //if (draftSpec.type === "check" && !control.defaultVal) (draftSpec as any).current_value = false;
     // if ((draftSpec as any).type === "checkbox" && !control.defaultVal) (draftSpec as any).current_value = false;
     if ((draftSpec.type as string) === "checkbox") (draftSpec as any).type = "check";
+    if (draftSpec.type === "column" && control.optional) {
+        // the picker empties `current_value` itself when cleared; the reaction below passes that on
+        Object.assign(draftSpec, { current_value: control.defaultVal ?? "", clear: () => {} });
+    }
     const { columnControl } = control;
     if (columnControl) {
         // categories of the column chosen in another control; `extra` is observable, so the

@@ -238,7 +238,7 @@ in `entryStatuses` (`entry_status.ts`).
   them on one muted, collapsed line, or not at all with the "Data quality notes in layer
   dialog" preference (`dataQualityNotesSetting`). Load errors and other notices keep their
   alert.
-- **Settings › Data quality** (`DataQualitySection`) is the one place they are listed in full.
+- **Settings › Data › Data quality** (`DataQualitySection`) is the one place they are listed in full.
   It covers every SpatialData store the project's regions point at, with
   `SpatialData.assessIssues()` per element. A missing length unit is one row per coordinate
   system, naming its elements. Each issue shows its remedy. It is a listing only: nothing
@@ -248,6 +248,14 @@ in `entryStatuses` (`entry_status.ts`).
     so opening Settings never starts reading a remote store.
   - The remedy is data (`Remedy`). That is what a future fix from here would act on: asking
     the server to rewrite the store with spatialdata-js-util.
+  - The section also lists every datasource with the validation findings recorded against it
+    (`ValidationFindingsStore`), so it shows even in a project with no SpatialData. These are
+    datasources.json entries that fail `DataSourceSchema`, and problems found as a column's
+    data arrive: a `text`/`text16`/`multitext` column with no `values` (it is shown with
+    placeholder labels, `<field>_<code>`), or codes beyond its `values`. Chart configs that
+    fail validation are listed there too, and the "Data quality notes in layer dialog"
+    setting sits at its foot. Beside it under Data is the project's own JSON (datasources, views,
+    state). Data opens first when there are findings.
 
 This replaced MDV's own raster-layout check (`raster_health.ts`), which moved into
 `@spatialdata/core` 0.17. It is distinct from `layer_failures.ts`, which turns off layers

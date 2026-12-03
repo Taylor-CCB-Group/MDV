@@ -25,7 +25,11 @@ describe("debugDialogSearch", () => {
     test("filterJsonSection keeps the whole section on a title match, else matching descendants", () => {
         const section = { title: "datasources", json: [{ name: "cells" }, { name: "genes" }] };
         expect(filterJsonSection(section, "datasource")).toBe(section);
-        expect(filterJsonSection(section, "genes")?.json).toEqual({ 1: { name: "genes" } });
+        expect(filterJsonSection(section, "genes")).toEqual({
+            title: "datasources",
+            json: { 1: { name: "genes" } },
+            pruned: true,
+        });
         expect(filterJsonSection(section, "nope")).toBeNull();
     });
 

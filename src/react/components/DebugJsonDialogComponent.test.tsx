@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type BaseChart from "@/charts/BaseChart";
-import { browserSettings, isSettingListed } from "@/lib/browserSettings";
+import { browserSettings, isSettingListed, settingSection } from "@/lib/browserSettings";
 import { g } from "@/lib/utils";
 import ValidationFindingsStore from "@/lib/ValidationFindingsStore";
 import DebugJsonDialogComponent from "./DebugJsonDialogComponent";
@@ -14,9 +14,11 @@ type MockChartManager = {
 const mocks = vi.hoisted<{
     chartManager: MockChartManager;
     jsonViewSources: unknown[];
+    jsonViewCollapsed: unknown[];
 }>(() => ({
     chartManager: {},
     jsonViewSources: [],
+    jsonViewCollapsed: [],
 }));
 
 vi.mock("../hooks", () => ({
@@ -28,11 +30,20 @@ vi.mock("./CustomTooltip", () => ({
 }));
 
 vi.mock("react18-json-view", () => ({
-    default: ({ src }: { src: unknown }) => {
+    default: ({ src, collapsed }: { src: unknown; collapsed: unknown }) => {
         mocks.jsonViewSources.push(src);
+        mocks.jsonViewCollapsed.push(collapsed);
         return <pre data-testid="json-view">{JSON.stringify(src)}</pre>;
     },
 }));
+
+/** A section's content, found through its heading's button (a closed section's region has no accessible name). */
+function sectionOf(title: string): HTMLElement {
+    const controls = screen.getByRole("button", { name: title, hidden: true }).getAttribute("aria-controls");
+    const section = controls ? document.getElementById(controls) : null;
+    if (!section) throw new Error(`no section '${title}'`);
+    return section;
+}
 
 function buildStoreWithFindings() {
     const store = new ValidationFindingsStore();
@@ -69,10 +80,11 @@ function buildStoreWithFindings() {
 describe("DebugJsonDialogComponent", () => {
     beforeEach(() => {
         mocks.jsonViewSources.length = 0;
+        mocks.jsonViewCollapsed.length = 0;
         mocks.chartManager.validationFindings = new ValidationFindingsStore();
     });
 
-    test("renders grouped validation issue details outside the generic JSON view", () => {
+    test("lists datasource and chart config findings under Data quality, outside the generic JSON view", () => {
         mocks.chartManager.validationFindings = buildStoreWithFindings();
 
         render(
@@ -85,18 +97,19 @@ describe("DebugJsonDialogComponent", () => {
             />,
         );
 
-        expect(screen.getByText("Validation issues")).toBeTruthy();
-        expect(screen.getByText("Total:")).toBeTruthy();
-        expect(screen.getByText("Charts (1)")).toBeTruthy();
-        expect(screen.getByText("Datasources (1)")).toBeTruthy();
-        expect(screen.getByText("scatter_plot v2")).toBeTruthy();
-        expect(screen.getByText("cells")).toBeTruthy();
-        expect(screen.getByText("param.0 (invalid_type)")).toBeTruthy();
-        expect(screen.getByText("Expected numeric column")).toBeTruthy();
-        expect(screen.getByText("columns.2.datatype")).toBeTruthy();
-        expect(screen.getByText("Required")).toBeTruthy();
-        expect(screen.getAllByText("Raw config")).toHaveLength(2);
-        expect(screen.getByText("Details")).toBeTruthy();
+        const dataQuality = sectionOf("Data quality");
+        // the datasource's issue is listed under it, once
+        const cells = within(dataQuality).getByRole("region", { name: "Datasource cells", hidden: true });
+        expect(within(cells).getByText("Required")).toBeTruthy();
+        expect(within(cells).getByText("columns.2.datatype")).toBeTruthy();
+        expect(screen.getAllByText("Required")).toHaveLength(1);
+        // and the chart config finding, with its details
+        expect(within(dataQuality).getByText("Charts (1)")).toBeTruthy();
+        expect(within(dataQuality).getByText("scatter_plot v2")).toBeTruthy();
+        expect(within(dataQuality).getByText("param.0 (invalid_type)")).toBeTruthy();
+        expect(within(dataQuality).getByText("Expected numeric column")).toBeTruthy();
+        expect(within(dataQuality).getByText("Raw config")).toBeTruthy();
+        expect(within(dataQuality).getByText("Details")).toBeTruthy();
 
         // each top-level key is its own section; the supplied validationFindings payload is omitted
         expect(mocks.jsonViewSources).toContainEqual([]);
@@ -104,13 +117,13 @@ describe("DebugJsonDialogComponent", () => {
         expect(JSON.stringify(mocks.jsonViewSources)).not.toContain("payload should not be supplied here");
     });
 
-    test("renders the empty validation state", () => {
+    test("renders the empty chart config state", () => {
         render(<DebugJsonDialogComponent json={{ chartTypes: [] }} showValidationSection />);
 
-        expect(screen.getByText("No validation issues recorded.")).toBeTruthy();
+        expect(screen.getByText("No chart config issues recorded.")).toBeTruthy();
     });
 
-    test("clear button clears all validation findings", () => {
+    test("clear button clears the chart config findings, not the datasource ones", () => {
         const store = buildStoreWithFindings();
         mocks.chartManager.validationFindings = store;
 
@@ -118,7 +131,8 @@ describe("DebugJsonDialogComponent", () => {
 
         fireEvent.click(screen.getByRole("button", { name: "Clear", hidden: true }));
 
-        expect(store.hasAny).toBe(false);
+        expect(Object.keys(store.snapshot.charts)).toHaveLength(0);
+        expect(Object.keys(store.snapshot.datasources)).toEqual(["cells"]);
     });
 
     describe("initial layout", () => {
@@ -129,19 +143,34 @@ describe("DebugJsonDialogComponent", () => {
             render(<DebugJsonDialogComponent json={{ chartTypes: [] }} showValidationSection />);
 
             expect(expandedOf("Preferences")).toBe("true");
+            expect(expandedOf("Data")).toBe("false");
+            expect(expandedOf("Data quality")).toBe("false");
             expect(expandedOf("Debug and diagnostics")).toBe("false");
         });
 
-        test("opens the validation issues instead when there are some, and keeps that after clearing", () => {
+        test("opens Data quality instead when there are some, and keeps that after clearing", () => {
             mocks.chartManager.validationFindings = buildStoreWithFindings();
             render(<DebugJsonDialogComponent json={{ chartTypes: [] }} showValidationSection />);
 
             expect(expandedOf("Preferences")).toBe("false");
-            expect(expandedOf("Debug and diagnostics")).toBe("true");
-            expect(expandedOf("Validation issues")).toBe("true");
+            expect(expandedOf("Data")).toBe("true");
+            expect(expandedOf("Data quality")).toBe("true");
+            expect(expandedOf("Chart configs")).toBe("true");
+            expect(expandedOf("Debug and diagnostics")).toBe("false");
 
             fireEvent.click(screen.getByRole("button", { name: "Clear", hidden: true }));
-            expect(expandedOf("Debug and diagnostics")).toBe("true");
+            expect(expandedOf("Data quality")).toBe("true");
+        });
+
+        test("leaves Chart configs closed when only datasources have issues", () => {
+            const store = new ValidationFindingsStore();
+            store.addDatasourceFinding("cells", { issues: [{ path: "size", message: "Required" }] });
+            mocks.chartManager.validationFindings = store;
+            render(<DebugJsonDialogComponent json={{ chartTypes: [] }} showValidationSection />);
+
+            expect(expandedOf("Data quality")).toBe("true");
+            expect(expandedOf("Datasources")).toBe("true");
+            expect(expandedOf("Chart configs")).toBe("false");
         });
     });
 
@@ -163,17 +192,51 @@ describe("DebugJsonDialogComponent", () => {
         test("finds a section by title and a setting by label", async () => {
             render(<DebugJsonDialogComponent json={json} />);
 
-            search("rendering backend");
+            search("dragging on charts");
             // the search is debounced
             await waitFor(() => expect(screen.queryByText("buildInfo")).toBeNull());
             expect(screen.getByText("Preferences")).toBeTruthy();
             expect(screen.queryByText("Fault Injection")).toBeNull();
 
-            search("buildinfo");
+            // a technical setting is found under Debug and diagnostics, not Preferences
+            search("rendering backend");
             await waitFor(() => expect(screen.queryByText("Preferences")).toBeNull());
+            expect(screen.getByText("Debug and diagnostics")).toBeTruthy();
+            expect(screen.getByText("Technical settings")).toBeTruthy();
+            expect(screen.getAllByText("Default rendering backend").length).toBeGreaterThan(0);
+
+            search("buildinfo");
+            await waitFor(() => expect(screen.queryByText("Technical settings")).toBeNull());
             expect(screen.getByText("buildInfo")).toBeTruthy();
             expect(screen.queryByText("datasources")).toBeNull();
             expect(screen.queryByText("Preferences")).toBeNull();
+        });
+
+        test("a json view keeps one collapse rule across renders, and opens whole when the search pruned it", async () => {
+            const nested = { config: { outer: { inner: { match: "needle" } }, other: { x: [1, 2, 3, 4, 5] } } };
+            render(<DebugJsonDialogComponent json={nested} />);
+
+            // the view resets opened nodes when the rule changes, so it must be the same function each render
+            const [rule] = mocks.jsonViewCollapsed;
+            expect(typeof rule).toBe("function");
+            fireEvent.change(screen.getByLabelText("Filter"), { target: { value: "match" } });
+            await waitFor(() => expect(mocks.jsonViewCollapsed.at(-1)).toBe(false));
+            fireEvent.change(screen.getByLabelText("Filter"), { target: { value: "" } });
+            await waitFor(() => expect(typeof mocks.jsonViewCollapsed.at(-1)).toBe("function"));
+            expect(mocks.jsonViewCollapsed.at(-1)).toBe(rule);
+
+            // a search that cuts the json down to a deep match opens all of it
+            search("needle");
+            await waitFor(() =>
+                expect(screen.getByTestId("json-view").textContent).toBe(
+                    JSON.stringify({ outer: { inner: { match: "needle" } } }),
+                ),
+            );
+            expect(mocks.jsonViewCollapsed.at(-1)).toBe(false);
+
+            // one that names the section keeps it whole, with the usual rule
+            search("config");
+            await waitFor(() => expect(mocks.jsonViewCollapsed.at(-1)).toBe(rule));
         });
 
         test("reports when nothing matches", async () => {
@@ -208,9 +271,36 @@ describe("DebugJsonDialogComponent", () => {
             render(<DebugJsonDialogComponent json={json} showValidationSection />);
 
             const headings = screen.getAllByRole("heading", { level: 3, hidden: true }).map((h) => h.textContent);
+            const top = ["Preferences", "Data", "Debug and diagnostics"];
+            expect(headings.filter((h) => top.includes(h ?? ""))).toEqual(top);
             expect(headings[0]).toBe("Preferences");
-            expect(headings[1]).toBe("Debug and diagnostics");
-            expect(headings.indexOf("buildInfo")).toBeGreaterThan(1);
+            expect(within(sectionOf("Data")).getByText("Data quality")).toBeTruthy();
+            expect(headings.indexOf("Technical settings")).toBeGreaterThan(headings.indexOf("Debug and diagnostics"));
+            expect(headings.indexOf("buildInfo")).toBeGreaterThan(headings.indexOf("Technical settings"));
+        });
+
+        test("lists the project's json under Data, beside Data quality", async () => {
+            render(
+                <DebugJsonDialogComponent
+                    json={{ ...json, project: { views: { a: 1 }, state: { b: 2 } } }}
+                    groupKeys={["project"]}
+                    dataKeys={["project"]}
+                    showValidationSection
+                />,
+            );
+
+            const data = sectionOf("Data");
+            expect(within(data).getByText("project")).toBeTruthy();
+            expect(within(data).getByText("Data quality")).toBeTruthy();
+            expect(within(sectionOf("Debug and diagnostics")).queryByText("project")).toBeNull();
+            expect(within(sectionOf("Debug and diagnostics")).getByText("buildInfo")).toBeTruthy();
+
+            // a search for something in the project finds it under Data, and leaves Data quality out
+            search("views");
+            await waitFor(() => expect(screen.queryByText("Data quality")).toBeNull());
+            expect(within(sectionOf("Data")).getByText("views")).toBeTruthy();
+            expect(screen.queryByText("state")).toBeNull();
+            expect(screen.queryByText("Debug and diagnostics")).toBeNull();
         });
 
         test("shows a chart's config whole, open, after its status", async () => {
@@ -270,12 +360,18 @@ describe("DebugJsonDialogComponent", () => {
             expect(await screen.findByText("Nothing matches your search.")).toBeTruthy();
         });
 
-        test("every listed browser setting appears in Preferences, and unlisted previews don't", () => {
-            render(<DebugJsonDialogComponent json={json} />);
+        test("every listed browser setting appears in its section, and unlisted previews don't", () => {
+            render(<DebugJsonDialogComponent json={json} showValidationSection />);
 
+            const titles = { preferences: "Preferences", dataQuality: "Data quality", technical: "Technical settings" };
             for (const setting of browserSettings) {
-                if (isSettingListed(setting)) expect(screen.getAllByText(setting.label).length).toBeGreaterThan(0);
-                else expect(screen.queryByText(setting.label)).toBeNull();
+                if (!isSettingListed(setting)) {
+                    expect(screen.queryByText(setting.label)).toBeNull();
+                    continue;
+                }
+                expect(
+                    within(sectionOf(titles[settingSection(setting)])).getAllByText(setting.label).length,
+                ).toBeGreaterThan(0);
             }
         });
     });
