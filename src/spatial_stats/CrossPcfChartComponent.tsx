@@ -13,7 +13,7 @@ import { domainSourceEnv } from "./domainSourceEnv";
 import { defaultDomainSourceRef, resolveDomainSourceRef } from "./domainSourceRef";
 import { labelGutter, panelLayout } from "./layout";
 import { continuePaint, type PaintMode, removePair, resolvePairs, startPaint } from "./pairSelection";
-import { addBin, clampBins, moveBin, type RBin, rColour, removeBin, toSelection } from "./rBins";
+import { addBin, binRangeText, clampBins, moveBin, type RBin, rColour, removeBin, toSelection } from "./rBins";
 
 export const CrossPcfChartComponent = observer(() => {
     const config = useConfig<CrossPcfConfig>();
@@ -125,10 +125,24 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
         config.r_bins = removeBin(config.r_bins, index);
         setRFocus(null); // indices shift
     });
+    const dr = res.r[0] * 2; // bin width: r holds the bin centres
+    const binText = (k: number) => `r ${binRangeText(k, dr, res.frame.unit)}`;
     const rText = (b: RBin) =>
-        b === "mean"
-            ? `mean, r < ${(res.r[res.nBins - 1] + res.r[0]).toFixed(0)} ${res.frame.unit}`
-            : `r = ${res.r[b].toFixed(1)} ${res.frame.unit}`;
+        b === "mean" ? `mean, r < ${(res.r[res.nBins - 1] + res.r[0]).toFixed(0)} ${res.frame.unit}` : binText(b);
+    // every bin by its range, to pick an r exactly rather than by dragging a band
+    const binOptions = (current?: number) =>
+        Array.from({ length: res.nBins }, (_, k) => (
+            <option key={binText(k)} value={k} disabled={k !== current && bins.includes(k)}>
+                {binText(k)}
+            </option>
+        ));
+    const binSelect = {
+        background: "transparent",
+        color: "inherit",
+        border: "none",
+        font: "inherit",
+        cursor: "pointer",
+    } as const;
 
     const barH = 26; // r chips
     const readoutH = 22;
@@ -151,7 +165,7 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
             const j = v.types.indexOf(focus.b);
             if (i < 0 || j < 0) return "—";
             const k = i * v.types.length + j;
-            return `g ${v.value[k].toFixed(2)} (${v.pairs[k]} pairs) at ${b === "mean" ? "mean" : `${res.r[b].toFixed(1)} ${res.frame.unit}`}`;
+            return `g ${v.value[k].toFixed(2)} (${v.pairs[k]} pairs) at ${b === "mean" ? "mean" : binText(b)}`;
         };
         return `${label(focus.a)} → ${label(focus.b)}: ${bins.map(at).join(" · ")}`;
     })();
@@ -174,7 +188,18 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                         onPointerLeave={() => setRFocus(null)}
                     >
                         <span aria-hidden style={{ width: 9, height: 9, background: colour, borderRadius: 2 }} />
-                        {rText(bin)}
+                        {bin === "mean" ? (
+                            rText(bin)
+                        ) : (
+                            <select
+                                aria-label={`Move ${rText(bin)}`}
+                                value={bin}
+                                style={binSelect}
+                                onChange={(e) => moveR(i, Number(e.target.value))}
+                            >
+                                {binOptions(bin)}
+                            </select>
+                        )}
                         {m > 1 && (
                             <button
                                 type="button"
@@ -188,6 +213,20 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                         )}
                     </span>
                 ))}
+                {bins.filter((b) => b !== "mean").length < res.nBins && (
+                    <select
+                        aria-label="Add an r"
+                        value=""
+                        className="opacity-70 hover:opacity-100 px-1 rounded"
+                        style={{ ...binSelect, border: "1px dashed currentColor" }}
+                        onChange={(e) => addR(Number(e.target.value))}
+                    >
+                        <option value="" disabled>
+                            + r
+                        </option>
+                        {binOptions()}
+                    </select>
+                )}
                 {!bins.includes("mean") && (
                     <button
                         type="button"
@@ -199,7 +238,7 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                     </button>
                 )}
                 <span className="opacity-60 truncate text-xs">
-                    drag a band on the curves to move it, Shift-press to add one
+                    or drag a band on the curves, Shift-press to add one
                 </span>
             </div>
             <div className="px-2 truncate opacity-90" style={{ height: readoutH }} title={readout}>
