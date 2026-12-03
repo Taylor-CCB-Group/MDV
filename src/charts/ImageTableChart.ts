@@ -4,6 +4,7 @@ import type { FieldSpec } from "@/lib/columnTypeHelpers";
 import { g } from "@/lib/utils";
 import { BaseReactChart } from "@/react/components/BaseReactChart";
 import { ImageTableComponent } from "@/react/components/imageTable/ImageTableComponent";
+import { migrateLegacyQueries } from "@/react/components/imageTable/imageTableConfig";
 import {
     DEFAULT_MARGINS,
     type ImageSize,
@@ -29,6 +30,8 @@ export type ImageTableConfig = BaseConfig & {
     /** Ascending unless false. */
     sortOrder?: boolean;
     pixelated?: boolean;
+    /** Linked columns saved by older views, moved onto their keys when the chart is made. */
+    queries?: Record<string, unknown>;
 };
 
 const OBSERVED_OPTIONAL_KEYS = [
@@ -59,6 +62,7 @@ class ImageTableChart extends BaseReactChart<ImageTableConfig> {
 
     constructor(dataStore: DataStore, div: HTMLDivElement, config: ImageTableConfig) {
         config.margins = config.margins ?? { ...DEFAULT_MARGINS };
+        migrateLegacyQueries(config);
         super(dataStore, div, config, ImageTableComponent);
         // the config is only observable in the keys it was created with: add the settings it
         // lacks so that setting them later is seen. Undefined values are not saved with the view.
@@ -92,25 +96,6 @@ class ImageTableChart extends BaseReactChart<ImageTableConfig> {
         return { colorby: "all" as const, color_overlay: 0 };
     }
 
-    // These only write the config: the component loads the columns it names, and follows linked
-    // ones. They are kept for links and for older views that saved them under `queries`.
-    setImageLabel(column: FieldSpec | null) {
-        this.config.image_label = column;
-    }
-
-    setImageTitle(column: FieldSpec | null) {
-        this.config.image_title = column;
-    }
-
-    sortBy(column: FieldSpec | null, ascending = this.config.sortOrder ?? true) {
-        this.config.sortBy = column;
-        this.config.sortOrder = ascending;
-    }
-
-    setPixelated(pixelated: boolean) {
-        this.config.pixelated = pixelated;
-    }
-
     getSettings() {
         const c = this.config;
         const cols = this.dataStore.getColumnList("all", true);
@@ -141,34 +126,44 @@ class ImageTableChart extends BaseReactChart<ImageTableConfig> {
                 label: "Pixelated?",
                 type: "check",
                 current_value: c.pixelated ?? false,
-                func: (x) => this.setPixelated(x),
+                func: (x) => {
+                    c.pixelated = x;
+                },
             }),
             g({
                 label: "Label",
                 type: "dropdown",
                 values: [cols, "name", "field"],
                 current_value: typeof c.image_label === "string" ? c.image_label : "__none__",
-                func: (x) => this.setImageLabel(x === "__none__" ? null : x),
+                func: (x) => {
+                    c.image_label = x === "__none__" ? null : x;
+                },
             }),
             g({
                 label: "Tooltip",
                 type: "dropdown",
                 values: [cols, "name", "field"],
                 current_value: typeof c.image_title === "string" ? c.image_title : "__none__",
-                func: (x) => this.setImageTitle(x === "__none__" ? null : x),
+                func: (x) => {
+                    c.image_title = x === "__none__" ? null : x;
+                },
             }),
             g({
                 label: "Sort By",
                 type: "dropdown",
                 values: [cols, "name", "field"],
                 current_value: typeof c.sortBy === "string" ? c.sortBy : "__none__",
-                func: (x) => this.sortBy(x === "__none__" ? null : x),
+                func: (x) => {
+                    c.sortBy = x === "__none__" ? null : x;
+                },
             }),
             g({
                 label: "Sort Ascending?",
                 type: "check",
                 current_value: c.sortOrder ?? true,
-                func: (x) => this.sortBy(c.sortBy ?? null, x),
+                func: (x) => {
+                    c.sortOrder = x;
+                },
             }),
         ];
     }
