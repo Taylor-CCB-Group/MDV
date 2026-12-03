@@ -10,6 +10,10 @@
  *
  * The join key is always `(region, instance id)`: instance ids are unique only within a
  * region, which is what `region_key` exists to say.
+ *
+ * A datasource MDV did not convert (no provenance) can still hold a store's table: its regions
+ * say which store each row belongs to (`regions.all_regions[r].spatial.file`). See
+ * `regionTableLink` and the `regions` plan.
  */
 
 /** The part of a DataStore this needs; a real `DataStore` satisfies it. */
@@ -33,7 +37,62 @@ export type TableRowPlan =
           /** Every column the join reads; they must be loaded first. */
           columns: string[];
       }
+    /**
+     * The datasource's rows in `regions` (by `regionColumn`) are the table's: joined on the
+     * table's instance key when the datasource has that column and one region holds the store,
+     * otherwise in order — the k-th row of those regions is table row k.
+     */
+    | {
+          kind: "regions";
+          regionColumn: string;
+          regions: string[];
+          instanceColumn?: string;
+          columns: string[];
+      }
     | { kind: "unresolved"; reason: string };
+
+/** The regions of a datasource whose SpatialData is the store `spatialDataName`. */
+export type RegionTableLink = { regionColumn: string; regions: string[] };
+
+type RegionsConfig = { region_field?: unknown; all_regions?: unknown };
+
+function storeFileOf(region: unknown): unknown {
+    if (!region || typeof region !== "object" || !("spatial" in region)) return undefined;
+    const { spatial } = region;
+    return spatial && typeof spatial === "object" && "file" in spatial ? spatial.file : undefined;
+}
+
+/** Which of a datasource's regions are drawn from the store `spatialDataName`, if any. */
+export function regionTableLink(regions: unknown, spatialDataName: string | undefined): RegionTableLink | undefined {
+    if (!spatialDataName || !regions || typeof regions !== "object") return undefined;
+    const { region_field, all_regions }: RegionsConfig = regions;
+    if (typeof region_field !== "string" || !all_regions || typeof all_regions !== "object") return undefined;
+    const keys = Object.entries(all_regions)
+        .filter(([, region]) => storeFileOf(region) === spatialDataName)
+        .map(([key]) => key);
+    return keys.length > 0 ? { regionColumn: region_field, regions: keys } : undefined;
+}
+
+/**
+ * The `regions` plan for a table found through the datasource's regions: `instanceKey` is the
+ * table's own (its SpatialData attrs), used when the datasource has a column of that name.
+ */
+export function planRegionTableRows(
+    link: RegionTableLink,
+    instanceKey: string | undefined,
+    columnNames: readonly string[],
+): TableRowPlan {
+    // instance ids are unique within one element; across regions sharing a store they repeat
+    const instanceColumn =
+        instanceKey && link.regions.length === 1 && columnNames.includes(instanceKey) ? instanceKey : undefined;
+    return {
+        kind: "regions",
+        regionColumn: link.regionColumn,
+        regions: link.regions,
+        instanceColumn,
+        columns: instanceColumn ? [link.regionColumn, instanceColumn] : [link.regionColumn],
+    };
+}
 
 export type TableRowResolver = {
     /**
@@ -154,6 +213,37 @@ function valueResolver(source: TableRowSource, plan: Extract<TableRowPlan, { kin
     };
 }
 
+function regionsResolver(source: TableRowSource, plan: Extract<TableRowPlan, { kind: "regions" }>): TableRowResolver {
+    const regionValues = source.columnIndex[plan.regionColumn];
+    const instances = plan.instanceColumn ? source.columnIndex[plan.instanceColumn] : undefined;
+    const inRegions = new Set(plan.regions);
+    const rows: number[] = [];
+    const rowById = new Map<string, number>();
+    if (regionValues) {
+        for (let row = 0; row < source.size; row++) {
+            if (!inRegions.has(String(regionValues.getValue(row)))) continue;
+            if (!instances) rows.push(row);
+            else {
+                const id = String(instances.getValue(row));
+                if (!rowById.has(id)) rowById.set(id, row);
+            }
+        }
+    }
+    return {
+        resolveRows(_region, ids, tableRows) {
+            const out = new Int32Array(ids.length).fill(-1);
+            for (let i = 0; i < ids.length; i++) {
+                if (instances) out[i] = rowById.get(ids[i]) ?? -1;
+                else {
+                    const tableRow = tableRows[i];
+                    if (tableRow !== undefined && tableRow >= 0 && tableRow < rows.length) out[i] = rows[tableRow];
+                }
+            }
+            return out;
+        },
+    };
+}
+
 /**
  * Built once per datasource, size and plan, and reused by every element and layer that
  * asks — including a batch of unique ids from a future points → cells join. Keyed by
@@ -167,14 +257,16 @@ const resolverCache = new WeakMap<TableRowSource, Map<string, TableRowResolver>>
  */
 export function getTableRowResolver(source: TableRowSource, plan: TableRowPlan): TableRowResolver | undefined {
     if (plan.kind === "unresolved") return undefined;
-    if (plan.kind === "value" && !plan.columns.every((column) => source.columnsWithData.includes(column))) {
+    if (plan.kind !== "positional" && !plan.columns.every((column) => source.columnsWithData.includes(column))) {
         return undefined;
     }
 
     const key =
         plan.kind === "positional"
             ? `positional\0${source.size}`
-            : [source.size, plan.tableId, plan.region ?? "", plan.regionColumn ?? "", plan.instanceColumn].join("\0");
+            : plan.kind === "regions"
+              ? ["regions", source.size, plan.regionColumn, plan.instanceColumn ?? "", ...plan.regions].join("\0")
+              : [source.size, plan.tableId, plan.region ?? "", plan.regionColumn ?? "", plan.instanceColumn].join("\0");
     let bySource = resolverCache.get(source);
     if (!bySource) {
         bySource = new Map();
@@ -182,7 +274,12 @@ export function getTableRowResolver(source: TableRowSource, plan: TableRowPlan):
     }
     let resolver = bySource.get(key);
     if (!resolver) {
-        resolver = plan.kind === "positional" ? positionalResolver(source.size) : valueResolver(source, plan);
+        resolver =
+            plan.kind === "positional"
+                ? positionalResolver(source.size)
+                : plan.kind === "regions"
+                  ? regionsResolver(source, plan)
+                  : valueResolver(source, plan);
         bySource.set(key, resolver);
     }
     return resolver;

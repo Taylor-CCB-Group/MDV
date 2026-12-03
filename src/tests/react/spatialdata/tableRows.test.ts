@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { getTableRowResolver, planTableRows, type TableRowSource } from "@/react/spatialdata/table_rows";
+import {
+    getTableRowResolver,
+    planRegionTableRows,
+    planTableRows,
+    regionTableLink,
+    type TableRowSource,
+} from "@/react/spatialdata/table_rows";
 
 type Row = Record<string, string | number>;
 
@@ -124,5 +130,65 @@ describe("SpatialData table rows → datasource rows", () => {
         const source = rowSource(twoTableRows);
         const plan = planTableRows(twoTableProvenance, "cells", "sample-b.zarr");
         expect(getTableRowResolver(source, plan)).toBe(getTableRowResolver(source, { ...plan }));
+    });
+});
+
+describe("SpatialData table rows → datasource rows, through MDV regions", () => {
+    const regions = {
+        region_field: "roi",
+        all_regions: {
+            a: { spatial: { file: "a.zarr" } },
+            b: { spatial: { file: "b.zarr" } },
+            both: { spatial: { file: "shared.zarr" } },
+            also: { spatial: { file: "shared.zarr" } },
+            plain: {},
+        },
+    };
+    const rows: Row[] = [
+        { roi: "a", instance_id: 3 },
+        { roi: "b", instance_id: 3 },
+        { roi: "a", instance_id: 1 },
+        { roi: "b", instance_id: 7 },
+    ];
+
+    test("links only the regions drawn from the store", () => {
+        expect(regionTableLink(regions, "b.zarr")).toEqual({ regionColumn: "roi", regions: ["b"] });
+        expect(regionTableLink(regions, "shared.zarr")).toEqual({ regionColumn: "roi", regions: ["both", "also"] });
+        expect(regionTableLink(regions, "none.zarr")).toBeUndefined();
+        expect(regionTableLink({ all_regions: regions.all_regions }, "b.zarr")).toBeUndefined();
+    });
+
+    test("takes the region's rows in order when the datasource has no instance key column", () => {
+        const plan = planRegionTableRows({ regionColumn: "roi", regions: ["b"] }, "instance_id", ["roi"]);
+        expect(plan).toMatchObject({ kind: "regions", instanceColumn: undefined, columns: ["roi"] });
+
+        // table rows 1 and 0 of b's own table are b's second and first datasource rows
+        const resolver = getTableRowResolver(rowSource(rows), plan);
+        expect(Array.from(resolver?.resolveRows("cells", ["7", "3", "x"], [1, 0, 2]) ?? [])).toEqual([3, 1, -1]);
+    });
+
+    test("joins on the table's instance key when the datasource has that column", () => {
+        const plan = planRegionTableRows({ regionColumn: "roi", regions: ["a"] }, "instance_id", [
+            "roi",
+            "instance_id",
+        ]);
+        expect(plan).toMatchObject({ kind: "regions", instanceColumn: "instance_id" });
+
+        // order no longer matters: ids are matched within region a only
+        const resolver = getTableRowResolver(rowSource(rows), plan);
+        expect(Array.from(resolver?.resolveRows("cells", ["1", "3", "7"], [-1, -1, -1]) ?? [])).toEqual([2, 0, -1]);
+    });
+
+    test("does not join on instance ids across regions sharing a store, where they repeat", () => {
+        const plan = planRegionTableRows({ regionColumn: "roi", regions: ["both", "also"] }, "instance_id", [
+            "roi",
+            "instance_id",
+        ]);
+        expect(plan).toMatchObject({ kind: "regions", instanceColumn: undefined });
+    });
+
+    test("waits for the region column to load", () => {
+        const plan = planRegionTableRows({ regionColumn: "roi", regions: ["a"] }, undefined, ["roi"]);
+        expect(getTableRowResolver(rowSource(rows, []), plan)).toBeUndefined();
     });
 });

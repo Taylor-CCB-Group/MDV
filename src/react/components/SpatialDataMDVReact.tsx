@@ -30,7 +30,7 @@ import {
     syncOverlayFollowerVisibility,
 } from "@/react/spatialdata/render_stack_defaults";
 import { renderStackEntryDisplayName } from "@/react/spatialdata/render_stack_display";
-import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
+import { spatialDataNameForRegion, spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
 import {
     type SpatialDataSerializableViewState,
@@ -487,12 +487,20 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
      * it has not been read, when every layer is offered.
      */
     private layerGridSplit(): ((layer: FillColorLayer) => ColorGridSplit | null) | undefined {
-        const url = spatialDataUrlForRegion(this.dataStore.regions?.all_regions[this.config.region]);
+        const region = this.dataStore.regions?.all_regions[this.config.region];
+        const url = spatialDataUrlForRegion(region);
         const spatialData = url ? this.spatialDataReader.peek(url)?.state.spatialData : undefined;
         if (!spatialData) return undefined;
         const dataSources = window.mdv.chartManager.dataSources;
+        const spatialDataName = spatialDataNameForRegion(region);
         return ({ elementType, elementKey, fillColumn }) => {
-            const table = resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources });
+            const table = resolveAssociatedElementTable({
+                spatialData,
+                elementType,
+                elementKey,
+                dataSources,
+                spatialDataName,
+            });
             if (table.status !== "resolved") return null;
             return colorGridSplitFor(fillColumn ? table.dataStore.columnIndex[fillColumn] : undefined);
         };

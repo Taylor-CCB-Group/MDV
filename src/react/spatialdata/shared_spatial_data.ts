@@ -5,6 +5,19 @@ import { useChart } from "../context";
 import { useRegion } from "../hooks";
 import { NO_SPATIAL_DATA, type SpatialDataState } from "./spatial_data_reader";
 
+/** The SpatialData object a region is drawn from, as the converter named it (`region.spatial.file`). */
+export function spatialDataNameForRegion(region: unknown): string | undefined {
+    if (!region || typeof region !== "object" || !("spatial" in region)) return undefined;
+    const spatial = region.spatial;
+    if (!spatial || typeof spatial !== "object" || !("file" in spatial)) return undefined;
+    return typeof spatial.file === "string" && spatial.file ? spatial.file : undefined;
+}
+
+/** The name of the chart's region's SpatialData object (see `spatialDataNameForRegion`). */
+export function useChartSpatialDataName(): string | undefined {
+    return spatialDataNameForRegion(useRegion());
+}
+
 export function spatialDataUrlForRegion(region: unknown): string | null {
     if (!region || typeof region !== "object" || !("spatial" in region)) return null;
     const spatial = region.spatial;
