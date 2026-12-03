@@ -655,7 +655,7 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
                         >
                             <BrowserSettingsSection
                                 settings={technicalBrowserSettings}
-                                intro="For diagnosing and developing MDV. Like Preferences, these apply to every project opened in this browser."
+                                intro="For diagnosing, testing and developing MDV. Like Preferences, these apply to every project opened in this browser."
                             />
                         </DebugSection>
                     )}

@@ -11,8 +11,8 @@ ranking only.
 ## Already superseded, with a conversion
 
 These are `legacy: true` (hidden from Add Chart) and have an entry in
-`src/charts/legacyCharts.ts`. Conversion is opt-in (the "Convert legacy charts" developer
-setting, or the chart's context menu) unless marked *always*.
+`src/charts/legacyCharts.ts`. Conversion is opt-in (the "Convert legacy charts" setting in
+Preferences, or the chart's context menu) unless marked *always*.
 
 | Type | Replacement | Charts / projects | Notes |
 |---|---|---|---|

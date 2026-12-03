@@ -15,7 +15,7 @@ export type SettingChoice<T extends string> = { value: T; label: string };
 /**
  * The Settings dialog section a setting is listed in: Preferences for how someone works, Data
  * quality for how data problems are shown, and Debug and diagnostics › Technical settings for
- * rendering and diagnostic switches.
+ * rendering, diagnostic and testing switches.
  */
 export type SettingSection = "preferences" | "dataQuality" | "technical";
 
@@ -116,9 +116,10 @@ export const webgpuTraceSetting = defineChoiceSetting<"off" | "on">({
 export const legacyChartsSetting = defineChoiceSetting<"hide" | "show">({
     key: "mdv.settings.legacyCharts",
     label: "Legacy charts",
+    section: "technical",
     description:
-        "Show chart types that have been superseded (such as the classic scatter plots) in the " +
-        "Add Chart dialog. Existing charts of those types are unaffected.",
+        "For testing the older chart types: show chart types that have been superseded (such as the classic " +
+        "scatter plots) in the Add Chart dialog. Existing charts of those types are unaffected.",
     choices: [
         { value: "hide", label: "Hide" },
         { value: "show", label: "Show" },
@@ -164,10 +165,9 @@ export const workspacePreviewSetting = defineChoiceSetting<"off" | "on">({
 export const convertLegacyChartsSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.convertLegacyCharts",
     label: "Convert legacy charts",
-    section: "technical",
     description:
-        "For developers; the behaviour is likely to change. Load charts of a legacy type (such as the classic scatter plots) as their current " +
-        "equivalent; turning this on also converts the charts already open. The conversion is saved if the view is saved, " +
+        "Load charts of a superseded type (such as the classic scatter plots) as their current equivalent; " +
+        "turning this on also converts the charts already open. The conversion is saved if the view is saved, " +
         "and turning this off does not undo it. Charts with no equivalent, " +
         "or that the equivalent could not show faithfully, are left as they are.",
     choices: [
@@ -220,13 +220,13 @@ export const dataQualityNotesSetting = defineChoiceSetting<"compact" | "hidden">
 /** Every browser setting, in the order the Settings dialog lists them. */
 export const browserSettings: readonly BrowserSetting[] = [
     chartDragSetting,
-    renderBackendSetting,
-    webgpuTraceSetting,
-    dataQualityNotesSetting,
-    legacyChartsSetting,
+    convertLegacyChartsSetting,
     featurePreviewsSetting,
     workspacePreviewSetting,
-    convertLegacyChartsSetting,
+    dataQualityNotesSetting,
+    renderBackendSetting,
+    webgpuTraceSetting,
+    legacyChartsSetting,
 ];
 
 /** A setting is listed unless it is a preview, previews are hidden, and it is at its default (so it can always be turned back). */
