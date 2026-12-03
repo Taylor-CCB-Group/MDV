@@ -143,6 +143,7 @@ ROLE_BY_NAME = {
     "diagnosed disease": "diagnosis",
     "disease": "diagnosis",
     "condition": "condition",
+    "clinical status": "condition",
     "tissue": "tissue",
     "biopsy site": "tissue",
     "inflammation": "inflammation",
@@ -379,10 +380,18 @@ def column_names(table: dict[str, Any]) -> set[str]:
 
 
 def stored_name(available: set[str], wanted: str) -> str | None:
-    """Return the stored spelling, treating a hyphen and an underscore as the same."""
+    """Return the stored spelling, treating a hyphen and an underscore as the same.
+
+    A leading ``adt_`` or ``adt-`` is optional, so ``adt_CD14`` matches a table that stores ``CD14``.
+    """
     folded = {name.casefold(): name for name in available}
     spellings = [wanted, wanted.replace("_", "-"), wanted.replace("-", "_")]
-    for spelling in dict.fromkeys(spellings):
+    bare: list[str] = []
+    for spelling in spellings:
+        for prefix in ("adt_", "adt-"):
+            if spelling.casefold().startswith(prefix):
+                bare.append(spelling[len(prefix):])
+    for spelling in dict.fromkeys([*spellings, *bare]):
         found = folded.get(spelling.casefold())
         if found is not None:
             return found

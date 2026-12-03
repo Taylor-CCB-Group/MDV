@@ -202,6 +202,7 @@ def test_major_cell_type_is_preferred_over_a_long_cell_state():
 def test_derm_and_taurus_column_names_get_roles():
     assert column_role({"name": "Diagnosed Disease"}) == "diagnosis"
     assert column_role({"name": "Condition"}) == "condition"
+    assert column_role({"name": "Clinical Status"}) == "condition"
     assert column_role({"name": "Treatment"}) == "treatment"
     assert column_role({"name": "Presence of Inflammation"}) == "inflammation"
     assert column_role({"name": "Biopsy Site"}) == "tissue"
@@ -225,6 +226,10 @@ def test_protein_names_match_hyphen_or_underscore():
     assert stored_name(available, "adt_CD1c") == "adt-CD1c"
     assert stored_name(available, "adt_PD-L1") == "adt-PD-L1"
     assert stored_name(available, "adt_CD99") is None
+    bare = {"CD14", "PD-L1", "CD1c"}
+    assert stored_name(bare, "adt_CD14") == "CD14"
+    assert stored_name(bare, "adt_PD-L1") == "PD-L1"
+    assert stored_name(bare, "adt_CD1C") == "CD1c"
 
 
 def test_new_question_views_keep_protein_beside_the_gene_view():
