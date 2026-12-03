@@ -16,6 +16,9 @@ been edited yet; this note says what would change in them.
   interface in front of it, then charts move to that interface, then the implementation behind it
   is swapped.
 - **The chart classes are reused** and migrated one at a time, as already planned.
+- **The runtime has two layers:** a chart host that can mount one chart anywhere, and the
+  workspace on top of it. The same chart host is what would let a chart be embedded as an MCP
+  `ui://` app or a notebook widget (see "Embedding charts outside MDV").
 
 **The two replacements are sequential, not parallel.** `ChartManager` is replaced first, for
 workspace views, while `DataStore` stays as it is. `DataStore` is replaced last, once the charts
@@ -86,7 +89,7 @@ is a first guess.
 | Concern | Today in `ChartManager` | Workspace runtime |
 |---|---|---|
 | Opening a view | `_init` builds panes per datasource, then charts | **First.** Reads the workspace view and builds its charts. No panes, no `viewData.dataSources`. |
-| Constructing a chart | `addChart` / `_addChart` builds the div in the datasource's pane, loads columns, constructs the chart | **First.** Constructs the chart straight into its card, from the chart registry (`BaseChart.types`) and the data model. |
+| Constructing a chart | `addChart` / `_addChart` builds the div in the datasource's pane, loads columns, constructs the chart | **First.** The chart host constructs the chart into any element (here, its card), from the chart registry (`BaseChart.types`), the data model and a host context. |
 | Removing a chart | `removeChart` | **First.** Its own, sharing the link clean-up. |
 | Datasources | `dataSources`, `dsIndex`, `_addDSListeners` | **First,** through `ProjectData` (DATASOURCE-MODEL.md change 1). |
 | Saving | `getState`, `_getUpdatedColumns` | **With the persistence checkpoint.** Writes the workspace view and the computed graph. Column edits still go through the existing save path until the data layer replaces it. |
@@ -118,6 +121,51 @@ Changes to `DataStore` before step 3 are data-layer work on shared code, so they
 preview-off path working. That is the one place where compatibility still applies, and it's
 compatibility with existing users, not with the old view format.
 
+## Embedding charts outside MDV
+
+It would be useful to show an MDV chart as an MCP `ui://` app (in Claude and other MCP hosts) or as
+an anywidget in Jupyter and marimo. Embedding isn't scheduled, but it is a good test of the new
+runtime: a chart that can be embedded is one that is properly decoupled from the rest of the app.
+
+SpatialData.js [#331](https://github.com/Taylor-CCB-Group/SpatialData.js/pull/331) has worked out
+the logistics for its viewer (`docs/plans/claude-embedding.md` on that branch). What carries over:
+
+- **One controller, thin hosts.** `createViewer(el)` returns `setInput`, `getState`, `subscribe`
+  and `destroy`. The MCP tile and the anywidget are each a few lines around it, sharing one build.
+- **The input is a zod schema,** which is also the MCP tool's `inputSchema`. #331 reuses its
+  existing versioned `RenderStack` schema instead of inventing a snapshot format.
+- **The state is legible to an agent or a Python cell:** what was drawn, what failed, the current
+  view. In marimo, the synced state is a reactive value.
+- **Host constraints**, measured there:
+  - embedded hosts aren't cross-origin isolated, so there is **no `SharedArrayBuffer`**;
+  - the build is **one self-contained file**, with workers and WASM inlined, because hosts like
+    marimo can't serve sibling files;
+  - the MCP Apps sandbox CSP blocks blob workers and WASM by default (Claude Desktop doesn't
+    enforce it; other hosts are unmeasured);
+  - local data is served by a loopback server under a random path token.
+
+### What this asks of MDV
+
+- **A chart host with no app around it.** Something like `mountChart(el, { data, config, host })`
+  returning `getState`, `setConfig`, `subscribe` and `destroy`. The workspace card is one caller;
+  an MCP tile or anywidget would be others.
+  - The config schemas registered for each chart type (#732) are the input schema.
+  - `getState` should report what the chart shows (filters, selection), not only its config.
+- **Everything a chart needs comes through a host context,** not `window.mdv.chartManager`: data,
+  theme, the tool host (`BaseChart.toolHost` already works this way), dialogs and menus. Today
+  49 files make 76 references to `window.mdv.chartManager` or `useChartManager()`.
+- **Data the host provides.** In a notebook, Python supplies the table (for example as Arrow over
+  anywidget's binary traits), not MDV's `/get_data`. That is a fourth origin for `ProjectData`,
+  alongside stored, spatial and derived.
+- **No `SharedArrayBuffer`.** The loaders (`DataLoaders.ts`), `DataStore`, `Dimension` and the
+  filter workers assume it. A fallback to ordinary `ArrayBuffer`s, chosen by a runtime check as
+  #331 does, is probably not hard, and belongs with the `DataStore` work.
+- **Bundling one chart type.** `registerChartModules` imports every chart for its side effects. An
+  embed needs to bundle one chart type and what it uses, which would also help the main bundle.
+
+Charts linked to each other in an embed (several charts in one notebook sharing a datasource) come
+later. One chart on its own data comes first.
+
 ## What happens to what's already on `main`
 
 | Piece | Becomes |
@@ -148,23 +196,27 @@ compatibility with existing users, not with the old view format.
 
 In order. Each step is its own PR or doc and leaves the preview usable.
 
-1. **Audit how charts and the rest of the app use `ChartManager`.** About 40 files outside it reach
-   it, through `window.mdv.chartManager` or `useChartManager()`; in the other direction it gives
+1. **Audit how charts and the rest of the app use `ChartManager`.** 49 files outside it reach it,
+   through `window.mdv.chartManager` or `useChartManager()`; in the other direction it gives
    charts their links, column loading, filter listeners and menus. The audit sorts these by concern
-   and fixes the order in the table above. A doc in `docs/design/workspace/`.
+   and fixes the order in the table above. For each dependency it also asks: is this something a
+   chart needs from whatever hosts it (so it goes in the host context), or is it app-level (views,
+   saving, the menu bar)? A doc in `docs/design/workspace/`.
 2. **Agree the persistence checkpoint:** the workspace view format, migration rules, highlights by
    key, the computed graph, view operations and what Python reads. A superseding ADR.
 3. **`ProjectData` and the workspace runtime's first slice:** open a workspace view and construct
-   its charts without `_init`, with datasources read through `ProjectData`. Old views still arrive
-   by conversion. This also fixes the #736 emptied cards and derived tables as cards, since there
-   are no panes.
+   its charts without `_init`, with datasources read through `ProjectData`. Chart construction is
+   the chart host, taking a host context, so the workspace isn't its only possible caller. Old
+   views still arrive by conversion. This also fixes the #736 emptied cards and derived tables as
+   cards, since there are no panes.
 4. **Saving and view operations** in the runtime. Remove `paneGeometry` and the old Save from the
    workspace.
 5. **The remaining concerns**, in the order the audit sets: links, column loading, pop-outs, gates.
 6. **Charts move to the new data interface, then `DataStore` is replaced behind it.** This is the
    second replacement, after `ChartManager`'s. Putting the interface in front of `DataStore`
    (`ProjectData`, column objects) can start during steps 3 to 5, but swapping `DataStore` itself
-   waits until no chart reads its internals, and may continue into v2.
+   waits until no chart reads its internals, and may continue into v2. The new implementation
+   must work without `SharedArrayBuffer`, so charts can be embedded.
 7. **The v2 release:** the workspace is the default, the old runtime and `DataStore` internals are
    retired, and the v2 checklist in PLAN.md applies.
 
@@ -179,3 +231,9 @@ Layout modes (grid or tiling per view) don't depend on any of this and continue 
 - **Python and `mdvtools`:** keep writing the pane format (converted on open) until v2, or gain a
   workspace-format writer sooner?
 - **The v2 migration:** batch-convert all old views, or keep converting them as they open?
+- **A first embed:** the spatial chart is the more interesting candidate (xinaesthete): a
+  SpatialData store with extra computed layers, annotation tools, and derived stats read back
+  through `getState`. #331 has already solved loading a store in an embedded host (the loopback
+  server), and the data is the `spatial` origin, not a new one. What it still needs from MDV: its
+  table columns (colouring, filtering) without `SharedArrayBuffer`, the computed graph for the
+  extra layers, and annotations that can be saved back or returned to the host.
