@@ -17,7 +17,7 @@ import type ImageTableChart from "@/charts/ImageTableChart";
 import type { ImageTableConfig } from "@/charts/ImageTableChart";
 import { getProjectURL } from "@/dataloaders/DataLoaderUtil";
 import { sortOrder } from "@/datastore/sortColumns";
-import { isColumnLoaded } from "@/lib/columnTypeHelpers";
+import { type FieldSpec, flattenFields, isColumnLoaded } from "@/lib/columnTypeHelpers";
 import { useChart, useDataStore } from "../../context";
 import { useFieldSpec, useFilteredIndices } from "../../hooks";
 import { useHighlightedIndices, useHighlightRows } from "../../selectionHooks";
@@ -42,6 +42,17 @@ let nextListenerId = 0;
 function columnValue(column: DataColumn<any> | undefined, row: number) {
     if (!column || !isColumnLoaded(column)) return undefined;
     return column.getValue(row);
+}
+
+/**
+ * The loaded column that `spec` names now, or undefined while it loads. `useFieldSpec` keeps
+ * returning the previous column until a new one has loaded, which would sort or label by the
+ * old column in the meantime. Reading the spec's fields here also follows linked columns.
+ */
+function useCurrentColumn(spec: FieldSpec | null | undefined) {
+    const column = useFieldSpec(spec ?? undefined);
+    const field = spec ? flattenFields(spec)[0] : undefined;
+    return column && column.field === field ? column : undefined;
 }
 
 /** Filtered rows in display order: sorted by `sortBy` when it is set and loaded. */
@@ -185,11 +196,13 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
     const config = chart.config;
     const dataStore = useDataStore();
 
-    const keyColumn = useFieldSpec(config.param?.[0]);
-    const labelColumn = useFieldSpec(config.image_label ?? undefined);
-    const titleColumn = useFieldSpec(config.image_title ?? undefined);
-    const sortColumn = useFieldSpec(config.sortBy ?? undefined);
-    const order = useDisplayOrder(config.sortBy ? sortColumn : undefined, config.sortOrder ?? true);
+    // columns are loaded here as the config names them, linked columns included; the chart's
+    // setters only write the config
+    const keyColumn = useCurrentColumn(config.param?.[0]);
+    const labelColumn = useCurrentColumn(config.image_label);
+    const titleColumn = useCurrentColumn(config.image_title);
+    const sortColumn = useCurrentColumn(config.sortBy);
+    const order = useDisplayOrder(sortColumn, config.sortOrder ?? true);
 
     const source = resolveImageSource(config, dataStore.images as Record<string, ImageSetMetadata> | undefined);
     const rawBaseUrl = source?.baseUrl;

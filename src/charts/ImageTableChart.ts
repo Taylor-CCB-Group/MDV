@@ -92,7 +92,8 @@ class ImageTableChart extends BaseReactChart<ImageTableConfig> {
         return { colorby: "all" as const, color_overlay: 0 };
     }
 
-    // called through `methodsUsingColumns`, which loads the column and follows linked columns
+    // These only write the config: the component loads the columns it names, and follows linked
+    // ones. They are kept for links and for older views that saved them under `queries`.
     setImageLabel(column: FieldSpec | null) {
         this.config.image_label = column;
     }
@@ -177,7 +178,8 @@ BaseChart.types["image_table_chart"] = {
     class: ImageTableChart,
     name: "Image Table",
     required: ["images"],
-    methodsUsingColumns: ["setImageLabel", "sortBy", "setImageTitle"],
+    // still needed: columns are preloaded before the chart is made (the view counts as loaded once
+    // they are), and column removal checks these keys. See `ChartType.configEntriesUsingColumns`.
     configEntriesUsingColumns: ["image_label", "sortBy", "image_title"],
 
     init: (config, dataSource, extraControls) => {
