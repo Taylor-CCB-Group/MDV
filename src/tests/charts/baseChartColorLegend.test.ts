@@ -36,6 +36,7 @@ function fakeChart({ spec, colorLegend = { display: true }, existingLegend, user
     const legendEl = document.createElement("div");
     const wrapper = {
         render: vi.fn(),
+        update: vi.fn(),
         unmount: vi.fn(),
         getWrapperElement: vi.fn(() => legendEl),
         getUserSize: vi.fn(() => userSize),
@@ -196,5 +197,63 @@ describe("BaseChart categorical color legend", () => {
         const { chart, wrapper } = fakeChart({ spec: categorical });
         chart.setColorLegend();
         expect(renderedLegend(wrapper).legendProps.onCategoricalItemClick).toBeTypeOf("function");
+    });
+});
+
+describe("BaseChart color legend redraws", () => {
+    const otherCategories: ColorLegendCategoricalSpec = {
+        ...categorical,
+        column: "cluster",
+        items: [{ color: "#00ff00", name: "B cell", value: "B cell" }],
+    };
+
+    /** A chart whose legend has been drawn once, into the page. */
+    function drawnLegend() {
+        const fake = fakeChart({ spec: categorical });
+        fake.chart.setColorLegend();
+        const element = fake.wrapper.getWrapperElement();
+        document.body.append(element);
+        return { ...fake, element };
+    }
+
+    afterEach(() => {
+        document.body.replaceChildren();
+    });
+
+    test("shows new contents in the legend already drawn, so it doesn't blink", () => {
+        const { chart, wrapper } = drawnLegend();
+        chart.getColorLegendSpec = () => otherCategories;
+        chart.setColorLegend();
+        chart.setColorLegend();
+        expect(wrapper.render).toHaveBeenCalledTimes(1);
+        expect(wrapper.unmount).not.toHaveBeenCalled();
+        expect(wrapper.update).toHaveBeenCalledTimes(2);
+        expect(wrapper.update.mock.calls[0][0]).toBe(otherCategories);
+    });
+
+    test("filters by the column it shows now, not the one it was drawn with", () => {
+        const { chart, wrapper, getDimension } = drawnLegend();
+        getDimension.mockReturnValue({ filter: vi.fn(), removeFilter: vi.fn(), destroy: vi.fn() });
+        const [, , Component] = wrapper.render.mock.calls[0];
+        Component({ spec: otherCategories }).props.onCategoricalItemClick("B cell");
+        expect(chart.colorLegendFilter).toMatchObject({ kind: "categorical", column: "cluster" });
+    });
+
+    test("is redrawn when its frame changes", () => {
+        const { chart, wrapper } = drawnLegend();
+        chart.getColorLegendSpec = () => continuous;
+        chart.setColorLegend();
+        chart.config.color_legend.minimized = true;
+        chart.setColorLegend();
+        expect(wrapper.render).toHaveBeenCalledTimes(3);
+        expect(wrapper.update).not.toHaveBeenCalled();
+    });
+
+    test("is redrawn when a chart has taken its element out of the page", () => {
+        const { chart, wrapper, element } = drawnLegend();
+        element.remove();
+        chart.setColorLegend();
+        expect(wrapper.render).toHaveBeenCalledTimes(2);
+        expect(wrapper.update).not.toHaveBeenCalled();
     });
 });
