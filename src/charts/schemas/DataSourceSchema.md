@@ -80,6 +80,12 @@ The schema supports the following data types (defined in `DataTypeSchema`):
 - `multitext` - Multiple values per item
 - `int32` - Large integers (e.g., genomic coordinates)
 
+A `text`, `text16` or `multitext` column's data are codes into its `values`, so the schema
+reports such a column without `values` (unless it is given with its data as a plain array, from
+which the labels are worked out). When the data of a column like that arrive, `DataStore` shows
+placeholder labels (`<field>_<code>`) and records a finding, listed in Settings › Data › Data quality;
+it records one too when codes run past the end of `values`.
+
 ## Advanced Features
 
 ### Column Groups

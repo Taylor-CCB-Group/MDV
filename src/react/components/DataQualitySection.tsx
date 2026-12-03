@@ -3,15 +3,24 @@ import type { ElementIssue, SpatialData, StoreIssue } from "@spatialdata/core";
 import { observer } from "mobx-react-lite";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import type { ValidationFinding } from "@/lib/ValidationFindingsStore";
 import { elementIssueId, issuesByElement, projectSpatialStores } from "@/react/spatialdata/data_quality";
 import { describeElementIssue, remediesFor } from "@/react/spatialdata/entry_status";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
 import { useChartManager } from "../hooks";
 
-/**
- * Settings › Data quality: how each of the project's SpatialData stores is written, as sd.js
- * judges it (`SpatialData.assessIssues`), and what to do about it. The one place these are
- * listed in full: the layer dialog notes them on a collapsed line at most (`data_quality.ts`).
+/*
+ * Settings › Data quality: what is wrong with the project's data, for a researcher checking their
+ * own project. The dialog (`DebugJsonDialogComponent`) arranges these parts, with the chart config
+ * findings, into that section.
+ *
+ * `DatasourceFindings` lists each datasource with the validation findings recorded against it
+ * (`ValidationFindingsStore`): its datasources.json entry failing the schema, and problems found
+ * when its columns' data arrive, such as category codes with no labels.
+ *
+ * `SpatialStoresQuality` lists how each of the project's SpatialData stores is written, as sd.js
+ * judges it (`SpatialData.assessIssues`), and what to do about it. The one place these are listed
+ * in full: the layer dialog notes them on a collapsed line at most (`data_quality.ts`).
  *
  * Stores are read through the page's shared reader. One a chart has already opened is listed
  * at once; any other waits for "Check", so opening Settings never starts reading a remote store.
@@ -19,16 +28,11 @@ import { useChartManager } from "../hooks";
  * Each issue carries its `Remedy` as data. Fixing a store from here (asking the server to
  * rewrite it with spatialdata-js-util) would act on that; for now the remedy is described.
  */
-export const DataQualitySection = observer(function DataQualitySection() {
+
+/** The project's SpatialData stores, each with its issues. */
+export const SpatialStoresQuality = observer(function SpatialStoresQuality() {
     const { dataSources } = useChartManager();
     const stores = projectSpatialStores(dataSources ?? []);
-    if (stores.length === 0) {
-        return (
-            <Typography variant="body2" color="text.secondary">
-                This project has no SpatialData stores.
-            </Typography>
-        );
-    }
     return (
         <div className="grid gap-3 pb-2">
             {stores.map((store) => (
@@ -38,10 +42,101 @@ export const DataQualitySection = observer(function DataQualitySection() {
     );
 });
 
-/** Whether the project has any SpatialData store, for showing the section at all. */
+/** Whether the project has any SpatialData store, for showing their part of the section at all. */
 export function useHasSpatialStores(): boolean {
     const { dataSources } = useChartManager();
     return projectSpatialStores(dataSources ?? []).length > 0;
+}
+
+/**
+ * One section per datasource, with the issues recorded against it; a datasource that has
+ * findings but was not loaded (one written by a newer MDV) is listed too.
+ */
+export const DatasourceFindings = observer(function DatasourceFindings() {
+    const { dataSources, validationFindings } = useChartManager();
+    const findings = validationFindings?.snapshot.datasources ?? {};
+    const names = (dataSources ?? []).map((ds) => ds.name);
+    for (const name of Object.keys(findings)) {
+        if (!names.includes(name)) names.push(name);
+    }
+    if (names.length === 0) {
+        return (
+            <Typography variant="body2" color="text.secondary">
+                This project has no datasources.
+            </Typography>
+        );
+    }
+    return (
+        <div className="grid gap-3 pb-2">
+            {names.map((name) => (
+                <DatasourceQuality key={name} name={name} findings={findings[name] ?? []} />
+            ))}
+        </div>
+    );
+});
+
+function DatasourceQuality({ name, findings }: { name: string; findings: readonly ValidationFinding[] }) {
+    const rows = datasourceIssueRows(findings);
+    return (
+        <section className="grid gap-1" aria-label={`Datasource ${name}`}>
+            <Typography variant="subtitle2">{name}</Typography>
+            {rows.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                    No issues found.
+                </Typography>
+            ) : (
+                <ul className="grid gap-2">
+                    {rows.map((row) => (
+                        <li key={row.key} className="grid gap-0.5">
+                            <Typography variant="body2">{row.message}</Typography>
+                            {row.path && (
+                                <Typography variant="caption" color="text.secondary">
+                                    {row.path}
+                                </Typography>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </section>
+    );
+}
+
+type DatasourceIssueRow = { key: string; message: string; path: string };
+
+/**
+ * One row per issue of each finding. A schema issue's path names a column by its index in
+ * datasources.json; the finding's config is used to name it by its field instead.
+ */
+export function datasourceIssueRows(findings: readonly ValidationFinding[]): DatasourceIssueRow[] {
+    const rows: DatasourceIssueRow[] = [];
+    const seen = new Set<string>();
+    for (const finding of findings) {
+        for (const issue of finding.latest?.issues ?? []) {
+            const path = describeIssuePath(issue.path, finding.latest?.rawConfig);
+            const key = `${issue.code ?? ""}|${path}|${issue.message}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            rows.push({ key, message: issue.message, path });
+        }
+    }
+    return rows;
+}
+
+function describeIssuePath(path: string, rawConfig: unknown): string {
+    return path.replace(/^columns\.(\d+)(?=\.|$)/, (whole, index: string) => {
+        const field = columnFieldAt(rawConfig, Number(index));
+        return field === undefined ? whole : `columns.${field}`;
+    });
+}
+
+function columnFieldAt(rawConfig: unknown, index: number): string | undefined {
+    if (!rawConfig || typeof rawConfig !== "object" || !("columns" in rawConfig)) return undefined;
+    const { columns } = rawConfig;
+    if (!Array.isArray(columns)) return undefined;
+    const column: unknown = columns[index];
+    if (!column || typeof column !== "object" || !("field" in column)) return undefined;
+    return typeof column.field === "string" ? column.field : undefined;
 }
 
 function storeName(url: string): string {

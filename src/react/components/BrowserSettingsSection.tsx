@@ -3,12 +3,12 @@ import { observer } from "mobx-react-lite";
 import { type BrowserSetting, browserSettings, isSettingListed } from "@/lib/browserSettings";
 import { matchesQuery } from "./debugDialogSearch";
 
-/** Marks a feature preview wherever one is offered (Add Chart, Browser settings). */
+/** Marks a feature preview wherever one is offered (Add Chart, Settings). */
 export function PreviewChip() {
     return <Chip label="Preview" size="small" color="info" variant="outlined" sx={{ ml: 1, height: 20 }} />;
 }
 
-const ChoiceSettingControl = observer(function ChoiceSettingControl({ setting }: { setting: BrowserSetting }) {
+export const ChoiceSettingControl = observer(function ChoiceSettingControl({ setting }: { setting: BrowserSetting }) {
     const labelId = `browser-setting-${setting.key}`;
     return (
         <FormControl size="small" fullWidth sx={{ mt: 2 }}>
@@ -45,14 +45,14 @@ export function browserSettingMatchesQuery(setting: BrowserSetting, query: strin
  */
 const BrowserSettingsSection = observer(function BrowserSettingsSection({
     settings = browserSettings,
+    intro = "These apply to every project opened in this browser, and are not saved with projects or views.",
 }: {
     settings?: readonly BrowserSetting[];
+    intro?: string;
 }) {
     return (
         <>
-            <Typography>
-                These apply to every project opened in this browser, and are not saved with projects or views.
-            </Typography>
+            <Typography>{intro}</Typography>
             {settings.filter(isSettingListed).map((setting) => (
                 <ChoiceSettingControl key={setting.key} setting={setting} />
             ))}

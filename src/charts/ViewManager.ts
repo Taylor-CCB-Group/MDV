@@ -99,7 +99,7 @@ class ViewManager {
         const count = alert && alert.id in this.cm.infoAlerts ? alert.count + 1 : 1;
         // only the setting's own conversions are worth pointing at it for; others always happen
         const setting =
-            convertLegacyChartsSetting.get() === "on" ? " (see Convert legacy charts in Browser settings)" : "";
+            convertLegacyChartsSetting.get() === "on" ? " (see Convert legacy charts in Settings › Preferences)" : "";
         const msg =
             count === 1
                 ? `A legacy chart was converted to its current equivalent; save the view to keep the change${setting}`
