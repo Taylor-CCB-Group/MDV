@@ -106,7 +106,7 @@ export function getGridLayoutSetting(
     return g({
         type: "grid_layout",
         label: "Layout",
-        searchTerms: ["columns", "cell shape", "aspect ratio", "cell size", "spacing", "gap"],
+        searchTerms: ["columns", "cell shape", "aspect ratio", "smallest cell", "cell size", "spacing", "gap"],
         get current_value(): ChartGridLayout {
             return config.grid_layout ?? {};
         },

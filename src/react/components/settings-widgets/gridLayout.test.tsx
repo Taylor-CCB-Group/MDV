@@ -95,6 +95,7 @@ describe("GridLayoutWidget", () => {
     test("the settings search finds it by its controls' names", () => {
         const spec = getGridLayoutSetting({ grid_layout: null });
         expect(filterSettingsByLabel([spec], "spacing")).toHaveLength(1);
+        expect(filterSettingsByLabel([spec], "smallest")).toHaveLength(1);
         expect(filterSettingsByLabel([spec], "colour")).toHaveLength(0);
     });
 });

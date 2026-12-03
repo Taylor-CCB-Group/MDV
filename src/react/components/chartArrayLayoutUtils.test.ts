@@ -118,6 +118,22 @@ describe("chooseChartArrayGrid with layout options", () => {
         expect(chooseChartArrayGrid(2, 1200, 800, sizing, { columns: 5 }).columns).toBe(2);
     });
 
+    test("fixed columns are no more than leave every cell a positive width", () => {
+        // 64 columns of 400px with 8px gaps would leave each cell negative
+        const layout = { columns: 64, gap: 8 };
+        const arrangement = arrangeChartArray(64, 400, 800, 1, sizing, layout);
+        expect(arrangement.columns).toBe(45);
+        expect(arrangement.cellSize.width).toBeGreaterThan(0);
+        expect(arrangement.cellSize.height).toBeGreaterThan(0);
+    });
+
+    test("a wide fixed shape that must scroll keeps its height to the smallest cell", () => {
+        // one row of 4 would be 294 x 147; two columns are 596 x 298
+        const arrangement = arrangeChartArray(4, 1200, 400, 1, sizing, { aspect_ratio: 2 });
+        expect(arrangement).toMatchObject({ columns: 2, fillsViewport: false });
+        expect(arrangement.cellSize).toEqual({ width: 596, height: 298 });
+    });
+
     test("fixed columns scroll when the rows would be shorter than the smallest cell", () => {
         // 12 rows of one column in 800px are 59px each
         expect(chooseChartArrayGrid(12, 1200, 800, sizing, { columns: 1 })).toEqual({

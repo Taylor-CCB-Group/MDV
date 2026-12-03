@@ -7,7 +7,12 @@ import { observer } from "mobx-react-lite";
 import { useId } from "react";
 import type { GuiSpec } from "@/charts/charts";
 import type { ChartGridLayout } from "@/charts/schemas/ChartConfigSchema";
-import { arrangeChartArray, type ChartArrayArrangement, chartArraySizingFor } from "../chartArrayLayoutUtils";
+import {
+    arrangeChartArray,
+    type ChartArrayArrangement,
+    chartArraySizingFor,
+    maxFixedChartArrayColumns,
+} from "../chartArrayLayoutUtils";
 import {
     CELL_SHAPES,
     cellShapeFor,
@@ -153,7 +158,9 @@ export default observer(function GridLayoutWidget({ props }: { props: GuiSpec<"g
     });
 
     const columnsFixed = layout.columns !== undefined;
-    const shownColumns = Math.min(layout.columns ?? arrangement.columns, cellCount);
+    // as laid out: fixed columns the panel can't fit are fewer here than in the config
+    const shownColumns = arrangement.columns;
+    const mostColumns = Math.min(MAX_COLUMNS, maxFixedChartArrayColumns(cellCount, source.innerWidth, sizing.gap));
     const setColumns = (columns: number) => update({ columns: Math.min(MAX_COLUMNS, Math.max(1, columns)) });
     const shape = cellShapeFor(layout.aspect_ratio);
     const minSizeMatters = !(columnsFixed && layout.aspect_ratio !== undefined);
@@ -212,7 +219,7 @@ export default observer(function GridLayoutWidget({ props }: { props: GuiSpec<"g
                 <IconButton
                     size="small"
                     aria-label="More columns"
-                    disabled={shownColumns >= Math.min(MAX_COLUMNS, cellCount)}
+                    disabled={shownColumns >= mostColumns}
                     onClick={() => setColumns(shownColumns + 1)}
                 >
                     <AddIcon fontSize="small" />

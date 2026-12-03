@@ -68,6 +68,15 @@ function trackShare(length: number, count: number, gap: number) {
     return (length - (count - 1) * gap) / count;
 }
 
+/**
+ * The most columns a chart's layout can fix for `cellCount` cells in `innerWidth`: no more than
+ * there are cells, nor so many that the gaps leave a cell less than a pixel wide.
+ */
+export function maxFixedChartArrayColumns(cellCount: number, innerWidth: number, gap: number): number {
+    const fitting = Math.floor((innerWidth + gap) / (1 + gap));
+    return Math.max(1, Math.min(cellCount, fitting));
+}
+
 /** Matches `repeat(auto-fill, minmax(min(minCell, 100%), 1fr))` column count. */
 export function estimateGridColumnCount(
     innerWidth: number,
@@ -131,7 +140,7 @@ function fittedCell(
  * dimension, so a wide panel gets a row and a tall one a column rather than a few tall columns.
  * Otherwise the cells scroll, wrapping as {@link getPreferredGridColumnCount} does.
  *
- * `layout` can fix the columns (no more than there are cells), so the cells fill their share of the
+ * `layout` can fix the columns (see {@link maxFixedChartArrayColumns}), so the cells fill their share of the
  * width and scroll only when the rows would otherwise be shorter than the smallest cell (or than
  * the cells are wide); and it can fix the cells' shape (`aspect_ratio`), so they keep it and are as
  * large as fits, or scroll once that is smaller than the smallest cell.
@@ -146,7 +155,8 @@ export function chooseChartArrayGrid(
     if (cellCount <= 0 || innerWidth <= 0) return { columns: 1, fillsViewport: true };
     const aspectRatio = layout?.aspect_ratio;
     if (layout?.columns) {
-        const columns = Math.min(Math.max(1, Math.round(layout.columns)), cellCount);
+        const most = maxFixedChartArrayColumns(cellCount, innerWidth, sizing.gap);
+        const columns = Math.min(Math.max(1, Math.round(layout.columns)), most);
         const rows = Math.ceil(cellCount / columns);
         const width = trackShare(innerWidth, columns, sizing.gap);
         if (aspectRatio) {
@@ -166,7 +176,9 @@ export function chooseChartArrayGrid(
         if (!best || side > best.side + 0.5) best = { columns, side };
     }
     if (best) return { columns: best.columns, fillsViewport: true };
-    return { columns: getPreferredGridColumnCount(cellCount, innerWidth, sizing), fillsViewport: false };
+    // scrolling: a wide shape's height is its smaller side, so it needs the cells that much wider
+    const scrolling = aspectRatio && aspectRatio > 1 ? { ...sizing, minCell: sizing.minCell * aspectRatio } : sizing;
+    return { columns: getPreferredGridColumnCount(cellCount, innerWidth, scrolling), fillsViewport: false };
 }
 
 /** A cell's size in CSS pixels. */
