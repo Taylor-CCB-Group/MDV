@@ -312,6 +312,7 @@ const proxy = [
     "/rescan_projects",
     "/login_dev",
     "/secondary_logo",
+    "/telemetry",
     // biome-ignore lint/performance/noAccumulatingSpread: don't care about performance in vite config
 ].reduce((acc, route) => ({ ...acc, [route]: proxyOptions }), {}) as Record<string, ProxyOptions>;
 // The Flask Socket.IO server only accepts same-origin requests by default: Origin must
