@@ -5,6 +5,7 @@ import type { SpatialDataGridConfig } from "@/charts/schemas/ChartConfigSchema";
 import type DataStore from "@/datastore/DataStore";
 import { allNumeric, type FieldSpecs } from "@/lib/columnTypeHelpers";
 import { g, toArray } from "@/lib/utils";
+import { pickChartRegion } from "@/links/regionFocusFollow";
 import { splitStorageIssues } from "@/react/spatialdata/data_quality";
 import type { DeckBackend } from "@/react/spatialdata/deck_backend";
 import { entryStatusErrorKey } from "@/react/spatialdata/entry_status";
@@ -487,15 +488,23 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
                 label: `SpatialData (${dataStore.getColumnName(dataStore.regions?.region_field)})`,
                 current_value: config.region,
                 values: [images, "name", "value"],
-                func(value) {
-                    if (config.title === config.region) {
-                        config.title = value;
-                    }
-                    config.region = value;
-                    config.background_filter.category = value;
-                },
+                func: (value) => pickChartRegion(this, value),
             }),
         ]);
+    }
+
+    /**
+     * Shows another region: the one place that sets `config.region`, with the title if it was the
+     * region's name and the background filter to the region's rows. The settings dropdown and the
+     * view's region focus (`regionFocusFollow.ts`) both come here.
+     */
+    setRegion(region: string) {
+        const config = this.config;
+        runInAction(() => {
+            if (config.title === config.region) config.title = region;
+            config.region = region;
+            if (config.background_filter) config.background_filter.category = region;
+        });
     }
 
     /** Settings for the density layer (the `deck:density` overlay), shown in the layer dialog. */

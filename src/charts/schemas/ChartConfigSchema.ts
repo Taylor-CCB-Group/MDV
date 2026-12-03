@@ -106,6 +106,12 @@ export const BaseConfigSchema = GridStackConfigSchema.extend({
         })
         .optional()
         .describe("Where the chart's legends go"),
+    follow_region_focus: z
+        .union([z.literal("all"), z.number().int().nonnegative()])
+        .optional()
+        .describe(
+            "Follow the view's region focus: 'all' for every focused region, or the position (slot) of one; absent to keep the chart's own region",
+        ),
 }).describe("Base configuration shared by all chart types, including layout, styling, and data mapping");
 
 // todo - this should be a union of all the color config options, not applied to all charts

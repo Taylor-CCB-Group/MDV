@@ -1,3 +1,4 @@
+import RegionFocusControl from "@/react/components/RegionFocusControl";
 import type { DataSourceSummary } from "@/react/inspector/types";
 import type { WorkspaceRuntime } from "../types";
 import type { WorkspaceSnapshot } from "../WorkspaceSession";
@@ -32,19 +33,23 @@ function DataSourcesMenu({ dataSources }: { dataSources: readonly DataSourceSumm
     );
 }
 
-/** The view's tabs, the grid's columns, data sources and how many charts there are. */
+/** The view's tabs, its region focus, the grid's columns, data sources and how many charts there are. */
 export default function StatusBar({
     runtime,
     snapshot,
     columns,
 }: {
-    runtime: Pick<WorkspaceRuntime, "openView" | "addView">;
+    runtime: Pick<WorkspaceRuntime, "openView" | "addView" | "regionFocusSources">;
     snapshot: WorkspaceSnapshot;
     columns: number;
 }) {
     return (
         <footer className="workspace-statusbar">
             <ViewTabs runtime={runtime} snapshot={snapshot} />
+            {/* until the filter bar lands: the view's region focus (docs/design/region-focus.md) */}
+            {runtime.regionFocusSources().map((source) => (
+                <RegionFocusControl key={source.dataSource} source={source} />
+            ))}
             <span className="workspace-layout-status">{columns}-column grid</span>
             <DataSourcesMenu dataSources={snapshot.dataSources} />
             <span className="workspace-count">

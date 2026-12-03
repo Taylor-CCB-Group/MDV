@@ -179,16 +179,28 @@ class CategoryDimension extends Dimension {
         if (config.method === "proportion") {
             config.cats = config.category == null ? null : this.parent.columnIndex[columns[2]].buffer;
         }
-        const t = performance.now();
-
-        const action = (e) => {
-            console.log(`calc sankey ${col1.name} ${col2.name} : ${performance.now() - t}`);
-            callback(e.data);
-            this.worker.removeEventListener("message", action);
-        };
-
-        this.worker.addEventListener("message", action);
-        this.worker.postMessage([this.filterBuffer, this.parent.filterBuffer, col1.buffer, config, col2.buffer]);
+        // One request at a time: replies are not tagged with their request, so with two in flight
+        // (stepping quickly through regions, say) both listeners would take the first reply.
+        this._sankeyQueue = (this._sankeyQueue ?? Promise.resolve()).then(
+            () =>
+                new Promise((resolve) => {
+                    const t = performance.now();
+                    const action = (e) => {
+                        console.log(`calc sankey ${col1.name} ${col2.name} : ${performance.now() - t}`);
+                        this.worker.removeEventListener("message", action);
+                        resolve();
+                        callback(e.data);
+                    };
+                    this.worker.addEventListener("message", action);
+                    this.worker.postMessage([
+                        this.filterBuffer,
+                        this.parent.filterBuffer,
+                        col1.buffer,
+                        config,
+                        col2.buffer,
+                    ]);
+                }),
+        );
     }
 
     getCategories(callback, column, config = {}) {

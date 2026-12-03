@@ -12,6 +12,7 @@ import {
 import type { Layer, OrthographicViewState, PickingInfo } from "deck.gl";
 import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { focusedCells, readRegionFollow, regionFocusStore, toggleFocusRegion } from "@/links/regionFocus";
 import type { DeckDevice } from "@/react/spatialdata/deck_backend";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
 import { type AssociatedLayerInputs, useAssociatedShapesLayerInputs } from "@/react/spatialdata/table_association";
@@ -280,7 +281,22 @@ export default observer(function SpatialRegionGrid({
         return partitionRowsByCategory(pointRows, regionColumn.data, regionColumn.values);
     }, [pointRows, regionColumn]);
 
-    const allCells = useMemo(() => spatialRegionCells(regions?.all_regions), [regions]);
+    // following every focused region, a cell per focused region; clicking a label focuses its region
+    const focusStore = regionFocusStore();
+    const dataSourceName = chart.dataStore.name;
+    const focus = focusStore.get(dataSourceName);
+    const follow = readRegionFollow(config);
+    const allCells = useMemo(
+        () => focusedCells(spatialRegionCells(regions?.all_regions), focus, follow),
+        [regions, focus, follow],
+    );
+    const focusRegion = useCallback(
+        (region: string, toggle: boolean) => {
+            const current = focusStore.get(dataSourceName);
+            focusStore.set(dataSourceName, toggle ? toggleFocusRegion(current, region) : [region]);
+        },
+        [focusStore, dataSourceName],
+    );
     const hideEmpty = hidesEmptyCells(config.grid);
     const cells = useMemo(
         () => (hideEmpty && rowsByRegion ? allCells.filter((cell) => rowsByRegion.has(cell.key)) : allCells),
@@ -303,9 +319,14 @@ export default observer(function SpatialRegionGrid({
             cells.map((cell) => {
                 const count = rowsByRegion?.get(cell.key)?.rows.length;
                 const readError = readErrors[cell.key];
+                const slot = focus.indexOf(cell.key);
                 return {
                     text: count === undefined ? cell.label : `${cell.label} (${count})`,
                     color: LABEL_COLOR,
+                    // the region's slot in the view's focus, numbered from 1
+                    ...(slot !== -1 && { badge: String(slot + 1) }),
+                    onClick: (event: { shiftKey: boolean }) => focusRegion(cell.key, event.shiftKey),
+                    clickTitle: "Focus the view on this region (shift-click to add or remove it)",
                     ...(readError && {
                         notice: {
                             text: `Could not read this region's SpatialData: ${readError}`,
@@ -314,7 +335,7 @@ export default observer(function SpatialRegionGrid({
                     }),
                 };
             }),
-        [cells, rowsByRegion, readErrors, retry],
+        [cells, rowsByRegion, readErrors, retry, focus, focusRegion],
     );
 
     // Each cell's view, by region, on the chart (see `regionViewStates`), so it outlives the grid

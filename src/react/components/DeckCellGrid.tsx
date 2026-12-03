@@ -19,9 +19,61 @@ import ViewGestureHint from "./ViewGestureHint";
 export type DeckCellLabel = {
     text: string;
     color: readonly number[];
+    /** A short mark before the text: the cell's place in the view's region focus, say. */
+    badge?: string;
+    /** Makes the label a button. */
+    onClick?: (event: { shiftKey: boolean }) => void;
+    /** The clickable label's tooltip. */
+    clickTitle?: string;
     /** Shown over the cell, with an optional action: why it has nothing to draw, say. */
     notice?: { text: string; action?: { label: string; onClick: () => void } };
 };
+
+const LABEL_CLASS = "absolute top-2 left-2 max-w-[calc(100%-16px)] truncate rounded-sm px-2 py-1 text-xs";
+const LABEL_BACKGROUND = "rgba(15, 23, 42, 0.76)";
+
+function CellLabel({ label, color }: { label: DeckCellLabel; color: string }) {
+    const content = (
+        <>
+            {label.badge && (
+                <span
+                    className="mr-1 inline-block rounded-full px-1 font-semibold"
+                    style={{ backgroundColor: color, color: LABEL_BACKGROUND }}
+                >
+                    {label.badge}
+                </span>
+            )}
+            {label.text}
+        </>
+    );
+    if (!label.onClick) {
+        return (
+            <div
+                className={`pointer-events-none ${LABEL_CLASS}`}
+                style={{ backgroundColor: LABEL_BACKGROUND, color }}
+                title={label.text}
+            >
+                {content}
+            </div>
+        );
+    }
+    const { onClick } = label;
+    return (
+        <button
+            type="button"
+            className={`z-10 cursor-pointer text-left hover:underline ${LABEL_CLASS}`}
+            style={{ backgroundColor: LABEL_BACKGROUND, color }}
+            title={label.clickTitle ?? label.text}
+            onClick={(event) => {
+                event.stopPropagation();
+                onClick(event);
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+        >
+            {content}
+        </button>
+    );
+}
 
 type ExportCell = { element: HTMLElement; canvas: HTMLCanvasElement | undefined } & DeckCellLabel;
 
@@ -301,13 +353,7 @@ export default function DeckCellGrid({
                         id={viewId}
                         onCanvas={onCanvas}
                     />
-                    <div
-                        className="pointer-events-none absolute top-2 left-2 max-w-[calc(100%-16px)] truncate rounded-sm px-2 py-1 text-xs"
-                        style={{ backgroundColor: "rgba(15, 23, 42, 0.76)", color: `rgb(${r}, ${g}, ${b})` }}
-                        title={label.text}
-                    >
-                        {label.text}
-                    </div>
+                    <CellLabel label={label} color={`rgb(${r}, ${g}, ${b})`} />
                     {label.notice && (
                         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs">
                             <span>{label.notice.text}</span>

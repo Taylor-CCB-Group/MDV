@@ -10,6 +10,7 @@ import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import type DataStore from "@/datastore/DataStore";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import { useChartManager } from "../hooks";
+import RegionFocusControl, { regionFocusSource } from "./RegionFocusControl";
 import "./DataSourceMenuBar.css";
 
 /** microtip's tooltip attributes; it only shows a tooltip on an element with role="tooltip" */
@@ -96,6 +97,7 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
     // a new patch table is a feature preview; an existing one can be edited either way
     const canMakePatches = !dataSource.derived && canMakePatchGrid(computed, [dataStore]);
 
+    const regionSource = regionFocusSource(dataStore);
     const size = dataStore.size;
     const filterSize = useFilterSize(dataStore);
 
@@ -147,6 +149,11 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
                     tooltipPosition="bottom"
                     onClick={() => new PatchGridDialog(dataStore)}
                 />
+            )}
+            {regionSource && (
+                <span className="ml-2 inline-flex items-center">
+                    <RegionFocusControl source={regionSource} />
+                </span>
             )}
             <div className="mdv-ds-menu-info">
                 <span className={isEditable ? "mdv-ds-name mdv-ds-name--editable" : "mdv-ds-name"}>

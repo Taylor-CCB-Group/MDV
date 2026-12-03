@@ -1,3 +1,4 @@
+import { followedRegionFilter } from "@/links/regionFocusFollow";
 import { getProjectURL, loadColumn } from "../dataloaders/DataLoaderUtil.ts";
 import { BaseDialog } from "../utilities/Dialog.js";
 import { createEl } from "../utilities/Elements.js";
@@ -401,7 +402,9 @@ class WGLScatterPlot extends WGLChart {
     }
 
     async setBackgroundFilter() {
-        const bf = this.config.background_filter;
+        // while following the view's region focus, the focused regions replace the chart's own filter
+        const followed = followedRegionFilter(this.dataStore, this.config);
+        const bf = followed ?? this.config.background_filter;
         const categories = Array.isArray(bf?.categories)
             ? bf.categories.filter((x) => x !== undefined && x !== null)
             : [];

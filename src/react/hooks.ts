@@ -1,4 +1,4 @@
-import { action, autorun } from "mobx";
+import { action, autorun, comparer, reaction } from "mobx";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BaseConfig } from "@/charts/BaseChart";
@@ -21,6 +21,7 @@ import {
 import { isArray, notEmpty, parseDelimitedString } from "@/lib/utils";
 import type { CategoricalDataType, ColumnName, DataColumn, DataType, LoadedDataColumn } from "../charts/charts";
 import { getProjectURL } from "../dataloaders/DataLoaderUtil";
+import { followedRegionFilter } from "../links/regionFocusFollow";
 import { getRandomString } from "../utilities/Utilities";
 import { useChartManagerContext } from "./chartManagerContext";
 import type { SelectionDialogConfig } from "./components/SelectionDialogReact";
@@ -49,10 +50,20 @@ function isAllCategoryFilter(category?: string | string[] | null) {
     return category === "" || category === "all";
 }
 
-export function getActiveChartScopeFilters(config: ChartScopeConfig) {
+/**
+ * The chart-scope filters a chart applies. `followed` is the view's focused regions while the chart
+ * follows them (`followedRegionFilter`), which replace its own `background_filter`.
+ */
+export function getActiveChartScopeFilters(
+    config: ChartScopeConfig,
+    followed?: { column: ColumnName; categories: string[] } | null,
+) {
     const filters: ChartScopeCategoryFilter[] = [];
-    // A chart with a cell per region shows every region; each cell narrows to its own rows.
-    const backgroundFilter = config.grid?.by === "region" ? undefined : config.background_filter;
+    const ownOrFollowed = followed
+        ? { column: followed.column, category: followed.categories }
+        : config.background_filter;
+    // A chart with a cell per region shows every region (or every focused one); each cell narrows to its own rows.
+    const backgroundFilter = config.grid?.by === "region" ? undefined : ownOrFollowed;
     if (
         backgroundFilter?.column &&
         backgroundFilter.column !== "__none__" &&
@@ -435,11 +446,28 @@ function useFilteredIndicesRefreshVersion() {
     return refreshVersion;
 }
 
+/** The view's focused regions while the chart in context follows them (see `followedRegionFilter`), else null. */
+export function useFollowedRegionFilter() {
+    const dataStore = useDataStore();
+    const config = useConfig<ChartScopeConfig>();
+    const [followed, setFollowed] = useState(() => followedRegionFilter(dataStore, config));
+    useEffect(
+        () =>
+            reaction(() => followedRegionFilter(dataStore, config), setFollowed, {
+                equals: comparer.structural,
+                fireImmediately: true,
+            }),
+        [dataStore, config],
+    );
+    return followed;
+}
+
 export function useChartScopeFilterPredicate() {
     const dataStore = useDataStore();
     const chartManager = useChartManager();
     const config = useConfig<ChartScopeConfig>();
-    const activeFilters = getActiveChartScopeFilters(config);
+    const followed = useFollowedRegionFilter();
+    const activeFilters = getActiveChartScopeFilters(config, followed);
     const filterKey = getChartScopeFilterKey(activeFilters);
     const [loadedFilterKey, setLoadedFilterKey] = useState("");
 

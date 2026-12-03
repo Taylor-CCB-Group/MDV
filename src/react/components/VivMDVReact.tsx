@@ -1,4 +1,4 @@
-import { action, makeObservable, observable } from "mobx";
+import { action, makeObservable, observable, runInAction } from "mobx";
 import BaseChart from "../../charts/BaseChart";
 import {
     applyDefaultChannelState,
@@ -17,6 +17,7 @@ import { useEffect } from "react";
 import type DataStore from "@/datastore/DataStore";
 import { allNumeric } from "@/lib/columnTypeHelpers";
 import { g, toArray } from "@/lib/utils";
+import { pickChartRegion } from "@/links/regionFocusFollow";
 import type { ColumnName } from "../../charts/charts";
 import { useChart } from "../context";
 import { useImgUrl } from "../hooks";
@@ -203,19 +204,7 @@ class VivMdvReact extends BaseReactChart<VivMdvReactConfig> {
                 label: `Image (${ds.getColumnName(ds.regions?.region_field)})`,
                 current_value: c.region,
                 values: [images, "name", "value"],
-                func(v) {
-                    console.log("setting image region:", v);
-                    //nb, 'this' is not the chart...
-                    if (c.title === c.region) {
-                        c.title = v;
-                    }
-                    // c.viv.url = v;
-                    // ideally, c.region could be enough to also know what json etc is relevant...
-                    c.region = v;
-                    // background_filter.category should be inferred from the region...
-                    // (this shouldn't be the responsibility of this function)
-                    c.background_filter.category = v;
-                },
+                func: (v) => pickChartRegion(this, v),
             }),
             ...getSharedScatterSettings(c, {
                 chart: this,
@@ -247,6 +236,21 @@ class VivMdvReact extends BaseReactChart<VivMdvReactConfig> {
             // }
         ]);
     }
+    /**
+     * Shows another region: sets `config.region`, the title if it was the region's name, and the
+     * background filter to the region's rows. The settings dropdown and the view's region focus
+     * (`regionFocusFollow.ts`) both come here.
+     */
+    setRegion(region: string) {
+        const c = this.config;
+        runInAction(() => {
+            if (c.title === c.region) c.title = region;
+            // ideally, c.region could be enough to also know what json etc is relevant...
+            c.region = region;
+            if (c.background_filter) c.background_filter.category = region;
+        });
+    }
+
     getConfig() {
         const config = super.getConfig();
         // todo this is an experimental version of serialisation, WIP / subject to change.

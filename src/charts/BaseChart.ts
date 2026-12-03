@@ -19,6 +19,7 @@ import "tippy.js/dist/tippy.css";
 import { createElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { isDateColumn } from "@/lib/dateFormat";
+import { getRegionFollowSetting } from "@/links/regionFocusFollow";
 import ColorLegend from "@/react/components/legend/ColorLegend";
 import LegendStripControls from "@/react/components/legend/LegendStripControls";
 import LegendWrapper, {
@@ -1113,6 +1114,8 @@ class BaseChart<T extends BaseConfig> {
         if (paramsSettings) {
             settings.push(paramsSettings);
         }
+        const regionFollow = getRegionFollowSetting(this);
+        if (regionFollow) settings.push(regionFollow);
         return settings;
     }
 

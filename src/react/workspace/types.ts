@@ -1,5 +1,6 @@
 /** PROTOTYPE — what the workspace needs from the runtime that owns its charts and data. */
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
+import type { RegionFocusSource } from "@/react/components/RegionFocusControl";
 import type { DataSourceSummary, InspectorRuntime } from "@/react/inspector/types";
 import type { Layout12 } from "@/react/layout/engine";
 
@@ -36,6 +37,8 @@ export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
     toolHost(chartId: string): HTMLElement;
     canHide(chartId: string): boolean;
     canFullscreen(chartId: string): boolean;
+    /** The view's data sources with regions, for the region focus control. */
+    regionFocusSources(): RegionFocusSource[];
     /** The data sources a chart can be added from. */
     chartSources(): { name: string; label: string }[];
     openAddChart(dataSource: string): void;

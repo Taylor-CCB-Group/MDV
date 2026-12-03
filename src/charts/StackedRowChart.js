@@ -1,5 +1,7 @@
 import { easeLinear } from "d3-ease";
 import { select } from "d3-selection";
+import { loadColumn } from "@/dataloaders/DataLoaderUtil";
+import { followedRegionFilter } from "@/links/regionFocusFollow";
 import { buildColorLegendSpec } from "@/react/legend/color_legend/buildColorLegendSpec";
 import { getHierarchicalNodes } from "../utilities/clustering.js";
 import BaseChart from "./BaseChart";
@@ -20,6 +22,19 @@ class StackedRowChart extends SVGChart {
         this.dim = this.dataStore.getDimension("category_dimension");
         this.addToolTip();
         //redraw the chart
+        if (followedRegionFilter(this.dataStore, this.config)) void this.setBackgroundFilter();
+        else this.onDataFiltered(null);
+    }
+
+    /** Narrows the chart to the view's focused regions while it follows them; it has no filter of its own. */
+    async setBackgroundFilter() {
+        const followed = followedRegionFilter(this.dataStore, this.config);
+        if (followed) {
+            await loadColumn(this.dataStore.name, followed.column);
+            this.dim.setBackgroundFilter(followed.column, followed.categories);
+        } else {
+            this.dim.clearBackgroundFilter();
+        }
         this.onDataFiltered(null);
     }
 

@@ -4,6 +4,7 @@ import { scaleSqrt } from "d3-scale";
 import { select } from "d3-selection";
 import { loadColumn } from "@/dataloaders/DataLoaderUtil";
 import { loadColumnData } from "@/datastore/decorateColumnMethod";
+import { followedRegionFilter } from "@/links/regionFocusFollow";
 import FractionLegendController from "@/react/components/legend/FractionLegendController";
 import { buildColorLegendSpec } from "@/react/legend/color_legend/buildColorLegendSpec";
 import { getHierarchicalNodes } from "../utilities/clustering.js";
@@ -213,7 +214,9 @@ class DotPlot extends SVGChart {
     }
 
     async setBackgroundFilter() {
-        const bf = this.config.background_filter;
+        // while following the view's region focus, the focused regions replace the chart's own filter
+        const followed = followedRegionFilter(this.dataStore, this.config);
+        const bf = followed ?? this.config.background_filter;
         const categories = Array.isArray(bf?.categories)
             ? bf.categories.filter((x) => x !== undefined && x !== null)
             : [];

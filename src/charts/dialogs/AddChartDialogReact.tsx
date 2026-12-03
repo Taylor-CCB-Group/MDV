@@ -44,6 +44,7 @@ import { ErrorBoundary } from "react-error-boundary";
 import { preloadLazyChartTypesForPicker } from "@/charts/lazyChartRegistrations";
 import { isLegacyChartType } from "@/charts/legacyCharts";
 import { legacyChartsSetting, showFeaturePreviews } from "@/lib/browserSettings";
+import { defaultRegionFollow } from "@/links/regionFocusFollow";
 import { PreviewChip } from "@/react/components/BrowserSettingsSection";
 import ErrorComponentReactWrapper from "@/react/components/ErrorComponentReactWrapper.js";
 
@@ -401,6 +402,9 @@ const ConfigureChart = observer(({ config, onDone }: { config: ChartConfig; onDo
         if (chartType.init) {
             chartType.init(chartProps, dataStore, extra);
         }
+        // on a datasource with regions, a new chart follows the view's region focus where it can
+        const follow = defaultRegionFollow(String(chartProps.type), dataStore);
+        if (follow !== undefined) Object.assign(chartProps, { follow_region_focus: follow });
 
         if (!window.mdv.chartManager) throw new Error("chartManager not found");
         const finalConfig = serialiseConfig(chartProps);

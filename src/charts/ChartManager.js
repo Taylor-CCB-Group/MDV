@@ -38,6 +38,9 @@ import { getOrCreateGateManager } from "@/react/gates/useGateManager";
 import { createMdvPortal } from "@/react/react_utils";
 import popoutChart from "@/utilities/Popout";
 import { addChartLink } from "../links/link_utils";
+import { regionFocusStore, restoreRegionFocus, writeRegionFocus } from "../links/regionFocus";
+import { followRegionFocus } from "../links/regionFocusFollow";
+import { linkRegionFocusToSamples } from "../links/regionFocusSamples";
 import connectIPC from "../utilities/InterProcessCommunication";
 import { deserialiseParam, getConcreteFieldNames, withLoadedColumns } from "./chartConfigUtils";
 import { replaceDataStore } from "./dataStoreReplacement";
@@ -910,6 +913,9 @@ export class ChartManager {
         for (const ds of this.dataSources) {
             for (const link of Object.values(ds.dataStore.links ?? {})) link.rows_as_columns?.refresh?.();
         }
+        // The view's region focus, before any chart is added: a chart that follows it is built on it
+        // (see docs/design/region-focus.md)
+        this._restoreRegionFocus();
         // Restore highlighted rows from view data (e.g. after loading or switching view) before any chart is added.
         // Active links resolve to the highlighted rows, so a chart built before the highlight is known would
         // resolve - and load columns for - whatever rows its link exposes without it, then change when it arrives.
@@ -931,6 +937,8 @@ export class ChartManager {
         // ... and announce the highlights again now that the charts exist: some only show a highlight in response
         // to the event. (This doesn't change what active links resolve to, so nothing is loaded again.)
         this._restoreHighlights();
+        // the focused regions' sample rows are highlighted from here on
+        this._linkRegionFocusSamples();
 
         //this could be a time to _callListeners("view_loaded",this.currentView)
         //but I'm not going to interfere with the current logic
@@ -1285,6 +1293,7 @@ export class ChartManager {
                 delete view.dataSources[ds.name].highlight;
             }
         }
+        writeRegionFocus(regionFocusStore(), view.dataSources);
         const all_views = this.viewManager.all_views ? this.viewManager.all_views : null;
         // saved to computed_graph.json, beside the datasources list; left out when it may not be written
         const computed_graph = this.computed.savedGraph();
@@ -1675,6 +1684,26 @@ export class ChartManager {
         if (!(await allSettledWithin(pending, STORED_FILTERS_TIMEOUT_MS))) {
             console.warn(`Filters on '${chart.dataStore.name}' did not land in time for chart '${chart.config.id}'`);
         }
+    }
+
+    /** Sets each dataSource's region focus to the one saved with the current view. */
+    _restoreRegionFocus() {
+        this._unlinkRegionFocusSamples?.();
+        this._unlinkRegionFocusSamples = undefined;
+        restoreRegionFocus(
+            regionFocusStore(),
+            this.viewData.dataSources,
+            this.dataSources.map((ds) => ds.dataStore),
+        );
+    }
+
+    /** Links each dataSource's region focus to its samples table: after the view's highlights, which it then sets. */
+    _linkRegionFocusSamples() {
+        this._unlinkRegionFocusSamples?.();
+        this._unlinkRegionFocusSamples = linkRegionFocusToSamples(
+            this.dataSources.map((ds) => ds.dataStore),
+            (dataStore, column) => this._getColumnsAsync(dataStore.name, [column]),
+        );
     }
 
     /** Sets each dataSource's highlighted rows to those saved with the current view (none, if it saved none). */
@@ -2143,6 +2172,7 @@ export class ChartManager {
             chart: chart,
             dataSource: ds,
         };
+        chart.reactionDisposers.push(followRegionFocus(chart));
         this._makeChartRD(chart, ds);
         // @ts-expect-error
         chart.popoutIcon = chart.addMenuIcon("fas fa-external-link-alt", "popout", {

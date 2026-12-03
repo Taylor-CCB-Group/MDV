@@ -11,6 +11,7 @@ import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import type { PaneGeometry } from "@/charts/viewChartConfigs";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
+import { type RegionFocusSource, regionFocusSource } from "@/react/components/RegionFocusControl";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
 import type { DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
@@ -266,6 +267,14 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     get editable(): boolean {
         return this.cm.config.permission === "edit";
+    }
+
+    /** The view's data sources with regions, for the region focus control. */
+    regionFocusSources(): RegionFocusSource[] {
+        return this.cm.dataSources.flatMap(({ contentDiv, dataStore }) => {
+            const source = contentDiv ? regionFocusSource(dataStore) : undefined;
+            return source ? [source] : [];
+        });
     }
 
     /** The data sources a chart can be added from: those in the view, as a new chart starts out in a legacy pane. */
