@@ -54,7 +54,6 @@ class ImageTableChart extends BaseReactChart<ImageTableConfig> implements ImageT
 
     getSettings() {
         const c = this.config;
-        const cols = this.dataStore.getColumnList("all", true);
         const naturalWidth = this.naturalSize?.width;
         return [
             ...super.getSettings(),
@@ -87,30 +86,36 @@ class ImageTableChart extends BaseReactChart<ImageTableConfig> implements ImageT
                 },
             }),
             g({
+                type: "column",
                 label: "Label",
-                type: "dropdown",
-                values: [cols, "name", "field"],
-                current_value: typeof c.image_label === "string" ? c.image_label : "__none__",
+                current_value: c.image_label ?? "",
                 func: (x) => {
-                    c.image_label = x === "__none__" ? null : x;
+                    c.image_label = x;
+                },
+                clear: () => {
+                    c.image_label = null;
                 },
             }),
             g({
+                type: "column",
                 label: "Tooltip",
-                type: "dropdown",
-                values: [cols, "name", "field"],
-                current_value: typeof c.image_title === "string" ? c.image_title : "__none__",
+                current_value: c.image_title ?? "",
                 func: (x) => {
-                    c.image_title = x === "__none__" ? null : x;
+                    c.image_title = x;
+                },
+                clear: () => {
+                    c.image_title = null;
                 },
             }),
             g({
+                type: "column",
                 label: "Sort By",
-                type: "dropdown",
-                values: [cols, "name", "field"],
-                current_value: typeof c.sortBy === "string" ? c.sortBy : "__none__",
+                current_value: c.sortBy ?? "",
                 func: (x) => {
-                    c.sortBy = x === "__none__" ? null : x;
+                    c.sortBy = x;
+                },
+                clear: () => {
+                    c.sortBy = null;
                 },
             }),
             g({
@@ -137,17 +142,15 @@ BaseChart.types["image_table_chart"] = {
         const imageSet = dataSource.images[extraControls.image_set];
         config.param = [imageSet.key_column];
         config.image_set = extraControls.image_set;
-        config.sortBy = extraControls.sort_by === "__none__" ? null : extraControls.sort_by;
-        config.image_title = extraControls.image_title === "__none__" ? null : extraControls.image_title;
+        config.sortBy = extraControls.sort_by || null;
+        config.image_title = extraControls.image_title || null;
     },
     extra_controls: (dataSource) => {
         const imageSets = Object.keys(dataSource.images ?? {}).map((name) => ({ name, value: name }));
-        const columns = dataSource.getColumnList().map((c) => ({ name: c.name, value: c.field }));
-        columns.unshift({ name: "None", value: "__none__" });
         return [
             { type: "dropdown", name: "image_set", label: "Image Set", values: imageSets },
-            { type: "dropdown", name: "image_title", label: "Tooltip", values: columns },
-            { type: "dropdown", name: "sort_by", label: "Sort By", values: columns },
+            { type: "column", name: "image_title", label: "Tooltip", optional: true },
+            { type: "column", name: "sort_by", label: "Sort By", optional: true },
         ];
     },
 };
