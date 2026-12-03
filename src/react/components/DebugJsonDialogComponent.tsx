@@ -237,6 +237,8 @@ const DATA_QUALITY_KEYWORDS = [
     "SpatialData store issues pyramid chunks length unit dismissed",
     "Chart configs validation issues findings",
 ];
+const DATA_GROUP_TITLE = "Data";
+const NO_KEYS: readonly string[] = [];
 const DEBUG_GROUP_TITLE = "Debug and diagnostics";
 const TECHNICAL_SETTINGS_TITLE = "Technical settings";
 
@@ -325,6 +327,14 @@ function JsonSectionView({
     );
 }
 
+/** The sections that match `query`, each cut down to its matches. */
+function filterSections(sections: readonly JsonSection[], query: string) {
+    return sections.flatMap((section) => {
+        const filtered = filterJsonSection(section, query);
+        return filtered ? [filtered] : [];
+    });
+}
+
 function FilteredJson({ json }: { json: unknown }) {
     const [filter, setFilter] = useState("");
     const [debouncedFilter] = useDebounce(filter, 300);
@@ -362,6 +372,7 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
     showValidationSection = false,
     chartPanel,
     groupKeys,
+    dataKeys = NO_KEYS,
     jsonTitle,
     chart,
 }: {
@@ -375,6 +386,8 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
     jsonTitle?: string;
     /** Top-level keys of `json` to show as groups of sections (e.g. `project: { datasources, views, state }`). */
     groupKeys?: readonly string[];
+    /** Top-level keys of `json` listed under Data, beside Data quality, rather than under Debug and diagnostics. */
+    dataKeys?: readonly string[];
     /** The chart's own status and problems (`BaseChart.getDebugPanel`), shown first. */
     chartPanel?: ReactNode;
     /**
@@ -396,8 +409,9 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
     const setExpanded = (id: string, expanded: boolean) =>
         setExpandedState({ query, byId: { ...expandedById, [id]: expanded } });
 
-    // A search matching the group's own name shows everything in it.
+    // A search matching a group's own name shows everything in it.
     const debugQuery = matchesQuery(query, DEBUG_GROUP_TITLE) ? "" : query;
+    const dataQuery = matchesQuery(query, DATA_GROUP_TITLE) ? "" : query;
 
     const { validationFindings } = useChartManager();
     const jsonSections = useMemo(
@@ -408,16 +422,24 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
         () => (jsonTitle ? filterJsonSection({ title: jsonTitle, json: omitValidationFindings(json) }, query) : null),
         [json, jsonTitle, query],
     );
-    const filteredJsonSections = useMemo(
+    const dataJsonSections = useMemo(
         () =>
-            jsonSections.flatMap((section) => {
-                const filtered = filterJsonSection(section, debugQuery);
-                return filtered ? [filtered] : [];
-            }),
-        [jsonSections, debugQuery],
+            filterSections(
+                jsonSections.filter((section) => dataKeys.includes(section.title)),
+                dataQuery,
+            ),
+        [jsonSections, dataKeys, dataQuery],
     );
-    // Data quality shows whole when the search names it; otherwise only if one of its settings matches.
-    const dataQualityQuery = matchesQuery(query, DATA_QUALITY_TITLE, ...DATA_QUALITY_KEYWORDS) ? "" : query;
+    const debugJsonSections = useMemo(
+        () =>
+            filterSections(
+                jsonSections.filter((section) => !dataKeys.includes(section.title)),
+                debugQuery,
+            ),
+        [jsonSections, dataKeys, debugQuery],
+    );
+    // Data quality shows whole when the search names it or its group; otherwise only if one of its settings matches.
+    const dataQualityQuery = matchesQuery(dataQuery, DATA_QUALITY_TITLE, ...DATA_QUALITY_KEYWORDS) ? "" : query;
     // Not memoised: listing reacts to the feature-previews setting (this component is an observer).
     const settingsIn = (section: SettingSection, sectionTitle: string, sectionQuery: string) =>
         browserSettings.filter(
@@ -475,15 +497,16 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
     const showDataQuality =
         !chart && showValidationSection && (dataQualityQuery === "" || dataQualitySettings.length > 0);
     const showTechnicalBrowserSettings = !chart && technicalBrowserSettings.length > 0;
+    const showDataGroup = !chart && (showDataQuality || dataJsonSections.length > 0);
     const showDebugGroup =
-        !chart && (showReport || showFaultInjection || showTechnicalBrowserSettings || filteredJsonSections.length > 0);
+        !chart && (showReport || showFaultInjection || showTechnicalBrowserSettings || debugJsonSections.length > 0);
     const nothingMatches =
         searching &&
         !showChartPanel &&
         !showTechnicalSettings &&
         !wholeJson &&
         !showBrowserSettings &&
-        !showDataQuality &&
+        !showDataGroup &&
         !showDebugGroup;
 
     return (
@@ -557,37 +580,49 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
                     <BrowserSettingsSection settings={preferenceSettings} />
                 </DebugSection>
             )}
-            {showDataQuality && (
-                <DebugSection
-                    id="data-quality"
-                    title={DATA_QUALITY_TITLE}
-                    defaultExpanded={showFindingsFirst}
-                    {...sectionProps}
-                >
-                    <DebugSection id="data-quality/datasources" title="Datasources" defaultExpanded {...sectionProps}>
-                        <DatasourceFindings />
-                    </DebugSection>
-                    {hasSpatialStores && (
+            {showDataGroup && (
+                <DebugSection id="data" title={DATA_GROUP_TITLE} defaultExpanded={showFindingsFirst} {...sectionProps}>
+                    {dataJsonSections.map((section) => (
+                        <JsonSectionView key={section.title} section={section} idPrefix="json:" {...sectionProps} />
+                    ))}
+                    {showDataQuality && (
                         <DebugSection
-                            id="data-quality/stores"
-                            title="SpatialData stores"
-                            defaultExpanded
+                            id="data-quality"
+                            title={DATA_QUALITY_TITLE}
+                            defaultExpanded={showFindingsFirst}
                             {...sectionProps}
                         >
-                            <SpatialStoresQuality />
+                            <DebugSection
+                                id="data-quality/datasources"
+                                title="Datasources"
+                                defaultExpanded
+                                {...sectionProps}
+                            >
+                                <DatasourceFindings />
+                            </DebugSection>
+                            {hasSpatialStores && (
+                                <DebugSection
+                                    id="data-quality/stores"
+                                    title="SpatialData stores"
+                                    defaultExpanded
+                                    {...sectionProps}
+                                >
+                                    <SpatialStoresQuality />
+                                </DebugSection>
+                            )}
+                            <DebugSection
+                                id="data-quality/charts"
+                                title="Chart configs"
+                                defaultExpanded={findingsOnOpen.charts}
+                                {...sectionProps}
+                            >
+                                <ChartFindingsSection validationFindings={validationFindings} />
+                            </DebugSection>
+                            {dataQualitySettings.map((setting) => (
+                                <ChoiceSettingControl key={setting.key} setting={setting} />
+                            ))}
                         </DebugSection>
                     )}
-                    <DebugSection
-                        id="data-quality/charts"
-                        title="Chart configs"
-                        defaultExpanded={findingsOnOpen.charts}
-                        {...sectionProps}
-                    >
-                        <ChartFindingsSection validationFindings={validationFindings} />
-                    </DebugSection>
-                    {dataQualitySettings.map((setting) => (
-                        <ChoiceSettingControl key={setting.key} setting={setting} />
-                    ))}
                 </DebugSection>
             )}
             {showDebugGroup && (
@@ -659,7 +694,7 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
                             />
                         </DebugSection>
                     )}
-                    {filteredJsonSections.map((section) => (
+                    {debugJsonSections.map((section) => (
                         <JsonSectionView key={section.title} section={section} idPrefix="json:" {...sectionProps} />
                     ))}
                 </DebugSection>

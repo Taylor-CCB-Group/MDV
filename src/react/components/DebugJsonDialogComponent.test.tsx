@@ -139,6 +139,7 @@ describe("DebugJsonDialogComponent", () => {
             render(<DebugJsonDialogComponent json={{ chartTypes: [] }} showValidationSection />);
 
             expect(expandedOf("Preferences")).toBe("true");
+            expect(expandedOf("Data")).toBe("false");
             expect(expandedOf("Data quality")).toBe("false");
             expect(expandedOf("Debug and diagnostics")).toBe("false");
         });
@@ -148,6 +149,7 @@ describe("DebugJsonDialogComponent", () => {
             render(<DebugJsonDialogComponent json={{ chartTypes: [] }} showValidationSection />);
 
             expect(expandedOf("Preferences")).toBe("false");
+            expect(expandedOf("Data")).toBe("true");
             expect(expandedOf("Data quality")).toBe("true");
             expect(expandedOf("Chart configs")).toBe("true");
             expect(expandedOf("Debug and diagnostics")).toBe("false");
@@ -238,11 +240,36 @@ describe("DebugJsonDialogComponent", () => {
             render(<DebugJsonDialogComponent json={json} showValidationSection />);
 
             const headings = screen.getAllByRole("heading", { level: 3, hidden: true }).map((h) => h.textContent);
-            const top = ["Preferences", "Data quality", "Debug and diagnostics"];
+            const top = ["Preferences", "Data", "Debug and diagnostics"];
             expect(headings.filter((h) => top.includes(h ?? ""))).toEqual(top);
             expect(headings[0]).toBe("Preferences");
+            expect(within(sectionOf("Data")).getByText("Data quality")).toBeTruthy();
             expect(headings.indexOf("Technical settings")).toBeGreaterThan(headings.indexOf("Debug and diagnostics"));
             expect(headings.indexOf("buildInfo")).toBeGreaterThan(headings.indexOf("Technical settings"));
+        });
+
+        test("lists the project's json under Data, beside Data quality", async () => {
+            render(
+                <DebugJsonDialogComponent
+                    json={{ ...json, project: { views: { a: 1 }, state: { b: 2 } } }}
+                    groupKeys={["project"]}
+                    dataKeys={["project"]}
+                    showValidationSection
+                />,
+            );
+
+            const data = sectionOf("Data");
+            expect(within(data).getByText("project")).toBeTruthy();
+            expect(within(data).getByText("Data quality")).toBeTruthy();
+            expect(within(sectionOf("Debug and diagnostics")).queryByText("project")).toBeNull();
+            expect(within(sectionOf("Debug and diagnostics")).getByText("buildInfo")).toBeTruthy();
+
+            // a search for something in the project finds it under Data, and leaves Data quality out
+            search("views");
+            await waitFor(() => expect(screen.queryByText("Data quality")).toBeNull());
+            expect(within(sectionOf("Data")).getByText("views")).toBeTruthy();
+            expect(screen.queryByText("state")).toBeNull();
+            expect(screen.queryByText("Debug and diagnostics")).toBeNull();
         });
 
         test("shows a chart's config whole, open, after its status", async () => {

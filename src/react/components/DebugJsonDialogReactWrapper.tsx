@@ -11,6 +11,8 @@ type DebugChartReactWrapperOptions = {
     showValidationSection?: boolean;
     /** Top-level keys of the json to show as groups of sections. */
     groupKeys?: readonly string[];
+    /** Top-level keys of the json listed under Data rather than Debug and diagnostics. */
+    dataKeys?: readonly string[];
 };
 
 type DebugDialogContent = {
@@ -18,6 +20,7 @@ type DebugDialogContent = {
     showValidationSection?: boolean;
     chartPanel?: ReactNode;
     groupKeys?: readonly string[];
+    dataKeys?: readonly string[];
     jsonTitle?: string;
     chart?: BaseChart<any>;
 };
@@ -29,6 +32,7 @@ const DebugChart = observer(
         showValidationSection = false,
         chartPanel,
         groupKeys,
+        dataKeys,
         jsonTitle,
         forChart,
     }: {
@@ -37,6 +41,7 @@ const DebugChart = observer(
         showValidationSection?: boolean;
         chartPanel?: ReactNode;
         groupKeys?: readonly string[];
+        dataKeys?: readonly string[];
         jsonTitle?: string;
         /** The chart this is the dialog for, if any (`chart` above is the json to show). */
         forChart?: BaseChart<any>;
@@ -49,6 +54,7 @@ const DebugChart = observer(
                     showValidationSection={showValidationSection}
                     chartPanel={chartPanel}
                     groupKeys={groupKeys}
+                    dataKeys={dataKeys}
                     jsonTitle={jsonTitle}
                     chart={forChart}
                 />
@@ -86,6 +92,7 @@ class DebugChartReactWrapper extends BaseDialog {
             showValidationSection: options.showValidationSection,
             chartPanel: chart?.getDebugPanel?.(),
             groupKeys: options.groupKeys,
+            dataKeys: options.dataKeys,
             // a chart's config reads best whole, not split by key
             jsonTitle: chart ? "Chart config" : undefined,
             chart,
@@ -99,6 +106,7 @@ class DebugChartReactWrapper extends BaseDialog {
                 showValidationSection={content.showValidationSection}
                 chartPanel={content.chartPanel}
                 groupKeys={content.groupKeys}
+                dataKeys={content.dataKeys}
                 jsonTitle={content.jsonTitle}
                 forChart={content.chart}
             />,
