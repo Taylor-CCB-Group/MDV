@@ -316,6 +316,11 @@ export type GuiSpec<T extends GuiSpecType> = {
      * picker for the other columns.
      */
     gridBy?: T extends "multicolumn" ? GridBySpec : never;
+    /**
+     * Makes a `"column"` setting optional: its picker can be cleared, which calls this rather
+     * than `func`.
+     */
+    clear?: T extends "column" ? () => void : never;
     /** Optional array of disposers that should be cleaned up when the settings dialog closes.
      * This allows settings specs to register autoruns or other reactive disposables that are tied
      * to the dialog's lifetime rather than the chart's lifetime. */
@@ -366,6 +371,8 @@ export type ExtraControl<T extends GuiSpecType> = {
      * has no column (or "None").
      */
     columnControl?: T extends "category_selection" ? string : never;
+    /** For `"column"`: the column can be left unchosen, and the picker cleared. Its value is then `""`. */
+    optional?: T extends "column" ? boolean : never;
 };
 /// --- some type-testing code, could be in actual tests...
 // const a: GuiSpec<'dropdown'> = {

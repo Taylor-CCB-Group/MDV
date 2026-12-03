@@ -158,16 +158,23 @@ export const ColumnSelectionSettingGui = observer(({ props }: { props: ColumnSel
                 }),
                 type: props.columnType, //is it ok for this to be optional?
                 multiple: isMultiSpec(props),
-                current_value: props.current_value, //! ideally this would also react to changes in the mobx store, why doesn't it?
-                // current_value: props.current_value... maybe want to be more mobx-y about this
+                optional: !!props.clear,
+                clearSelectedColumn: props.clear
+                    ? action(() => {
+                          props.current_value = "";
+                          props.clear?.();
+                      })
+                    : undefined,
             }),
         [props],
     );
+    // read on each render, not in the memo above, so the picker follows the value as it changes
+    const current_value = props.current_value;
     if (isMultiSpec(props) && gridBy) return <GridByColumnSetting props={props} gridBy={gridBy} />;
     return (
         <>
             <MLabel props={props} />
-            <ColumnSelectionComponent {...props2} />
+            <ColumnSelectionComponent {...props2} current_value={current_value} />
         </>
     );
 });

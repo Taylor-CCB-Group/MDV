@@ -864,6 +864,48 @@ export const StackedRowChartConfigSchema = BaseConfigSchema.extend({
         .describe("Row order: the column's, by count, by name, or by composition"),
 }).describe("Configuration for stacked row charts: a row per category, split by the proportions of another");
 
+/** Settings of the image table chart; its config type is inferred from these (see `imageTableConfig.ts`). */
+export const ImageTableSettingsSchema = z.object({
+    image_set: z.string().optional().describe("Name of an image set in the datasource's `images`"),
+    images: z
+        .object({
+            image_set: z.string().optional(),
+            base_url: z.string().optional(),
+            type: z.string().optional(),
+        })
+        .optional()
+        .describe("Older configs: the image set's name, or the images' url prefix and file type"),
+    image_width: z
+        .number()
+        .positive()
+        .nullable()
+        .optional()
+        .describe("Preferred tile width in px; tiles shrink a little so a whole number fit in a row"),
+    image_aspect_ratio: z
+        .number()
+        .positive()
+        .nullable()
+        .optional()
+        .describe("Tile width / height; when unset, the first image that loads sets it (square if none do)"),
+    image_label: FieldSpecSchema.nullable().optional().describe("Column shown above each image"),
+    image_title: FieldSpecSchema.nullable()
+        .optional()
+        .describe("Column shown as each tile's tooltip; the image key when unset"),
+    margins: z
+        .object({ top_bottom: z.number(), left_right: z.number() })
+        .optional()
+        .describe("Space between tiles in px"),
+    sortBy: FieldSpecSchema.nullable().optional().describe("Column the tiles are sorted by"),
+    sortOrder: z.boolean().optional().describe("Ascending unless false"),
+    pixelated: z.boolean().optional().describe("Draw images without smoothing"),
+});
+
+export const ImageTableConfigSchema = BaseConfigSchema.extend({
+    ...ChartColorConfigSchema.shape,
+    ...ImageTableSettingsSchema.shape,
+    type: z.literal("image_table_chart").describe("Image table chart type"),
+}).describe("Configuration for the image table: a scrolling grid of one image per row, keyed by `param[0]`");
+
 export const RowSummaryBoxConfigSchema = BaseConfigSchema.extend({
     type: z.literal("row_summary_box").describe("Row summary box chart type"),
     // Additional row summary box specific properties
@@ -924,6 +966,7 @@ registerChartConfigSchema("SpatialDataMdvRegionReact", SpatialDataMdvRegionReact
 registerChartConfigSchema("single_heat_map", SingleHeatMapConfigSchema, { version: "1" });
 registerChartConfigSchema("row_chart", RowChartConfigSchema, { version: "1" });
 registerChartConfigSchema("stacked_row_chart", StackedRowChartConfigSchema, { version: "1" });
+registerChartConfigSchema("image_table_chart", ImageTableConfigSchema, { version: "1" });
 registerChartConfigSchema("row_summary_box", RowSummaryBoxConfigSchema, { version: "1" });
 registerChartConfigSchema("selection_dialog", SelectionDialogConfigSchema, { version: "1" });
 registerChartConfigSchema("geneNetwork", GeneInfoSchema, { version: "1" });
