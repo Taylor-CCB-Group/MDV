@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import useBuildInfo from "@/catalog/hooks/useBuildInfo";
 import type ChartManager from "@/charts/ChartManager";
 import type { DataSource } from "@/charts/charts";
+import { workspacePreviewSetting } from "@/lib/browserSettings";
 import { diagnoseImportFailure, type ImportProbe } from "@/utils/importFailure";
 import { offerOwnTabIfFramed } from "@/utils/ownTabNotice";
 import { getProject } from "./ProjectContext";
@@ -260,6 +261,10 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     chartTypes,
                 };
 
+                const labMode = new URLSearchParams(window.location.search).get("layoutLab");
+                const workspaceModule =
+                    workspacePreviewSetting.get() === "on" && !labMode ? import("@/react/workspace") : undefined;
+                let workspaceStarted = false;
                 const listener = (type: string, cm: ChartManager, data: any) => {
                     if (type === "state_saved") {
                         if (stateHandlerRoot) {
@@ -285,17 +290,30 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     }
                     if (type === "view_loaded") {
                         changeURLParam("view", cm.viewManager.current_view);
+                        if (workspaceModule && !workspaceStarted) {
+                            workspaceStarted = true;
+                            void workspaceModule.then(({ startWorkspace }) => startWorkspace(cm));
+                        }
                     }
                 };
 
                 if (cancelled) return;
-                new ChartManager(
+                const chartManager = new ChartManager(
                     "holder",
                     runtime.datasources as DataSource[],
                     runtime.dataLoader,
                     runtime.config,
                     listener,
                 );
+                // PROTOTYPE (layout lab): dev builds only, remove with src/react/prototypes/layoutLab
+                if (
+                    !import.meta.env.PROD &&
+                    (labMode === "inhouse" || labMode === "gridstack" || labMode === "tiling" || labMode === "mosaic")
+                ) {
+                    void import("@/react/prototypes/layoutLab").then(({ startLayoutLab }) =>
+                        startLayoutLab(chartManager, labMode),
+                    );
+                }
                 setInitialised(true);
             })
             .catch((error) => {
@@ -351,22 +369,33 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
     );
 }
 
-const holder = document.getElementById("holder");
-if (!holder) {
-    throw new Error("Could not find #holder bootstrap container.");
+function start() {
+    const holder = document.getElementById("holder");
+    if (!holder) {
+        throw new Error("Could not find #holder bootstrap container.");
+    }
+
+    const bootstrapOverlayContainer = document.createElement("div");
+    bootstrapOverlayContainer.id = "mdv_bootstrap_overlay";
+    document.body.appendChild(bootstrapOverlayContainer);
+
+    const bootstrapRoot = createRoot(bootstrapOverlayContainer);
+    const closeBootstrapOverlay = () => {
+        bootstrapRoot.unmount();
+        bootstrapOverlayContainer.remove();
+    };
+
+    // Before the project loads, so a framed page without isolation explains itself instead of
+    // failing on data loading.
+    offerOwnTabIfFramed();
+    bootstrapRoot.render(<BootstrapApp onComplete={closeBootstrapOverlay} />);
 }
 
-const bootstrapOverlayContainer = document.createElement("div");
-bootstrapOverlayContainer.id = "mdv_bootstrap_overlay";
-document.body.appendChild(bootstrapOverlayContainer);
-
-const bootstrapRoot = createRoot(bootstrapOverlayContainer);
-const closeBootstrapOverlay = () => {
-    bootstrapRoot.unmount();
-    bootstrapOverlayContainer.remove();
-};
-
-// Before the project loads, so a framed page without isolation explains itself instead of
-// failing on data loading.
-offerOwnTabIfFramed();
-bootstrapRoot.render(<BootstrapApp onComplete={closeBootstrapOverlay} />);
+// In the dev server, an edit to this module (or one only it imports) runs it again, as React
+// Fast Refresh accepts it. The app it starts can't be built twice in one page (#706), so reload.
+if (import.meta.hot?.data.started) {
+    window.location.reload();
+} else {
+    if (import.meta.hot) import.meta.hot.data.started = true;
+    start();
+}

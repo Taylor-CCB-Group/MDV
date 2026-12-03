@@ -23,6 +23,23 @@ export type LoadedProjectRuntime = {
     dir: string;
 };
 
+/**
+ * A project file that may not exist: undefined when it is missing. One that is there but cannot
+ * be read is reported and comes back as null, so the project still opens without it, and the
+ * reader can tell it apart from a missing file (and so not overwrite it).
+ */
+async function fetchOptionalJson(url: string): Promise<unknown> {
+    try {
+        const resp = await fetch(url);
+        if (resp.status === 404) return undefined;
+        if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
+        return await resp.json();
+    } catch (e) {
+        console.warn(`Could not read ${url}; opening the project without it:`, e);
+        return null;
+    }
+}
+
 function normalizeRoot(dir: string) {
     return dir.endsWith("/") ? dir.slice(0, -1) : dir;
 }
@@ -43,11 +60,14 @@ export async function loadProjectRuntime(context: ProjectBootstrapContext): Prom
     const { root, dir, staticFolder, urlParams } = context;
     setProjectRoot(root);
 
-    const [datasources, config, views] = await Promise.all([
+    const [datasources, config, views, computedGraph] = await Promise.all([
         fetchJsonConfig<DataSource[]>(`${root}/datasources.json`, root, false),
         fetchJsonConfig(`${root}/state.json`, root, false),
         fetchJsonConfig(`${root}/views.json`, root, false),
+        fetchOptionalJson(`${root}/computed_graph.json`),
     ]);
+    // the project's computed graph, beside the datasources list: ChartManager reads it from here
+    if (computedGraph !== undefined) config.computed_graph = computedGraph;
 
     config.popouturl = undefined;
     const permission = config?.permission === "edit";

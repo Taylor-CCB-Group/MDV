@@ -1,9 +1,12 @@
+import { observer } from "mobx-react-lite";
 import { type MouseEvent, useCallback, useSyncExternalStore } from "react";
 import type { DataSource } from "@/charts/charts";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import { AnnotationDialogReact } from "@/charts/dialogs/AnnotationDialogReact";
 import ColorPaletteWrapper from "@/charts/dialogs/ColorPaletteWrapper";
 import RenameDatasourceDialog from "@/charts/dialogs/RenameDatasourceDialog";
+import { isPatchGridDataSource, PatchGridDialog } from "@/computed/ui/PatchGridDialog";
+import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import type DataStore from "@/datastore/DataStore";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import { useChartManager } from "../hooks";
@@ -80,12 +83,18 @@ function useIsFullscreen(getElement: () => Element | null | undefined) {
  * editable) and filtered row count on the right.
  *
  * `ChartManager._setUpMenu` mounts this inside `dataSource.menuBar`, each time a view is built.
+ * An observer, because a derived datasource's store is replaced when a recompute changes its size.
  */
-const DataSourceMenuBar = ({ dataSource }: { dataSource: DataSource }) => {
+const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) => {
     const cm = useChartManager();
     const { name, dataStore } = dataSource;
     const displayName = getDataSourceDisplayName(dataStore);
-    const isEditable = cm.config.permission === "edit";
+    // a derived datasource is not on the server, so it cannot be renamed there
+    const isEditable = cm.config.permission === "edit" && !dataSource.derived;
+    const computed = cm.computed;
+    const isPatchTable = !!dataSource.derived && !!computed && isPatchGridDataSource(computed, name);
+    // a new patch table is a feature preview; an existing one can be edited either way
+    const canMakePatches = !dataSource.derived && canMakePatchGrid(computed, [dataStore]);
 
     const size = dataStore.size;
     const filterSize = useFilterSize(dataStore);
@@ -131,6 +140,14 @@ const DataSourceMenuBar = ({ dataSource }: { dataSource: DataSource }) => {
                 tooltipPosition="bottom"
                 onClick={() => new AnnotationDialogReact(dataStore)}
             />
+            {(isPatchTable || canMakePatches) && (
+                <MenuIcon
+                    icon="fas fa-border-all"
+                    tooltip={isPatchTable ? "Edit patch grid" : "New patch table"}
+                    tooltipPosition="bottom"
+                    onClick={() => new PatchGridDialog(dataStore)}
+                />
+            )}
             <div className="mdv-ds-menu-info">
                 <span className={isEditable ? "mdv-ds-name mdv-ds-name--editable" : "mdv-ds-name"}>
                     {/* the tooltip carries the full name, which is truncated when space is short */}
@@ -171,6 +188,6 @@ const DataSourceMenuBar = ({ dataSource }: { dataSource: DataSource }) => {
             />
         </>
     );
-};
+});
 
 export default DataSourceMenuBar;

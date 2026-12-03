@@ -43,6 +43,13 @@ column is. A gene set by tag is already a three-step chain through it: tag colum
 genes datasource → rows-as-columns query → `FieldSpecs` in a chart. Nothing names that chain or lets
 a second one coexist in a view.
 
+[computed-columns.md](computed-columns.md) designs the computed counterpart:
+- columns and derived datasources defined by a serialised node, with op, inputs by reference,
+  params and an output schema;
+- recomputed when an input changes.
+
+Its motivating case is intraspatial's patch grid → zonal statistics → anchor screen.
+
 ### In intraspatial — the substrate, on the compute side
 
 - **Operation graph** (`src/gpu/graph/`, docs-site "Operation graphs"): typed ports, edges derived
@@ -63,8 +70,8 @@ a second one coexist in a view.
 
 ### In luma.gl / deck.gl v10 — a GPU graph upstream (to evaluate)
 
-luma.gl's v10 alphas (MDV is on 9.4) are growing a GPU compute graph in `@luma.gl/gpgpu`, and deck.gl
-v10 is starting to build layers on it. Not evaluated yet; recorded so it is weighed before MDV or
+luma.gl 10 (released 2026-11-29; MDV is on 9.4) has a GPU compute graph in `@luma.gl/graph`, and
+deck.gl v10 (alpha) is starting to build layers on it. Not evaluated yet; recorded so it is weighed before MDV or
 intraspatial grows more of its own. As of 2026-11:
 
 - **luma.gl**: `GPUCommandGraph` and graph operations (grouped aggregation and reduction, scatter /

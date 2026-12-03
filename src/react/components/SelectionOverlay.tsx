@@ -7,11 +7,12 @@ import CloseOutlinedIcon from "@mui/icons-material/CloseOutlined";
 import DoneOutlinedIcon from "@mui/icons-material/DoneOutlined";
 import LayersOutlinedIcon from "@mui/icons-material/LayersOutlined";
 import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
-import { ButtonGroup, Divider, Menu, MenuItem } from "@mui/material"; //check tree-shaking...
+import { ButtonGroup, Divider, Menu, MenuItem, type Theme, ThemeProvider } from "@mui/material"; //check tree-shaking...
 import { LassoIcon, SplinePointerIcon, VectorSquareIcon } from "lucide-react";
 import { action } from "mobx";
 import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { EditMode, PolygonMode, RectangleMode } from "@/editable-layers/selectionModes";
 // Debug: registers `__crossPcf.selection(chart)` until cross-PCF has a real consumer.
 import "@/spatial_stats/crossPcfDebug";
@@ -93,11 +94,18 @@ const ToolButton = observer(({ name, ToolIcon, selectedTool, setSelectedTool, to
             iconButtonProps={{
                 sx: style,
                 "aria-label": name,
+                "aria-pressed": selectedTool === name,
             }}
         >
             <ToolIcon size={20} />
         </IconWithTooltip>
     );
+});
+
+/** Tools in a vertical rail have their tooltips beside them, clear of the next tool. */
+const railTheme = (theme: Theme): Theme => ({
+    ...theme,
+    components: { ...theme.components, MuiTooltip: { defaultProps: { placement: "right" } } },
 });
 
 /**
@@ -194,8 +202,11 @@ export default observer(function SelectionOverlay() {
             config.selection_toolbar_open = !(config.selection_toolbar_open ?? true);
         })();
     }, [config]);
-    // editing a gate needs the edit tools in view
-    const showAllTools = expanded || editingGateId != null;
+    // a popped-out chart has its tools in its own window
+    const { toolHost: host, container } = chart.observable;
+    const toolHost = host?.ownerDocument === container.ownerDocument ? host : undefined;
+    // editing a gate needs the edit tools in view; a tool host covers none of the plot
+    const showAllTools = expanded || editingGateId != null || toolHost !== undefined;
     const manageGateByChartRef = useRef<Map<string, ManageGateDialogWrapper<DeckScatterConfigWithRegion>>>(new Map());
     const theme = useTheme();
 
@@ -318,113 +329,118 @@ export default observer(function SelectionOverlay() {
         [selectionFeatureCollection.features.length],
     );
 
+    const floatingSx = {
+        backgroundColor: theme === "dark" ? "rgba(37,37,37,0.92)" : "rgba(245,245,245,0.92)",
+        borderRadius: 0,
+        borderBottomLeftRadius: "5px",
+    };
+
+    const toolbar = (
+        <ButtonGroup
+            variant={toolHost ? "text" : "contained"}
+            orientation={toolHost ? "vertical" : "horizontal"}
+            aria-label="choose tool for manipulating view or selection"
+            //moving this to the top right corner and absolute to avoid interfering with axes
+            className={toolHost ? undefined : `z-2 absolute top-0 right-0 opacity-90 ${showAllTools ? "p-2" : "p-1"}`}
+            sx={toolHost ? undefined : floatingSx}
+        >
+            {!editingGateId && !toolHost && (
+                <IconWithTooltip
+                    tooltipText={expanded ? "Hide tools" : "Show tools"}
+                    onClick={toggleExpanded}
+                    iconButtonProps={{
+                        sx: { color: "var(--text_color)", borderRadius: 10, zIndex: 2, px: 0.25 },
+                        "aria-label": expanded ? "Hide tools" : "Show tools",
+                        "aria-expanded": expanded,
+                    }}
+                >
+                    {expanded ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+                </IconWithTooltip>
+            )}
+            {toolButtons}
+            {showAllTools && (
+                <>
+                    <GridButton />
+                    {canUseGates && (
+                        <Divider
+                            orientation={toolHost ? "horizontal" : "vertical"}
+                            sx={
+                                toolHost
+                                    ? undefined
+                                    : { color: "inherit", width: "5px", height: "35px", padding: "2px" }
+                            }
+                        />
+                    )}
+                    {canUseGates && (
+                        <IconWithTooltip
+                            tooltipText={"Manage Gates"}
+                            onClick={onManageGatesClick}
+                            iconButtonProps={{
+                                sx: {
+                                    color: "var(--text_color)",
+                                    borderRadius: 10,
+                                    zIndex: 2,
+                                    ml: toolHost ? 0 : 1,
+                                },
+                                "aria-label": "Manage Gates",
+                            }}
+                        >
+                            <TuneOutlined />
+                        </IconWithTooltip>
+                    )}
+                </>
+            )}
+            {canUseGates && hasSelection && !editingGateId && (
+                <IconWithTooltip
+                    tooltipText={"Save selection as Gate"}
+                    onClick={() => setGateDialogOpen(true)}
+                    iconButtonProps={{
+                        "aria-label": "Save Gate",
+                    }}
+                >
+                    <AddCircleOutlinedIcon />
+                </IconWithTooltip>
+            )}
+            {editingGateId && (
+                <>
+                    <IconWithTooltip
+                        tooltipText={"Confirm"}
+                        onClick={() => {
+                            onConfirmEditGate().catch(console.error);
+                        }}
+                        iconButtonProps={{
+                            sx: {
+                                color: "green",
+                                borderRadius: 10,
+                                zIndex: 2,
+                            },
+                            "aria-label": "Confirm",
+                        }}
+                    >
+                        <DoneOutlinedIcon />
+                    </IconWithTooltip>
+                    <IconWithTooltip
+                        tooltipText={"Cancel"}
+                        onClick={onCancelEditGate}
+                        iconButtonProps={{
+                            sx: {
+                                color: "red",
+                                borderRadius: 10,
+                                zIndex: 2,
+                            },
+                            "aria-label": "Cancel",
+                        }}
+                    >
+                        <CloseOutlinedIcon />
+                    </IconWithTooltip>
+                </>
+            )}
+        </ButtonGroup>
+    );
+
     return (
         <>
-            <ButtonGroup
-                variant="contained"
-                aria-label="choose tool for manipulating view or selection"
-                //moving this to the top right corner and absolute to avoid interfering with axes
-                className={`z-2 absolute top-0 right-0 opacity-90 ${showAllTools ? "p-2" : "p-1"}`}
-                sx={{
-                    backgroundColor: theme === "dark" ? "rgba(37,37,37,0.92)" : "rgba(245,245,245,0.92)",
-                    borderRadius: 0,
-                    borderBottomLeftRadius: "5px",
-                }}
-            >
-                {!editingGateId && (
-                    <IconWithTooltip
-                        tooltipText={expanded ? "Hide tools" : "Show tools"}
-                        onClick={toggleExpanded}
-                        iconButtonProps={{
-                            sx: { color: "var(--text_color)", borderRadius: 10, zIndex: 2, px: 0.25 },
-                            "aria-label": expanded ? "Hide tools" : "Show tools",
-                            "aria-expanded": expanded,
-                        }}
-                    >
-                        {expanded ? <ChevronRightIcon /> : <ChevronLeftIcon />}
-                    </IconWithTooltip>
-                )}
-                {toolButtons}
-                {showAllTools && (
-                    <>
-                        <GridButton />
-                        {canUseGates && (
-                            <Divider
-                                orientation="vertical"
-                                sx={{
-                                    color: "inherit",
-                                    width: "5px",
-                                    height: "35px",
-                                    padding: "2px",
-                                }}
-                            />
-                        )}
-                        {canUseGates && (
-                            <IconWithTooltip
-                                tooltipText={"Manage Gates"}
-                                onClick={onManageGatesClick}
-                                iconButtonProps={{
-                                    sx: {
-                                        color: "var(--text_color)",
-                                        borderRadius: 10,
-                                        zIndex: 2,
-                                        ml: 1,
-                                    },
-                                    "aria-label": "Manage Gates",
-                                }}
-                            >
-                                <TuneOutlined />
-                            </IconWithTooltip>
-                        )}
-                    </>
-                )}
-                {canUseGates && hasSelection && !editingGateId && (
-                    <IconWithTooltip
-                        tooltipText={"Save selection as Gate"}
-                        onClick={() => setGateDialogOpen(true)}
-                        iconButtonProps={{
-                            "aria-label": "Save Gate",
-                        }}
-                    >
-                        <AddCircleOutlinedIcon />
-                    </IconWithTooltip>
-                )}
-                {editingGateId && (
-                    <>
-                        <IconWithTooltip
-                            tooltipText={"Confirm"}
-                            onClick={() => {
-                                onConfirmEditGate().catch(console.error);
-                            }}
-                            iconButtonProps={{
-                                sx: {
-                                    color: "green",
-                                    borderRadius: 10,
-                                    zIndex: 2,
-                                },
-                                "aria-label": "Confirm",
-                            }}
-                        >
-                            <DoneOutlinedIcon />
-                        </IconWithTooltip>
-                        <IconWithTooltip
-                            tooltipText={"Cancel"}
-                            onClick={onCancelEditGate}
-                            iconButtonProps={{
-                                sx: {
-                                    color: "red",
-                                    borderRadius: 10,
-                                    zIndex: 2,
-                                },
-                                "aria-label": "Cancel",
-                            }}
-                        >
-                            <CloseOutlinedIcon />
-                        </IconWithTooltip>
-                    </>
-                )}
-            </ButtonGroup>
-
+            {toolHost ? createPortal(<ThemeProvider theme={railTheme}>{toolbar}</ThemeProvider>, toolHost) : toolbar}
             <GateNameDialog open={gateDialogOpen} onClose={() => setGateDialogOpen(false)} onSaveGate={onSaveGate} />
         </>
     );

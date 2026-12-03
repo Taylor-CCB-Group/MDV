@@ -1,5 +1,6 @@
 import type { SimpleFeatureCollection } from "@deck.gl-community/editable-layers";
 import { type Domain, polygonDomain } from "intraspatial/spatial/domain";
+import { digest, stableJSON } from "@/computed/digest";
 import type { Gate } from "@/react/gates/types";
 import { type AnalysisFrame, affine2, applyAffine2 } from "./analysisFrame";
 
@@ -14,6 +15,11 @@ import { type AnalysisFrame, affine2, applyAffine2 } from "./analysisFrame";
 export interface DomainSource {
     /** For debug output / UI. */
     readonly label: string;
+    /**
+     * Stands for the geometry's content in a computed node's key: equal for the same window,
+     * whatever it was drawn or saved as. The frame is keyed separately.
+     */
+    readonly key: string;
     /** The position columns the geometry is expressed in (and the cells are read from). */
     readonly columns: readonly [string, string];
     /** Restrict cells to rows whose `regions.region_field` equals this. */
@@ -58,7 +64,8 @@ export function geometryDomainSource(
     columns: readonly [string, string],
     region?: string,
 ): DomainSource {
-    return { label, columns, region, toDomain: (frame) => polygonGeometryDomain(geometry, frame) };
+    const key = `rings:${digest(stableJSON({ columns, region, rings: featureRings(geometry) }))}`;
+    return { label, key, columns, region, toDomain: (frame) => polygonGeometryDomain(geometry, frame) };
 }
 
 /** A saved gate. */

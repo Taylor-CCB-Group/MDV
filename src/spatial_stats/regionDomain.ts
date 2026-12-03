@@ -74,6 +74,8 @@ export function regionDomainSource(dataStore: DataStore, region?: string): Domai
     const label = `whole region${region ? ` "${region}"` : ""}`;
     return {
         label,
+        // the store is never written (ADR-0023), so the region names its extent
+        key: `region:${JSON.stringify([dataStore.name, region ?? null, columns])}`,
         columns,
         region,
         toDomain: async (frame) => boundsDomain((await resolveRegionBounds(dataStore, columns, region)).bounds, frame),

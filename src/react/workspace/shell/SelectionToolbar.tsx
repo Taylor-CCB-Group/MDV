@@ -1,0 +1,78 @@
+/** PROTOTYPE — actions on the selected chart. Per-type quick fields wait. */
+import { CopyIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
+import { useState } from "react";
+import { chartIcon } from "@/react/chartCard/chartIcon";
+import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
+import "./shell.css";
+
+type Props = {
+    chart?: ChartSummary;
+    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart">;
+    inspectorOpen: boolean;
+    onOpenSettings: () => void;
+    onToggleInspector: () => void;
+};
+
+export default function SelectionToolbar({ chart, runtime, inspectorOpen, onOpenSettings, onToggleInspector }: Props) {
+    const [duplicating, setDuplicating] = useState(false);
+    const Icon = chart && chartIcon(chart.type);
+    return (
+        <div className="workspace-toolbar" role="toolbar" aria-label="Selected chart">
+            {chart && Icon ? (
+                <>
+                    <Icon className="workspace-card-type" aria-hidden="true" />
+                    <strong title={chart.title}>{chart.title}</strong>
+                    <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
+                        {chart.dataSource}
+                    </span>
+                    <span className="workspace-toolbar-sep" />
+                    <button
+                        type="button"
+                        aria-label="Settings for the selected chart"
+                        title="Settings"
+                        onClick={onOpenSettings}
+                    >
+                        <SlidersHorizontalIcon aria-hidden="true" />
+                        <span>Settings</span>
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Duplicate the selected chart"
+                        title="Duplicate"
+                        disabled={duplicating}
+                        onClick={async () => {
+                            setDuplicating(true);
+                            await runtime.duplicateChart(chart.id);
+                            setDuplicating(false);
+                        }}
+                    >
+                        <CopyIcon aria-hidden="true" />
+                        <span>Duplicate</span>
+                    </button>
+                    <button
+                        type="button"
+                        className="is-danger"
+                        aria-label="Delete the selected chart"
+                        title="Delete"
+                        onClick={() => runtime.deleteChart(chart.id)}
+                    >
+                        <Trash2Icon aria-hidden="true" />
+                        <span>Delete</span>
+                    </button>
+                </>
+            ) : (
+                <span className="workspace-toolbar-hint">Select a chart to change it here</span>
+            )}
+            <span className="workspace-spacer" />
+            <button
+                type="button"
+                aria-label="Inspector"
+                aria-pressed={inspectorOpen}
+                title={inspectorOpen ? "Close inspector" : "Open inspector"}
+                onClick={onToggleInspector}
+            >
+                <PanelRightIcon aria-hidden="true" />
+            </button>
+        </div>
+    );
+}

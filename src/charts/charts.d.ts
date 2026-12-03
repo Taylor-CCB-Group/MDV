@@ -178,6 +178,8 @@ export type DataSource = {
     menuBar: HTMLDivElement;
     /** React root of the `DataSourceMenuBar` rendered inside `menuBar`. */
     menuBarRoot?: import("react-dom/client").Root;
+    /** Made by a computed node (see `docs/design/computed-columns.md`), not stored on the server. */
+    derived?: boolean;
     images?: Record<string, any>;
     regions?: Record<string, any>;
     links?: DataSourceLinks;

@@ -43,6 +43,10 @@ describe("adaptMultiLineConfig", () => {
         expect(config.axis.x).toEqual({ size: 30, tickfont: 13, rotate_labels: false, label: "DAPI" });
     });
 
+    it("gives the chart its own type, which it saves as", () => {
+        expect(adaptMultiLineConfig(legacy).type).toBe("multi_line_chart_react");
+    });
+
     it("keeps named props over param", () => {
         const config = adaptMultiLineConfig({ ...legacy, param: [], categories: "batch", values: ["CD3"] });
         expect(config.categories).toBe("batch");
@@ -59,7 +63,7 @@ describe("adaptMultiLineConfig", () => {
     it("gives a config both schemas accept", () => {
         expect(MultiLineChartConfigSchema.safeParse(legacy).success).toBe(true);
         const config = adaptMultiLineConfig(legacy);
-        expect(MultiLineReactConfigSchema.safeParse({ ...config, type: "multi_line_chart_react" }).success).toBe(true);
+        expect(MultiLineReactConfigSchema.safeParse(config).success).toBe(true);
     });
 
     it("accepts a legacy config saved with a null trim, and reads it as untrimmed", () => {
@@ -87,7 +91,7 @@ describe("several values", () => {
             share_x: true,
             brush: { CD3: [0, 1] },
         });
-        expect(MultiLineReactConfigSchema.safeParse({ ...config, type: "multi_line_chart_react" }).success).toBe(true);
+        expect(MultiLineReactConfigSchema.safeParse(config).success).toBe(true);
     });
 });
 

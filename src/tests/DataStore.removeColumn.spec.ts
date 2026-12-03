@@ -36,6 +36,8 @@ function createStore() {
             colors_changed: {},
         },
         dirtyMetadata: new Set(),
+        _columnVersions: new Map(),
+        _rowsVersion: 0,
         indexes: { temp: { old: 1 } },
         _callListeners: vi.fn(),
     });

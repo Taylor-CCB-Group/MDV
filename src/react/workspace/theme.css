@@ -1,0 +1,41 @@
+/* The workspace's colours and type, light and dark, on its root (the layout lab's too). */
+.lab-root {
+    --lab-canvas: #f1f3f7;
+    --lab-dot: #d6dbe3;
+    --lab-chrome: #ffffff;
+    --lab-surface: #ffffff;
+    --lab-border: #e1e5eb;
+    --lab-border-strong: #c9cfd9;
+    --lab-fg: #17202b;
+    --lab-muted: #5b6575;
+    --lab-faint: #8a93a2;
+    --lab-accent: #2563eb;
+    --lab-accent-soft: rgba(37, 99, 235, 0.1);
+    --lab-shadow-1: 0 1px 2px rgba(16, 24, 40, 0.06);
+    --lab-shadow-2: 0 10px 28px rgba(16, 24, 40, 0.14), 0 2px 6px rgba(16, 24, 40, 0.06);
+    --lab-r: 10px;
+    --lab-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    background: var(--lab-canvas);
+    color: var(--lab-fg);
+    font-family: Inter, Roboto, system-ui, sans-serif;
+}
+html.dark .lab-root {
+    --lab-canvas: #0d0f13;
+    --lab-dot: #1f232b;
+    --lab-chrome: #14171d;
+    --lab-surface: #171a21;
+    --lab-border: #262b34;
+    --lab-border-strong: #363c48;
+    --lab-fg: #e6e9ef;
+    --lab-muted: #9ba3b2;
+    --lab-faint: #6c7483;
+    --lab-accent: #6f9dff;
+    --lab-accent-soft: rgba(111, 157, 255, 0.14);
+    --lab-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --lab-shadow-2: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+}

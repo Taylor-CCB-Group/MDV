@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 import type BaseChart from "@/charts/BaseChart";
 import type { BaseConfig, ColorConfig } from "@/charts/BaseChart";
 import type { DataColumn, DataType, FieldName, GridBySpec } from "@/charts/charts";
+import { isSerialisedFieldQuery } from "@/charts/fieldQueries";
 import { type FieldSpec, type FieldSpecs, flattenFields } from "@/lib/columnTypeHelpers";
 import { isDateColumn } from "@/lib/dateFormat";
 import { g } from "@/lib/utils";
@@ -45,7 +46,7 @@ export type RowColor = (row: number) => [r: number, g: number, b: number];
  */
 function isColorByQuery(colorBy: unknown): colorBy is MultiColumnQuery {
     if (!colorBy || typeof colorBy !== "object") return false;
-    if ("type" in colorBy && colorBy.type === "RowsAsColsQuery") return true;
+    if (isSerialisedFieldQuery(colorBy)) return true;
     return "fields" in colorBy && Array.isArray(colorBy.fields);
 }
 

@@ -1,0 +1,92 @@
+import { useState } from "react";
+import type { ChartSummary } from "@/react/chartCard/types";
+import type { DataSourceSummary, InspectorRuntime } from "./types";
+
+/** A data source can have thousands of columns; a search narrows the rest. */
+const MAX_COLUMNS_SHOWN = 100;
+
+function DataSourceCard({
+    source,
+    charts,
+    runtime,
+}: {
+    source: DataSourceSummary;
+    charts: readonly ChartSummary[];
+    runtime: InspectorRuntime;
+}) {
+    const [open, setOpen] = useState(false);
+    const [search, setSearch] = useState("");
+    const { name, label, filtered, total, columnCount } = source;
+    const own = charts.filter(({ dataSource }) => dataSource === name);
+    const query = search.trim().toLowerCase();
+    const matches = open ? runtime.columns(name).filter((column) => column.name.toLowerCase().includes(query)) : [];
+    return (
+        <section className="workspace-data-card">
+            <h4 title={label}>{label}</h4>
+            <p>
+                {filtered.toLocaleString()} of {total.toLocaleString()} rows
+            </p>
+            <span className="workspace-data-bar">
+                <i style={{ width: `${total ? (100 * filtered) / total : 0}%` }} />
+            </span>
+            <p>
+                {own.length} chart{own.length === 1 ? "" : "s"} in this view ·{" "}
+                {own.filter(({ filtering }) => filtering).length} filtering
+            </p>
+            <div className="workspace-data-actions">
+                <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+                    {open ? "Hide" : "Show"} {columnCount.toLocaleString()} column{columnCount === 1 ? "" : "s"}
+                </button>
+                <button
+                    type="button"
+                    aria-label={`Reset filters on ${label}`}
+                    onClick={() => runtime.resetFilters(name)}
+                >
+                    Reset filters
+                </button>
+            </div>
+            {open && (
+                <>
+                    <input
+                        type="search"
+                        aria-label={`Search columns of ${label}`}
+                        placeholder="Search columns"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                    />
+                    <ul className="workspace-column-list">
+                        {matches.slice(0, MAX_COLUMNS_SHOWN).map((column) => (
+                            <li key={column.field}>
+                                <span className="workspace-column-name" title={column.name}>
+                                    {column.name}
+                                </span>
+                                <small>{column.datatype}</small>
+                            </li>
+                        ))}
+                    </ul>
+                    {matches.length > MAX_COLUMNS_SHOWN && (
+                        <p>
+                            Showing {MAX_COLUMNS_SHOWN} of {matches.length.toLocaleString()}. Search to find others.
+                        </p>
+                    )}
+                    {matches.length === 0 && <p>No columns match.</p>}
+                </>
+            )}
+        </section>
+    );
+}
+
+/** Each data source: rows left by the filters, its charts, and its columns. */
+export default function DataTab({
+    dataSources,
+    charts,
+    runtime,
+}: {
+    dataSources: readonly DataSourceSummary[];
+    charts: readonly ChartSummary[];
+    runtime: InspectorRuntime;
+}) {
+    return dataSources.map((source) => (
+        <DataSourceCard key={source.name} source={source} charts={charts} runtime={runtime} />
+    ));
+}

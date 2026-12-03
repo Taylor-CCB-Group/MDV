@@ -42,7 +42,7 @@ export type MdvFieldSpecs = {
  *
  * Serialisation needs nothing: `RowsAsColsQuery.toJSON` puts it in the saved
  * config, and `deserialiseValueRecursive` walks the whole config on load and
- * rebuilds any `{type: "RowsAsColsQuery"}` it finds, wherever it finds it.
+ * rebuilds any saved query (`isSerialisedFieldQuery`) it finds, wherever it finds it.
  */
 export const MDV_FIELD_SPECS_PROP = "mdvFieldSpecs";
 

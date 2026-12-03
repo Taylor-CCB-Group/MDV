@@ -422,6 +422,18 @@ BaseChart.types[MULTI_LINE_REACT_TYPE] = {
         { type: "number", name: "Value (x axis)" },
         { type: ["text", "text16"], name: "Categories" },
     ],
+    // Loaded before the chart is made, as `param` was: columns linked from another datasource are
+    // joined in (`loadColumnSet`, which the chart's own hooks use, doesn't), and the view only
+    // counts as loaded once they are. Interim: see `ChartType.configEntriesUsingColumns`.
+    configEntriesUsingColumns: ["values", "categories"],
+};
+
+// The classic chart's type, which views convert from when they load. Registered too for charts
+// made with it some other way (such as by mdvtools), which this chart saves as its own type.
+BaseChart.types.multi_line_chart = {
+    ...BaseChart.types[MULTI_LINE_REACT_TYPE],
+    legacy: true,
+    allow_user_add: false,
 };
 
 export default 42;

@@ -41,6 +41,7 @@ import type { ColorLegendSpec } from "@/react/legend/color_legend/types";
 import { createMdvPortal } from "@/react/react_utils";
 import { ensureLazyChartTypeRegistered } from "./lazyChartRegistrations";
 import { getLegacyConversionTarget } from "./legacyCharts";
+import type { PaneGeometry } from "./viewChartConfigs";
 import { StoredFilters } from "./viewFilterReadiness";
 
 /** The legend's minimised form: its title and a few colours. */
@@ -131,7 +132,8 @@ class BaseChart<T extends BaseConfig> {
     dialogs: BaseDialog[] = [];
     settingsDialogState?: SettingsDialogState;
     legendIcon: HTMLElement;
-    observable: { container: HTMLElement };
+    /** `toolHost`: where the chart puts its selection tools, when something outside the chart shows them */
+    observable: { container: HTMLElement; toolHost?: HTMLElement };
     width = 0;
     height = 0;
     menuTooltips: TippyInstance[] = [];
@@ -151,6 +153,10 @@ class BaseChart<T extends BaseConfig> {
     colorLegendFilterDimensionKind: ColorLegendFilter["kind"] | null = null;
     colorLegendFilter: ColorLegendFilter | null = null;
     isFullscreen = false;
+    /** Set by a host that lays the chart out itself: called on leaving full screen instead of restoring the pane's size. */
+    onFullscreenExit?: () => void;
+    /** Set by a host that shows the chart outside its pane: where it was in the pane, which saving the view keeps. */
+    paneGeometry?: PaneGeometry;
     fullscreenIcon: HTMLSpanElement;
     _fullscreenChangeHandler: () => void;
     // activeQueries: Record<string, (string | MultiColumnQuery)[]> = {};
@@ -353,14 +359,18 @@ class BaseChart<T extends BaseConfig> {
             } else {
                 this.observable.container = this.__doc__.body;
 
-                // Reset the size of chart
-                this.setSize(...oldSize);
-                const cm = window.mdv.chartManager;
-                // we could make GridstackManager also change the setSize method?
-                // then we'd avoid any gridstack code in here
-                // but this is probably easier to understand anyway.
-                if (cm.viewData.dataSources[this.dataStore.name]?.layout === "gridstack") {
-                    cm.gridStack.manageChart(this, this.dataSource, false, true);
+                if (this.onFullscreenExit) {
+                    this.onFullscreenExit();
+                } else {
+                    // Reset the size of chart
+                    this.setSize(...oldSize);
+                    const cm = window.mdv.chartManager;
+                    // we could make GridstackManager also change the setSize method?
+                    // then we'd avoid any gridstack code in here
+                    // but this is probably easier to understand anyway.
+                    if (cm.viewData.dataSources[this.dataStore.name]?.layout === "gridstack") {
+                        cm.gridStack.manageChart(this, this.dataSource, false, true);
+                    }
                 }
                 for (const d of this.dialogs) {
                     d.setParent(null);
@@ -415,8 +425,9 @@ class BaseChart<T extends BaseConfig> {
             } catch (_e) {}
         });
         // provide some observable mobx state for useOuterContainer()
-        this.observable = makeAutoObservable({
+        this.observable = makeAutoObservable<{ container: HTMLElement; toolHost?: HTMLElement }>({
             container: this.__doc__.body,
+            toolHost: undefined,
         });
     }
     /**

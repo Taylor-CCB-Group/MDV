@@ -1,3 +1,4 @@
+import { runInWorker } from "@/computed/runInWorker";
 import { loadColumn } from "@/dataloaders/DataLoaderUtil";
 import type DataStore from "@/datastore/DataStore";
 import { type AnalysisFrame, regionsScaleFrame } from "./analysisFrame";
@@ -45,10 +46,52 @@ export type CrossPcfResult = CrossPcfResponse & {
     frame: AnalysisFrame;
 };
 
+/** What a cross-PCF run reads, already loaded: `computeCrossPCF` loads them, as does a computed node. */
+export type CrossPcfInputs = {
+    x: { name: string; data?: unknown };
+    y: { name: string; data?: unknown };
+    type: { field: string; name: string; data?: unknown; values?: string[] };
+    /** Restrict cells to rows whose `column` holds `value` (the source's region). */
+    region?: { column: { name: string; data?: unknown; values?: string[] }; value: string };
+    source: DomainSource;
+    frame: AnalysisFrame;
+};
+
+export type CrossPcfParams = { rMax: number; nBins: number; edgeCorrected: boolean };
+
+/** Run cross-PCF in the compute worker. Abort terminates it; the promise rejects with the signal's reason. */
+export async function runCrossPcf(
+    inputs: CrossPcfInputs,
+    params: CrossPcfParams,
+    signal?: AbortSignal,
+): Promise<CrossPcfResult> {
+    const { x, y, type, region, source, frame } = inputs;
+    const labels = type.values;
+    if (!labels) throw new Error(`${type.name} is not a categorical column`);
+    const request: CrossPcfRequest = {
+        x: numericData(x),
+        y: numericData(y),
+        type: { codes: codeData(type), nTypes: labels.length },
+        frame,
+        domain: await source.toDomain(frame),
+        rMax: params.rMax,
+        nBins: params.nBins,
+        edgeCorrected: params.edgeCorrected,
+    };
+    if (region) {
+        const code = region.column.values?.indexOf(region.value) ?? -1;
+        if (code < 0) throw new Error(`Region ${region.value} not found in ${region.column.name}`);
+        request.region = { codes: codeData(region.column), code };
+    }
+    const result = await runInWorker("crossPcf", request, signal);
+    return { ...result, source: source.label, typeColumn: type.field, labels, frame };
+}
+
 /**
  * Cross-PCF matrix of the cells inside a domain, with the domain as the observation window
- * (intraspatial `crossPCFMatrixBinned`), computed in a worker. The one entry point, whatever the
- * domain came from.
+ * (intraspatial `crossPCFMatrixBinned`), computed in a worker. For one-off runs (the debug
+ * triggers); a chart runs it as a computed node (`src/computed/ops/crossPcf.ts`), which keys and
+ * caches it.
  */
 export async function computeCrossPCF(
     dataStore: DataStore,
@@ -61,61 +104,35 @@ export async function computeCrossPCF(
     const regionField = source.region !== undefined ? regions?.region_field : undefined;
     const frame = opts.frame ?? (await resolveAnalysisFrame(dataStore, source.region));
 
-    const [xCol, yCol, typeCol, regionCol] = await Promise.all([
+    const [x, y, type, regionCol] = await Promise.all([
         loadColumn(dataStore.name, source.columns[0]),
         loadColumn(dataStore.name, source.columns[1]),
         loadColumn(dataStore.name, typeColumn),
         regionField ? loadColumn(dataStore.name, regionField) : undefined,
     ]);
-    const labels = typeCol.values;
-    if (!labels) throw new Error(`${typeColumn} is not a categorical column`);
-
-    const request: CrossPcfRequest = {
-        x: numericData(xCol),
-        y: numericData(yCol),
-        type: { codes: codeData(typeCol), nTypes: labels.length },
-        frame,
-        domain: await source.toDomain(frame),
-        rMax: opts.rMax ?? 100,
-        nBins: opts.nBins ?? 20,
-        edgeCorrected: opts.edgeCorrected ?? true,
-    };
-    if (regionCol && source.region !== undefined) {
-        const code = regionCol.values?.indexOf(source.region) ?? -1;
-        if (code < 0) throw new Error(`Region ${source.region} not found in ${regionField}`);
-        request.region = { codes: codeData(regionCol), code };
-    }
-
-    const worker = new Worker(new URL("./crossPcfWorker.ts", import.meta.url), { type: "module" });
-    try {
-        const result = await new Promise<CrossPcfResponse>((resolve, reject) => {
-            opts.signal?.throwIfAborted();
-            opts.signal?.addEventListener("abort", () => reject(opts.signal?.reason), { once: true });
-            worker.onmessage = (e: MessageEvent<{ result?: CrossPcfResponse; error?: string }>) =>
-                e.data.result ? resolve(e.data.result) : reject(new Error(e.data.error));
-            worker.onerror = (e) => reject(new Error(e.message));
-            worker.postMessage(request);
-        });
-        return { ...result, source: source.label, typeColumn, labels, frame };
-    } finally {
-        worker.terminate();
-    }
+    const region = regionCol && source.region !== undefined ? { column: regionCol, value: source.region } : undefined;
+    return runCrossPcf(
+        { x, y, type, region, source, frame },
+        { rMax: opts.rMax ?? 100, nBins: opts.nBins ?? 20, edgeCorrected: opts.edgeCorrected ?? true },
+        opts.signal,
+    );
 }
 
 /** The array DataStore built for a numeric column, whatever its datatype maps to. */
-function numericData(col: { name: string; data?: unknown }): NumericArray {
+export function numericData(col: { name: string; data?: unknown }): NumericArray {
     const { data } = col;
     if (data instanceof Float32Array || data instanceof Int32Array) return data;
     throw new Error(`${col.name} is not a numeric column`);
 }
 
-function codeData(col: { name: string; data?: unknown }): CodeArray {
+export function codeData(col: { name: string; data?: unknown }): CodeArray {
     const { data } = col;
     if (data instanceof Uint8Array || data instanceof Uint16Array) return data;
     throw new Error(`${col.name} is not a categorical column`);
 }
 
-function defaultTypeColumn(dataStore: DataStore): string | undefined {
+/** `regions.default_color` if categorical, else the first text column with 2–256 categories. */
+export function defaultTypeColumn(dataStore: DataStore): string | undefined {
     const isCategorical = (c: { datatype: string; values?: unknown[] } | undefined) =>
         !!c &&
         (c.datatype === "text" || c.datatype === "text16") &&
