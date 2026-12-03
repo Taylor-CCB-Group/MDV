@@ -196,7 +196,11 @@ def can_edit_project(
     if not current_app.config.get("ENABLE_AUTH", False):
         return (True, None)
 
-    ok, reason = is_authenticated(project_id=project_id)
+    try:
+        ok, reason = is_authenticated(project_id=project_id)
+    except Exception as e:
+        logger.warning(f"Could not authenticate user for project {project_id} write check: {e}")
+        return (False, "Project unavailable.")
     if not ok:
         return (False, reason)
     # Imported lazily: permissions imports dbmodels, which needs the optional `app` extra.
@@ -207,7 +211,14 @@ def can_edit_project(
         pid = int(project_id)
     except (ValueError, TypeError):
         return (False, "Invalid project.")
-    if not user_id or not can_edit(project_role(user_id, pid)):
+    if not user_id:
+        return (False, "Write access required for this project.")
+    try:
+        role = project_role(user_id, pid)
+    except Exception as e:
+        logger.warning(f"Could not load role for project {project_id} write check: {e}")
+        return (False, "Project unavailable.")
+    if not can_edit(role):
         return (False, "Write access required for this project.")
     return (True, None)
 

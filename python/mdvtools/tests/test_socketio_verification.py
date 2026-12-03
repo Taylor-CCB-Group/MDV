@@ -560,15 +560,25 @@ def test_viewer_refused_on_all_project_upload_events(tmp_path, event):
     app, project_row, _mdv_project = _build_app(
         tmp_path, enable_auth=True, extensions=[]
     )
-    editor = _add_user(app, project_row, 50, can_write=True)
-    viewer = _add_user(app, project_row, 51, can_write=False)
+    user = _add_user(app, project_row, 50, can_write=True)
     namespace = f"/project/{project_row.id}"
 
-    # Seed an active upload by an editor so query/chunk/end/cancel target real state.
-    editor_client = _sio(app, namespace, editor)
+    # Seed an active upload by the user while an editor, then demote the same user
+    # to Viewer so ownership remains valid and the write-role check is isolated.
+    editor_client = _sio(app, namespace, user)
     assert "upload_start_ack" in _emit(
         editor_client, namespace, "upload_start", {"file_id": "vw-1", **H5AD_FIELDS}
     )
+    editor_client.disconnect(namespace=namespace)
+
+    with app.app_context():
+        membership = UserProject.query.filter_by(
+            user_id=user["id"], project_id=project_row.id
+        ).first()
+        assert membership is not None
+        membership.can_write = False
+        membership.is_owner = False
+        db.session.commit()
 
     payloads = {
         "upload_query": {},
@@ -577,7 +587,7 @@ def test_viewer_refused_on_all_project_upload_events(tmp_path, event):
         "upload_end": {},
         "upload_cancel": {},
     }
-    viewer_client = _sio(app, namespace, viewer)
+    viewer_client = _sio(app, namespace, user)
     assert viewer_client.is_connected(namespace)
     received = _emit(viewer_client, namespace, event, {"file_id": "vw-1", **payloads[event]})
 
@@ -709,8 +719,8 @@ def test_initialize_upload_rejects_conflicting_owner_without_overwriting(tmp_pat
             10,
             "2",
             "application/x-hdf",
-            {"uploader_user_id": 21},
-            expected_uploader_id=21,
+            {"uploader_user_id": 20},
+            expected_uploader_id=20,
         )
 
     with pytest.raises(PermissionError):
@@ -727,3 +737,31 @@ def test_initialize_upload_rejects_conflicting_owner_without_overwriting(tmp_pat
     state = json.loads(_state_file(tmp_path, "race-1").read_text())
     assert state["project_id"] == "1"
     assert state["uploader_user_id"] == 20
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        [RuntimeError("db down")],
+        [{"can_read": True, "can_write": True, "is_owner": False}, RuntimeError("db down")],
+    ],
+)
+def test_chat_request_fails_closed_on_role_lookup_error(tmp_path, side_effect):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=["chat"]
+    )
+    user = _add_user(app, project_row, 53, can_write=True)
+    namespace = f"/project/{project_row.id}"
+    sio_client = _sio(app, namespace, user)
+    assert sio_client.is_connected(namespace)
+
+    bot_calls: list[str] = []
+    with (
+        patch("mdvtools.auth.permissions.project_role", side_effect=side_effect),
+        patch("mdvtools.llm.chat_server_extension.ProjectChat", _fake_chat_bot(bot_calls)),
+    ):
+        res = _emit(sio_client, namespace, "chat_request", {"message": "hi", "id": "r-err"})
+
+    assert "chat_error" in res
+    assert "chat_response" not in res
+    assert bot_calls == []
