@@ -10,7 +10,10 @@ import { measureSpatial, recordSpatialPerf } from "@/react/spatialdata/perf";
 import {
     datasourceRowsByFeatureId,
     getTableRowResolver,
+    planRegionTableRows,
     planTableRows,
+    type RegionTableLink,
+    regionTableLink,
     type TableRowPlan,
 } from "@/react/spatialdata/table_rows";
 
@@ -33,11 +36,17 @@ type DataSourceColumnMetadata = {
 type DataSourceAssociationConfig = {
     columns?: DataSourceColumnMetadata[];
     spatialdata_tables?: SpatialDataTablesMetadata;
+    /** MDV regions: which store each region's rows are drawn from (`all_regions[r].spatial.file`). */
+    regions?: unknown;
 };
 type SpatialDataAssociationKind = "images" | "points" | "labels" | "shapes";
 export type AssociableSpatialElementType = Extract<LayerType, "image" | "points" | "labels" | "shapes">;
 type FillColorAssociableLayerType = Extract<AssociableSpatialElementType, "shapes" | "labels">;
-type AssociatedTableElement = { getObsColumnNames?: () => string[] };
+type AssociatedTableElement = {
+    getObsColumnNames?: () => string[];
+    /** The table's SpatialData annotation attrs (`region`, `region_key`, `instance_key`). */
+    getTableKeys?: () => { instanceKey: string };
+};
 type SpatialDataAssociationSource = {
     getAssociatedTables: (kind: SpatialDataAssociationKind, key: string) => Array<[string, AssociatedTableElement]>;
 };
@@ -57,6 +66,12 @@ type AssociatedElementTable<TDataStore = SpatialDataAwareDataStore> =
           tableName: string;
           dataSourceName: string;
           dataStore: TDataStore;
+          /**
+           * Set when the datasource was found through its regions rather than converter
+           * provenance, with the table's own instance key.
+           */
+          regionLink?: RegionTableLink;
+          instanceKey?: string;
       };
 
 export type TableAssociation =
@@ -101,15 +116,13 @@ export function getShapesTableAssociation(
     };
 }
 
-function associatedSpatialDataTableNames(
+function associatedSpatialDataTables(
     spatialData: SpatialDataAssociationSource | undefined,
     elementType: AssociableSpatialElementType,
     elementKey: string | undefined,
-): string[] {
+): Array<[string, AssociatedTableElement]> {
     if (!spatialData || !elementKey) return [];
-    return spatialData
-        .getAssociatedTables(spatialDataAssociationKind(elementType), elementKey)
-        .map(([tableName]) => tableName);
+    return spatialData.getAssociatedTables(spatialDataAssociationKind(elementType), elementKey);
 }
 
 function spatialDataAssociationKind(elementType: AssociableSpatialElementType): SpatialDataAssociationKind {
@@ -161,28 +174,58 @@ function tableNamesForDataSource<TDataStore>(dataSource: DataSourceAssociationCa
     return Array.from(names);
 }
 
+/**
+ * The table annotating an element (by the store's SpatialData attrs) and the datasource holding
+ * its rows: one named after it or carrying the converter's provenance for it, else one whose
+ * regions are drawn from this store (`spatialDataName`, `region.spatial.file`).
+ */
 export function resolveAssociatedElementTable<TDataStore>({
     spatialData,
     elementType,
     elementKey,
     dataSources,
+    spatialDataName,
 }: {
     spatialData: SpatialDataAssociationSource | undefined;
     elementType: AssociableSpatialElementType;
     elementKey: string | undefined;
     dataSources: DataSourceAssociationCandidate<TDataStore>[];
+    spatialDataName?: string;
 }): AssociatedElementTable<TDataStore> {
-    const tableNames = associatedSpatialDataTableNames(spatialData, elementType, elementKey);
-    if (tableNames.length === 0) return { status: "none" };
-    if (tableNames.length > 1) return { status: "ambiguous", tableNames };
+    const tables = associatedSpatialDataTables(spatialData, elementType, elementKey);
+    const tableNames = tables.map(([tableName]) => tableName);
+    if (tables.length === 0) return { status: "none" };
+    if (tables.length > 1) return { status: "ambiguous", tableNames };
 
-    const tableName = tableNames[0];
+    const [tableName, tableElement] = tables[0];
     const matchingDataSources = dataSources.filter((dataSource) => {
         if (dataSource.name === tableName) return true;
         return tableNamesForDataSource(dataSource).includes(tableName);
     });
 
-    if (matchingDataSources.length === 0) return { status: "none" };
+    if (matchingDataSources.length === 0) {
+        const linked = dataSources.flatMap((dataSource) => {
+            const regionLink = regionTableLink(dataSource.dataStore.config?.regions, spatialDataName);
+            return regionLink ? [{ dataSource, regionLink }] : [];
+        });
+        if (linked.length > 1) {
+            return {
+                status: "ambiguous",
+                tableNames,
+                dataSourceNames: linked.map(({ dataSource }) => dataSource.name),
+            };
+        }
+        const [match] = linked;
+        if (!match) return { status: "none" };
+        return {
+            status: "resolved",
+            tableName,
+            dataSourceName: match.dataSource.name,
+            dataStore: match.dataSource.dataStore,
+            regionLink: match.regionLink,
+            instanceKey: tableElement.getTableKeys?.().instanceKey || undefined,
+        };
+    }
     if (matchingDataSources.length > 1) {
         return {
             status: "ambiguous",
@@ -550,6 +593,8 @@ export function useElementTableAssociation(
     elementType: AssociableSpatialElementType | undefined,
     elementKey: string | undefined,
     dataSources: AssociatedDataSource[],
+    /** The store on the canvas, as `region.spatial.file` names it. */
+    spatialDataName?: string,
 ): TableAssociation {
     const elementKeys = useMemo(
         () => (elementType === "shapes" && elementKey ? [elementKey] : []),
@@ -562,6 +607,7 @@ export function useElementTableAssociation(
         elementType,
         elementKey,
         dataSources,
+        spatialDataName,
     });
     if (table.status === "ambiguous") return { status: "ambiguous" };
     if (table.status !== "resolved") return NO_TABLE_ASSOCIATION;
@@ -773,7 +819,7 @@ function getRowKeyColumnsByDataSource(
     const columnsByDataSource: Record<string, Set<string>> = {};
     for (const [associationKey, plan] of Object.entries(rowPlanByAssociationKey)) {
         const table = tableByAssociationKey[associationKey];
-        if (plan.kind !== "value" || table?.status !== "resolved") continue;
+        if ((plan.kind !== "value" && plan.kind !== "regions") || table?.status !== "resolved") continue;
         columnsByDataSource[table.dataSourceName] ??= new Set();
         for (const column of plan.columns) columnsByDataSource[table.dataSourceName]?.add(column);
     }
@@ -828,6 +874,7 @@ export function useAssociatedShapesLayerInputs(
                     elementType: "shapes",
                     elementKey,
                     dataSources,
+                    spatialDataName,
                 }),
             ]);
         }
@@ -839,16 +886,19 @@ export function useAssociatedShapesLayerInputs(
                     elementType: "labels",
                     elementKey,
                     dataSources,
+                    spatialDataName,
                 }),
             ]);
         }
         return Object.fromEntries(entries);
-    }, [spatialData, shapeKeys, labelKeys, dataSources]);
+    }, [spatialData, shapeKeys, labelKeys, dataSources, spatialDataName]);
     const rowPlanByAssociationKey = useMemo(() => {
         const entries: Array<[string, TableRowPlan]> = [];
         for (const [associationKey, table] of Object.entries(tableByAssociationKey)) {
             if (table.status !== "resolved") continue;
-            const plan = planTableRows(table.dataStore.config.spatialdata_tables, table.tableName, spatialDataName);
+            const plan = table.regionLink
+                ? planRegionTableRows(table.regionLink, table.instanceKey, Object.keys(table.dataStore.columnIndex))
+                : planTableRows(table.dataStore.config.spatialdata_tables, table.tableName, spatialDataName);
             if (plan.kind === "unresolved") {
                 console.warn(`No DataStore rows for ${associationKey} in '${table.dataSourceName}': ${plan.reason}`);
             }

@@ -79,7 +79,7 @@ import {
     numberedDefaultName,
     renderStackEntryDisplayName,
 } from "@/react/spatialdata/render_stack_display";
-import { useChartSpatialData } from "@/react/spatialdata/shared_spatial_data";
+import { useChartSpatialData, useChartSpatialDataName } from "@/react/spatialdata/shared_spatial_data";
 import { useElementTableAssociation } from "@/react/spatialdata/table_association";
 import { useChart, useDataStore } from "../context";
 import { useChartManager, useConfig, useDataSources } from "../hooks";
@@ -251,11 +251,13 @@ const LayerDetails = observer(function LayerDetails({ entryId }: { entryId: stri
     const { entry, layer, patchLayer } = useRenderStackEntry(entryId);
     const spatialElementType = entry?.kind === "spatial" ? entry.source.elementType : undefined;
     const spatialElementKey = entry?.kind === "spatial" ? entry.source.elementKey : undefined;
+    const spatialDataName = useChartSpatialDataName();
     const tableAssociation = useElementTableAssociation(
         spatialData ?? undefined,
         spatialElementType,
         spatialElementKey,
         dataSources,
+        spatialDataName,
     );
     const tableDataStore =
         tableAssociation.status === "resolved"

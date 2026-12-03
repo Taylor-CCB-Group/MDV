@@ -21,6 +21,7 @@ import type { SpatialDataMdvReactConfig } from "../components/SpatialDataMDVReac
 import { getFieldColor } from "../fieldColorManager";
 import { useChartID, useConfig, useDataSources } from "../hooks";
 import { mdvFieldSpecsOf } from "../spatialdata/field_spec_projection";
+import { useChartSpatialDataName } from "../spatialdata/shared_spatial_data";
 import { resolveAssociatedElementTable, useDataStoreFilterVersion } from "../spatialdata/table_association";
 
 /** The cells of a grid by a layer's fill colour, and the copy of the layer each draws. */
@@ -63,12 +64,13 @@ export function useLayerFillGridCells(spatialData: SpatialData | undefined): Lay
     const names = spec ? flattenFields(spec) : fallbackColumn ? [fallbackColumn] : [];
     const namesKey = names.join("\u0000");
 
+    const spatialDataName = useChartSpatialDataName();
     const table = useMemo(
         () =>
             elementType
-                ? resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources })
+                ? resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources, spatialDataName })
                 : undefined,
-        [spatialData, elementType, elementKey, dataSources],
+        [spatialData, elementType, elementKey, dataSources, spatialDataName],
     );
     const dataStore = table?.status === "resolved" ? table.dataStore : undefined;
 
