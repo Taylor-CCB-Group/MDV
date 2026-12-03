@@ -90,11 +90,15 @@ describe("DebugJsonDialogComponent", () => {
         expect(screen.getByText("Charts (1)")).toBeTruthy();
         expect(screen.getByText("Datasources (1)")).toBeTruthy();
         expect(screen.getByText("scatter_plot v2")).toBeTruthy();
-        expect(screen.getByText("cells")).toBeTruthy();
+        // the datasource is named in Validation issues, and in Data quality, which opens to list its issues
+        expect(screen.getAllByText("cells")).toHaveLength(2);
+        expect(screen.getByRole("button", { name: "Data quality", hidden: true }).getAttribute("aria-expanded")).toBe(
+            "true",
+        );
         expect(screen.getByText("param.0 (invalid_type)")).toBeTruthy();
         expect(screen.getByText("Expected numeric column")).toBeTruthy();
-        expect(screen.getByText("columns.2.datatype")).toBeTruthy();
-        expect(screen.getByText("Required")).toBeTruthy();
+        expect(screen.getAllByText("columns.2.datatype")).toHaveLength(2);
+        expect(screen.getAllByText("Required")).toHaveLength(2);
         expect(screen.getAllByText("Raw config")).toHaveLength(2);
         expect(screen.getByText("Details")).toBeTruthy();
 
@@ -208,9 +212,8 @@ describe("DebugJsonDialogComponent", () => {
             render(<DebugJsonDialogComponent json={json} showValidationSection />);
 
             const headings = screen.getAllByRole("heading", { level: 3, hidden: true }).map((h) => h.textContent);
-            expect(headings[0]).toBe("Preferences");
-            expect(headings[1]).toBe("Debug and diagnostics");
-            expect(headings.indexOf("buildInfo")).toBeGreaterThan(1);
+            expect(headings.slice(0, 3)).toEqual(["Preferences", "Data quality", "Debug and diagnostics"]);
+            expect(headings.indexOf("buildInfo")).toBeGreaterThan(2);
         });
 
         test("shows a chart's config whole, open, after its status", async () => {

@@ -19,7 +19,7 @@ import { ChartProvider } from "../context";
 import { useChartManager } from "../hooks";
 import BrowserSettingsSection, { browserSettingMatchesQuery } from "./BrowserSettingsSection";
 import CustomTooltip from "./CustomTooltip";
-import { DataQualitySection, useHasSpatialStores } from "./DataQualitySection";
+import { DataQualitySection } from "./DataQualitySection";
 import { filterJSON, filterJsonSection, type JsonSection, matchesQuery, splitJsonSections } from "./debugDialogSearch";
 import { AbstractComponent, collectDisposers } from "./SettingsDialogComponent";
 
@@ -412,6 +412,10 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
     // If there are validation issues when the dialog opens, lead with them instead of Preferences. Captured once,
     // so that clearing the findings doesn't rearrange the dialog under the user.
     const [showFindingsFirst] = useState(() => showValidationSection && Boolean(validationFindings?.hasAny));
+    // Likewise open Data quality when a datasource has issues: it lists them for the researcher.
+    const [showDataQualityOpen] = useState(
+        () => Object.keys(validationFindings?.snapshot.datasources ?? {}).length > 0,
+    );
     const injectFaultAndReload = (mode: DataLoaderFaultMode) => {
         if (setDataLoaderFaultMode(mode)) {
             window.location.reload();
@@ -431,11 +435,13 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
     // a chart's dialog is about that chart; the project-wide sections are in the main Settings dialog
     const showBrowserSettings = !chart && listedBrowserSettings.length > 0;
     const showTechnicalSettings = filteredTechnicalSettings.length > 0;
-    const hasSpatialStores = useHasSpatialStores();
     const showDataQuality =
         !chart &&
-        hasSpatialStores &&
-        matchesQuery(query, DATA_QUALITY_TITLE, "SpatialData store issues pyramid chunks length unit dismissed");
+        matchesQuery(
+            query,
+            DATA_QUALITY_TITLE,
+            "datasource columns values labels SpatialData store issues pyramid chunks length unit dismissed",
+        );
     const showDebugGroup =
         !chart && (showReport || showFaultInjection || showValidation || filteredJsonSections.length > 0);
     const nothingMatches =
@@ -519,7 +525,12 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
                 </DebugSection>
             )}
             {showDataQuality && (
-                <DebugSection id="data-quality" title={DATA_QUALITY_TITLE} {...sectionProps}>
+                <DebugSection
+                    id="data-quality"
+                    title={DATA_QUALITY_TITLE}
+                    defaultExpanded={showDataQualityOpen}
+                    {...sectionProps}
+                >
                     <DataQualitySection />
                 </DebugSection>
             )}

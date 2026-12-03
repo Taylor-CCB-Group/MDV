@@ -2,6 +2,8 @@ import { z } from "zod/v4";
 // @ts-expect-error - currently the way we use from node won't resolve without this
 import { DataTypeSchema } from "./ChartConfigSchema.ts";
 
+const CATEGORICAL_DATATYPES: ReadonlySet<string> = new Set(["text", "text16", "multitext"]);
+
 // Column schema for datasource columns
 export const DataSourceColumnSchema = z
     .object({
@@ -59,6 +61,17 @@ export const DataSourceColumnSchema = z
         subgroup: z.string().optional().describe("Subgroup identifier for rows-as-columns queries"),
         sgindex: z.string().optional().describe("Unique identifier for rows-as-columns data"),
         sgtype: z.string().optional().describe("Data type for rows-as-columns (e.g., 'sparse')"),
+    })
+    .superRefine((column, ctx) => {
+        // A categorical column's data are codes into `values`: without the list there is nothing to show.
+        // A column given with its data as a plain array is the exception: the labels are worked out from it.
+        if (CATEGORICAL_DATATYPES.has(column.datatype) && !column.values && !Array.isArray(column.data)) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["values"],
+                message: `Column '${column.field}' is ${column.datatype} but has no values list, so its categories have no labels`,
+            });
+        }
     })
     .describe("Configuration for a single column in a datasource, defining its properties, data type, and behavior");
 
