@@ -1,14 +1,14 @@
 /**
- * Resize-driven column count and viewport-fill detection for chart-array grid mode.
- * Prototype implementation — likely to be replaced or simplified when layout becomes user-configurable.
+ * Resize-driven column count and viewport-fill detection for chart-array grid mode, following the
+ * chart's layout options (`grid_layout`).
  */
 import { type RefObject, useLayoutEffect, useState } from "react";
+import type { ChartGridLayout } from "@/charts/schemas/ChartConfigSchema";
 import {
+    arrangeChartArray,
     type ChartArrayCellSize,
     type ChartArrayLayoutMode,
-    chartArrayCellSize,
-    chooseChartArrayGrid,
-    readChartArraySizingFromRoot,
+    measureChartArrayArea,
 } from "../components/chartArrayLayoutUtils";
 
 export type ChartArrayLayoutGeometry = {
@@ -28,8 +28,11 @@ export function useChartArrayLayoutGeometry(
     layoutRootRef: RefObject<HTMLDivElement | null>,
     cellCount: number,
     layoutMode: ChartArrayLayoutMode,
+    layout?: ChartGridLayout | null,
 ): ChartArrayLayoutGeometry {
     const [geometry, setGeometry] = useState(DEFAULT_GEOMETRY);
+    // by value: the options are a config object, replaced or edited in place
+    const { columns, aspect_ratio, min_size, gap } = layout ?? {};
 
     useLayoutEffect(() => {
         if (layoutMode !== "grid" || cellCount === 0) {
@@ -46,16 +49,12 @@ export function useChartArrayLayoutGeometry(
             const scrollRoot = root?.parentElement;
             if (!root || !scrollRoot) return;
 
-            const sizing = readChartArraySizingFromRoot(root);
-            // client sizes are rounded, possibly up: cells sized from them could overflow and wrap
-            const width = Math.min(root.clientWidth, root.getBoundingClientRect().width);
-            const height = Math.min(scrollRoot.clientHeight, scrollRoot.getBoundingClientRect().height);
-            const innerWidth = Math.max(0, width - sizing.paddingX);
-            const innerHeight = Math.max(0, height - sizing.paddingY);
-            const choice = chooseChartArrayGrid(cellCount, innerWidth, innerHeight, sizing);
+            const { innerWidth, innerHeight, sizing } = measureChartArrayArea(root, scrollRoot);
             // the chart's own window: a popped-out chart may be on a screen of another density
             const pixelRatio = root.ownerDocument.defaultView?.devicePixelRatio ?? 1;
-            const cellSize = chartArrayCellSize(cellCount, choice, innerWidth, innerHeight, pixelRatio, sizing);
+            const options = { columns, aspect_ratio, min_size, gap };
+            const choice = arrangeChartArray(cellCount, innerWidth, innerHeight, pixelRatio, sizing, options);
+            const { cellSize } = choice;
             setGeometry((previous) =>
                 previous.gridColumns === choice.columns &&
                 previous.gridFillsViewport === choice.fillsViewport &&
@@ -110,7 +109,7 @@ export function useChartArrayLayoutGeometry(
             pixelRatioQuery?.removeEventListener("change", onPixelRatioChange);
             window.removeEventListener("resize", measure);
         };
-    }, [layoutRootRef, cellCount, layoutMode]);
+    }, [layoutRootRef, cellCount, layoutMode, columns, aspect_ratio, min_size, gap]);
 
     if (layoutMode !== "grid") {
         return DEFAULT_GEOMETRY;

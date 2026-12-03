@@ -1,3 +1,4 @@
+import type { ChartGridLayout } from "@/charts/schemas/ChartConfigSchema";
 import type { FieldSpecs } from "@/lib/columnTypeHelpers";
 import { g } from "@/lib/utils";
 import { availableColorGridSplit, type ColumnTypes } from "../colorFields";
@@ -13,6 +14,7 @@ import {
     supportsColorGridMode,
 } from "./colorGridUtils";
 import { supportsDensityGridMode } from "./densityGridUtils";
+import { getGridLayoutSetting } from "./settings-widgets/gridLayout";
 
 /**
  * In a grid with a cell per category: whether each cell also shows the other categories, dimmed
@@ -56,6 +58,7 @@ type ScatterGridSettingsConfig = {
     grid?: { by: string; split?: string; hide_empty?: boolean } | null;
     color_fields?: FieldSpecs;
     grey_other_categories?: boolean | null;
+    grid_layout?: ChartGridLayout | null;
 };
 
 /**
@@ -81,9 +84,13 @@ export function setScatterGrid(config: ScatterGridSettingsConfig, value: string)
 /**
  * The deck scatter plot's grid settings: one view, a cell per density field (charts that draw
  * density), or a grid of the colour: a cell per colour column, or per category of a categorical
- * colour column. Options for the grid's layout belong here as they come.
+ * colour column, laid out as its layout widget says (with a preview of the grid in `content`).
  */
-export function getScatterGridSettingsFolder(config: ScatterGridSettingsConfig, columns: ColumnTypes) {
+export function getScatterGridSettingsFolder(
+    config: ScatterGridSettingsConfig,
+    columns: ColumnTypes,
+    content?: () => HTMLElement | undefined,
+) {
     return g({
         type: "folder",
         label: "Grid",
@@ -107,6 +114,7 @@ export function getScatterGridSettingsFolder(config: ScatterGridSettingsConfig, 
                 },
                 func: (value: string) => setScatterGrid(config, value),
             }),
+            getGridLayoutSetting(config, content),
             getGreyOtherCategoriesSetting(config),
             getHideEmptyCellsSetting(config),
         ],

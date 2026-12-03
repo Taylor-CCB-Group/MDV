@@ -203,8 +203,42 @@ const ContourVisualConfigSchema = z
     .describe("Visual contour configuration shared by density-style charts");
 
 /**
- * Draw a chart as a grid of small multiples, one cell per value of a property of its config.
- * Layout options (cell size, columns) belong here too; for now the defaults apply.
+ * How a chart's grid of small multiples is laid out, whatever makes its cells. Each option left out
+ * takes `ChartArrayLayout`'s default. A chart setting rather than part of `grid`, so it outlasts
+ * turning the grid off and on, and changing what makes the cells.
+ */
+export const ChartGridLayoutSchema = z
+    .object({
+        columns: z
+            .number()
+            .int()
+            .min(1)
+            .max(64)
+            .optional()
+            .describe("A fixed number of columns (fewer when there are fewer cells); left out, as many as suit"),
+        aspect_ratio: z
+            .number()
+            .min(0.1)
+            .max(10)
+            .optional()
+            .describe(
+                "Cell width over height, kept whatever the panel's shape; left out, cells fill the panel when they all fit, and are square when they scroll",
+            ),
+        min_size: z
+            .number()
+            .min(60)
+            .max(2000)
+            .optional()
+            .describe("The smallest a cell gets, in CSS pixels, before the grid wraps or scrolls (default 260)"),
+        gap: z.number().min(0).max(64).optional().describe("Space between cells, in CSS pixels (default 8)"),
+    })
+    .describe("Layout of a chart's grid of cells: columns, cell shape, smallest cell size and spacing");
+
+export type ChartGridLayout = z.infer<typeof ChartGridLayoutSchema>;
+
+/**
+ * Draw a chart as a grid of small multiples, one cell per value of a property of its config. How
+ * the cells are laid out is `grid_layout` (`ChartGridLayoutSchema`), beside it.
  */
 export function chartGridConfigSchema<const T extends readonly [string, ...string[]]>(props: T) {
     return z
@@ -350,6 +384,7 @@ const DeckScatterSharedConfigSchema = BaseConfigSchema.extend({
         'Columns the points are coloured by: one view by the first, or a grid of them (`grid.by: "color_fields"`). Replaces `color_by`, which older configs have instead',
     ),
     grid: DeckScatterGridConfigSchema.nullable().optional(),
+    grid_layout: ChartGridLayoutSchema.nullable().optional(),
     course_radius: z.number().positive().optional().describe("Coarse multiplier applied to the scatter point radius"),
     radius: z.number().nonnegative().optional().describe("Scatter point radius"),
     opacity: z.number().min(0).max(1).optional().describe("Scatter point opacity"),
@@ -657,6 +692,7 @@ export const MultiLineReactConfigSchema = BaseConfigSchema.extend({
         .nullable()
         .optional()
         .describe("Several values are drawn a cell per value whatever this is; it chooses the layout"),
+    grid_layout: ChartGridLayoutSchema.nullable().optional(),
     share_x: z.boolean().optional().describe("One x scale for every cell, for values in comparable units"),
     brush: z
         .record(z.string(), z.tuple([z.number(), z.number()]))

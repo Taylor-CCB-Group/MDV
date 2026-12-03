@@ -1,5 +1,6 @@
 import type { BaseConfig } from "@/charts/BaseChart";
 import type { FieldName, Quantiles } from "@/charts/charts";
+import type { ChartGridLayout } from "@/charts/schemas/ChartConfigSchema";
 import { type FieldSpecs, flattenFields } from "@/lib/columnTypeHelpers";
 import type { AxisConfig } from "@/react/scatter_state";
 
@@ -34,6 +35,8 @@ export type MultiLineConfig = BaseConfig & {
      * same as `{ by: "values" }`. `"categories"` (a cell per category, a line per value) is to come.
      */
     grid: MultiLineGridConfig | null;
+    /** How the cells are laid out; null for the defaults (and keeps the key observable). */
+    grid_layout: ChartGridLayout | null;
     /** One x scale for every cell, for values in comparable units (z-scores); otherwise one per cell. */
     share_x: boolean;
     /** One row per category, each scaled to its own height, instead of overlaid lines. */
@@ -135,6 +138,7 @@ export function adaptMultiLineConfig(original: SavedMultiLineConfig): MultiLineC
                   : null,
         values,
         grid: original.grid?.by === "values" ? { by: "values" } : null,
+        grid_layout: original.grid_layout ?? null,
         share_x: original.share_x ?? false,
         stacked,
         fill: original.fill ?? false,

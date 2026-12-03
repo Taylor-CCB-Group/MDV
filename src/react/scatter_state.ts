@@ -5,6 +5,7 @@ import type { Matrix4 } from "@math.gl/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BaseConfig } from "@/charts/BaseChart";
 import type { ColumnName, DataColumn, DataType } from "@/charts/charts";
+import type { ChartGridLayout } from "@/charts/schemas/ChartConfigSchema";
 import type { FieldSpec, FieldSpecs } from "@/lib/columnTypeHelpers";
 import { isDatatypeCategorical } from "@/lib/utils";
 import { escapeHtml } from "@/utilities/Utilities";
@@ -98,6 +99,8 @@ export type ScatterPlotConfig = {
     crosshair?: boolean | null;
     /** In a grid by category: also draw the other categories, dimmed, in each cell. null keeps the key observable. */
     grey_other_categories?: boolean | null;
+    /** How a grid's cells are laid out; null for the defaults, and keeps the key observable. */
+    grid_layout?: ChartGridLayout | null;
     point_shape: "circle" | "square" | "gaussian";
     /** 2D only; absent is `equal`. See `AxisScaling`. */
     axis_scaling?: AxisScaling;

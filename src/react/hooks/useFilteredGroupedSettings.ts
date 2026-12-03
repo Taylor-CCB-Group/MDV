@@ -15,7 +15,7 @@ function stampStableIds(specs: StableGuiSpec[], parentPath = "") {
     });
 }
 
-function filterSettingsByLabel(specs: StableGuiSpec[], searchTerm: string): StableGuiSpec[] {
+export function filterSettingsByLabel(specs: StableGuiSpec[], searchTerm: string): StableGuiSpec[] {
     const query = searchTerm.trim().toLowerCase();
     if (!query) return specs;
 
@@ -23,8 +23,9 @@ function filterSettingsByLabel(specs: StableGuiSpec[], searchTerm: string): Stab
         const labelMatches = spec.label.toLowerCase().includes(query);
 
         if (spec.type !== "folder") {
-            // Include the setting only if the label matches
-            if (labelMatches) acc.push(spec);
+            // Include the setting only if its label, or one of its search terms, matches
+            const termMatches = spec.searchTerms?.some((term) => term.toLowerCase().includes(query));
+            if (labelMatches || termMatches) acc.push(spec);
             return acc;
         }
 

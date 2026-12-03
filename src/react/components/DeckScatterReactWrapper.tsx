@@ -84,6 +84,7 @@ function adaptConfig(originalConfig: DeckScatterConfig) {
     // and the crosshair, which is on unless turned off
     config.crosshair = config.crosshair ?? null;
     config.grey_other_categories = config.grey_other_categories ?? null;
+    config.grid_layout = config.grid_layout ?? null;
     // charts saved before this setting kept both axes at one scale
     if (config.dimension !== "3d") config.axis_scaling = config.axis_scaling ?? "equal";
     else {
@@ -392,7 +393,7 @@ export class DeckScatterReact extends BaseReactChart<DeckScatterConfig> {
                 }),
             );
             settings.push(getCrosshairSetting(c));
-            settings.push(getScatterGridSettingsFolder(c, this.dataStore));
+            settings.push(getScatterGridSettingsFolder(c, this.dataStore, () => this.contentDiv));
         } else {
             settings.push(...this.get3DSettings(c));
         }

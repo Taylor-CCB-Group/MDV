@@ -44,23 +44,43 @@ import { getCategorySelectionDropdownKey } from "./categorySelectionUtils";
 import { withColorColumn, withOtherGridColumns } from "./colorGridUtils";
 import ErrorComponentReactWrapper from "./ErrorComponentReactWrapper";
 import GridByControl from "./GridByControl";
+import GridLayoutWidget from "./settings-widgets/GridLayoutWidget";
 
 const SettingsSearchContext = createContext("");
 const SEARCH_HINT_DURATION_MS = 4000;
 
-export const MLabel = observer(({ props }: { props: AnyGuiSpec; htmlFor?: string }) => (
-    <Typography fontSize="small" sx={{ alignSelf: "center", justifySelf: "end", textAlign: "right", paddingRight: 2 }}>
-        {props.label}
-        {/* <em className="opacity-30"> ({props.type})</em> */}
-    </Typography>
-    // todo fix justifySelf - it's not working as expected
-    // <FormControlLabel
-    //     sx={{ justifySelf: "right" }}
-    //     control={<Typography>{props.label}</Typography>}
-    //     label=""
-    //     htmlFor={htmlFor}
-    // />
-));
+/**
+ * Where a setting's label goes. Most sit in a narrow column beside their control, right-aligned;
+ * a label too long for that column would wrap a word or two a line, so it goes above the control
+ * instead, or, for a checkbox, after the checkbox, in the controls' column.
+ */
+type LabelPlacement = "beside" | "above" | "after";
+
+/** Labels longer than this many characters wrap to three or more lines beside their control. */
+const LONG_LABEL_LENGTH = 30;
+
+export function labelPlacementFor(spec: Pick<AnyGuiSpec, "type" | "label">): LabelPlacement {
+    if (spec.label.length <= LONG_LABEL_LENGTH) return "beside";
+    return spec.type === "check" ? "after" : "above";
+}
+
+const LabelPlacementContext = createContext<LabelPlacement>("beside");
+
+export const MLabel = observer(({ props }: { props: AnyGuiSpec; htmlFor?: string }) => {
+    const above = useContext(LabelPlacementContext) === "above";
+    return (
+        <Typography
+            fontSize="small"
+            sx={
+                above
+                    ? { paddingBottom: 0.5 }
+                    : { alignSelf: "center", justifySelf: "end", textAlign: "right", paddingRight: 2 }
+            }
+        >
+            {props.label}
+        </Typography>
+    );
+});
 
 const TextComponent = ({ props }: { props: GuiSpec<"text"> }) => (
     <>
@@ -624,9 +644,9 @@ const CategorySelectionSettingGui = observer(({ props }: { props: CategorySelect
 });
 // removed unused DropdownComponent...
 
-const CheckboxComponent = ({ props }: { props: GuiSpec<"check"> }) => (
-    <>
-        <MLabel props={props} />
+const CheckboxComponent = ({ props }: { props: GuiSpec<"check"> }) => {
+    const placement = useContext(LabelPlacementContext);
+    const checkbox = (
         <Checkbox
             checked={props.current_value || false}
             onChange={action((e) => {
@@ -637,8 +657,27 @@ const CheckboxComponent = ({ props }: { props: GuiSpec<"check"> }) => (
             disableRipple
             sx={{ padding: 0 }}
         />
-    </>
-);
+    );
+    if (placement !== "after") {
+        return (
+            <>
+                <MLabel props={props} />
+                {checkbox}
+            </>
+        );
+    }
+    return (
+        <>
+            <span />
+            <FormControlLabel
+                control={checkbox}
+                label={props.label}
+                slotProps={{ typography: { fontSize: "small" } }}
+                sx={{ marginX: 0, gap: 1, alignItems: "flex-start", "& .MuiCheckbox-root": { marginTop: "1px" } }}
+            />
+        </>
+    );
+};
 
 const RadioButtonComponent = ({ props }: { props: GuiSpec<"radiobuttons"> }) => {
     const choices = useMemo(() => props.choices?.map((v) => ({ v, id: uuid() })) || [], [props.choices]);
@@ -999,6 +1038,8 @@ const Components: {
     folder: observer(FolderComponent),
     column: ColumnSelectionSettingGui,
     multicolumn: ColumnSelectionSettingGui,
+    // settings widgets (see `SettingsWidget`)
+    grid_layout: GridLayoutWidget,
 } as const;
 
 // how close is this to something we could use from AddChartDialog?
@@ -1024,21 +1065,29 @@ export const AbstractComponent = observer(({ props }: { props: AnyGuiSpec | GuiS
             </div>
         );
     }
+    const placement = labelPlacementFor(props);
     return (
-        <div className="grid p-2 pr-4 justify-items-start" style={{ gridTemplateColumns: "1fr 2fr" }}>
-            <ErrorBoundary
-                FallbackComponent={({ error }) => (
-                    <div className="col-span-3 w-full">
-                        <ErrorComponentReactWrapper
-                            error={{ message: error.message, stack: error.stack }}
-                            extraMetaData={props}
-                            title={`Error displaying '${props.label}'. Click to view details`}
-                        />
-                    </div>
-                )}
-            >
-                <Component props={props} />
-            </ErrorBoundary>
+        <div
+            className={
+                placement === "above" ? "flex flex-col items-stretch p-2 pr-4" : "grid p-2 pr-4 justify-items-start"
+            }
+            style={placement === "above" ? undefined : { gridTemplateColumns: "1fr 2fr" }}
+        >
+            <LabelPlacementContext.Provider value={placement}>
+                <ErrorBoundary
+                    FallbackComponent={({ error }) => (
+                        <div className="col-span-3 w-full">
+                            <ErrorComponentReactWrapper
+                                error={{ message: error.message, stack: error.stack }}
+                                extraMetaData={props}
+                                title={`Error displaying '${props.label}'. Click to view details`}
+                            />
+                        </div>
+                    )}
+                >
+                    <Component props={props} />
+                </ErrorBoundary>
+            </LabelPlacementContext.Provider>
         </div>
     );
 });

@@ -156,20 +156,39 @@ These are the unexpected consequences to check before generalising.
   chart div directly (`BaseChart.setSize(w, h)`) bypasses gridstack and leaves the chart
   overflowing its slot; cells must take their size from the layout, not the other way round.
 
-## Display options (follow-up, #704)
+## Display options (#704)
 
-Every grid takes `ChartArrayLayout`'s defaults today: cells at least 260px wide, square unless
-they fill the panel, as many columns as fit, and one scrolling page. Wanted, in the `grid` config
-(where `ChartGridConfigSchema` already says layout options belong), shared by every chart:
+By default a grid takes `ChartArrayLayout`'s choices: cells at least 260px, filling the panel
+when they all fit and square when they scroll, as many columns as suit, and one scrolling page.
 
-- **Element sizes**: a cell size (or minimum width) and aspect ratio, and/or a fixed number of
-  columns, so a dozen marker cells can match the size of the single charts they replace.
+**Element sizes** are a chart's `grid_layout` (`ChartGridLayoutSchema`), shared by every chart
+that draws through `ChartArrayLayout` (the deck scatter plot, SpatialData and multi-line charts):
+
+- `columns`: a fixed number of columns (no more than there are cells); the rows fill the panel
+  unless they would be shorter than the smallest cell, or than the cells are wide, and then scroll.
+- `aspect_ratio`: cells keep this shape, as large as fits, centred in the panel; they scroll once
+  that is smaller than the smallest cell, or, with fixed columns, once the rows don't fit.
+- `min_size`: the smallest a cell gets before the grid wraps or scrolls (260px).
+- `gap`: the space between cells (8px).
+
+It is a chart setting beside `grid` rather than inside it, like `grey_other_categories`, so it
+outlasts turning the grid off and on (the toolbar's grid button) and changing what makes the
+cells. Sizes are still snapped to whole device pixels (`chartArrayCellSize`).
+
+Its control is the first **settings widget**: a `GuiSpec` type (`grid_layout`) whose
+`current_value` is the whole options object, drawn as one card (`SettingsWidget`) with its own
+controls, a reset, and a preview of the chart's own grid area and cell count laid out with the
+options being edited (`readChartArrayPreviewSource`). A widget reads the live config through a
+getter, so other edits show in it, and names its inner controls in `searchTerms` for the settings
+search. Other bundles of related settings (axes, legends) could follow the same pattern.
+
+Still to come:
+
 - **Pagination**: a page of cells at a time, as an alternative to scrolling. It bounds how many
   cells are mounted, loaded (#693) and computed, which matters for a grid over hundreds of
-  values, and gives export a natural unit (this page, or every page).
-
-Both change how many cells are in view, so `visibleCellIndices`, the lazy loading window and
-export should all follow the page rather than the scroll position when paging is on.
+  values, and gives export a natural unit (this page, or every page). It changes how many cells
+  are in view, so `visibleCellIndices`, the lazy loading window and export should all follow the
+  page rather than the scroll position when paging is on.
 
 ## Suggested order
 
