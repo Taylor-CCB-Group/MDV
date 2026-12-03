@@ -1,5 +1,5 @@
 import { type RenderStack, walkRenderStackEntries } from "@spatialdata/layers";
-import type { SpatialDataGridConfig } from "@/charts/schemas/ChartConfigSchema";
+import type { ChartGridLayout, SpatialDataGridConfig } from "@/charts/schemas/ChartConfigSchema";
 import type { FieldSpecs } from "@/lib/columnTypeHelpers";
 import { g } from "@/lib/utils";
 import { renderStackEntryDisplayName } from "@/react/spatialdata/render_stack_display";
@@ -19,6 +19,7 @@ import {
 } from "./colorGridUtils";
 import { fillColumnName, layerFillGridChoice, layerFillGridChoices, layerFillGridConfig } from "./layerFillGridUtils";
 import { getGreyOtherCategoriesSetting, getHideEmptyCellsSetting } from "./scatterGridSettings";
+import { getGridLayoutSetting } from "./settings-widgets/gridLayout";
 
 /** A cell of a SpatialData chart drawn with a cell per region: the region and where its store is. */
 export type SpatialRegionCell = ChartArrayCell & {
@@ -104,6 +105,7 @@ type SpatialDataGridSettingsConfig = {
     renderStack?: RenderStack;
     color_fields?: FieldSpecs;
     grey_other_categories?: boolean | null;
+    grid_layout?: ChartGridLayout | null;
 };
 
 /**
@@ -170,11 +172,13 @@ export function setSpatialDataGrid(config: SpatialDataGridSettingsConfig, value:
  * The SpatialData chart's grid settings: one view, or a grid (`spatialDataGridChoices`). The
  * layers' splits are read each time the choices are (`getLayerGridSplit`), as the dialog outlives
  * a change of region, whose table may type a column otherwise; undefined still offers every layer.
+ * The layout widget previews the grid in `content`, the chart's content element.
  */
 export function getSpatialDataGridSettingsFolder(
     config: SpatialDataGridSettingsConfig,
     columns: ColumnTypes,
     getLayerGridSplit?: () => LayerGridSplit | undefined,
+    content?: () => HTMLElement | undefined,
 ) {
     return g({
         type: "folder",
@@ -200,6 +204,7 @@ export function getSpatialDataGridSettingsFolder(
                 },
                 func: (value: string) => setSpatialDataGrid(config, value),
             }),
+            getGridLayoutSetting(config, content),
             getGreyOtherCategoriesSetting(config),
             getHideEmptyCellsSetting(config),
             g({

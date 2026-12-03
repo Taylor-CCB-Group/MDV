@@ -5,9 +5,11 @@
 
 // todo rearrange - maybe have a datastore.d.ts etc
 import type { CTypes, FieldSpec, FieldSpecs } from "@/lib/columnTypeHelpers";
+import type { ChartArrayPreviewSource } from "@/react/components/chartArrayLayoutUtils";
 import type { Gate } from "@/react/gates/types";
 import type DataStore from "../datastore/DataStore";
 import type BaseChart from "./BaseChart";
+import type { ChartGridLayout } from "./schemas/ChartConfigSchema";
 
 /**
  * A cleanup function that can be called to dispose of resources.
@@ -230,6 +232,10 @@ export type GuiValueTypes = {
     // number or a column (with modifiers) - this is where the node editor comes in...
     column: FieldSpec;
     multicolumn: FieldSpecs; //easier to have distinct 'multicolumn' type than overly generic 'column'?
+    // Settings widgets: one control over an object of related settings, shown as a card with its own
+    // controls (see `SettingsWidget`). `current_value` is the whole object, and `func` gets a new one.
+    /** A grid's layout: columns, cell shape, smallest cell and spacing, with a preview. */
+    grid_layout: ChartGridLayout;
 };
 export type GuiSpecType = keyof GuiValueTypes;
 /** How a grid by a column property splits it into cells: a cell per column, or per category of the first. */
@@ -316,6 +322,13 @@ export type GuiSpec<T extends GuiSpecType> = {
      * picker for the other columns.
      */
     gridBy?: T extends "multicolumn" ? GridBySpec : never;
+    /**
+     * For a `"grid_layout"` widget: the chart's grid area and cells now, which its preview lays out
+     * with the options being edited; undefined while the chart has no size.
+     */
+    preview?: T extends "grid_layout" ? () => ChartArrayPreviewSource | undefined : never;
+    /** Other words the settings search finds this by, such as the names of a widget's own controls. */
+    searchTerms?: string[];
     /** Optional array of disposers that should be cleaned up when the settings dialog closes.
      * This allows settings specs to register autoruns or other reactive disposables that are tied
      * to the dialog's lifetime rather than the chart's lifetime. */

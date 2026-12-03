@@ -1,4 +1,4 @@
-/* Prototype chart-array layout — paired with ChartArrayLayout.tsx; not final. */
+/* Chart-array layout, paired with ChartArrayLayout.tsx; a chart's `grid_layout` sets the variables. */
 
 .mdv-chart-array {
     --mdv-chart-array-gap: 8px;
@@ -67,13 +67,29 @@
     min-height: 0;
 }
 
-/* Once measured, every cell is the same whole number of device pixels (see chartArrayCellSize). */
+/*
+ * Once measured, every cell is the same whole number of device pixels (see chartArrayCellSize), on
+ * a grid of those tracks. Cells of a fixed shape may not fill the panel's width or height: the
+ * grid is centred across, and down too while it fits.
+ */
+.mdv-chart-array[data-layout="grid"][data-cell-size="fixed"] {
+    display: grid;
+    grid-template-columns: repeat(var(--mdv-chart-array-columns), var(--mdv-chart-array-cell-width));
+    grid-auto-rows: var(--mdv-chart-array-cell-height);
+    justify-content: center;
+    align-content: start;
+}
+
+.mdv-chart-array[data-layout="grid"][data-cell-size="fixed"][data-grid-fill="true"] {
+    align-content: center;
+}
+
 .mdv-chart-array[data-layout="grid"][data-cell-size="fixed"] .mdv-chart-array__cell {
-    flex: 0 0 var(--mdv-chart-array-cell-width);
-    width: var(--mdv-chart-array-cell-width);
+    flex: none;
+    width: auto;
     max-width: none;
     min-width: 0;
-    height: var(--mdv-chart-array-cell-height);
+    height: auto;
     aspect-ratio: auto;
 }
 

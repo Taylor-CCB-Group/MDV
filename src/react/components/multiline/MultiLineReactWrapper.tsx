@@ -10,6 +10,7 @@ import { buildColorLegendSpec } from "@/react/legend/color_legend/buildColorLege
 import type { ColorLegendSpec } from "@/react/legend/color_legend/types";
 import { BaseReactChart } from "../BaseReactChart";
 import { buildChartSvg } from "../dotplot/dotPlotImage";
+import { getGridLayoutSetting } from "../settings-widgets/gridLayout";
 import MultiLineComponent from "./MultiLineComponent";
 import {
     adaptMultiLineConfig,
@@ -359,12 +360,19 @@ export class MultiLineReact extends BaseReactChart<MultiLineConfig> {
                 },
             }),
             g({
-                type: "check",
-                label: "Share x axis between cells",
-                current_value: c.share_x,
-                func: (v) => {
-                    c.share_x = v;
-                },
+                type: "folder",
+                label: "Grid",
+                current_value: [
+                    getGridLayoutSetting(c, () => this.contentDiv),
+                    g({
+                        type: "check",
+                        label: "Share x axis between cells",
+                        current_value: c.share_x,
+                        func: (v) => {
+                            c.share_x = v;
+                        },
+                    }),
+                ],
             }),
             ...(domain
                 ? [

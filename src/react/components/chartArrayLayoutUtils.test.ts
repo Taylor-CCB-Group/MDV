@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
+    arrangeChartArray,
     CHART_ARRAY_LAYOUT_DEFAULT_SIZING,
     chartArrayCellSize,
+    chartArraySizingFor,
     chooseChartArrayGrid,
     estimateGridColumnCount,
     getChartArrayLayoutMode,
@@ -92,6 +94,92 @@ describe("chartArrayCellSize", () => {
         expect(chartArrayCellSize(2, { columns: 2, fillsViewport: true }, 601, 400, 0, sizing)).toEqual({
             width: 296,
             height: 400,
+        });
+    });
+});
+
+describe("chartArraySizingFor", () => {
+    test("takes the gap and smallest cell from the layout, where set", () => {
+        expect(chartArraySizingFor(sizing, { gap: 0, min_size: 120 })).toEqual({ ...sizing, gap: 0, minCell: 120 });
+        expect(chartArraySizingFor(sizing, null)).toEqual(sizing);
+        expect(chartArraySizingFor(sizing, { columns: 3 })).toEqual(sizing);
+    });
+});
+
+describe("chooseChartArrayGrid with layout options", () => {
+    test("fixed columns fill the panel when the rows are tall enough", () => {
+        expect(chooseChartArrayGrid(6, 1200, 800, sizing, { columns: 3 })).toEqual({
+            columns: 3,
+            fillsViewport: true,
+        });
+    });
+
+    test("fixed columns are no more than the cells", () => {
+        expect(chooseChartArrayGrid(2, 1200, 800, sizing, { columns: 5 }).columns).toBe(2);
+    });
+
+    test("fixed columns scroll when the rows would be shorter than the smallest cell", () => {
+        // 12 rows of one column in 800px are 59px each
+        expect(chooseChartArrayGrid(12, 1200, 800, sizing, { columns: 1 })).toEqual({
+            columns: 1,
+            fillsViewport: false,
+        });
+    });
+
+    test("fixed narrow columns fill when their rows are at least as tall as the cells are wide", () => {
+        // 6 columns of 194px in 1200px; 2 rows of 396px
+        expect(chooseChartArrayGrid(12, 1200, 800, sizing, { columns: 6 }).fillsViewport).toBe(true);
+    });
+
+    test("fixed columns with a fixed shape fit only when every row does", () => {
+        // 3 columns of 394px; square cells, 2 rows: 796px
+        expect(chooseChartArrayGrid(6, 1198, 800, sizing, { columns: 3, aspect_ratio: 1 }).fillsViewport).toBe(true);
+        expect(chooseChartArrayGrid(9, 1198, 800, sizing, { columns: 3, aspect_ratio: 1 }).fillsViewport).toBe(false);
+    });
+
+    test("a fixed shape picks the columns that make the largest cells that fit", () => {
+        // wide cells in a tall panel stack; in a wide one they make a row
+        expect(chooseChartArrayGrid(3, 800, 1200, sizing, { aspect_ratio: 2 }).columns).toBe(1);
+        expect(chooseChartArrayGrid(3, 2400, 400, sizing, { aspect_ratio: 1 }).columns).toBe(3);
+    });
+
+    test("a fixed shape scrolls when the cells cannot fit at the smallest size", () => {
+        expect(chooseChartArrayGrid(40, 1200, 800, sizing, { aspect_ratio: 1 }).fillsViewport).toBe(false);
+    });
+
+    test("a smaller smallest cell lets more cells fit without scrolling", () => {
+        // 4 x 4 cells of 294 x 194px
+        expect(chooseChartArrayGrid(16, 1200, 800, sizing).fillsViewport).toBe(false);
+        const small = chartArraySizingFor(sizing, { min_size: 150 });
+        expect(chooseChartArrayGrid(16, 1200, 800, small)).toEqual({ columns: 4, fillsViewport: true });
+    });
+});
+
+describe("chartArrayCellSize with a fixed shape", () => {
+    test("a fitting cell is as large as fits both ways, keeping its shape", () => {
+        // one row of 3 in 2400 x 400: 533.3 x 400px, rounded down from the width
+        const size = chartArrayCellSize(3, { columns: 3, fillsViewport: true }, 2400, 400, 1, sizing, {
+            aspect_ratio: 4 / 3,
+        });
+        expect(size).toEqual({ width: 533, height: 399 });
+    });
+
+    test("a scrolling cell is its share of the width, keeping its shape", () => {
+        const size = chartArrayCellSize(9, { columns: 2, fillsViewport: false }, 608, 300, 1, sizing, {
+            aspect_ratio: 2,
+        });
+        expect(size).toEqual({ width: 300, height: 150 });
+    });
+});
+
+describe("arrangeChartArray", () => {
+    test("applies the layout's gap and reports the rows", () => {
+        const arrangement = arrangeChartArray(6, 1200, 800, 1, sizing, { columns: 3, gap: 0 });
+        expect(arrangement).toEqual({
+            columns: 3,
+            rows: 2,
+            fillsViewport: true,
+            cellSize: { width: 400, height: 400 },
         });
     });
 });

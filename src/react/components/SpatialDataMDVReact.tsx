@@ -102,6 +102,7 @@ function adaptSpatialDataConfig(originalConfig: SpatialDataMdvReactConfig, dataS
     config.grid = config.grid ?? null;
     config.crosshair = config.crosshair ?? null;
     config.grey_other_categories = config.grey_other_categories ?? null;
+    config.grid_layout = config.grid_layout ?? null;
     config.param = [...dataStore.regions.position_fields];
     if (typeof config.contourParameter === "string") {
         const column = dataStore.columnIndex[config.contourParameter];
@@ -475,7 +476,12 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
                 func: () => this.openLayerDialog(),
             }),
             getCrosshairSetting(config),
-            getSpatialDataGridSettingsFolder(config, dataStore, () => this.layerGridSplit()),
+            getSpatialDataGridSettingsFolder(
+                config,
+                dataStore,
+                () => this.layerGridSplit(),
+                () => this.contentDiv,
+            ),
             g({
                 type: "dropdown",
                 label: `SpatialData (${dataStore.getColumnName(dataStore.regions?.region_field)})`,

@@ -44,6 +44,7 @@ import { getCategorySelectionDropdownKey } from "./categorySelectionUtils";
 import { withColorColumn, withOtherGridColumns } from "./colorGridUtils";
 import ErrorComponentReactWrapper from "./ErrorComponentReactWrapper";
 import GridByControl from "./GridByControl";
+import GridLayoutWidget from "./settings-widgets/GridLayoutWidget";
 
 const SettingsSearchContext = createContext("");
 const SEARCH_HINT_DURATION_MS = 4000;
@@ -992,6 +993,8 @@ const Components: {
     folder: observer(FolderComponent),
     column: ColumnSelectionSettingGui,
     multicolumn: ColumnSelectionSettingGui,
+    // settings widgets (see `SettingsWidget`)
+    grid_layout: GridLayoutWidget,
 } as const;
 
 // how close is this to something we could use from AddChartDialog?
