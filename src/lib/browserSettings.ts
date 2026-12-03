@@ -4,13 +4,20 @@ import { action, observable } from "mobx";
  * Settings for this browser rather than for a project: stored in localStorage, so they
  * apply to every project opened here and are never saved with a project or view. They are
  * observable, so anything reading them in an `observer` updates when one changes. The Settings
- * dialog lists every setting in `browserSettings`, under Preferences.
+ * dialog lists every setting in `browserSettings`, in the section its `section` names.
  *
  * Only choice settings exist so far; add other kinds alongside `defineChoiceSetting` when a
  * setting needs one.
  */
 
 export type SettingChoice<T extends string> = { value: T; label: string };
+
+/**
+ * The Settings dialog section a setting is listed in: Preferences for how someone works, Data
+ * quality for how data problems are shown, and Debug and diagnostics › Technical settings for
+ * rendering and diagnostic switches.
+ */
+export type SettingSection = "preferences" | "dataQuality" | "technical";
 
 export type ChoiceSettingDefinition<T extends string> = {
     /** localStorage key. */
@@ -23,6 +30,8 @@ export type ChoiceSettingDefinition<T extends string> = {
     legacy?: () => T | undefined;
     /** A feature preview: listed only while "Feature previews" is on, or while it is not at its default. */
     preview?: boolean;
+    /** Where the Settings dialog lists it; Preferences unless given. */
+    section?: SettingSection;
 };
 
 export type BrowserSetting<T extends string = string> = ChoiceSettingDefinition<T> & {
@@ -71,6 +80,7 @@ export type RenderBackend = "webgl" | "webgpu";
 /** Which deck.gl backend SpatialData charts and scatter plots use when a chart does not choose one itself. */
 export const renderBackendSetting = defineChoiceSetting<RenderBackend>({
     key: "mdv.settings.renderBackend",
+    section: "technical",
     label: "Default rendering backend",
     description:
         "Used by SpatialData charts and scatter plots whose own Rendering backend setting (in the chart's debug dialog) is left " +
@@ -89,6 +99,7 @@ export const renderBackendSetting = defineChoiceSetting<RenderBackend>({
 /** Diagnostics for WebGPU validation errors; see `src/react/spatialdata/webgpu_trace.ts`. */
 export const webgpuTraceSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.webgpuTrace",
+    section: "technical",
     label: "WebGPU call tracing",
     description:
         "For diagnosing WebGPU errors: records recent command encoder calls, reports passes " +
@@ -153,7 +164,7 @@ export const workspacePreviewSetting = defineChoiceSetting<"off" | "on">({
 export const convertLegacyChartsSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.convertLegacyCharts",
     label: "Convert legacy charts",
-    preview: true,
+    section: "technical",
     description:
         "For developers; the behaviour is likely to change. Load charts of a legacy type (such as the classic scatter plots) as their current " +
         "equivalent; turning this on also converts the charts already open. The conversion is saved if the view is saved, " +
@@ -193,6 +204,7 @@ export const chartDragSetting = defineChoiceSetting<"view" | "select">({
  */
 export const dataQualityNotesSetting = defineChoiceSetting<"compact" | "hidden">({
     key: "mdv.settings.dataQualityNotes",
+    section: "dataQuality",
     label: "Data quality notes in layer dialog",
     description:
         "Whether a SpatialData layer's properties note how its element is stored, when that makes it " +
@@ -220,3 +232,6 @@ export const browserSettings: readonly BrowserSetting[] = [
 /** A setting is listed unless it is a preview, previews are hidden, and it is at its default (so it can always be turned back). */
 export const isSettingListed = (setting: BrowserSetting) =>
     !setting.preview || showFeaturePreviews() || setting.get() !== setting.defaultValue;
+
+/** The Settings dialog section a setting is listed in. */
+export const settingSection = (setting: BrowserSetting): SettingSection => setting.section ?? "preferences";

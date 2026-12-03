@@ -177,7 +177,7 @@ const StorageIssuesNote = observer(function StorageIssuesNote({ issues }: { issu
                 status={{ errors: [], notices: [{ kind: "element-issues", message: "", issues: [...issues] }] }}
             />
             <span className="block mt-1">
-                Listed for every store in Settings › Data quality. Hide these notes in Settings › Preferences.
+                Listed for every store in Settings › Data quality. Hide these notes there too.
             </span>
         </Typography>
     );

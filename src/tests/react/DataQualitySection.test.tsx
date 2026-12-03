@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import ValidationFindingsStore from "@/lib/ValidationFindingsStore";
-import { DataQualitySection, datasourceIssueRows } from "@/react/components/DataQualitySection";
+import { DatasourceFindings, datasourceIssueRows } from "@/react/components/DataQualitySection";
 
 const mocks = vi.hoisted<{
     chartManager: { dataSources: { name: string }[]; validationFindings: ValidationFindingsStore | undefined };
@@ -25,14 +25,14 @@ describe("Settings › Data quality: datasources", () => {
         mocks.chartManager.validationFindings = new ValidationFindingsStore();
     });
 
-    test("lists each datasource, with its findings, without any SpatialData store", () => {
+    test("lists each datasource, with its findings, whether or not there are SpatialData stores", () => {
         const store = new ValidationFindingsStore();
         store.addDatasourceFinding("cells", {
             issues: [{ path: "columns.1.values", message: "Column 'cell_type' is text but has no values list" }],
             rawConfig,
         });
         mocks.chartManager.validationFindings = store;
-        render(<DataQualitySection />);
+        render(<DatasourceFindings />);
 
         const cells = screen.getByRole("region", { name: "Datasource cells" });
         expect(within(cells).getByText("Column 'cell_type' is text but has no values list")).toBeTruthy();
@@ -48,7 +48,7 @@ describe("Settings › Data quality: datasources", () => {
             issues: [{ path: "schemaVersion", message: "Written by a newer MDV", code: "newer_schema_version" }],
         });
         mocks.chartManager.validationFindings = store;
-        render(<DataQualitySection />);
+        render(<DatasourceFindings />);
 
         const newer = screen.getByRole("region", { name: "Datasource newer" });
         expect(within(newer).getByText("Written by a newer MDV")).toBeTruthy();

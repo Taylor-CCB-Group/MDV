@@ -248,11 +248,13 @@ in `entryStatuses` (`entry_status.ts`).
     so opening Settings never starts reading a remote store.
   - The remedy is data (`Remedy`). That is what a future fix from here would act on: asking
     the server to rewrite the store with spatialdata-js-util.
-  - Above the stores, every datasource is listed with the validation findings recorded
-    against it (`ValidationFindingsStore`), so the section shows even in a project with no
-    SpatialData. These are datasources.json entries that fail `DataSourceSchema`, and problems
-    found as a column's data arrive: a `text`/`text16`/`multitext` column with no `values` (it
-    is shown with placeholder labels, `<field>_<code>`), or codes beyond its `values`.
+  - The section also lists every datasource with the validation findings recorded against it
+    (`ValidationFindingsStore`), so it shows even in a project with no SpatialData. These are
+    datasources.json entries that fail `DataSourceSchema`, and problems found as a column's
+    data arrive: a `text`/`text16`/`multitext` column with no `values` (it is shown with
+    placeholder labels, `<field>_<code>`), or codes beyond its `values`. Chart configs that
+    fail validation are listed there too, and the "Data quality notes in layer dialog"
+    setting sits at its foot. It opens first when there are findings.
 
 This replaced MDV's own raster-layout check (`raster_health.ts`), which moved into
 `@spatialdata/core` 0.17. It is distinct from `layer_failures.ts`, which turns off layers

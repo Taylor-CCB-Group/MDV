@@ -134,7 +134,9 @@ function install() {
         return device;
     };
 
-    console.warn("[MDV] WebGPU call tracing is on (Debug dialog > Browser settings). It slows rendering a little.");
+    console.warn(
+        "[MDV] WebGPU call tracing is on (Settings › Debug and diagnostics › Technical settings). It slows rendering a little.",
+    );
 }
 
 export const webgpuTraceEnabled = webgpuTraceSetting.get() === "on" && typeof GPUCommandEncoder !== "undefined";
