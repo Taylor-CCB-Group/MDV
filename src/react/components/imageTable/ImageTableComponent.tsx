@@ -12,15 +12,15 @@ import {
     useRef,
     useState,
 } from "react";
+import type BaseChart from "@/charts/BaseChart";
 import type { DataColumn } from "@/charts/charts";
-import type ImageTableChart from "@/charts/ImageTableChart";
-import type { ImageTableConfig } from "@/charts/ImageTableChart";
 import { getProjectURL } from "@/dataloaders/DataLoaderUtil";
 import { sortOrder } from "@/datastore/sortColumns";
 import { type FieldSpec, flattenFields, isColumnLoaded } from "@/lib/columnTypeHelpers";
 import { useChart, useDataStore } from "../../context";
 import { useFieldSpec, useFilteredIndices } from "../../hooks";
 import { useHighlightedIndices, useHighlightRows } from "../../selectionHooks";
+import type { ImageTableChartState, ImageTableConfig } from "./imageTableConfig";
 import {
     computeTileLayout,
     firstVisiblePosition,
@@ -192,7 +192,7 @@ const ImageTile = memo(function ImageTile(props: TileProps) {
  * filtered rows, optionally sorted; only the grid rows in view are in the DOM.
  */
 export const ImageTableComponent = observer(function ImageTableComponent() {
-    const chart = useChart<ImageTableConfig, ImageTableChart>();
+    const chart = useChart<ImageTableConfig, BaseChart<ImageTableConfig> & ImageTableChartState>();
     const config = chart.config;
     const dataStore = useDataStore();
 

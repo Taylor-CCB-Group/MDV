@@ -1,49 +1,16 @@
-import { action, extendObservable, makeObservable, observable } from "mobx";
+import { action, makeObservable, observable } from "mobx";
 import type DataStore from "@/datastore/DataStore";
-import type { FieldSpec } from "@/lib/columnTypeHelpers";
 import { g } from "@/lib/utils";
 import { BaseReactChart } from "@/react/components/BaseReactChart";
 import { ImageTableComponent } from "@/react/components/imageTable/ImageTableComponent";
-import { migrateLegacyQueries } from "@/react/components/imageTable/imageTableConfig";
 import {
-    DEFAULT_MARGINS,
-    type ImageSize,
-    type ImageTableMargins,
-} from "@/react/components/imageTable/imageTableLayout";
-import BaseChart, { type BaseConfig } from "./BaseChart";
+    adaptImageTableConfig,
+    type ImageTableChartState,
+    type ImageTableConfig,
+    type SavedImageTableConfig,
+} from "@/react/components/imageTable/imageTableConfig";
+import BaseChart from "./BaseChart";
 import type { ColumnName } from "./charts";
-
-export type ImageTableConfig = BaseConfig & {
-    /** Name of an image set in the datasource's `images`. */
-    image_set?: string;
-    /** Older configs name the image set here, or give the url and file type themselves. */
-    images?: { image_set?: string; base_url?: string; type?: string };
-    /** Preferred tile width in px; tiles shrink a little so a whole number fit. */
-    image_width?: number;
-    /** Tile width / height. Unset, it comes from the first image that loads (square if none do). */
-    image_aspect_ratio?: number;
-    image_label?: FieldSpec | null;
-    /** Column shown as each tile's tooltip; the image key when unset. */
-    image_title?: FieldSpec | null;
-    margins?: ImageTableMargins;
-    sortBy?: FieldSpec | null;
-    /** Ascending unless false. */
-    sortOrder?: boolean;
-    pixelated?: boolean;
-    /** Linked columns saved by older views, moved onto their keys when the chart is made. */
-    queries?: Record<string, unknown>;
-};
-
-const OBSERVED_OPTIONAL_KEYS = [
-    "image_width",
-    "image_aspect_ratio",
-    "image_label",
-    "image_title",
-    "sortBy",
-    "sortOrder",
-    "pixelated",
-    "color_overlay",
-] satisfies (keyof ImageTableConfig)[];
 
 const ASPECT_RATIOS = [
     { name: "From the images", value: "auto" },
@@ -54,23 +21,12 @@ const ASPECT_RATIOS = [
 ];
 
 /** A scrolling grid with one image per row, such as ROI thumbnails. */
-class ImageTableChart extends BaseReactChart<ImageTableConfig> {
-    /** Row index to colour when coloured by a column. */
-    colorBy?: (row: number) => [r: number, g: number, b: number];
-    /** Size of the first image that loaded, for the size setting's range. */
-    naturalSize?: ImageSize;
+class ImageTableChart extends BaseReactChart<ImageTableConfig> implements ImageTableChartState {
+    colorBy?: ImageTableChartState["colorBy"];
+    naturalSize?: ImageTableChartState["naturalSize"];
 
-    constructor(dataStore: DataStore, div: HTMLDivElement, config: ImageTableConfig) {
-        config.margins = config.margins ?? { ...DEFAULT_MARGINS };
-        migrateLegacyQueries(config);
-        super(dataStore, div, config, ImageTableComponent);
-        // the config is only observable in the keys it was created with: add the settings it
-        // lacks so that setting them later is seen. Undefined values are not saved with the view.
-        const missing: Record<string, undefined> = {};
-        for (const key of OBSERVED_OPTIONAL_KEYS) {
-            if (!Object.hasOwn(this.config, key)) missing[key] = undefined;
-        }
-        extendObservable(this.config, missing);
+    constructor(dataStore: DataStore, div: HTMLDivElement, config: SavedImageTableConfig) {
+        super(dataStore, div, adaptImageTableConfig(config), ImageTableComponent);
         if (this.config.color_by) {
             //@ts-expect-error color_by legacy options
             this.colorByColumn(this.config.color_by);
@@ -119,7 +75,7 @@ class ImageTableChart extends BaseReactChart<ImageTableConfig> {
                 current_value: c.image_aspect_ratio ? String(c.image_aspect_ratio) : "auto",
                 func: (x) => {
                     const ratio = Number(x);
-                    c.image_aspect_ratio = x === "auto" || !(ratio > 0) ? undefined : ratio;
+                    c.image_aspect_ratio = x === "auto" || !(ratio > 0) ? null : ratio;
                 },
             }),
             g({
