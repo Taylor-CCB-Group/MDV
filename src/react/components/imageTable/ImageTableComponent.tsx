@@ -7,6 +7,7 @@ import {
     memo,
     useCallback,
     useEffect,
+    useId,
     useLayoutEffect,
     useMemo,
     useRef,
@@ -91,6 +92,7 @@ function useContentWidth(ref: React.RefObject<HTMLElement | null>) {
 }
 
 type TileProps = {
+    id: string;
     row: number;
     position: number;
     src: string;
@@ -126,6 +128,7 @@ const ImageTile = memo(function ImageTile(props: TileProps) {
         <div
             className="absolute cursor-pointer outline-none"
             style={props.style}
+            id={props.id}
             role="option"
             tabIndex={-1}
             aria-selected={props.selected}
@@ -256,7 +259,10 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
     const highlightedSet = useMemo(() => new Set(highlighted), [highlighted]);
     const highlightRows = useHighlightRows();
     const anchorRef = useRef<number | null>(null);
-    const activeRef = useRef<number | null>(null);
+    // the tile the keyboard moves from, which the listbox reports to screen readers
+    const [activeRow, setActiveRow] = useState<number | null>(null);
+    const tileIdPrefix = useId();
+    const tileId = (row: number) => `${tileIdPrefix}-row-${row}`;
 
     const scrollToPosition = useCallback(
         (position: number) => {
@@ -270,7 +276,7 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
             const next = selectTile({ order, position, anchor: anchorRef.current, current: highlighted, modifiers: e });
             if (!next) return;
             anchorRef.current = next.anchor;
-            activeRef.current = order[position];
+            setActiveRow(order[position]);
             highlightRows(next.rows);
         },
         [order, highlighted, highlightRows],
@@ -278,17 +284,24 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
 
     const onKeyDown = useCallback(
         (e: KeyboardEvent) => {
-            const current = positionOfRow(order, activeRef.current ?? anchorRef.current ?? highlighted[0]);
-            const position = moveTilePosition(current === -1 ? null : current, e.key, columns, order.length);
+            const found = positionOfRow(order, activeRow ?? anchorRef.current ?? highlighted[0]);
+            const current = found === -1 ? null : found;
+            const position = moveTilePosition(current, e.key, columns, order.length);
             if (position === null) return;
             e.preventDefault();
-            const next = selectByKeyboard({ order, position, anchor: anchorRef.current, shiftKey: e.shiftKey });
+            const next = selectByKeyboard({
+                order,
+                position,
+                anchor: anchorRef.current,
+                from: current,
+                shiftKey: e.shiftKey,
+            });
             anchorRef.current = next.anchor;
-            activeRef.current = order[position];
+            setActiveRow(order[position]);
             highlightRows(next.rows);
             scrollToPosition(position);
         },
-        [order, columns, highlighted, highlightRows, scrollToPosition],
+        [order, columns, activeRow, highlighted, highlightRows, scrollToPosition],
     );
 
     // follow highlights made elsewhere (another chart, the table) to the first one shown here
@@ -304,7 +317,8 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
             const currentOrder = orderRef.current;
             for (let i = 0; i < currentOrder.length; i++) {
                 if (rows.has(currentOrder[i])) {
-                    anchorRef.current = activeRef.current = currentOrder[i];
+                    anchorRef.current = currentOrder[i];
+                    setActiveRow(currentOrder[i]);
                     scrollToPositionRef.current(i);
                     return;
                 }
@@ -325,6 +339,11 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
     const colorBy = chart.colorBy;
     const overlayOpacity = config.color_overlay ?? 0;
     const keyName = keyColumn?.name ?? "";
+    const virtualRows = virtualizer.getVirtualItems();
+    // only name the active tile while it is rendered: rows out of view aren't in the DOM
+    const activePosition = positionOfRow(order, activeRow);
+    const activeRendered =
+        activePosition !== -1 && virtualRows.some((r) => r.index === Math.floor(activePosition / columns));
 
     return (
         <div
@@ -336,10 +355,11 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
             aria-label="Images"
             // focusable, so the arrow keys move the selection
             tabIndex={0}
+            aria-activedescendant={activeRendered && activeRow !== null ? tileId(activeRow) : undefined}
             onKeyDown={onKeyDown}
         >
             <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-                {virtualizer.getVirtualItems().map((gridRow) => {
+                {virtualRows.map((gridRow) => {
                     const start = gridRow.index * columns;
                     const end = Math.min(order.length, start + columns);
                     const tiles = [];
@@ -353,6 +373,7 @@ export const ImageTableComponent = observer(function ImageTableComponent() {
                         tiles.push(
                             <ImageTile
                                 key={position - start}
+                                id={tileId(row)}
                                 row={row}
                                 position={position}
                                 src={imageUrl(baseUrl, key, source.type)}

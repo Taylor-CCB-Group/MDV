@@ -108,6 +108,21 @@ describe("selectByKeyboard", () => {
             anchor: 10,
         });
     });
+
+    test("with shift and no anchor yet, extends from the tile the move started at", () => {
+        // e.g. row 10 was highlighted before the chart opened
+        expect(selectByKeyboard({ order, position: 2, anchor: null, from: 1, shiftKey: true })).toEqual({
+            rows: [10, 30],
+            anchor: 10,
+        });
+    });
+
+    test("with shift and no anchor or starting tile, selects one row", () => {
+        expect(selectByKeyboard({ order, position: 0, anchor: null, from: null, shiftKey: true })).toEqual({
+            rows: [40],
+            anchor: 40,
+        });
+    });
 });
 
 test("positionOfRow finds a row in display order", () => {

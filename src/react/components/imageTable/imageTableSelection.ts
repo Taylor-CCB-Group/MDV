@@ -85,19 +85,23 @@ export function moveTilePosition(position: number | null, key: string, columns: 
 
 /**
  * The selection after moving the active tile to `position` with the keyboard: that tile alone, or
- * with Shift the range from the anchor to it.
+ * with Shift the range from the anchor to it. Without an anchor shown, the range starts at the tile
+ * the move started `from` (such as a row highlighted before the chart opened).
  */
 export function selectByKeyboard(opts: {
     order: ArrayLike<number>;
     position: number;
     anchor: number | null;
+    /** Position the move started from, if any. */
+    from?: number | null;
     shiftKey?: boolean;
 }): TileSelection {
-    const { order, position, anchor, shiftKey } = opts;
+    const { order, position, from, shiftKey } = opts;
     const row = order[position];
-    const anchorPosition = positionOfRow(order, anchor);
-    if (shiftKey && anchor !== null && anchorPosition !== -1) {
-        return { rows: rowsBetween(order, anchorPosition, position), anchor };
+    let anchorPosition = positionOfRow(order, opts.anchor);
+    if (anchorPosition === -1 && from != null && from >= 0 && from < order.length) anchorPosition = from;
+    if (shiftKey && anchorPosition !== -1) {
+        return { rows: rowsBetween(order, anchorPosition, position), anchor: order[anchorPosition] };
     }
     return { rows: [row], anchor: row };
 }
