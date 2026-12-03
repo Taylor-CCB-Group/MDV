@@ -42,7 +42,8 @@ def set_default_spatial_image_view(
     view_name: str = "default",
     make_default: bool = True,
 ) -> None:
-    for region_name, region_data in mdv.get_datasource_metadata(obs_datasource_name)["regions"]["all_regions"].items():
+    regions = mdv.get_datasource_metadata(obs_datasource_name)["regions"]
+    for region_name, region_data in regions["all_regions"].items():
         if "spatial" in region_data:
             break
     else:
@@ -68,7 +69,12 @@ def set_default_spatial_image_view(
         view_str = view_str.replace('"<DENSITY_FIELDS>"', density_block)
         view_str = view_str.replace('"__OBS_DS__"', json.dumps(obs_datasource_name))
         view_str = view_str.replace('"__VAR_DS__"', json.dumps(var_datasource_name))
-        mdv.set_view(view_name, json.loads(view_str), make_default)
+    view = json.loads(view_str)
+    # The template's filter column is the converter's region field; other projects name theirs.
+    for chart in view["initialCharts"].get(obs_datasource_name, []):
+        if isinstance(chart.get("background_filter"), dict):
+            chart["background_filter"]["column"] = regions["region_field"]
+    mdv.set_view(view_name, view, make_default)
 
 
 def create_empty_spatial_mdv_project(

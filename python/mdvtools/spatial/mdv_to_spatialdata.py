@@ -6,9 +6,9 @@ the table's variables and layers. Image channels are pyramided until the
 longest side of the coarsest level is at most 1024 px.
 
 ``export_converted_project`` writes those stores into a new MDV project whose
-marker columns are a ``markers`` datasource. Charts on the cell datasource are
-copied with rows-as-columns fields. Other datasources are not exported, and
-Viv charts are not converted.
+marker columns are a ``markers`` datasource. Other datasources are copied as
+they are. Views can be copied, with rows-as-columns fields in cell charts; Viv
+charts are not converted.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -35,6 +36,7 @@ SEGMENTATION_PARTS = "segmentation_parts"
 PRIMARY_LAYER_NAME = "log2"
 MARKERS_DATASOURCE = "markers"
 MARKERS_NAME_COLUMN = "name"
+SPATIAL_VIEW_NAME = "Spatial"
 _NUMERIC_SUFFIX = re.compile(r"^[0-9]+$")
 _WHOLE_NUMBER_TOLERANCE = 1e-3
 
@@ -72,6 +74,9 @@ def export_mdv_to_spatialdata(
     datasource: str = "cells",
     channel_renames: Mapping[str, str] | None = None,
     segmentation_parts: bool = False,
+    regions: Sequence[str] | None = None,
+    skip_existing: bool = False,
+    omit_missing_images: bool = False,
 ) -> list[Path]:
     """Write one SpatialData zarr per region in ``datasource``.
 
@@ -79,18 +84,42 @@ def export_mdv_to_spatialdata(
     ``DAPI``) before the image is written. Table variable names are unchanged.
     A relative region ``json`` path is joined to the project directory. A path
     that does not exist raises ``FileNotFoundError``.
+
+    ``regions`` limits the export to those regions, in the datasource's order.
+    Each store is written beside its destination and renamed into place, so a
+    store that exists is complete. ``skip_existing`` leaves those alone, which
+    resumes an interrupted export; otherwise an existing store is an error.
+    Every region's files are checked before any store is written, and all
+    missing ones are reported together. With ``omit_missing_images`` a region
+    whose image file is missing gets a store with shapes and a table only.
+    Returns the stores written by this call.
     """
     project_path = Path(project_dir)
     destination_root = Path(output_dir)
     renames = dict(channel_renames or {})
     project = MDVProject(str(project_path))
     metadata = project.get_datasource_metadata(datasource)
-    regions = metadata.get("regions")
-    if not isinstance(regions, dict) or not regions.get("all_regions"):
+    region_metadata = metadata.get("regions")
+    if not isinstance(region_metadata, dict) or not region_metadata.get("all_regions"):
         raise ValueError(f"Datasource {datasource!r} has no regions")
-    position_fields = [str(field) for field in regions["position_fields"]]
-    region_field = str(regions["region_field"])
-    project_scale = float(regions.get("scale", 1.0))
+    all_regions: dict[str, Any] = region_metadata["all_regions"]
+    selected = _select_regions(all_regions, regions)
+    for region_name in selected:
+        _check_region_name(region_name)
+    pending = [name for name in selected if not (destination_root / f"{name}.zarr").exists()]
+    if not skip_existing and len(pending) != len(selected):
+        existing = next(name for name in selected if name not in pending)
+        raise FileExistsError(f"SpatialData store already exists: {destination_root / f'{existing}.zarr'}")
+    for region_name in selected:
+        if region_name not in pending:
+            print(f"Skipped {destination_root / f'{region_name}.zarr'} (exists)", flush=True)
+    if not pending:
+        return []
+    _check_region_files(project_path, region_metadata, pending, omit_missing_images=omit_missing_images)
+
+    position_fields = [str(field) for field in region_metadata["position_fields"]]
+    region_field = str(region_metadata["region_field"])
+    project_scale = float(region_metadata.get("scale", 1.0))
     frame = project.get_datasource_as_dataframe(datasource)
     layout = classify_columns(
         frame,
@@ -100,26 +129,29 @@ def export_mdv_to_spatialdata(
 
     destination_root.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
-    for region_name, region in regions["all_regions"].items():
-        _check_region_name(str(region_name))
+    for index, region_name in enumerate(pending, start=1):
         destination = destination_root / f"{region_name}.zarr"
-        if destination.exists():
-            raise FileExistsError(f"SpatialData store already exists: {destination}")
+        partial = destination_root / f".{region_name}.zarr.partial"
+        if partial.exists():
+            # Left by an interrupted run of this exporter; never a finished store.
+            shutil.rmtree(partial)
         _write_region(
             project_path,
-            destination,
+            partial,
             frame,
             layout,
-            regions,
-            str(region_name),
-            region,
+            region_metadata,
+            region_name,
+            all_regions[region_name],
             region_field=region_field,
             project_scale=project_scale,
             channel_renames=renames,
             segmentation_parts=segmentation_parts,
+            omit_missing_image=omit_missing_images,
         )
+        os.replace(partial, destination)
         written.append(destination)
-        print(f"Wrote {destination}", flush=True)
+        print(f"Wrote {destination} ({index}/{len(pending)})", flush=True)
     return written
 
 
@@ -131,29 +163,84 @@ def export_converted_project(
     markers_datasource: str = MARKERS_DATASOURCE,
     channel_renames: Mapping[str, str] | None = None,
     segmentation_parts: bool = False,
+    regions: Sequence[str] | None = None,
+    resume: bool = False,
+    copy_views: bool = True,
+    omit_missing_images: bool = False,
 ) -> Path:
     """Write an MDV project whose marker columns are a ``markers`` datasource.
 
     SpatialData stores are written under ``output_dir/spatial``, one zarr per
     region. The cell table keeps its other columns. Each marker layer is a
-    rows-as-columns subgroup. Charts on the cell datasource are copied and
-    marker fields such as ``log2_CD3`` become link fields. Charts for other
-    datasources are left out, and Viv charts are not converted. ``images`` and
-    ``json`` are symlinked from the source project. Segmentation and image
-    files outside those directories are linked too.
+    rows-as-columns subgroup. Other datasources are copied as they are, with
+    their links and image sets. ``images`` and ``json`` are symlinked from the
+    source project. Segmentation and image files outside those directories are
+    linked too.
+
+    With ``copy_views``, views are copied and marker fields such as
+    ``log2_CD3`` in cell charts become link fields; Viv charts are not
+    converted. A ``Spatial`` view with one SpatialData chart is always added,
+    and is the default when no copied view is.
+
+    ``regions`` limits which stores are written. A region gets
+    ``spatial`` metadata, which is what SpatialData charts read, only once its
+    store exists. ``resume`` continues an export whose project was written but
+    whose stores were not all finished: it writes only the missing stores.
     """
     source_path = Path(project_dir)
     output_path = Path(output_dir)
-    if output_path.exists() and any(output_path.iterdir()):
-        raise FileExistsError(f"Output project already exists: {output_path}")
     if markers_datasource == datasource:
         raise ValueError("The markers datasource must be a different name from the cell datasource")
+    if resume:
+        if not (output_path / "datasources.json").is_file():
+            raise FileNotFoundError(f"Nothing to resume: {output_path} is not an MDV project")
+        project = MDVProject(str(output_path))
+    else:
+        if output_path.exists() and any(output_path.iterdir()):
+            raise FileExistsError(f"Output project already exists: {output_path}")
+        project = _write_converted_project(
+            source_path,
+            output_path,
+            datasource=datasource,
+            markers_datasource=markers_datasource,
+            copy_views=copy_views,
+        )
 
+    export_mdv_to_spatialdata(
+        source_path,
+        output_path / "spatial",
+        datasource=datasource,
+        channel_renames=channel_renames,
+        segmentation_parts=segmentation_parts,
+        regions=regions,
+        skip_existing=resume,
+        omit_missing_images=omit_missing_images,
+    )
+    _mark_spatial_regions(project, datasource, output_path / "spatial")
+    if SPATIAL_VIEW_NAME not in (project.views or {}):
+        _add_spatial_view(project, datasource, markers_datasource)
+    return output_path
+
+
+def _write_converted_project(
+    source_path: Path,
+    output_path: Path,
+    *,
+    datasource: str,
+    markers_datasource: str,
+    copy_views: bool,
+) -> MDVProject:
+    """Everything in a converted project except its SpatialData stores."""
     source = MDVProject(str(source_path))
     metadata = source.get_datasource_metadata(datasource)
     regions = metadata.get("regions")
     if not isinstance(regions, dict) or not regions.get("all_regions"):
         raise ValueError(f"Datasource {datasource!r} has no regions")
+    others = [name for name in source.get_datasource_names() if name != datasource]
+    if markers_datasource in others:
+        raise ValueError(
+            f"The project already has a datasource named {markers_datasource!r}; choose another markers name"
+        )
     position_fields = [str(field) for field in regions["position_fields"]]
     frame = source.get_datasource_as_dataframe(datasource)
     column_groups = list(metadata.get("columnGroups") or [])
@@ -168,6 +255,8 @@ def export_converted_project(
     _symlink_project_dir(source_path, output_path, "images")
     _symlink_project_dir(source_path, output_path, "json")
     _link_referenced_assets(source_path, output_path, project, datasource)
+    _copy_datasources(source, project, others)
+    _carry_links(metadata, project, datasource, set(others))
 
     markers = pd.DataFrame({MARKERS_NAME_COLUMN: layout.var_names})
     project.add_datasource(markers_datasource, markers, add_to_view=None)
@@ -180,15 +269,9 @@ def export_converted_project(
             _matrix(frame, columns),
             sparse=False,
         )
-    _copy_views(source, project, datasource, expression_field_map(layout))
-    export_mdv_to_spatialdata(
-        source_path,
-        output_path / "spatial",
-        datasource=datasource,
-        channel_renames=channel_renames,
-        segmentation_parts=segmentation_parts,
-    )
-    return output_path
+    if copy_views:
+        _copy_views(source, project, datasource, expression_field_map(layout))
+    return project
 
 
 def expression_field(layer: str, marker: str, index: int) -> str:
@@ -318,13 +401,20 @@ def _write_region(
     project_scale: float,
     channel_renames: Mapping[str, str],
     segmentation_parts: bool,
+    omit_missing_image: bool = False,
 ) -> None:
     from spatialdata import SpatialData
     from spatialdata.models import Image2DModel, ShapesModel, TableModel
     from spatialdata_js_util import ensure_pyramids
 
     json_path = resolve_project_file(project_path, _region_json(region_name, region))
-    image_path = resolve_project_file(project_path, _region_image(regions, region_name, region))
+    try:
+        image_path: Path | None = resolve_project_file(project_path, _region_image(regions, region_name, region))
+    except FileNotFoundError:
+        if not omit_missing_image:
+            raise
+        image_path = None
+        print(f"Region {region_name!r} has no image file; its store has shapes and a table only", flush=True)
     region_rows = frame.loc[frame[region_field].astype(str) == region_name].copy()
     if region_rows.empty:
         raise ValueError(f"Region {region_name!r} has no cells in {region_field!r}")
@@ -336,17 +426,19 @@ def _write_region(
     _check_id_join(region_name, cell_ids, polygons)
     part_counts = [polygons[int(cell_id)].parts for cell_id in cell_ids]
 
-    image = _read_morphology(image_path)
-    scale_x = image.scale_x if image.scale_x is not None else project_scale
-    scale_y = image.scale_y if image.scale_y is not None else project_scale
-    channel_names = _rename_channels(image.channel_names, channel_renames, image_path)
-    transform = _pixel_scale(scale_x, scale_y)
-    parsed_image = Image2DModel.parse(
-        image.array,
-        dims=("c", "y", "x"),
-        c_coords=channel_names,
-        transformations=transform,
-    )
+    images: dict[str, Any] = {}
+    scale_x = scale_y = project_scale
+    if image_path is not None:
+        image = _read_morphology(image_path)
+        scale_x = image.scale_x if image.scale_x is not None else project_scale
+        scale_y = image.scale_y if image.scale_y is not None else project_scale
+        channel_names = _rename_channels(image.channel_names, channel_renames, image_path)
+        images[IMAGE_NAME] = Image2DModel.parse(
+            image.array,
+            dims=("c", "y", "x"),
+            c_coords=channel_names,
+            transformations=_pixel_scale(scale_x, scale_y),
+        )
     shapes = ShapesModel.parse(_shapes_frame(cell_ids, polygons), transformations=_pixel_scale(scale_x, scale_y))
     table = TableModel.parse(
         _region_table(
@@ -361,11 +453,12 @@ def _write_region(
         instance_key=INSTANCE_KEY,
     )
     spatial = SpatialData(
-        images={IMAGE_NAME: parsed_image},
+        images=images,
         shapes={SHAPES_NAME: shapes},
         tables={TABLE_NAME: table},
     )
-    ensure_pyramids(spatial, image_keys=[IMAGE_NAME])
+    if images:
+        ensure_pyramids(spatial, image_keys=[IMAGE_NAME])
     # One channel plane is one chunk. A synchronous scheduler keeps a single plane in memory.
     import dask.config
 
@@ -770,17 +863,121 @@ def _groups_among(
     return groups
 
 
+def _check_region_files(
+    project_path: Path,
+    regions: Mapping[str, Any],
+    names: Sequence[str],
+    *,
+    omit_missing_images: bool,
+) -> None:
+    missing: list[str] = []
+    for name in names:
+        region = regions["all_regions"][name]
+        try:
+            resolve_project_file(project_path, _region_json(name, region))
+        except FileNotFoundError as exc:
+            missing.append(f"{name}: {exc}")
+        if omit_missing_images:
+            continue
+        try:
+            resolve_project_file(project_path, _region_image(regions, name, region))
+        except FileNotFoundError as exc:
+            missing.append(f"{name}: {exc}")
+    if missing:
+        hint = "" if omit_missing_images else " (--missing-image omit writes image-less stores instead)"
+        raise FileNotFoundError(f"{len(missing)} region file(s) missing{hint}:\n" + "\n".join(missing))
+
+
+def _select_regions(all_regions: Mapping[str, object], wanted: Sequence[str] | None) -> list[str]:
+    names = [str(name) for name in all_regions]
+    if wanted is None:
+        return names
+    unknown = [name for name in wanted if name not in all_regions]
+    if unknown:
+        raise ValueError(f"Unknown region: {', '.join(unknown)}")
+    chosen = set(wanted)
+    return [name for name in names if name in chosen]
+
+
 def _attach_regions(project: MDVProject, datasource: str, regions: Mapping[str, object]) -> None:
     import copy
 
     metadata = project.get_datasource_metadata(datasource)
-    attached = copy.deepcopy(regions)
-    all_regions = attached.get("all_regions")
-    if isinstance(all_regions, dict):
-        for name, region in all_regions.items():
-            if isinstance(region, dict):
-                region["spatial"] = {"coordinate_system": "global", "file": f"{name}.zarr"}
-    metadata["regions"] = attached
+    metadata["regions"] = copy.deepcopy(regions)
+    project.set_datasource_metadata(metadata)
+
+
+def _mark_spatial_regions(project: MDVProject, datasource: str, spatial_dir: Path) -> None:
+    """Give each region whose store exists the ``spatial`` metadata SpatialData charts read."""
+    metadata = project.get_datasource_metadata(datasource)
+    regions = metadata.get("regions")
+    all_regions = regions.get("all_regions") if isinstance(regions, dict) else None
+    if not isinstance(all_regions, dict):
+        return
+    for name, region in all_regions.items():
+        if not isinstance(region, dict):
+            continue
+        if (spatial_dir / f"{name}.zarr").is_dir():
+            region["spatial"] = {"coordinate_system": "global", "file": f"{name}.zarr"}
+        else:
+            region.pop("spatial", None)
+    project.set_datasource_metadata(metadata)
+
+
+def _add_spatial_view(project: MDVProject, datasource: str, markers_datasource: str) -> None:
+    """A view with one SpatialData chart on the first exported region; the default if none is."""
+    from mdvtools.spatial.project_helpers import set_default_spatial_image_view
+
+    regions = project.get_datasource_metadata(datasource).get("regions") or {}
+    if not any(isinstance(region, dict) and "spatial" in region for region in regions.get("all_regions", {}).values()):
+        return
+    state = project.state if isinstance(project.state, dict) else {}
+    set_default_spatial_image_view(
+        project,
+        str(Path(__file__).with_name("spatial_view_template.json")),
+        False,
+        lambda *_args, **_kwargs: None,
+        obs_datasource_name=datasource,
+        var_datasource_name=markers_datasource,
+        view_name=SPATIAL_VIEW_NAME,
+        make_default=not state.get("initial_view"),
+    )
+
+
+def _copy_datasources(source: MDVProject, project: MDVProject, names: Sequence[str]) -> None:
+    """Copy datasources unchanged: their h5 groups and their datasources.json entries."""
+    import copy
+
+    import h5py
+
+    if not names:
+        return
+    with h5py.File(source.h5file, "r") as source_h5, h5py.File(project.h5file, "a") as output_h5:
+        for name in names:
+            if name in output_h5:
+                raise ValueError(f"Datasource {name!r} is already in the output project")
+            source_h5.copy(source_h5[name], output_h5, name=name)
+    for name in names:
+        project.set_datasource_metadata(copy.deepcopy(source.get_datasource_metadata(name)))
+
+
+def _carry_links(
+    source_metadata: Mapping[str, Any],
+    project: MDVProject,
+    datasource: str,
+    copied: set[str],
+) -> None:
+    """Keep the cell datasource's links to datasources that were copied with it."""
+    import copy
+
+    links = source_metadata.get("links")
+    if not isinstance(links, dict):
+        return
+    kept = {target: copy.deepcopy(link) for target, link in links.items() if target in copied}
+    if not kept:
+        return
+    metadata = project.get_datasource_metadata(datasource)
+    metadata.setdefault("links", {}).update(kept)
     project.set_datasource_metadata(metadata)
 
 
@@ -797,14 +994,15 @@ def _copy_views(
     datasource: str,
     mapping: Mapping[str, str],
 ) -> None:
-    """Copy charts for the exported datasource and rewrite its marker fields.
+    """Copy views, rewriting marker fields in the cell datasource's charts.
 
-    Charts that belong to other datasources are omitted. Viv chart types are
-    left unchanged.
+    Charts for datasources the output project lacks are omitted. Viv chart
+    types are left unchanged.
     """
     views = source.views
     if not isinstance(views, dict) or not views:
         return
+    available = set(project.get_datasource_names())
     state = source.state if isinstance(source.state, dict) else {}
     initial = state.get("initial_view")
     ordered = [name for name in (state.get("all_views") or []) if name in views]
@@ -813,20 +1011,32 @@ def _copy_views(
         if name in seen:
             continue
         seen.add(name)
-        copied = _view_for_datasource(views[name], datasource, mapping)
+        copied = _view_for_datasources(views[name], datasource, available, mapping)
         if copied is None:
             continue
         project.set_view(name, copied, make_default=name == initial)
 
 
-def _view_for_datasource(view: object, datasource: str, mapping: Mapping[str, str]) -> dict | None:
+def _view_for_datasources(
+    view: object,
+    datasource: str,
+    available: set[str],
+    mapping: Mapping[str, str],
+) -> dict | None:
     if not isinstance(view, dict):
         return None
     charts = view.get("initialCharts")
-    if not isinstance(charts, dict) or datasource not in charts:
+    if not isinstance(charts, dict):
+        return None
+    kept = {
+        name: rewrite_expression_fields(ds_charts, mapping) if name == datasource else ds_charts
+        for name, ds_charts in charts.items()
+        if name in available
+    }
+    if not kept:
         return None
     copied = {key: value for key, value in view.items() if key != "initialCharts"}
-    copied["initialCharts"] = {datasource: rewrite_expression_fields(charts[datasource], mapping)}
+    copied["initialCharts"] = kept
     return copied
 
 
