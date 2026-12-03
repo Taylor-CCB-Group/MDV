@@ -699,8 +699,14 @@ class _CellBoundary:
 
 
 def _read_segmentation(path: Path) -> dict[int, _CellBoundary]:
-    """Read cell polygons. Features that share a DN become one MultiPolygon."""
+    """Read cell polygons. Features that share a DN become one MultiPolygon.
+
+    Traced outlines can self-intersect. Such a piece is repaired with
+    ``make_valid``, and pieces that overlap are merged with a union, so every
+    boundary written is valid; the number repaired is printed.
+    """
     from shapely.geometry import MultiPolygon, Polygon, shape
+    from shapely.ops import unary_union
 
     payload = json.loads(path.read_text())
     features = payload.get("features") if isinstance(payload, dict) else None
@@ -724,18 +730,43 @@ def _read_segmentation(path: Path) -> dict[int, _CellBoundary]:
         feature_counts[dn] = feature_counts.get(dn, 0) + 1
         pieces_by_dn.setdefault(dn, []).extend(_polygon_parts(geometry, path, dn))
     polygons: dict[int, _CellBoundary] = {}
-    for dn, pieces in pieces_by_dn.items():
+    repaired = 0
+    for dn, raw_pieces in pieces_by_dn.items():
         feature_count = feature_counts[dn]
+        pieces = [part for piece in raw_pieces for part in _valid_parts(piece)]
+        changed = len(pieces) != len(raw_pieces) or any(not piece.is_valid for piece in raw_pieces)
         if len(pieces) == 1:
             polygons[dn] = _CellBoundary(pieces[0], feature_count)
+            repaired += changed
             continue
-        merged = MultiPolygon(pieces)
-        if merged.is_empty or not merged.is_valid:
+        merged: Any = MultiPolygon(pieces) if pieces else MultiPolygon()
+        if not merged.is_empty and not merged.is_valid:
+            merged = unary_union(pieces)
+            changed = True
+        if merged.is_empty or not isinstance(merged, (Polygon, MultiPolygon)) or not merged.is_valid:
             raise ValueError(
                 f"{path} cannot combine {feature_count} features with DN {dn} into a MultiPolygon"
             )
         polygons[dn] = _CellBoundary(merged, feature_count)
+        repaired += changed
+    if repaired:
+        print(f"{path.name}: repaired {repaired} invalid cell boundaries", flush=True)
     return polygons
+
+
+def _valid_parts(polygon: Any) -> list[Any]:
+    """The polygons of ``polygon`` made valid; lines and points left by the repair are dropped."""
+    from shapely.geometry import MultiPolygon, Polygon
+    from shapely.validation import make_valid
+
+    if polygon.is_valid:
+        return [polygon]
+    fixed = make_valid(polygon)
+    if isinstance(fixed, Polygon):
+        return [fixed] if not fixed.is_empty else []
+    if isinstance(fixed, MultiPolygon):
+        return list(fixed.geoms)
+    return [part for part in getattr(fixed, "geoms", []) if isinstance(part, Polygon) and not part.is_empty]
 
 
 def _polygon_parts(geometry: object, path: Path, dn: int) -> list[Any]:

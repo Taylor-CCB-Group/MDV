@@ -311,6 +311,32 @@ def test_repeated_dn_is_one_multipolygon(tmp_path):
     assert getattr(second.geometry, "geom_type", None) == "Polygon"
 
 
+def _polygon_features(path: Path, rings_by_dn: list[tuple[int, list[list[float]]]]) -> None:
+    features = [
+        {"type": "Feature", "properties": {"DN": dn}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+        for dn, ring in rings_by_dn
+    ]
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+
+
+def test_self_intersecting_and_overlapping_pieces_are_repaired(tmp_path, capsys):
+    path = tmp_path / "cells.json"
+    bowtie = [[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]
+    square = [[5, 5], [7, 5], [7, 7], [5, 7], [5, 5]]
+    overlapping = [[6, 6], [8, 6], [8, 8], [6, 8], [6, 6]]
+    _polygon_features(path, [(1, bowtie), (1, square), (2, square), (2, overlapping), (3, bowtie)])
+
+    polygons = _read_segmentation(path)
+
+    assert all(getattr(boundary.geometry, "is_valid") for boundary in polygons.values())
+    assert polygons[1].parts == 2
+    # The bowtie becomes its two triangles, of area 1 each.
+    assert getattr(polygons[1].geometry, "area") == pytest.approx(2 + 4)
+    assert getattr(polygons[2].geometry, "area") == pytest.approx(4 + 4 - 1)
+    assert getattr(polygons[3].geometry, "area") == pytest.approx(2)
+    assert "repaired 3 invalid cell boundaries" in capsys.readouterr().out
+
+
 def test_one_multipolygon_feature_counts_as_one_part(tmp_path):
     path = tmp_path / "cells.json"
     rings = [
