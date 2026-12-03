@@ -14,9 +14,11 @@ type MockChartManager = {
 const mocks = vi.hoisted<{
     chartManager: MockChartManager;
     jsonViewSources: unknown[];
+    jsonViewCollapsed: unknown[];
 }>(() => ({
     chartManager: {},
     jsonViewSources: [],
+    jsonViewCollapsed: [],
 }));
 
 vi.mock("../hooks", () => ({
@@ -28,8 +30,9 @@ vi.mock("./CustomTooltip", () => ({
 }));
 
 vi.mock("react18-json-view", () => ({
-    default: ({ src }: { src: unknown }) => {
+    default: ({ src, collapsed }: { src: unknown; collapsed: unknown }) => {
         mocks.jsonViewSources.push(src);
+        mocks.jsonViewCollapsed.push(collapsed);
         return <pre data-testid="json-view">{JSON.stringify(src)}</pre>;
     },
 }));
@@ -77,6 +80,7 @@ function buildStoreWithFindings() {
 describe("DebugJsonDialogComponent", () => {
     beforeEach(() => {
         mocks.jsonViewSources.length = 0;
+        mocks.jsonViewCollapsed.length = 0;
         mocks.chartManager.validationFindings = new ValidationFindingsStore();
     });
 
@@ -206,6 +210,33 @@ describe("DebugJsonDialogComponent", () => {
             expect(screen.getByText("buildInfo")).toBeTruthy();
             expect(screen.queryByText("datasources")).toBeNull();
             expect(screen.queryByText("Preferences")).toBeNull();
+        });
+
+        test("a json view keeps one collapse rule across renders, and opens whole when the search pruned it", async () => {
+            const nested = { config: { outer: { inner: { match: "needle" } }, other: { x: [1, 2, 3, 4, 5] } } };
+            render(<DebugJsonDialogComponent json={nested} />);
+
+            // the view resets opened nodes when the rule changes, so it must be the same function each render
+            const [rule] = mocks.jsonViewCollapsed;
+            expect(typeof rule).toBe("function");
+            fireEvent.change(screen.getByLabelText("Filter"), { target: { value: "match" } });
+            await waitFor(() => expect(mocks.jsonViewCollapsed.at(-1)).toBe(false));
+            fireEvent.change(screen.getByLabelText("Filter"), { target: { value: "" } });
+            await waitFor(() => expect(typeof mocks.jsonViewCollapsed.at(-1)).toBe("function"));
+            expect(mocks.jsonViewCollapsed.at(-1)).toBe(rule);
+
+            // a search that cuts the json down to a deep match opens all of it
+            search("needle");
+            await waitFor(() =>
+                expect(screen.getByTestId("json-view").textContent).toBe(
+                    JSON.stringify({ outer: { inner: { match: "needle" } } }),
+                ),
+            );
+            expect(mocks.jsonViewCollapsed.at(-1)).toBe(false);
+
+            // one that names the section keeps it whole, with the usual rule
+            search("config");
+            await waitFor(() => expect(mocks.jsonViewCollapsed.at(-1)).toBe(rule));
         });
 
         test("reports when nothing matches", async () => {

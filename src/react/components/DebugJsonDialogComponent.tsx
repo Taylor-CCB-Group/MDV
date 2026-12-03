@@ -72,18 +72,31 @@ const isPlainValue = (value: unknown) => value === null || typeof value !== "obj
 /**
  * How the JSON views open. The top level is open; below it, a node starts closed unless it is a few plain
  * values (a range, a pair of coordinates), which take a line either way. Closed nodes show how many entries
- * they hold, and long strings are cut short. A filtered view opens everything, since the filter has already
- * pruned it to the matches.
+ * they hold, and long strings are cut short. A filtered view opens everything, since the filter (the view's own
+ * or the dialog's search) has already pruned it to the matches.
  */
 function jsonViewProps(filtered: boolean) {
     return {
-        collapsed: filtered
-            ? false
-            : ({ node, depth, size }: { node: Record<string, unknown> | unknown[]; depth: number; size: number }) =>
-                  depth > 1 && !(size <= SMALL_NODE_SIZE && Object.values(node).every(isPlainValue)),
+        collapsed: filtered ? false : startsCollapsed,
         displaySize: "collapsed" as const,
         collapseStringsAfterLength: 200,
     };
+}
+
+/**
+ * The view resets a node's open state whenever `collapsed` changes, so this is one function for every
+ * render: one made per render would close the nodes someone had opened.
+ */
+function startsCollapsed({
+    node,
+    depth,
+    size,
+}: {
+    node: Record<string, unknown> | unknown[];
+    depth: number;
+    size: number;
+}) {
+    return depth > 1 && !(size <= SMALL_NODE_SIZE && Object.values(node).every(isPlainValue));
 }
 
 function FindingDetailsJson({ label, value }: { label: string; value: unknown }) {
@@ -322,7 +335,7 @@ function JsonSectionView({
     }
     return (
         <DebugSection id={id} title={section.title} {...sectionProps}>
-            <FilteredJson json={section.json} />
+            <FilteredJson json={section.json} pruned={section.pruned} />
         </DebugSection>
     );
 }
@@ -335,7 +348,8 @@ function filterSections(sections: readonly JsonSection[], query: string) {
     });
 }
 
-function FilteredJson({ json }: { json: unknown }) {
+/** `pruned`: the dialog's search has already cut `json` down to its matches, so it opens whole. */
+function FilteredJson({ json, pruned = false }: { json: unknown; pruned?: boolean }) {
     const [filter, setFilter] = useState("");
     const [debouncedFilter] = useDebounce(filter, 300);
     const filtered = useMemo(
@@ -360,7 +374,7 @@ function FilteredJson({ json }: { json: unknown }) {
                     fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
                     padding: "10px",
                 }}
-                {...jsonViewProps(debouncedFilter.trim().length > 0)}
+                {...jsonViewProps(pruned || debouncedFilter.trim().length > 0)}
             />
         </>
     );
@@ -567,7 +581,7 @@ const DebugJsonDialogComponent = observer(function DebugJsonDialogComponent({
             )}
             {wholeJson && (
                 <DebugSection id="json" title={wholeJson.title} defaultExpanded {...sectionProps}>
-                    <FilteredJson json={wholeJson.json} />
+                    <FilteredJson json={wholeJson.json} pruned={wholeJson.pruned} />
                 </DebugSection>
             )}
             {showBrowserSettings && (
