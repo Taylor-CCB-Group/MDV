@@ -30,12 +30,15 @@ import { labelGutter, MIN_CELL, matrixCells, panelLayout } from "@/spatial_stats
 import { cellsAlong, continuePaint, resolvePairs, startPaint, togglePair } from "@/spatial_stats/pairSelection";
 import {
     addBin,
+    binCount,
+    binRangeText,
     clampBins,
     matrixGrid,
     moveBin,
     nearestBin,
     rBinsFrom,
     removeBin,
+    setBins,
     toSelection,
 } from "@/spatial_stats/rBins";
 import { boundsDomain, imageExtentFromShape } from "@/spatial_stats/regionDomain";
@@ -513,6 +516,31 @@ describe("curve interaction helpers", () => {
     test("mini curve spans the box on the shared scale and clips above it", () => {
         const d = miniCurvePath([0, 1, 4], 20, 10, 2);
         expect(d).toBe("M0.0,10.0L10.0,5.0L20.0,0.0");
+    });
+});
+
+describe("r bins by width and range", () => {
+    test("a bin is named by the range it covers, as the tables name gr20", () => {
+        expect(binRangeText(2, 10, "µm")).toBe("20–30 µm");
+        expect(binRangeText(1, 2.5, "µm")).toBe("2.5–5 µm");
+        expect(binRangeText(0, 1 / 3, "px")).toBe("0–0.33 px");
+    });
+
+    test("bin width sets the bin count, within bounds", () => {
+        expect(binCount(100, 10)).toBe(10);
+        expect(binCount(100, 30)).toBe(3);
+        expect(binCount(100, 0)).toBe(1);
+        expect(binCount(100, 0.01)).toBe(200);
+    });
+
+    test("new bins keep each r where it was", () => {
+        // 5 µm bins → 10 µm: 20–25 is in 20–30, 75–80 in 70–80
+        const c = { r_max: 100, n_bins: 20, r_bins: [4, 15, "mean"] as (number | "mean")[] };
+        setBins(c, 100, 10);
+        expect(c).toEqual({ r_max: 100, n_bins: 10, r_bins: [2, 7, "mean"] });
+        // a shorter r max with the same width drops what is past it, merging into the last bin
+        setBins(c, 50, 5);
+        expect(c).toEqual({ r_max: 50, n_bins: 5, r_bins: [2, 4, "mean"] });
     });
 });
 
