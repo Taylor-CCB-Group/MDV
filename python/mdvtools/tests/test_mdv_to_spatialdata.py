@@ -1,6 +1,7 @@
 """MDV project → SpatialData stores, and the converted project with a markers datasource."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -311,7 +312,7 @@ def test_repeated_dn_is_one_multipolygon(tmp_path):
     assert getattr(second.geometry, "geom_type", None) == "Polygon"
 
 
-def _polygon_features(path: Path, rings_by_dn: list[tuple[int, list[list[float]]]]) -> None:
+def _polygon_features(path: Path, rings_by_dn: Sequence[tuple[int, Sequence[Sequence[float]]]]) -> None:
     features = [
         {"type": "Feature", "properties": {"DN": dn}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
         for dn, ring in rings_by_dn
@@ -514,6 +515,38 @@ def test_converted_project_resumes_missing_stores(tmp_path):
     regions = MDVProject(str(output)).get_datasource_metadata("cells")["regions"]["all_regions"]
     assert regions["wide"]["spatial"] == {"coordinate_system": "global", "file": "wide.zarr"}
     assert (output / "spatial" / "wide.zarr").is_dir()
+
+
+def test_converted_project_checks_regions_before_writing(tmp_path):
+    project_dir = _build_project(tmp_path)
+    (project_dir / "images" / "avivator" / "wide.ome.tiff").unlink()
+    output = tmp_path / "converted"
+    with pytest.raises(ValueError, match="Unknown region: nowhere"):
+        export_converted_project(project_dir, output, regions=["nowhere"])
+    with pytest.raises(FileNotFoundError, match=r"1 region file\(s\) missing"):
+        export_converted_project(project_dir, output)
+    assert not output.exists() or not any(output.iterdir())
+
+    # Nothing was left behind, so the same call can be repeated as it is.
+    export_converted_project(project_dir, output, omit_missing_images=True)
+    assert (output / "spatial" / "wide.zarr").is_dir()
+
+
+def test_copied_view_called_spatial_does_not_replace_the_spatial_view(tmp_path):
+    project_dir = _build_project(tmp_path)
+    MDVProject(str(project_dir)).set_view(
+        "Spatial", {"initialCharts": {"cells": [{"type": "table_chart_react", "param": ["leiden"]}]}}
+    )
+    output = tmp_path / "converted"
+    export_converted_project(project_dir, output)
+
+    project = MDVProject(str(output))
+    assert project.get_view("Spatial")["initialCharts"]["cells"][0]["type"] == "table_chart_react"
+    assert project.get_view("Spatial 2")["initialCharts"]["cells"][0]["type"] == "SpatialDataMdvRegionReact"
+
+    # A resumed export sees the SpatialData chart it added and adds no third view.
+    export_converted_project(project_dir, output, resume=True)
+    assert [name for name in MDVProject(str(output)).views if name.startswith("Spatial")] == ["Spatial", "Spatial 2"]
 
 
 def test_resume_needs_an_existing_project(tmp_path):

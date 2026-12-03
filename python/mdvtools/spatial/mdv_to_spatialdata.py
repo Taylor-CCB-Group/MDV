@@ -37,6 +37,7 @@ PRIMARY_LAYER_NAME = "log2"
 MARKERS_DATASOURCE = "markers"
 MARKERS_NAME_COLUMN = "name"
 SPATIAL_VIEW_NAME = "Spatial"
+SPATIAL_CHART_TYPE = "SpatialDataMdvRegionReact"
 _NUMERIC_SUFFIX = re.compile(r"^[0-9]+$")
 _WHOLE_NUMBER_TOLERANCE = 1e-3
 
@@ -99,13 +100,8 @@ def export_mdv_to_spatialdata(
     renames = dict(channel_renames or {})
     project = MDVProject(str(project_path))
     metadata = project.get_datasource_metadata(datasource)
-    region_metadata = metadata.get("regions")
-    if not isinstance(region_metadata, dict) or not region_metadata.get("all_regions"):
-        raise ValueError(f"Datasource {datasource!r} has no regions")
+    region_metadata, selected = _source_regions(metadata, datasource, regions)
     all_regions: dict[str, Any] = region_metadata["all_regions"]
-    selected = _select_regions(all_regions, regions)
-    for region_name in selected:
-        _check_region_name(region_name)
     pending = [name for name in selected if not (destination_root / f"{name}.zarr").exists()]
     if not skip_existing and len(pending) != len(selected):
         existing = next(name for name in selected if name not in pending)
@@ -198,6 +194,12 @@ def export_converted_project(
     else:
         if output_path.exists() and any(output_path.iterdir()):
             raise FileExistsError(f"Output project already exists: {output_path}")
+        # Check the regions before writing the project, so a bad selection or a missing
+        # file leaves no output behind to block the next attempt.
+        region_metadata, selected = _source_regions(
+            MDVProject(str(source_path)).get_datasource_metadata(datasource), datasource, regions
+        )
+        _check_region_files(source_path, region_metadata, selected, omit_missing_images=omit_missing_images)
         project = _write_converted_project(
             source_path,
             output_path,
@@ -217,7 +219,7 @@ def export_converted_project(
         omit_missing_images=omit_missing_images,
     )
     _mark_spatial_regions(project, datasource, output_path / "spatial")
-    if SPATIAL_VIEW_NAME not in (project.views or {}):
+    if not _has_spatial_chart(project.views or {}, datasource):
         _add_spatial_view(project, datasource, markers_datasource)
     return output_path
 
@@ -919,6 +921,19 @@ def _check_region_files(
         raise FileNotFoundError(f"{len(missing)} region file(s) missing{hint}:\n" + "\n".join(missing))
 
 
+def _source_regions(
+    metadata: Mapping[str, Any], datasource: str, wanted: Sequence[str] | None
+) -> tuple[dict[str, Any], list[str]]:
+    """The datasource's region metadata and the names selected from it, in its order."""
+    region_metadata = metadata.get("regions")
+    if not isinstance(region_metadata, dict) or not region_metadata.get("all_regions"):
+        raise ValueError(f"Datasource {datasource!r} has no regions")
+    selected = _select_regions(region_metadata["all_regions"], wanted)
+    for region_name in selected:
+        _check_region_name(region_name)
+    return region_metadata, selected
+
+
 def _select_regions(all_regions: Mapping[str, object], wanted: Sequence[str] | None) -> list[str]:
     names = [str(name) for name in all_regions]
     if wanted is None:
@@ -955,8 +970,29 @@ def _mark_spatial_regions(project: MDVProject, datasource: str, spatial_dir: Pat
     project.set_datasource_metadata(metadata)
 
 
+def _has_spatial_chart(views: Mapping[str, Any], datasource: str) -> bool:
+    """Whether any view already has a SpatialData chart on ``datasource``."""
+    for view in views.values():
+        charts = view.get("initialCharts", {}).get(datasource, []) if isinstance(view, dict) else []
+        if any(isinstance(chart, dict) and chart.get("type") == SPATIAL_CHART_TYPE for chart in charts):
+            return True
+    return False
+
+
+def _unused_view_name(views: Mapping[str, Any], name: str) -> str:
+    candidate, number = name, 1
+    while candidate in views:
+        number += 1
+        candidate = f"{name} {number}"
+    return candidate
+
+
 def _add_spatial_view(project: MDVProject, datasource: str, markers_datasource: str) -> None:
-    """A view with one SpatialData chart on the first exported region; the default if none is."""
+    """A view with one SpatialData chart on the first exported region; the default if none is.
+
+    A copied view that happens to be called ``Spatial`` is kept; the new view takes the next
+    free name.
+    """
     from mdvtools.spatial.project_helpers import set_default_spatial_image_view
 
     regions = project.get_datasource_metadata(datasource).get("regions") or {}
@@ -970,7 +1006,7 @@ def _add_spatial_view(project: MDVProject, datasource: str, markers_datasource: 
         lambda *_args, **_kwargs: None,
         obs_datasource_name=datasource,
         var_datasource_name=markers_datasource,
-        view_name=SPATIAL_VIEW_NAME,
+        view_name=_unused_view_name(project.views or {}, SPATIAL_VIEW_NAME),
         make_default=not state.get("initial_view"),
     )
 
