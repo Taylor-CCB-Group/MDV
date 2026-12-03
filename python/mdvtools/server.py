@@ -221,7 +221,7 @@ def create_app(
             # maybe via a smaller PR where I better figure out clean socket implementation.
             # maybe we have some abstraction around how we create the Flask instance.
             mdv_socketio(app)
-            register_project_socket_auth(project.id)
+            register_project_socket_auth(app, project.id)
     else:
         app = options.app
         ## nb - previous use of flask.Blueprint was not allowing new projects at runtime
@@ -249,7 +249,7 @@ def create_app(
         # SocketIO upload initialization
         initialize_socketio_upload(app)
         register_project_for_upload(project.id, project)
-        register_project_socket_auth(project.id)
+        register_project_socket_auth(app, project.id)
 
 
 

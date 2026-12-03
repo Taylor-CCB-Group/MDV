@@ -49,16 +49,18 @@ def _cors_allowed_origins(app: Flask) -> Union[None, str, list[str]]:
     return origins
 
 
-def register_project_socket_auth(project_id: str):
+def register_project_socket_auth(app: Flask, project_id: str):
     """Reject unauthenticated or unauthorised connections to /project/<id>.
 
     Independent of the chat extension: every project namespace needs it, as the
-    upload events live there too. Does nothing when Socket.IO is not initialised.
+    upload events live there too. Uses the Socket.IO instance bound to `app`, the
+    one its upload events are registered on, and does nothing when there is none.
     """
-    if socketio is None:
+    sio: Optional[SocketIO] = app.extensions.get("socketio")
+    if sio is None:
         return
 
-    @socketio.on("connect", namespace=f"/project/{project_id}")
+    @sio.on("connect", namespace=f"/project/{project_id}")
     def project_connect():
         try:
             ok, reason = is_authenticated(project_id=project_id)

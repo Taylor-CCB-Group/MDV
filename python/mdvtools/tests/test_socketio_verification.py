@@ -3,6 +3,7 @@
 import base64
 import json
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -15,6 +16,7 @@ import mdvtools.websocket as mdv_websocket
 from mdvtools.auth.authutils import register_before_request_auth
 from mdvtools.dbutils.dbmodels import Project, User, UserProject, db
 from mdvtools.dbutils.server_options import get_server_options_for_db_projects
+from mdvtools.file_processing import mdv_project_processing
 from mdvtools.mdvproject import MDVProject
 from mdvtools.project_router import ProjectBlueprint
 from mdvtools.server import create_app
@@ -765,3 +767,70 @@ def test_chat_request_fails_closed_on_role_lookup_error(tmp_path, side_effect):
     assert "chat_error" in res
     assert "chat_response" not in res
     assert bot_calls == []
+
+
+def test_project_connect_auth_uses_the_apps_own_socketio(tmp_path):
+    """A later mdv_socketio call on another app must not take the connect guard with it."""
+    app, _project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=[]
+    )
+    own_socketio = app.extensions["socketio"]
+    mdv_websocket.mdv_socketio(Flask("other_app"))
+
+    project_dir = _write_minimal_project_dir(tmp_path / "projects" / "proj_late")
+    with app.app_context():
+        row = _make(Project, name="proj_late", path=str(project_dir), access_level="editable")
+        db.session.add(row)
+        db.session.commit()
+        project_id = str(row.id)
+        late_project = MDVProject(str(project_dir), id=project_id, backend_db=True)
+        create_app(late_project, options=get_server_options_for_db_projects(app))
+
+    namespace = f"/project/{project_id}"
+    sio_client = own_socketio.test_client(app, namespace=namespace)
+    assert not sio_client.is_connected(namespace)
+
+
+def test_cancel_refuses_upload_now_owned_by_someone_else(tmp_path):
+    app = Flask("test_upload_cancel")
+    mdv_websocket.mdv_socketio(app)
+    mgr = socketio_upload.initialize_socketio_upload(
+        app, base_temp_dir=str(tmp_path / "uploads")
+    )
+    mgr.initialize_upload(
+        "c-1", "a.h5ad", 10, "1", "application/x-hdf",
+        {"uploader_user_id": 20}, expected_uploader_id=20,
+    )
+
+    with pytest.raises(PermissionError):
+        mgr.cancel_upload("c-1", "1", expected_uploader_id=21)
+    with pytest.raises(PermissionError):
+        mgr.cancel_upload("c-1", "2", expected_uploader_id=20)
+    assert _state_file(tmp_path, "c-1").exists()
+
+    mgr.cancel_upload("c-1", "1", expected_uploader_id=20)
+    assert not (tmp_path / "uploads" / "c-1").exists()
+
+
+def test_zip_import_makes_the_uploader_owner(tmp_path):
+    app, project_row, _mdv_project = _build_app(
+        tmp_path, enable_auth=True, extensions=["project_manager"]
+    )
+    importer = _add_user(app, project_row, 60)
+    source = _write_minimal_project_dir(tmp_path / "zip_source")
+    zip_path = shutil.make_archive(str(tmp_path / "import"), "zip", source)
+
+    with app.app_context():
+        result = mdv_project_processing(
+            app,
+            app.config["projects_base_dir"],
+            zip_path,
+            "import.zip",
+            "imported",
+            owner_user_id=importer["id"],
+        )
+        membership = UserProject.query.filter_by(
+            user_id=importer["id"], project_id=int(result["project_id"])
+        ).first()
+        assert membership is not None
+        assert membership.is_owner and membership.can_write

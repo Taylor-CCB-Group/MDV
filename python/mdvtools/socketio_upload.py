@@ -401,7 +401,8 @@ class FileUploadManager:
                                 projects_base_dir,
                                 state['data_filepath'],
                                 state['original_filename'],
-                                state.get('project_name')
+                                state.get('project_name'),
+                                owner_user_id=state.get('uploader_user_id'),
                             )
                         response_data = {'result': result}
                     else:
@@ -462,10 +463,22 @@ class FileUploadManager:
                 upload_log(f"Error in cleanup: {e}")
             self.cleanup_stop_event.wait(CLEANUP_INTERVAL_SECONDS)
 
-    def cancel_upload(self, file_id: str) -> None:
-        """Cancel upload and clean up."""
+    def cancel_upload(
+        self,
+        file_id: str,
+        project_id: str,
+        expected_uploader_id: Optional[int] = None,
+    ) -> None:
+        """Cancel upload and clean up, if it still belongs to this project and uploader."""
         upload_log(f"Cancelling upload: {file_id}")
-        self._delete_upload_dir(file_id)
+        with self.lock:
+            state = self._load_upload_state(file_id)
+            if state:
+                if str(state.get('project_id')) != str(project_id):
+                    raise PermissionError("This upload belongs to another project.")
+                if expected_uploader_id is not None and state.get('uploader_user_id') != expected_uploader_id:
+                    raise PermissionError("This upload belongs to another user.")
+            self._delete_upload_dir(file_id)
 
     def _notify_client(self, sid: str, namespace: str, event: str, data: dict) -> None:
         """Send a message to a specific client via SocketIO."""
@@ -767,6 +780,7 @@ class ProjectCreationUploadAPI:
         @_on('upload_cancel')
         def handle_upload_cancel(data):
             """Handle upload cancellation for project creation."""
+            file_id = None
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -774,9 +788,13 @@ class ProjectCreationUploadAPI:
                     return
                 
                 upload_log(f"Cancelling project creation upload: {file_id}")
-                self.upload_manager.cancel_upload(file_id)
+                self.upload_manager.cancel_upload(
+                    file_id, "project_creation", expected_uploader_id=_session_user_id()
+                )
                 emit('upload_cancel_ack', {'file_id': file_id, 'message': 'Project creation upload cancelled'})
                 
+            except PermissionError as perm_err:
+                emit('upload_error', {'file_id': file_id, 'message': str(perm_err)})
             except Exception as e:
                 upload_log(f"Error in project creation upload_cancel: {e}")
                 emit('upload_error', {'message': f'Cancel error: {str(e)}'})
@@ -1002,6 +1020,7 @@ class UploadSocketAPI:
         @_on('upload_cancel')
         def handle_upload_cancel(data):
             """Handle upload cancellation."""
+            file_id = None
             try:
                 file_id = data.get('file_id')
                 if not file_id:
@@ -1009,9 +1028,13 @@ class UploadSocketAPI:
                     return
                 
                 upload_log(f"Cancelling upload: {file_id}")
-                self.upload_manager.cancel_upload(file_id)
+                self.upload_manager.cancel_upload(
+                    file_id, self.project.id, expected_uploader_id=_session_user_id()
+                )
                 emit('upload_cancel_ack', {'file_id': file_id, 'message': 'Upload cancelled'})
                 
+            except PermissionError as perm_err:
+                emit('upload_error', {'file_id': file_id, 'message': str(perm_err)})
             except Exception as e:
                 upload_log(f"Error in upload_cancel: {e}")
                 emit('upload_error', {'message': f'Cancel error: {str(e)}'})
