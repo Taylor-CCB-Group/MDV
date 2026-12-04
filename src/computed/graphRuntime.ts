@@ -54,8 +54,16 @@ export class ComputedGraphRuntime {
         env: InputEnv,
         private readonly ops: (id: string) => AnyComputedOp | undefined = getOp,
     ) {
-        // the runs' inputs read other runs through `node`, which is what makes the edges
-        this.env = { ...env, node: (id) => this.entry(id)?.run };
+        // the runs' inputs read other runs through `node`, which is what makes the edges; reads
+        // of a derived datasource by name read the runs of the nodes that write it
+        this.env = {
+            ...env,
+            node: (id) => this.entry(id)?.run,
+            derived: (name) => {
+                const ds = this.derived.get(name);
+                return ds && { ds, writer: (id) => this.entry(id)?.run };
+            },
+        };
         makeObservable<ComputedGraphRuntime, "apply">(this, {
             graph: observable.ref,
             loadError: observable,

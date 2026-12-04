@@ -266,8 +266,8 @@ importers:
         specifier: ^3.7.3
         version: 3.7.3
       intraspatial:
-        specifier: ^0.4.0
-        version: 0.4.0(typegpu@0.11.9)
+        specifier: ^0.4.1
+        version: 0.4.1(typegpu@0.11.9)
       jquery:
         specifier: ^3.6.1
         version: 3.7.1
@@ -4797,8 +4797,8 @@ packages:
     resolution: {integrity: sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg==}
     engines: {node: '>=12'}
 
-  intraspatial@0.4.0:
-    resolution: {integrity: sha512-Rmib/EOji8wlfd7m1+yMuL4WgWExXeTc3gyepJWcbLLBhWKmpE6G0EmD+lE6Mi7eLnbyn8ShYNK4a9/TVDEdYA==}
+  intraspatial@0.4.1:
+    resolution: {integrity: sha512-ZznrRN3MXZBGAYdYTEy5ydjyakKj5C17GjMfZ/F69uZj/ryjWnKZbVlTf4fv0wSiJySG/3LC7eOh+2DxzcKKkw==}
     engines: {node: '>=20.11'}
     peerDependencies:
       typegpu: ^0.11.9
@@ -7737,7 +7737,7 @@ snapshots:
       '@luma.gl/engine': 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))
       '@luma.gl/shadertools': 9.4.2(@luma.gl/core@9.4.2)
       '@luma.gl/webgpu': 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))
-      intraspatial: 0.4.0(typegpu@0.11.9)
+      intraspatial: 0.4.1(typegpu@0.11.9)
       typegpu: 0.11.9
     transitivePeerDependencies:
       - webgpu
@@ -11902,7 +11902,7 @@ snapshots:
 
   internmap@2.0.3: {}
 
-  intraspatial@0.4.0(typegpu@0.11.9):
+  intraspatial@0.4.1(typegpu@0.11.9):
     dependencies:
       '@zarrita/storage': 0.2.0
       geotiff: 3.0.5
