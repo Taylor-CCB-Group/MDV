@@ -13,6 +13,17 @@ export function rBinsFrom(c: { r_bins?: readonly RBin[]; r_bin?: RBin }): RBin[]
     return c.r_bin !== undefined ? [c.r_bin] : ["mean"];
 }
 
+/** A number as briefly as it reads: 20, 2.5, 0.25. */
+const brief = (v: number) => String(Number(v.toFixed(2)));
+
+/**
+ * Bin `k` by the range it covers, `[k·dr, (k+1)·dr)`, e.g. "20–30 µm": the way precomputed tables
+ * name it (`gr20` is the 20–30 µm bin), where its centre (25) would match nothing.
+ */
+export function binRangeText(k: number, dr: number, unit: string) {
+    return `${brief(k * dr)}–${brief((k + 1) * dr)} ${unit}`;
+}
+
 export function toSelection(b: RBin, nBins: number): RSelection {
     return b === "mean" ? { kind: "mean" } : { kind: "bin", k: Math.min(Math.max(0, b), nBins - 1) };
 }
@@ -57,6 +68,25 @@ export function clampBins(bins: readonly RBin[], nBins: number): RBin[] {
         if (!out.includes(c)) out.push(c);
     }
     return out;
+}
+
+/** Bins of about `width` up to `rMax`: at least one, at most 200. */
+export function binCount(rMax: number, width: number) {
+    if (!(width > 0) || !(rMax > 0)) return 1;
+    return Math.min(200, Math.max(1, Math.round(rMax / width)));
+}
+
+/**
+ * New r max and bin count: each chosen r moves to the bin holding its start, so 20–25 µm becomes
+ * 20–30 µm when the bins widen to 10 µm, rather than whatever bin has its old index.
+ */
+export function setBins(c: { r_max: number; n_bins: number; r_bins: RBin[] }, rMax: number, n: number) {
+    const was = c.r_max / c.n_bins;
+    const width = rMax / n;
+    const moved = c.r_bins.map((b) => (b === "mean" ? b : Math.floor((b * was) / width + 1e-9)));
+    c.r_max = rMax;
+    c.n_bins = n;
+    c.r_bins = clampBins(moved, n);
 }
 
 /** Columns × rows for `m` square matrices in a `width × height` area, maximising each one's side. */

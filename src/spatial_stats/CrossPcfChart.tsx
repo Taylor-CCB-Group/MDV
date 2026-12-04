@@ -6,7 +6,7 @@ import { CrossPcfChartComponent } from "./CrossPcfChartComponent";
 import { domainSourceEnv } from "./domainSourceEnv";
 import { type DomainSourceRef, listDomainSources, refKey } from "./domainSourceRef";
 import { type LabelPair, togglePair } from "./pairSelection";
-import { clampBins, type RBin, rBinsFrom } from "./rBins";
+import { binCount, clampBins, type RBin, rBinsFrom, setBins } from "./rBins";
 
 export type CrossPcfConfig = BaseConfig & {
     /** Categorical column whose categories are the cell types. */
@@ -112,6 +112,8 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
                     c.pairs = [];
                 },
             }),
+            // Bins are set by their width, as precomputed tables name them (`gr20`: the 20–30 µm bin of
+            // 10 µm bins); r max keeps the width.
             g({
                 type: "spinner",
                 label: "r max",
@@ -120,19 +122,18 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
                 max: 100_000,
                 step: 1,
                 func: (v) => {
-                    c.r_max = v;
+                    setBins(c, v, binCount(v, c.r_max / c.n_bins));
                 },
             }),
             g({
                 type: "spinner",
-                label: "Bins",
-                current_value: c.n_bins,
-                min: 1,
-                max: 200,
+                label: "r bin width",
+                current_value: c.r_max / c.n_bins,
+                min: 0.1,
+                max: 100_000,
                 step: 1,
                 func: (v) => {
-                    c.n_bins = v;
-                    c.r_bins = clampBins(c.r_bins, v);
+                    setBins(c, c.r_max, binCount(c.r_max, v));
                 },
             }),
             g({
