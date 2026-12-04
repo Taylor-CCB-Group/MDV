@@ -24,8 +24,9 @@ it already obeys; no other chart changes.
   has small square cells (`grid_layout`: 120 px, square, 4 px apart), to pick from rather than to
   look at closely.
 - **Single view** (the "Region selector" setting on a SpatialData chart): `‹ region ›` over the
-  chart steps through the regions, or picks one from the menu; so do the arrow keys. Each step shows the region and
-  filters to it, so one chart replaces the pair of a SpatialData chart and a selection dialog.
+  chart, or the arrow keys, step through the regions; the menu picks one. Each step shows the
+  region and filters to it, so one chart replaces the pair of a SpatialData chart and a selection
+  dialog.
 - Other charts narrow through the filter: a grid by region that hides empty cells (the default)
   shows just the picked regions, larger than the selector's cells; dot plots, scatter plots and
   row charts show the picked regions' cells.
