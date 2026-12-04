@@ -21,7 +21,12 @@ export type DeckCellLabel = {
     color: readonly number[];
     /** Shown over the cell, with an optional action: why it has nothing to draw, say. */
     notice?: { text: string; action?: { label: string; onClick: () => void } };
+    /** Picked, where clicking a cell picks it (`onCellClick`): the cell is outlined. */
+    selected?: boolean;
 };
+
+/** The outline of a picked cell. */
+const SELECTED_OUTLINE = "rgb(56, 189, 248)";
 
 type ExportCell = { element: HTMLElement; canvas: HTMLCanvasElement | undefined } & DeckCellLabel;
 
@@ -86,6 +91,8 @@ export type DeckCellGridProps = {
     exportTarget?: { getPlotCanvas?: () => HTMLCanvasElement | null };
     /** Mark the pointer's position in every cell with a horizontal and a vertical line. */
     crosshair?: boolean;
+    /** A click (not a drag) in the cell at `index`, with the modifier keys held. */
+    onCellClick?: (index: number, modifiers: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void;
 };
 
 /**
@@ -144,6 +151,7 @@ export default function DeckCellGrid({
     onPointerLeave,
     exportTarget,
     crosshair = false,
+    onCellClick,
 }: DeckCellGridProps) {
     // a view per cell in view, drawn into that cell's canvas (the canvas id is the view id)
     const views = useMemo(
@@ -185,8 +193,8 @@ export default function DeckCellGrid({
     useRebindDeckEvents(deckHolder);
 
     // deck reads these once, when it is created; route them to the current handlers
-    const callbacks = useRef({ onDeviceInitialized, onError, onViewStateChange, onHover });
-    callbacks.current = { onDeviceInitialized, onError, onViewStateChange, onHover };
+    const callbacks = useRef({ onDeviceInitialized, onError, onViewStateChange, onHover, onCellClick });
+    callbacks.current = { onDeviceInitialized, onError, onViewStateChange, onHover, onCellClick };
     const backend = device.status === "ready" ? device.backend : null;
     // biome-ignore lint/correctness/useExhaustiveDependencies: a new device is the trigger; deviceProps belong to it
     useEffect(() => {
@@ -256,7 +264,12 @@ export default function DeckCellGrid({
                 callbacks.current.onViewStateChange(next, viewId),
             onHover: (info) => callbacks.current.onHover?.(info, canvases.current.get(info.viewport?.id ?? "")),
             getTooltip: getPortalTooltip,
-            getCursor: ({ isDragging }) => (isDragging ? "grabbing" : "crosshair"),
+            onClick: (info, event) => {
+                const index = grid.viewIds.indexOf(info.viewport?.id ?? "");
+                const { shiftKey = false, ctrlKey = false, metaKey = false } = event.srcEvent;
+                if (index !== -1) callbacks.current.onCellClick?.(index, { shiftKey, ctrlKey, metaKey });
+            },
+            getCursor: ({ isDragging }) => (isDragging ? "grabbing" : onCellClick ? "pointer" : "crosshair"),
         });
         // deck makes an event manager per canvas; follow them as cells scroll in and out
         syncEditableLayerEvents(deck);
@@ -321,6 +334,12 @@ export default function DeckCellGrid({
                                 </button>
                             )}
                         </div>
+                    )}
+                    {label.selected && (
+                        <div
+                            className="pointer-events-none absolute inset-0"
+                            style={{ boxShadow: `inset 0 0 0 3px ${SELECTED_OUTLINE}` }}
+                        />
                     )}
                     {crosshair && <CrosshairLines />}
                 </>

@@ -47,6 +47,7 @@ import {
 } from "@/react/spatialdata/load_timing";
 import { onSpatialProfilerRender } from "@/react/spatialdata/perf";
 import { createPointsLayerRegistry } from "@/react/spatialdata/points_layer_registry";
+import { stepForKey, stepRegion } from "@/react/spatialdata/region_selection";
 import { describeGpu } from "@/react/spatialdata/render_report";
 import {
     createMdvHostLayerResolver,
@@ -60,6 +61,7 @@ import { useChartSpatialData } from "@/react/spatialdata/shared_spatial_data";
 import type { SpatialDataState } from "@/react/spatialdata/spatial_data_reader";
 import { formatSpatialFeatureTooltipHtml } from "@/react/spatialdata/spatial_feature_tooltip";
 import { useAssociatedShapesLayerInputs } from "@/react/spatialdata/table_association";
+import { useRegionSelectorKeys } from "@/react/spatialdata/useRegionSelectorKeys";
 import { toMdvViewState, toSpatialViewState } from "@/react/spatialdata/view_state_bridge";
 import { imageAlphaFromIntensity, vivImageLayerProps } from "@/react/spatialdata/viv_image_props";
 import VivContrastExtension from "@/webgl/VivContrastExtension";
@@ -82,7 +84,8 @@ import { isDensityGridShown } from "./densityGridUtils";
 import ErrorComponentReactWrapper from "./ErrorComponentReactWrapper";
 import { type CategoryLegendItem, type FieldLegendItem, useContourLegend } from "./FieldContourLegend";
 import { withLayerFillCopies } from "./layerFillGridUtils";
-import { isRegionGridShown } from "./regionGridUtils";
+import RegionStepper from "./RegionStepper";
+import { isRegionGridShown, spatialRegionCells } from "./regionGridUtils";
 import SelectionOverlay from "./SelectionOverlay";
 import SpatialCellGrid, { type SpatialCellGridSpec, type SpatialGridHost } from "./SpatialCellGrid";
 import type { SpatialDataMdvReact, SpatialDataMdvReactConfig } from "./SpatialDataMDVReact";
@@ -223,15 +226,22 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
     // (viewState is no longer null, so it never re-fits). Gating on `hasLayersDrawn`
     // guarantees the bounds are available before we commit; while they aren't we
     // leave viewState null so this retries on the re-renders that happen as data loads.
+    //
+    // A new region (`setRegion`) is fitted the same way, once its layers are drawn; until then, or
+    // if they never are, the view stays where it was.
     const { getWorldBoundsForVisibleLayers, hasEnabledLayers, hasLayersDrawn, isBlocking } = renderer;
+    const fitRegion = chart.fitRegionPending;
     useEffect(() => {
-        if (spatialViewState !== null) return;
+        if (spatialViewState !== null && !fitRegion) return;
         if (!hasEnabledLayers || isBlocking || !hasLayersDrawn) return;
         if (width <= 0 || height <= 0) return;
         const bounds = getWorldBoundsForVisibleLayers();
         if (!bounds) return;
+        chart.fitRegionPending = false;
         onSpatialViewStateChange(viewStateFromBounds(bounds, width, height));
     }, [
+        chart,
+        fitRegion,
         spatialViewState,
         hasEnabledLayers,
         hasLayersDrawn,
@@ -428,7 +438,40 @@ const SpatialDataMainChart = observer(() => {
             separateDensityLayer
         >
             <SpatialDataViewer setHoveredContour={setHoveredContour} />
+            <SingleViewRegionStepper />
         </SpatialAnnotationProvider>
+    );
+});
+
+/**
+ * A region selector's single view steps through the regions; its grid picks them by their cells.
+ * Outside the viewer, so it stays while a region loads or fails to.
+ */
+const SingleViewRegionStepper = observer(function SingleViewRegionStepper() {
+    const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
+    const config = useConfig<SpatialDataMdvReactConfig>();
+    const regions = chart.dataStore.regions;
+    const regionKeys = useMemo(() => spatialRegionCells(regions?.all_regions).map((cell) => cell.key), [regions]);
+    const shown = config.region_selector === true && !isRegionGridShown(config) && !!regions;
+    // the arrow keys step through the regions, instead of panning
+    const onKey = useCallback(
+        (event: KeyboardEvent) => {
+            const delta = stepForKey(event.key);
+            const next = delta === 0 ? undefined : stepRegion(regionKeys, chart.config.region, delta);
+            if (next) chart.setRegion(next);
+            return delta !== 0;
+        },
+        [chart, regionKeys],
+    );
+    useRegionSelectorKeys(chart.contentDiv, shown ? onKey : undefined);
+    if (!shown || !regions) return null;
+    return (
+        <RegionStepper
+            label={chart.dataStore.getColumnName(regions.region_field) ?? regions.region_field}
+            regionKeys={regionKeys}
+            region={config.region}
+            onRegion={(region) => chart.setRegion(region)}
+        />
     );
 });
 

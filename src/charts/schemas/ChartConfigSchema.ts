@@ -847,6 +847,14 @@ export const SpatialDataMdvRegionReactConfigSchema = DeckScatterSharedConfigSche
         .record(z.string(), SerializableViewStateSchema)
         .optional()
         .describe("Each region's view position in a grid with a cell per region, by region"),
+    region_selector: z
+        .boolean()
+        .optional()
+        .describe("Picking regions in the chart filters the datasource to them, as a selection dialog would"),
+    selected_regions: z
+        .array(z.string())
+        .optional()
+        .describe("The regions picked in a region selector, by key; the datasource is filtered to them"),
     defaultImageLayer: z
         .object({
             channels: z.record(z.string(), z.unknown()).optional().describe("Channel settings of the image layer"),

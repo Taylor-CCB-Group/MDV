@@ -159,7 +159,8 @@ Examples of the things this should carry, as nodes:
 - **Dimension filters** — a `selection` source per filter, combined by `and` / `or` / `not` nodes
   (min / max / 1−a); today's global filter is the default conjunction of every chart's filter node.
 - **Region selection** — a `domain` or `categories(region_field)` source that several spatial charts
-  follow, instead of each holding its own.
+  follow, instead of each holding its own. [region-selector.md](region-selector.md) is the interim
+  form: a chart whose picked regions are a filter on the region column.
 - **Columnar value expressions** — `expression` nodes over columns (and over `columns`, e.g. a mean
   over a gene set), usable wherever a column is, as `RowsAsColsQuery` already is.
 - **Sets of genes with a tag** — `categories(tag column)` on the genes datastore → `selection` →

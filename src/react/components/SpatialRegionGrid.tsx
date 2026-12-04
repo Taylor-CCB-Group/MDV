@@ -14,7 +14,9 @@ import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { DeckDevice } from "@/react/spatialdata/deck_backend";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
+import { regionsAfterClick, regionsAfterKey, selectedRegions } from "@/react/spatialdata/region_selection";
 import { type AssociatedLayerInputs, useAssociatedShapesLayerInputs } from "@/react/spatialdata/table_association";
+import { useRegionSelectorKeys } from "@/react/spatialdata/useRegionSelectorKeys";
 import SpatialLayer from "@/webgl/SpatialLayer";
 import { useChart } from "../context";
 import { useChartID, useConfig, useFieldSpec } from "../hooks";
@@ -25,6 +27,7 @@ import { useSpatialLayers } from "../spatial_context";
 import { hidesEmptyCells, partitionRowsByCategory } from "./colorGridUtils";
 import DeckCellGrid, { type DeckCellLabel } from "./DeckCellGrid";
 import { getDensityGridViewId } from "./densityGridUtils";
+import type { TileModifiers } from "./imageTable/imageTableSelection";
 import {
     moveRegionViews,
     type RegionViewState,
@@ -281,7 +284,9 @@ export default observer(function SpatialRegionGrid({
     }, [pointRows, regionColumn]);
 
     const allCells = useMemo(() => spatialRegionCells(regions?.all_regions), [regions]);
-    const hideEmpty = hidesEmptyCells(config.grid);
+    // a region selector offers every region, picked or not; its own filter empties the others
+    const selector = config.region_selector === true;
+    const hideEmpty = !selector && hidesEmptyCells(config.grid);
     const cells = useMemo(
         () => (hideEmpty && rowsByRegion ? allCells.filter((cell) => rowsByRegion.has(cell.key)) : allCells),
         [allCells, hideEmpty, rowsByRegion],
@@ -298,6 +303,53 @@ export default observer(function SpatialRegionGrid({
         });
     }, []);
     const retry = useCallback(() => chart.spatialDataReader.retry(), [chart]);
+    const selected = selectedRegions(config);
+    // the region a later shift-click picks a range from, and the one the arrow keys move from, as
+    // in the image table
+    const anchor = useRef<string | null>(null);
+    const active = useRef<string | null>(null);
+    const onCellClick = useCallback(
+        (index: number, modifiers: TileModifiers) => {
+            const next = regionsAfterClick({
+                regionKeys: cells.map((cell) => cell.key),
+                selected: selectedRegions(chart.config),
+                anchor: anchor.current,
+                position: index,
+                modifiers,
+            });
+            if (!next) return;
+            anchor.current = next.anchor;
+            active.current = cells[index]?.key ?? null;
+            chart.selectRegions(next.regions);
+        },
+        [cells, chart],
+    );
+    // the arrow keys move the picked region a cell, or a row, at a time, instead of panning
+    const onKey = useCallback(
+        (event: KeyboardEvent) => {
+            const bounds = grid.metrics.cellBounds;
+            const columns = bounds.filter((cell) => Math.abs(cell.y - (bounds[0]?.y ?? 0)) < 1).length || 1;
+            const regionKeys = cells.map((cell) => cell.key);
+            const selected = selectedRegions(chart.config);
+            const next = regionsAfterKey({
+                regionKeys,
+                // with no region moved to yet, the keys start from the first picked region
+                active: active.current ?? selected[0] ?? null,
+                anchor: anchor.current,
+                key: event.key,
+                shiftKey: event.shiftKey,
+                columns,
+            });
+            if (!next) return false;
+            anchor.current = next.anchor;
+            active.current = next.active;
+            chart.selectRegions(next.regions);
+            grid.layoutRef.current?.cells[regionKeys.indexOf(next.active)]?.scrollIntoView({ block: "nearest" });
+            return true;
+        },
+        [cells, chart, grid],
+    );
+    useRegionSelectorKeys(chart.contentDiv, selector ? onKey : undefined);
     const labels = useMemo<DeckCellLabel[]>(
         () =>
             cells.map((cell) => {
@@ -306,6 +358,7 @@ export default observer(function SpatialRegionGrid({
                 return {
                     text: count === undefined ? cell.label : `${cell.label} (${count})`,
                     color: LABEL_COLOR,
+                    ...(selector && { selected: selected.includes(cell.key) }),
                     ...(readError && {
                         notice: {
                             text: `Could not read this region's SpatialData: ${readError}`,
@@ -314,7 +367,7 @@ export default observer(function SpatialRegionGrid({
                     }),
                 };
             }),
-        [cells, rowsByRegion, readErrors, retry],
+        [cells, rowsByRegion, readErrors, retry, selector, selected],
     );
 
     // Each cell's view, by region, on the chart (see `regionViewStates`), so it outlives the grid
@@ -453,6 +506,7 @@ export default observer(function SpatialRegionGrid({
                 onHover={onHover}
                 setKeyboardActive={host.setKeyboardActive}
                 onPointerLeave={host.onPointerLeave}
+                onCellClick={selector ? onCellClick : undefined}
             />
         </>
     );
