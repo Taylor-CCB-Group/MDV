@@ -291,7 +291,7 @@ def anndata_processing(project, filepath, original_filename):
         raise ValidationError(str(e), status_code=400) from e
 
 @traced("mdv.upload.project")
-def mdv_project_processing(app, projects_base_dir, filepath, original_filename, project_name=None):
+def mdv_project_processing(app, projects_base_dir, filepath, original_filename, project_name=None, owner_user_id=None):
     """
     Process a zip file containing an MDV project.
     
@@ -301,6 +301,8 @@ def mdv_project_processing(app, projects_base_dir, filepath, original_filename, 
         filepath (str): Path to the zip file.
         original_filename (str): Original name of the uploaded file.
         project_name (str, optional): Name for the imported project.
+        owner_user_id (int, optional): User made Owner of the imported project,
+            as the HTTP /import_project route does when auth is enabled.
 
     Returns:
         dict: A dictionary containing 'success', 'project_id', and 'project_name' on success.
@@ -314,7 +316,7 @@ def mdv_project_processing(app, projects_base_dir, filepath, original_filename, 
     import shutil
     from mdvtools.mdvproject import MDVProject
     from mdvtools.dbutils.mdv_server_app import is_valid_mdv_project
-    from mdvtools.dbutils.dbservice import ProjectService
+    from mdvtools.dbutils.dbservice import ProjectService, UserProjectService
     from mdvtools.dbutils.dbmodels import db
     from mdvtools.project_router import ProjectBlueprint
 
@@ -387,6 +389,10 @@ def mdv_project_processing(app, projects_base_dir, filepath, original_filename, 
         print(f"Serving new project {assigned_id} through Flask app")
         mdv_project.serve(app=app, open_browser=False, backend_db=True)
 
+        if owner_user_id is not None:
+            UserProjectService.add_or_update_user_project(
+                user_id=owner_user_id, project_id=new_project.id, is_owner=True
+            )
         db.session.commit()
         print(f"Successfully created and served project {new_project.id} at /project/{new_project.id}/ in {project_path}")
 

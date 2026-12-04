@@ -1,6 +1,6 @@
 from flask import jsonify, session, current_app
 from datetime import datetime, timedelta
-from mdvtools.auth.permissions import can_view, project_role
+from mdvtools.auth.permissions import can_edit, can_view, project_role
 from mdvtools.dbutils.dbservice import ProjectService
 from mdvtools.logging_config import get_logger
 
@@ -66,7 +66,7 @@ def project_pre_dispatch_checks(project_id: str, options: dict):
             return jsonify({"error": "This project is read-only and cannot be modified."}), 403
         
         # Check user-specific write permissions
-        if not project_permissions or not (project_permissions.get("is_owner") or project_permissions.get("can_write")):
+        if not can_edit(project_permissions):
             return jsonify({"error": "User does not have the required write permissions for this project."}), 403
 
         # On successful write access, update the project's update timestamp

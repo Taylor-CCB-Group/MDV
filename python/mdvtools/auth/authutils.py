@@ -1,4 +1,5 @@
 from functools import wraps
+from typing import Optional
 
 from flask import abort, current_app, has_request_context, redirect, request, session
 from mdvtools.auth.access_denied import access_denied_reason, deny_access, login_url_with_reason
@@ -162,6 +163,63 @@ def is_authenticated(project_id=None):
         if not can_view(project_role(user_id, pid)):
             return (False, "No access to this project.")
 
+    return (True, None)
+
+def can_edit_project(
+    project_id,
+    *,
+    backend_db: bool = True,
+    file_permission: Optional[str] = None,
+) -> tuple[bool, Optional[str]]:
+    """Whether the current user may change a project: the write check for Socket.IO events.
+
+    Mirrors project_pre_dispatch_checks for `access_level='editable'` routes when
+    `backend_db` is True, and checks `state.json` `permission == 'edit'` for
+    file-backed projects when `backend_db` is False. A project that is not editable
+    is refused even when auth is disabled. Fails closed on any database error.
+    Returns (ok, reason), like is_authenticated.
+    """
+    if backend_db:
+        # Imported lazily: dbservice imports dbmodels, which needs the optional `app` extra.
+        from mdvtools.dbutils.dbservice import ProjectService
+
+        try:
+            project = ProjectService.get_project_by_id(project_id)
+        except Exception as e:
+            logger.warning(f"Could not load project {project_id} for write check: {e}")
+            return (False, "Project unavailable.")
+        if project is None or project.is_deleted or project.access_level != "editable":
+            return (False, "This project is not editable.")
+    elif file_permission != "edit":
+        return (False, "This project is not editable.")
+
+    if not current_app.config.get("ENABLE_AUTH", False):
+        return (True, None)
+
+    try:
+        ok, reason = is_authenticated(project_id=project_id)
+    except Exception as e:
+        logger.warning(f"Could not authenticate user for project {project_id} write check: {e}")
+        return (False, "Project unavailable.")
+    if not ok:
+        return (False, reason)
+    # Imported lazily: permissions imports dbmodels, which needs the optional `app` extra.
+    from mdvtools.auth.permissions import can_edit, project_role
+
+    user_id = (session.get("user") or {}).get("id")
+    try:
+        pid = int(project_id)
+    except (ValueError, TypeError):
+        return (False, "Invalid project.")
+    if not user_id:
+        return (False, "Write access required for this project.")
+    try:
+        role = project_role(user_id, pid)
+    except Exception as e:
+        logger.warning(f"Could not load role for project {project_id} write check: {e}")
+        return (False, "Project unavailable.")
+    if not can_edit(role):
+        return (False, "Write access required for this project.")
     return (True, None)
 
 def register_before_request_auth(app):

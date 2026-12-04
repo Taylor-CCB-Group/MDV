@@ -20,7 +20,7 @@ from mdvtools.ucsc_proxy_extension import UcscProxyServerExtension
 import webbrowser
 import json
 from werkzeug.security import safe_join
-from mdvtools.websocket import mdv_socketio
+from mdvtools.websocket import mdv_socketio, register_project_socket_auth
 from mdvtools.mdvproject import MDVProject, datasource_display_name, save_state_response
 from mdvtools.project_router import (
     ProjectBlueprint as Blueprint,
@@ -221,6 +221,7 @@ def create_app(
             # maybe via a smaller PR where I better figure out clean socket implementation.
             # maybe we have some abstraction around how we create the Flask instance.
             mdv_socketio(app)
+            register_project_socket_auth(app, project.id)
     else:
         app = options.app
         ## nb - previous use of flask.Blueprint was not allowing new projects at runtime
@@ -248,6 +249,7 @@ def create_app(
         # SocketIO upload initialization
         initialize_socketio_upload(app)
         register_project_for_upload(project.id, project)
+        register_project_socket_auth(app, project.id)
 
 
 
