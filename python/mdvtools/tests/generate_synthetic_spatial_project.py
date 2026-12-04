@@ -536,6 +536,106 @@ def _add_scatter_table_comparison_view(
     mdv.set_view("classic view", classic_view)
 
 
+def _add_region_qc_views(mdv) -> None:
+    """
+    Add two views for stepping through regions with a region selector, a SpatialData chart whose
+    picked regions filter the cells (see docs/design/region-selector.md):
+
+    - "Region QC": a selector with a cell per region, a grid showing the picked regions, and charts
+      of the cells, which narrow to the picked regions;
+    - "Region steps": a single-view selector, stepped region by region, and a chart of the cells.
+    """
+    cells_name = next((ds["name"] for ds in mdv.datasources if ds.get("regions")), None)
+    if cells_name is None:
+        raise SystemExit("--region-qc needs a datasource with regions")
+    regions = mdv.get_datasource_metadata(cells_name)["regions"]
+    region_field = regions["region_field"]
+    first_region = next(iter(regions["all_regions"]))
+    # the converter's own SpatialData chart, as a template
+    template = next(
+        chart
+        for chart in mdv.views["default"]["initialCharts"][cells_name]
+        if chart["type"] == "SpatialDataMdvRegionReact"
+    )
+
+    def spatial_chart(chart_id: str, title: str, **props) -> dict:
+        return {
+            **copy.deepcopy(template),
+            "id": chart_id,
+            "title": title,
+            "region": first_region,
+            "background_filter": {"column": region_field, "category": first_region},
+            **props,
+        }
+
+    def cell_charts(prefix: str, top: int) -> list[dict]:
+        return [
+            {
+                "title": "Cell types",
+                "legend": "",
+                "type": "dot_plot",
+                "param": ["cell_type", "quality_score", "total_counts"],
+                "id": f"{prefix}_dot_plot",
+                "size": [500, 300],
+                "gssize": [6, 4],
+                "gsposition": [0, top],
+            },
+            {
+                "title": "Cell types by sample",
+                "legend": "",
+                "type": "stacked_row_chart",
+                "param": [region_field, "cell_type"],
+                "id": f"{prefix}_stacked_rows",
+                "size": [500, 300],
+                "gssize": [6, 4],
+                "gsposition": [6, top],
+            },
+        ]
+
+    selector = spatial_chart(
+        "region_qc_selector",
+        f"Choose {region_field}",
+        grid={"by": "region", "link_views": True},
+        region_selector=True,
+        selected_regions=[first_region],
+        gssize=[4, 7],
+        gsposition=[0, 0],
+    )
+    # hides the regions that aren't picked, as a grid hides empty cells by default
+    picked = spatial_chart(
+        "region_qc_picked",
+        "Picked regions",
+        grid={"by": "region"},
+        gssize=[8, 7],
+        gsposition=[4, 0],
+    )
+    mdv.set_view(
+        "Region QC",
+        {
+            "dataSources": {cells_name: {"layout": "gridstack"}},
+            "initialCharts": {
+                cells_name: [selector, picked, *cell_charts("region_qc", 7)]
+            },
+        },
+    )
+
+    stepper = spatial_chart(
+        "region_steps_selector",
+        first_region,
+        region_selector=True,
+        selected_regions=[first_region],
+        gssize=[12, 7],
+        gsposition=[0, 0],
+    )
+    mdv.set_view(
+        "Region steps",
+        {
+            "dataSources": {cells_name: {"layout": "gridstack"}},
+            "initialCharts": {cells_name: [stepper, *cell_charts("region_steps", 7)]},
+        },
+    )
+
+
 def _make_safe_large_default(mdv) -> None:
     views = mdv.views
     state = mdv.state
@@ -567,6 +667,7 @@ def generate_project(
     coordinate_system_cell_counts: list[int],
     force: bool,
     extra_expression_layers: bool = False,
+    region_qc: bool = False,
 ) -> None:
     if n_cells != sum(coordinate_system_cell_counts):
         raise SystemExit("n-cells must match the sum of coordinate-system cell counts")
@@ -609,6 +710,8 @@ def generate_project(
             verbose=False,
         )
         mdv = convert_spatialdata_to_mdv(args)
+        if region_qc:
+            _add_region_qc_views(mdv)
         if profile == "scatter-table":
             _add_scatter_table_comparison_view(
                 mdv=mdv,
@@ -630,6 +733,7 @@ def generate_project(
             "n_coordinate_systems": n_coordinate_systems,
             "coordinate_system_cell_counts": coordinate_system_cell_counts,
             "extra_expression_layers": extra_expression_layers,
+            "region_qc": region_qc,
             "cleanup_group": "synth-spatial",
         }
         mdv.state = state
@@ -677,6 +781,14 @@ def parse_args() -> argparse.Namespace:
             "so the MDV project has multiple rows_as_columns subgroups for UI / integration testing."
         ),
     )
+    parser.add_argument(
+        "--region-qc",
+        action="store_true",
+        help=(
+            "Add 'Region QC' and 'Region steps' views with a region selector, whose picked "
+            "regions filter the cells. Use with --n-coordinate-systems > 1."
+        ),
+    )
     args = parser.parse_args()
     for flag, value in (
         ("--n-cells", args.n_cells),
@@ -719,6 +831,7 @@ def main() -> None:
         coordinate_system_cell_counts=coordinate_system_cell_counts,
         force=args.force,
         extra_expression_layers=args.extra_expression_layers,
+        region_qc=args.region_qc,
     )
 
 

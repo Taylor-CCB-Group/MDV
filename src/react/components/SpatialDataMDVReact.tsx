@@ -18,6 +18,12 @@ import type { ImageLayerRegistry } from "@/react/spatialdata/image_layer_registr
 import type { CanvasError, LayerFailure } from "@/react/spatialdata/layer_failures";
 import type { PointsLayerRegistry } from "@/react/spatialdata/points_layer_registry";
 import {
+    filterToSelectedRegions,
+    REGION_SELECTION_FILTER,
+    type RegionSelectorConfig,
+    selectedRegions,
+} from "@/react/spatialdata/region_selection";
+import {
     createHostOnlyRenderStack,
     type DefaultImageLayerProps,
     migrateSavedRenderStack,
@@ -79,7 +85,7 @@ export type SpatialDataMdvReactConfig = ScatterPlotConfig & {
      * created and not kept in its config. Set when a Viv chart is converted, for its channel settings.
      */
     defaultImageLayer?: DefaultImageLayerProps;
-};
+} & RegionSelectorConfig;
 
 function adaptSpatialDataConfig(originalConfig: SpatialDataMdvReactConfig, dataStore: DataStore) {
     const config = migrateColorBy({ ...scatterDefaults, ...originalConfig });
@@ -103,6 +109,8 @@ function adaptSpatialDataConfig(originalConfig: SpatialDataMdvReactConfig, dataS
     config.crosshair = config.crosshair ?? null;
     config.grey_other_categories = config.grey_other_categories ?? null;
     config.grid_layout = config.grid_layout ?? null;
+    config.region_selector = config.region_selector ?? false;
+    config.selected_regions = config.selected_regions ?? [];
     config.param = [...dataStore.regions.position_fields];
     if (typeof config.contourParameter === "string") {
         const column = dataStore.columnIndex[config.contourParameter];
@@ -408,8 +416,43 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
                 { fireImmediately: true, equals: comparer.structural },
             ),
         );
+        this.stopFilteringToRegions = filterToSelectedRegions(this);
         this.vivStores = createVivStores();
         this.addMenuIcon("fas fa-layer-group", "Manage Layers").addEventListener("click", () => this.openLayerDialog());
+    }
+
+    private stopFilteringToRegions: () => void;
+
+    remove() {
+        this.stopFilteringToRegions();
+        super.remove();
+    }
+
+    /** What a region selector filters to, for the reset button. */
+    getFilter() {
+        const regions = selectedRegions(this.config);
+        return regions.length > 0 ? { [REGION_SELECTION_FILTER]: regions } : undefined;
+    }
+
+    /**
+     * Shows `region` in the single view, renaming the chart if it was named after its region. In a
+     * region selector, picks it too, so the datasource is filtered to it.
+     */
+    setRegion(region: string) {
+        const config = this.config;
+        runInAction(() => {
+            if (config.title === config.region) config.title = region;
+            config.region = region;
+            config.background_filter.category = region;
+            if (config.region_selector) config.selected_regions = [region];
+        });
+    }
+
+    /** Picks `regions` in a region selector, filtering the datasource to them. */
+    selectRegions(regions: readonly string[]) {
+        runInAction(() => {
+            this.config.selected_regions = [...regions];
+        });
     }
 
     openLayerDialog() {
@@ -487,12 +530,16 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
                 label: `SpatialData (${dataStore.getColumnName(dataStore.regions?.region_field)})`,
                 current_value: config.region,
                 values: [images, "name", "value"],
-                func(value) {
-                    if (config.title === config.region) {
-                        config.title = value;
-                    }
-                    config.region = value;
-                    config.background_filter.category = value;
+                func: (value) => this.setRegion(value),
+            }),
+            g({
+                type: "check",
+                label: "Region selector: picking regions filters the view",
+                current_value: config.region_selector ?? false,
+                func: (value) => {
+                    config.region_selector = value;
+                    // the single view's region is picked; a grid starts with none
+                    config.selected_regions = value && !config.grid ? [config.region] : [];
                 },
             }),
         ]);
@@ -553,6 +600,10 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
         if (config.grid === null) config.grid = undefined;
         if (config.crosshair === null) config.crosshair = undefined;
         if (config.grey_other_categories === null) config.grey_other_categories = undefined;
+        if (!config.region_selector) {
+            config.region_selector = undefined;
+            config.selected_regions = undefined;
+        }
         return config;
     }
 }
@@ -605,6 +656,24 @@ BaseChart.types.SpatialDataMdvRegionReact = {
     },
     class: SpatialDataMdvReact,
     name: "SpatialData.js viewer",
+};
+
+/**
+ * The SpatialData chart as a region selector, with a cell per region: picking regions filters
+ * the datasource to them, as a selection dialog on the region column would.
+ */
+BaseChart.types.SpatialRegionSelector = {
+    required: BaseChart.types.SpatialDataMdvRegionReact.required,
+    init: (config, dataStore, extraConfig) => {
+        BaseChart.types.SpatialDataMdvRegionReact.init?.(config, dataStore, extraConfig);
+        const label = dataStore.getColumnName(dataStore.regions?.region_field) ?? "region";
+        config.title = `Choose ${label}`;
+        config.region_selector = true;
+        config.selected_regions = [];
+        config.grid = { by: "region", link_views: true };
+    },
+    class: SpatialDataMdvReact,
+    name: "Region selector",
 };
 
 export { SpatialDataMdvReact };

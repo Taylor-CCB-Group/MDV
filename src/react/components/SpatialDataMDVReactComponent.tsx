@@ -82,7 +82,8 @@ import { isDensityGridShown } from "./densityGridUtils";
 import ErrorComponentReactWrapper from "./ErrorComponentReactWrapper";
 import { type CategoryLegendItem, type FieldLegendItem, useContourLegend } from "./FieldContourLegend";
 import { withLayerFillCopies } from "./layerFillGridUtils";
-import { isRegionGridShown } from "./regionGridUtils";
+import RegionStepper from "./RegionStepper";
+import { isRegionGridShown, spatialRegionCells } from "./regionGridUtils";
 import SelectionOverlay from "./SelectionOverlay";
 import SpatialCellGrid, { type SpatialCellGridSpec, type SpatialGridHost } from "./SpatialCellGrid";
 import type { SpatialDataMdvReact, SpatialDataMdvReactConfig } from "./SpatialDataMDVReact";
@@ -428,7 +429,28 @@ const SpatialDataMainChart = observer(() => {
             separateDensityLayer
         >
             <SpatialDataViewer setHoveredContour={setHoveredContour} />
+            <SingleViewRegionStepper />
         </SpatialAnnotationProvider>
+    );
+});
+
+/**
+ * A region selector's single view steps through the regions; its grid picks them by their cells.
+ * Outside the viewer, so it stays while a region loads or fails to.
+ */
+const SingleViewRegionStepper = observer(function SingleViewRegionStepper() {
+    const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
+    const config = useConfig<SpatialDataMdvReactConfig>();
+    const regions = chart.dataStore.regions;
+    const regionKeys = useMemo(() => spatialRegionCells(regions?.all_regions).map((cell) => cell.key), [regions]);
+    if (!config.region_selector || isRegionGridShown(config) || !regions) return null;
+    return (
+        <RegionStepper
+            label={chart.dataStore.getColumnName(regions.region_field) ?? regions.region_field}
+            regionKeys={regionKeys}
+            region={config.region}
+            onRegion={(region) => chart.setRegion(region)}
+        />
     );
 });
 
