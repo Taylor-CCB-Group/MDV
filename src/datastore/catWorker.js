@@ -259,6 +259,8 @@ function getStackedData(lFilter, gFilter, data, data2, config) {
         };
     });
     for (let i = 0; i < len; i++) {
+        // rows outside the dimension's background filter (states 2 and 3) are never counted
+        if (lFilter[i] >= 2) continue;
         if (gFilter[i] !== 0) {
             if (gFilter[i] !== lFilter[i]) {
                 continue;
