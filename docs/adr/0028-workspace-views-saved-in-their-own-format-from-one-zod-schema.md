@@ -79,7 +79,10 @@ The layout rules are 0026's: 12-column grid units, no pixels, narrower layouts d
   already moves the project JSON's history there). Storing one document per view, wherever it is,
   gives each view its own history, and lets a save commit a view and `computed_graph.json`
   together. The static build still needs plain JSON files, exported from the repository. One file
-  per view is the likely answer.
+  per view is the likely answer. It also makes room for views with different audiences: scratch
+  workspaces, possibly belonging to individual users, alongside polished published views, without
+  showing any of them to a wider audience than intended. With one `views.json`, every view is
+  visible to anyone who can open the project.
 - **A view store the host supplies.** The original design already has this for reading: the
   `DataLoader` a host passes to `ChartManager` includes a `viewLoader(name)`, and the server,
   static and desktop builds each supply their own. The coupling to one `views.json` came later and
