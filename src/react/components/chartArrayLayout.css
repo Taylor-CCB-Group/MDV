@@ -112,3 +112,13 @@
 .mdv-chart-array-scroll:has(> .mdv-chart-array[data-layout="single"]) {
     overflow-y: hidden;
 }
+
+/*
+ * Cells that scroll keep the space for a scrollbar even when they turn out not to overflow: their
+ * height follows their width, so a scrollbar that came and went with the overflow would size them
+ * to need it, then not, every frame. The grid is chosen as if there were no scrollbar (see
+ * `arrangeChartArray`), so keeping the space can't change whether the cells scroll.
+ */
+.mdv-chart-array-scroll:has(> .mdv-chart-array[data-layout="grid"]:not([data-grid-fill="true"])) {
+    scrollbar-gutter: stable;
+}
