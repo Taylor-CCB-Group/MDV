@@ -24,6 +24,9 @@ export type CrossPcfConfig = BaseConfig & {
     r_bins: RBin[];
     /** µm per unit, applied only when the store leaves its unit unstated (0 = none). */
     um_per_unit: number;
+    /** Highlighting a row of a linked legacy interactions table sets `pairs` (and, for a per-region
+     *  table, `domain_source`). See `legacyInteractions.ts`. */
+    follow_interactions: boolean;
 };
 
 class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
@@ -34,6 +37,7 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
         config.r_bins = rBinsFrom(config); // migrates the single `r_bin` of earlier versions
         config.r_bin = undefined; // and the JSON copy the base class makes drops it
         config.um_per_unit ??= 0;
+        config.follow_interactions ??= true;
         // Unset is `null`, not absent: the config is JSON-copied then made observable key by key, so a key
         // that isn't there (or is `undefined`) when that happens is never tracked.
         config.domain_source ??= null;
@@ -141,6 +145,14 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
                 current_value: c.edge_corrected,
                 func: (x) => {
                     c.edge_corrected = x;
+                },
+            }),
+            g({
+                type: "check",
+                label: "Follow highlighted rows of linked interaction tables",
+                current_value: c.follow_interactions,
+                func: (x) => {
+                    c.follow_interactions = x;
                 },
             }),
             g({

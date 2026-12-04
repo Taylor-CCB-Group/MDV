@@ -20,7 +20,7 @@ import GridStackManager, { positionChart } from "./GridstackManager"; //nb, '.ts
 
 // Chart and dialog type registrations via side-effect imports.
 import "./registerChartModules";
-import { action, makeObservable, observable } from "mobx";
+import { action, makeObservable, observable, runInAction } from "mobx";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createProjectComputed } from "@/computed/projectComputedApp";
@@ -36,6 +36,7 @@ import ErrorComponentReactWrapper from "@/react/components/ErrorComponentReactWr
 import MenuBarWrapper from "@/react/components/MenuBarComponent";
 import { getOrCreateGateManager } from "@/react/gates/useGateManager";
 import { createMdvPortal } from "@/react/react_utils";
+import { crossPcfFollowPatch } from "@/spatial_stats/legacyInteractions";
 import popoutChart from "@/utilities/Popout";
 import { addChartLink } from "../links/link_utils";
 import connectIPC from "../utilities/InterProcessCommunication";
@@ -459,6 +460,11 @@ export class ChartManager {
         });
         ds.addListener(`${ds.name}-${ods.name}_interaction`, async (type, data) => {
             if (type === "data_highlighted") {
+                // a cleared highlight has no row: filtering on its (undefined) pair would hide every cell
+                if (data.indexes[0] === undefined) {
+                    interactionFilter.removeFilter();
+                    return;
+                }
                 //get the two interacting items plus pivot
                 await this._getColumnsAsync(ds.name, [c1, c2, pc]);
                 const info = ds.getRowAsObject(data.indexes[0], [c1, c2, pc]);
@@ -472,20 +478,49 @@ export class ChartManager {
                 args.operand = "and"; //force multitext to use "and"
 
                 interactionFilter.filter("filterCategories", [icols[2]], args);
+                const charts = this.getAllCharts(ods.name);
+                this._followInteractionRow(ods, charts, { a: info[c1], b: info[c2], pivot: info[pc] }, links);
                 //show the region if not already displayed
                 if (links.is_single_region && ods.regions && this.dsPanes[ods.name]) {
-                    if (!this.getAllCharts(ods.name).find((x) => x.config.region === info[pc])) {
-                        const conf = {
-                            type: "image_scatter_plot",
-                        };
+                    const region = info[pc];
+                    // a SpatialData grid by region already shows every region
+                    const shown = charts.some((x) => x.config.region === region || x.config.grid?.by === "region");
+                    if (!shown) {
+                        const type = ods.regions.all_regions?.[region]?.spatial
+                            ? "SpatialDataMdvRegionReact"
+                            : "image_scatter_plot";
+                        const conf = { type };
                         //add the default parameters
-                        BaseChart.types["image_scatter_plot"].init(conf, ods, { region: info[pc] });
+                        BaseChart.types[type].init(conf, ods, { region });
                         //add the chart
                         this.addChart(ods.name, conf);
                     }
                 }
             }
         });
+    }
+
+    /**
+     * Point every cross-PCF chart on `ods` that follows interactions at the highlighted legacy row's
+     * pair and, for a single-region link, its region.
+     * @param {DataStore} ods
+     * @param {any[]} charts the charts on `ods`
+     * @param {{a: string, b: string, pivot: string}} row
+     * @param {{is_single_region?: boolean}} links
+     */
+    _followInteractionRow(ods, charts, row, links) {
+        const regions = links.is_single_region ? Object.keys(ods.regions?.all_regions ?? {}) : undefined;
+        for (const chart of charts) {
+            const c = chart.config;
+            if (c.type !== "cross_pcf" || c.follow_interactions === false || !c.type_column) continue;
+            const categories = ods.columnIndex[c.type_column]?.values ?? [];
+            const patch = crossPcfFollowPatch(row, categories, regions);
+            if (!patch) continue;
+            runInAction(() => {
+                c.pairs = patch.pairs;
+                if (patch.domain_source) c.domain_source = patch.domain_source;
+            });
+        }
     }
 
     _setUpChangeLayoutMenu(ds) {
