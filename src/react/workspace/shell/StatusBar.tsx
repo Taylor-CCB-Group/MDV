@@ -45,7 +45,7 @@ export default function StatusBar({
     stacked,
     onModeChange,
 }: {
-    runtime: Pick<WorkspaceRuntime, "openView" | "addView">;
+    runtime: Pick<WorkspaceRuntime, "openView" | "addView" | "openGallery">;
     snapshot: WorkspaceSnapshot;
     columns: number;
     /** a tiling too narrow to show as tiles, shown one chart above another */
@@ -56,32 +56,34 @@ export default function StatusBar({
     return (
         <footer className="workspace-statusbar">
             <ViewTabs runtime={runtime} snapshot={snapshot} />
-            <fieldset className="workspace-mode-switch" aria-label="Layout">
-                {MODES.map(({ mode, label, title }) => (
-                    <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={snapshot.mode === mode}
-                        title={title}
-                        disabled={loading}
-                        onClick={() => onModeChange(mode)}
-                    >
-                        {label}
-                    </button>
-                ))}
-            </fieldset>
-            <span className="workspace-layout-status">
-                {snapshot.mode === "grid"
-                    ? `${columns}-column grid`
-                    : stacked
-                      ? "Stacked: widen the window to edit tiles"
-                      : "Tiled"}
-            </span>
-            <DataSourcesMenu dataSources={snapshot.dataSources} />
-            <span className="workspace-count">
-                {snapshot.charts.length} charts
-                {snapshot.hiddenCharts.size > 0 && ` · ${snapshot.hiddenCharts.size} hidden`}
-            </span>
+            <div className="workspace-status-info">
+                <fieldset className="workspace-mode-switch" aria-label="Layout">
+                    {MODES.map(({ mode, label, title }) => (
+                        <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={snapshot.mode === mode}
+                            title={title}
+                            disabled={loading}
+                            onClick={() => onModeChange(mode)}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </fieldset>
+                <span className="workspace-layout-status">
+                    {snapshot.mode === "grid"
+                        ? `${columns}-column grid`
+                        : stacked
+                          ? "Stacked: widen the window to edit tiles"
+                          : "Tiled"}
+                </span>
+                <DataSourcesMenu dataSources={snapshot.dataSources} />
+                <span className="workspace-count">
+                    {snapshot.charts.length} charts
+                    {snapshot.hiddenCharts.size > 0 && ` · ${snapshot.hiddenCharts.size} hidden`}
+                </span>
+            </div>
         </footer>
     );
 }

@@ -50,6 +50,8 @@ export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
     saveViewAs(): void;
     deleteView(): void;
     openView(viewId: string): void;
+    /** Shows every view with its thumbnail, to search, open, rename and reorder. */
+    openGallery(): void;
     addView(): void;
     getTheme(): "dark" | "light";
     toggleTheme(): "dark" | "light";

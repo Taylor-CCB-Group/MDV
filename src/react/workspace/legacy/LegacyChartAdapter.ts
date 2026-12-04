@@ -310,6 +310,11 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         return host;
     }
 
+    openGallery() {
+        // the gallery belongs to the old menu bar, under the workspace, which opens it when asked
+        this.cm.viewManager.setShowGallery(true);
+    }
+
     addView() {
         this.cm.viewManager.checkAndAddView();
     }

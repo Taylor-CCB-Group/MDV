@@ -1,13 +1,14 @@
+import { LayoutGridIcon } from "lucide-react";
 import type { WorkspaceRuntime } from "../types";
 import type { WorkspaceSnapshot } from "../WorkspaceSession";
 import "./shell.css";
 
-/** The view's tabs, a list of them all, and Add view. */
+/** The view's tabs, a list of them all, the gallery, and Add view. */
 export default function ViewTabs({
     runtime,
     snapshot,
 }: {
-    runtime: Pick<WorkspaceRuntime, "openView" | "addView">;
+    runtime: Pick<WorkspaceRuntime, "openView" | "addView" | "openGallery">;
     snapshot: Pick<WorkspaceSnapshot, "viewId" | "availableViews" | "status">;
 }) {
     return (
@@ -35,6 +36,15 @@ export default function ViewTabs({
                     ))}
                 </div>
             </details>
+            <button
+                type="button"
+                className="workspace-status-icon"
+                title="View gallery"
+                aria-label="View gallery"
+                onClick={() => runtime.openGallery()}
+            >
+                <LayoutGridIcon size={15} aria-hidden />
+            </button>
             <div className="workspace-viewtab-strip" role="tablist">
                 {snapshot.availableViews.map((viewId) => (
                     <button
