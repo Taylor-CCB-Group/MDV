@@ -19,9 +19,12 @@ it already obeys; no other chart changes.
 
 - **Grid by region** (added as "Region selector"): every region is a cell, whether picked or not.
   Picking follows the image table: a click picks a region alone, Ctrl/Cmd adds or removes one,
-  Shift picks a range from the last region clicked. Picked cells are outlined.
+  Shift picks a range from the last region clicked. The arrow keys move the pick a cell, or a
+  row, at a time (Shift extends it), instead of panning. Picked cells are outlined. A new selector
+  has small square cells (`grid_layout`: 120 px, square, 4 px apart), to pick from rather than to
+  look at closely.
 - **Single view** (the "Region selector" setting on a SpatialData chart): `‹ region ›` over the
-  chart steps through the regions, or picks one from the menu. Each step shows the region and
+  chart steps through the regions, or picks one from the menu; so do the arrow keys. Each step shows the region and
   filters to it, so one chart replaces the pair of a SpatialData chart and a selection dialog.
 - Other charts narrow through the filter: a grid by region that hides empty cells (the default)
   shows just the picked regions, larger than the selector's cells; dot plots, scatter plots and
@@ -38,7 +41,11 @@ it already obeys; no other chart changes.
 - The selector's own filter applies to it too: its unpicked cells keep their images but lose their
   points. It doesn't hide unpicked cells, which would leave nothing to pick.
 - Grid picking is a click in a cell (`DeckCellGrid`'s `onCellClick`), not a drag, so panning and
-  zooming a cell still work. The rules are the image table's (`selectTile`).
+  zooming a cell with the pointer still work. The rules are the image table's (`selectTile`,
+  `selectByKeyboard`).
+- Keys reach a selector while the pointer is over it or focus is in it
+  (`useRegionSelectorKeys`). It listens before the canvas does and stops the arrow keys it uses,
+  so they don't pan; keys typed into a field or a menu are left alone.
 
 ## Limits
 
@@ -49,7 +56,6 @@ it already obeys; no other chart changes.
 - **Element names per region** (not new): where one store holds every region under different
   element names, a region's layers find nothing to draw after a switch. The settings dropdown and
   the grid behave the same.
-- **No keyboard stepping yet.** The arrow keys already pan the canvas.
 
 ## Later
 

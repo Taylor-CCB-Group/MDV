@@ -596,6 +596,8 @@ def _add_region_qc_views(mdv) -> None:
         "region_qc_selector",
         f"Choose {region_field}",
         grid={"by": "region", "link_views": True},
+        # as the "Region selector" chart type sets up: small square cells to pick from
+        grid_layout={"min_size": 120, "aspect_ratio": 1, "gap": 4},
         region_selector=True,
         selected_regions=[first_region],
         gssize=[4, 7],

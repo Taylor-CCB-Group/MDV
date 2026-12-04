@@ -47,6 +47,7 @@ import {
 } from "@/react/spatialdata/load_timing";
 import { onSpatialProfilerRender } from "@/react/spatialdata/perf";
 import { createPointsLayerRegistry } from "@/react/spatialdata/points_layer_registry";
+import { stepForKey, stepRegion } from "@/react/spatialdata/region_selection";
 import { describeGpu } from "@/react/spatialdata/render_report";
 import {
     createMdvHostLayerResolver,
@@ -60,6 +61,7 @@ import { useChartSpatialData } from "@/react/spatialdata/shared_spatial_data";
 import type { SpatialDataState } from "@/react/spatialdata/spatial_data_reader";
 import { formatSpatialFeatureTooltipHtml } from "@/react/spatialdata/spatial_feature_tooltip";
 import { useAssociatedShapesLayerInputs } from "@/react/spatialdata/table_association";
+import { useRegionSelectorKeys } from "@/react/spatialdata/useRegionSelectorKeys";
 import { toMdvViewState, toSpatialViewState } from "@/react/spatialdata/view_state_bridge";
 import { imageAlphaFromIntensity, vivImageLayerProps } from "@/react/spatialdata/viv_image_props";
 import VivContrastExtension from "@/webgl/VivContrastExtension";
@@ -443,7 +445,19 @@ const SingleViewRegionStepper = observer(function SingleViewRegionStepper() {
     const config = useConfig<SpatialDataMdvReactConfig>();
     const regions = chart.dataStore.regions;
     const regionKeys = useMemo(() => spatialRegionCells(regions?.all_regions).map((cell) => cell.key), [regions]);
-    if (!config.region_selector || isRegionGridShown(config) || !regions) return null;
+    const shown = config.region_selector === true && !isRegionGridShown(config) && !!regions;
+    // the arrow keys step through the regions, instead of panning
+    const onKey = useCallback(
+        (event: KeyboardEvent) => {
+            const delta = stepForKey(event.key);
+            const next = delta === 0 ? undefined : stepRegion(regionKeys, chart.config.region, delta);
+            if (next) chart.setRegion(next);
+            return delta !== 0;
+        },
+        [chart, regionKeys],
+    );
+    useRegionSelectorKeys(chart.contentDiv, shown ? onKey : undefined);
+    if (!shown || !regions) return null;
     return (
         <RegionStepper
             label={chart.dataStore.getColumnName(regions.region_field) ?? regions.region_field}

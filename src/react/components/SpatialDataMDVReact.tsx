@@ -671,6 +671,8 @@ BaseChart.types.SpatialRegionSelector = {
         config.region_selector = true;
         config.selected_regions = [];
         config.grid = { by: "region", link_views: true };
+        // small square cells, to pick from, rather than to look at closely
+        config.grid_layout = { min_size: 120, aspect_ratio: 1, gap: 4 };
     },
     class: SpatialDataMdvReact,
     name: "Region selector",

@@ -14,8 +14,9 @@ import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { DeckDevice } from "@/react/spatialdata/deck_backend";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
-import { regionsAfterClick, selectedRegions } from "@/react/spatialdata/region_selection";
+import { regionsAfterClick, regionsAfterKey, selectedRegions } from "@/react/spatialdata/region_selection";
 import { type AssociatedLayerInputs, useAssociatedShapesLayerInputs } from "@/react/spatialdata/table_association";
+import { useRegionSelectorKeys } from "@/react/spatialdata/useRegionSelectorKeys";
 import SpatialLayer from "@/webgl/SpatialLayer";
 import { useChart } from "../context";
 import { useChartID, useConfig, useFieldSpec } from "../hooks";
@@ -303,8 +304,10 @@ export default observer(function SpatialRegionGrid({
     }, []);
     const retry = useCallback(() => chart.spatialDataReader.retry(), [chart]);
     const selected = selectedRegions(config);
-    // the region a later shift-click picks a range from, as in the image table
+    // the region a later shift-click picks a range from, and the one the arrow keys move from, as
+    // in the image table
     const anchor = useRef<string | null>(null);
+    const active = useRef<string | null>(null);
     const onCellClick = useCallback(
         (index: number, modifiers: TileModifiers) => {
             const next = regionsAfterClick({
@@ -316,10 +319,37 @@ export default observer(function SpatialRegionGrid({
             });
             if (!next) return;
             anchor.current = next.anchor;
+            active.current = cells[index]?.key ?? null;
             chart.selectRegions(next.regions);
         },
         [cells, chart],
     );
+    // the arrow keys move the picked region a cell, or a row, at a time, instead of panning
+    const onKey = useCallback(
+        (event: KeyboardEvent) => {
+            const bounds = grid.metrics.cellBounds;
+            const columns = bounds.filter((cell) => Math.abs(cell.y - (bounds[0]?.y ?? 0)) < 1).length || 1;
+            const regionKeys = cells.map((cell) => cell.key);
+            const selected = selectedRegions(chart.config);
+            const next = regionsAfterKey({
+                regionKeys,
+                // with no region moved to yet, the keys start from the first picked region
+                active: active.current ?? selected[0] ?? null,
+                anchor: anchor.current,
+                key: event.key,
+                shiftKey: event.shiftKey,
+                columns,
+            });
+            if (!next) return false;
+            anchor.current = next.anchor;
+            active.current = next.active;
+            chart.selectRegions(next.regions);
+            grid.layoutRef.current?.cells[regionKeys.indexOf(next.active)]?.scrollIntoView({ block: "nearest" });
+            return true;
+        },
+        [cells, chart, grid],
+    );
+    useRegionSelectorKeys(chart.contentDiv, selector ? onKey : undefined);
     const labels = useMemo<DeckCellLabel[]>(
         () =>
             cells.map((cell) => {

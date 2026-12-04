@@ -6,7 +6,12 @@
 import { comparer, reaction, runInAction } from "mobx";
 import type { StoredFilters } from "@/charts/viewFilterReadiness";
 import { loadColumn } from "@/dataloaders/DataLoaderUtil";
-import { selectTile, type TileModifiers } from "@/react/components/imageTable/imageTableSelection";
+import {
+    moveTilePosition,
+    selectByKeyboard,
+    selectTile,
+    type TileModifiers,
+} from "@/react/components/imageTable/imageTableSelection";
 
 /** The key the selector's filter is declared under in the chart's `storedFilters`. */
 export const REGION_SELECTION_FILTER = "region_selection";
@@ -41,6 +46,43 @@ export function regionsAfterClick(opts: {
     if (!next) return null;
     const picked = new Set(next.rows);
     return { regions: regionKeys.filter((_, index) => picked.has(index)), anchor: regionKeys[next.anchor] };
+}
+
+/**
+ * The regions picked after an arrow key (or Home/End) in a grid of regions with `columns` columns,
+ * by the image table's rules: the active region moves one cell, or one row for Up/Down, and is
+ * picked alone; with Shift, the range from the anchor to it is picked. Null for any other key.
+ */
+export function regionsAfterKey(opts: {
+    regionKeys: readonly string[];
+    /** The region the keys move from: the last one clicked or moved to, if any. */
+    active: string | null;
+    anchor: string | null;
+    key: string;
+    shiftKey?: boolean;
+    columns: number;
+}): { regions: string[]; active: string; anchor: string } | null {
+    const { regionKeys, key, shiftKey, columns } = opts;
+    const order = regionKeys.map((_, index) => index);
+    const found = opts.active === null ? -1 : regionKeys.indexOf(opts.active);
+    const from = found === -1 ? null : found;
+    const position = moveTilePosition(from, key, columns, regionKeys.length);
+    if (position === null) return null;
+    const anchorIndex = opts.anchor === null ? null : regionKeys.indexOf(opts.anchor);
+    const next = selectByKeyboard({ order, position, anchor: anchorIndex, from, shiftKey });
+    const picked = new Set(next.rows);
+    return {
+        regions: regionKeys.filter((_, index) => picked.has(index)),
+        active: regionKeys[position],
+        anchor: regionKeys[next.anchor],
+    };
+}
+
+/** How far an arrow key steps a single view's region: back for Left and Up, on for Right and Down. */
+export function stepForKey(key: string) {
+    if (key === "ArrowLeft" || key === "ArrowUp") return -1;
+    if (key === "ArrowRight" || key === "ArrowDown") return 1;
+    return 0;
 }
 
 /** The region `delta` steps from `current` in `regionKeys`, wrapping round; the first if `current` isn't there. */

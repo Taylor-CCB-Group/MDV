@@ -5,7 +5,9 @@ import {
     REGION_SELECTION_FILTER,
     type RegionSelectorChart,
     regionsAfterClick,
+    regionsAfterKey,
     selectedRegions,
+    stepForKey,
     stepRegion,
 } from "./region_selection";
 
@@ -53,6 +55,43 @@ describe("regionsAfterClick", () => {
     test("a position outside the regions does nothing", () => {
         expect(regionsAfterClick({ regionKeys: KEYS, selected: [], anchor: null, position: 9 })).toBeNull();
     });
+});
+
+describe("regionsAfterKey", () => {
+    // r1 r2
+    // r3 r4
+    const grid = { regionKeys: KEYS, anchor: null, columns: 2 };
+
+    test("Left and Right move one region, Up and Down one row", () => {
+        expect(regionsAfterKey({ ...grid, active: "r1", key: "ArrowRight" })).toEqual({
+            regions: ["r2"],
+            active: "r2",
+            anchor: "r2",
+        });
+        expect(regionsAfterKey({ ...grid, active: "r2", key: "ArrowDown" })?.regions).toEqual(["r4"]);
+        expect(regionsAfterKey({ ...grid, active: "r4", key: "ArrowUp" })?.regions).toEqual(["r2"]);
+        expect(regionsAfterKey({ ...grid, active: "r1", key: "ArrowLeft" })?.regions).toEqual(["r1"]);
+    });
+
+    test("Shift picks the range from the anchor", () => {
+        const next = regionsAfterKey({ ...grid, active: "r1", anchor: "r1", key: "ArrowDown", shiftKey: true });
+        expect(next).toEqual({ regions: ["r1", "r2", "r3"], active: "r3", anchor: "r1" });
+    });
+
+    test("with no active region, a key starts at the first", () => {
+        expect(regionsAfterKey({ ...grid, active: null, key: "ArrowRight" })?.regions).toEqual(["r1"]);
+    });
+
+    test("other keys do nothing", () => {
+        expect(regionsAfterKey({ ...grid, active: "r1", key: "a" })).toBeNull();
+    });
+});
+
+test("stepForKey steps back for Left and Up, on for Right and Down", () => {
+    expect([stepForKey("ArrowLeft"), stepForKey("ArrowUp"), stepForKey("ArrowRight"), stepForKey("ArrowDown")]).toEqual(
+        [-1, -1, 1, 1],
+    );
+    expect(stepForKey("Enter")).toBe(0);
 });
 
 describe("stepRegion", () => {
