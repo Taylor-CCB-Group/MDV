@@ -198,4 +198,14 @@ describe("arrangeChartArray", () => {
             cellSize: { width: 400, height: 400 },
         });
     });
+
+    test("chooses as if no scrollbar took any width, and sizes the cells to the width left", () => {
+        // one column of six wide cells: 183 wide they overflow, the 168 a scrollbar leaves they fit
+        const layout = { columns: 1, aspect_ratio: 16 / 9, min_size: 120, gap: 4 };
+        expect(arrangeChartArray(6, 183, 588, 1, sizing, layout).fillsViewport).toBe(false);
+        expect(arrangeChartArray(6, 168, 588, 1, sizing, layout).fillsViewport).toBe(true);
+        const withScrollbar = arrangeChartArray(6, 168, 588, 1, sizing, layout, 15);
+        expect(withScrollbar.fillsViewport).toBe(false);
+        expect(withScrollbar.cellSize).toEqual({ width: 168, height: 94 });
+    });
 });
