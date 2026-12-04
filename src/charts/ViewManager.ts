@@ -3,11 +3,29 @@ import { action, observable, reaction, toJS } from "mobx";
 import type { ComputedGraph } from "@/computed/computedSpec";
 import { getPostData, getProjectRoot } from "@/dataloaders/DataLoaderUtil";
 import { convertLegacyChartsSetting } from "@/lib/browserSettings";
+import {
+    findMultiLineMerges,
+    type MultiLineMerge,
+    type ViewChartConfig,
+} from "@/react/components/multiline/multiLineMerge";
 import screenshot from "@/utilities/Screenshot";
 import BaseChart from "./BaseChart";
 import type ChartManager from "./ChartManager";
 import { restoreChartLinks, snapshotChartLinks } from "./chartLinks";
 import { convertLegacyChartConfig, convertLegacyChartConfigNow, getLegacyConversionTarget } from "./legacyCharts";
+import { appendChartConfigs, FailedCharts } from "./viewChartConfigs";
+
+/** A saved chart config, which has at least an id and a type. */
+function isViewChartConfig(config: unknown): config is ViewChartConfig {
+    return (
+        typeof config === "object" &&
+        config !== null &&
+        "id" in config &&
+        typeof config.id === "string" &&
+        "type" in config &&
+        typeof config.type === "string"
+    );
+}
 
 /** Per–data-source view config (panel layout and optional highlight state). */
 export type ViewDataDataSource = {
@@ -182,6 +200,60 @@ class ViewManager {
             );
         }
         return true;
+    }
+
+    /**
+     * Groups of a datasource's multi-line charts that could be one grid chart (see
+     * `findMultiLineMerges`), read from the charts as saving the view would.
+     */
+    findMultiLineMerges(dataSource: string): MultiLineMerge[] {
+        const charts = Object.fromEntries(
+            Object.entries(this.cm.charts).filter(([, entry]) => entry.dataSource.name === dataSource),
+        );
+        const usesGridstack = (ds: string) => this.cm.viewData.dataSources[ds]?.layout === "gridstack";
+        const initialCharts: Record<string, unknown[]> = { [dataSource]: [] };
+        appendChartConfigs(initialCharts, charts, new FailedCharts(), usesGridstack);
+        const dataStore = this.cm.dsIndex[dataSource]?.dataStore;
+        return findMultiLineMerges(initialCharts[dataSource].filter(isViewChartConfig), {
+            gridstack: usesGridstack(dataSource),
+            getName: (field) => dataStore?.getColumnName(field) ?? field,
+        });
+    }
+
+    /**
+     * Replaces the charts of a merge with the one chart that stands for them, which keeps the
+     * first chart's id and links. If it cannot be created, the charts are put back as they were.
+     * @returns whether the charts were merged
+     */
+    async mergeMultiLineCharts(dataSource: string, merge: MultiLineMerge): Promise<boolean> {
+        const charts = merge.charts.map((config) => this.cm.charts[config.id]?.chart);
+        if (!charts.every(Boolean)) return false;
+        const { id } = merge.config;
+        const links = snapshotChartLinks(this.cm.viewData.links, id);
+        for (const chart of charts) this.cm.removeChart(chart);
+        let merged = false;
+        try {
+            await this.cm.addChart(dataSource, structuredClone(merge.config), true);
+            merged = !!this.cm.charts[id]?.chart;
+        } catch (error) {
+            console.error(`Could not merge ${charts.length} multi-line charts`, error);
+        }
+        if (!merged) {
+            this.cm.removeFailedChart(id);
+            for (const config of merge.charts) await this.cm.addChart(dataSource, structuredClone(config), true);
+            this.cm.createInfoAlert("Could not merge the charts; they have been left as they were", {
+                type: "danger",
+                duration: 4000,
+            });
+        }
+        restoreChartLinks(this.cm.viewData.links ?? [], links, id, (link) => this.cm._setUpLink(link));
+        if (merged) {
+            this.cm.createInfoAlert(
+                `Merged ${charts.length} multi-line charts into one; save the view to keep the change`,
+                { duration: 6000 },
+            );
+        }
+        return merged;
     }
 
     // Setters
