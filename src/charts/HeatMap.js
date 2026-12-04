@@ -327,7 +327,8 @@ class HeatMap extends SVGChart {
     setSize(x, y) {
         super.setSize(x, y);
         //this.updateAxis();
-        this.drawChart();
+        // the workspace can size a chart before its averages have been worked out; it draws when they arrive
+        if (this.data) this.drawChart();
     }
 
     getSettings() {
