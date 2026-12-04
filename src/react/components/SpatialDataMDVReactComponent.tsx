@@ -226,15 +226,22 @@ const SpatialCanvasFromRenderStack = observer(function SpatialCanvasFromRenderSt
     // (viewState is no longer null, so it never re-fits). Gating on `hasLayersDrawn`
     // guarantees the bounds are available before we commit; while they aren't we
     // leave viewState null so this retries on the re-renders that happen as data loads.
+    //
+    // A new region (`setRegion`) is fitted the same way, once its layers are drawn; until then, or
+    // if they never are, the view stays where it was.
     const { getWorldBoundsForVisibleLayers, hasEnabledLayers, hasLayersDrawn, isBlocking } = renderer;
+    const fitRegion = chart.fitRegionPending;
     useEffect(() => {
-        if (spatialViewState !== null) return;
+        if (spatialViewState !== null && !fitRegion) return;
         if (!hasEnabledLayers || isBlocking || !hasLayersDrawn) return;
         if (width <= 0 || height <= 0) return;
         const bounds = getWorldBoundsForVisibleLayers();
         if (!bounds) return;
+        chart.fitRegionPending = false;
         onSpatialViewStateChange(viewStateFromBounds(bounds, width, height));
     }, [
+        chart,
+        fitRegion,
         spatialViewState,
         hasEnabledLayers,
         hasLayersDrawn,

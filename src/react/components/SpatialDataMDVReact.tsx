@@ -434,12 +434,17 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
         return regions.length > 0 ? { [REGION_SELECTION_FILTER]: regions } : undefined;
     }
 
+    /** Set when the single view's region changes: the canvas fits the region once it can, then clears it. */
+    fitRegionPending = false;
+
     /**
-     * Shows `region` in the single view, renaming the chart if it was named after its region. In a
-     * region selector, picks it too, so the datasource is filtered to it.
+     * Shows `region` in the single view, fitted to it and renaming the chart if it was named after
+     * its region. In a region selector, picks it too, so the datasource is filtered to it.
      */
     setRegion(region: string) {
         const config = this.config;
+        // the canvas fits the new region once its layers are drawn (and keeps its view if they never are)
+        if (region !== config.region) this.fitRegionPending = true;
         runInAction(() => {
             if (config.title === config.region) config.title = region;
             config.region = region;

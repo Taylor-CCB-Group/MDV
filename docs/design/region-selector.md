@@ -12,7 +12,8 @@ none of them change.
   toggles, Shift picks a range; the arrow keys move the pick (Shift extends it). Picked cells are
   outlined.
 - **Single view** (the "Region selector" setting): `‹ region ›` or the arrow keys step through the
-  regions, showing each and filtering to it.
+  regions, showing each and filtering to it. The view refits to each region once its layers draw
+  (as it does for any change of region).
 - A grid by region that hides empty cells shows just the picked regions.
 
 ## How
