@@ -1,11 +1,11 @@
 test:
-	uv run -- pytest mdvtools/tests -m "not performance"
+	uv run -- pytest mdvtools/tests mdvtools/dbutils/tests mdvtools/auth/tests -m "not performance"
 
 test-performance:
 	uv run -- pytest mdvtools/tests/test_stress_performance.py -v
 
 test-backend:
-	uv run -- pytest mdvtools/dbutils/test -v
+	uv run -- pytest mdvtools/dbutils/tests -v
 
 test-auth:
 	uv run -- pytest mdvtools/auth/tests -v
