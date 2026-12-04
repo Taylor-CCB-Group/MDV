@@ -581,7 +581,7 @@ def _add_region_qc_views(mdv) -> None:
                 "gsposition": [0, top],
             },
             {
-                "title": "Cell types by sample",
+                "title": "Cell types by region",
                 "legend": "",
                 "type": "stacked_row_chart",
                 "param": [region_field, "cell_type"],

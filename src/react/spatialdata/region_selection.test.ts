@@ -1,5 +1,6 @@
 import { observable, runInAction } from "mobx";
 import { describe, expect, test, vi } from "vitest";
+import { loadColumn } from "@/dataloaders/DataLoaderUtil";
 import {
     filterToSelectedRegions,
     REGION_SELECTION_FILTER,
@@ -163,6 +164,17 @@ describe("filterToSelectedRegions", () => {
         runInAction(() => (chart.config.selected_regions = []));
         await settle();
         expect(dimension.removeFilter).toHaveBeenCalled();
+    });
+
+    test("a region column that fails to load leaves a loading view waiting no longer", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(loadColumn).mockRejectedValueOnce(new Error("offline"));
+        const { chart, dimension, storedFilters } = fakeChart(["r2"]);
+        filterToSelectedRegions(chart);
+        await settle();
+        expect(dimension.filter).not.toHaveBeenCalled();
+        expect(storedFilters.applied).toHaveBeenCalledWith(REGION_SELECTION_FILTER);
+        expect(console.error).toHaveBeenCalled();
     });
 
     test("doesn't filter while the chart isn't a selector", async () => {

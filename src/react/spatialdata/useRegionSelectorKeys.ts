@@ -8,8 +8,14 @@ function isControlKey(target: EventTarget | null) {
     return "isContentEditable" in target && target.isContentEditable === true;
 }
 
+/** The chart panel an element is in, if any. */
+function chartPanelOf(element: Element | null) {
+    return element?.closest(".ciview-chart-panel") ?? null;
+}
+
 /**
- * Keys for a region selector, while the pointer is over its chart or focus is in it. `onKey`
+ * Keys for a region selector, while focus is in its chart, or the pointer is over it and focus
+ * isn't in another chart (whose keys they are). `onKey`
  * returns whether it used the key, which then goes no further: the canvas doesn't pan with the
  * arrow keys. Listens in the capture phase, so it hears keys before the canvas does, and on the
  * chart's own window, for a chart popped out into another.
@@ -26,8 +32,11 @@ export function useRegionSelectorKeys(
         if (!enabled || !view) return;
         const keydown = (event: KeyboardEvent) => {
             if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-            const focused = chartElement.contains(chartElement.ownerDocument.activeElement);
-            if (!chartElement.matches(":hover") && !focused) return;
+            const { activeElement } = chartElement.ownerDocument;
+            const ownPanel = chartPanelOf(chartElement) ?? chartElement;
+            const focusPanel = chartPanelOf(activeElement);
+            const focused = ownPanel.contains(activeElement);
+            if (!focused && (focusPanel !== null || !chartElement.matches(":hover"))) return;
             if (isControlKey(event.target)) return;
             if (!handler.current?.(event)) return;
             event.preventDefault();

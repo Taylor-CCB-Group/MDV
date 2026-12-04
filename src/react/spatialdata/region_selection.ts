@@ -146,7 +146,14 @@ export function filterToSelectedRegions(chart: RegionSelectorChart): () => void 
             chart.updateResetButtonVisibility();
             return;
         }
-        await loadColumn(dataStore.name, regionField);
+        try {
+            await loadColumn(dataStore.name, regionField);
+        } catch (error) {
+            console.error(`Region selector: couldn't load the region column "${regionField}"`, error);
+            // a loading view needn't wait for a filter that isn't coming
+            if (request === latest) chart.storedFilters.applied(REGION_SELECTION_FILTER);
+            return;
+        }
         if (request !== latest) return;
         dimension ??= dataStore.getDimension("category_dimension");
         const landed = dimension.filter("filterCategories", [regionField], [...regions]);

@@ -37,6 +37,26 @@ describe("useRegionSelectorKeys", () => {
         expect(parent).toHaveBeenCalledTimes(1);
     });
 
+    test("takes keys while the pointer is over the chart, unless focus is in another chart", () => {
+        const { chart, outside } = setUp();
+        const panel = document.createElement("div");
+        panel.className = "ciview-chart-panel";
+        const other = document.createElement("div");
+        other.className = "ciview-chart-panel";
+        const otherButton = document.createElement("button");
+        other.append(otherButton);
+        panel.append(chart);
+        document.body.append(panel, other);
+        vi.spyOn(chart, "matches").mockImplementation((selector) => selector === ":hover");
+        const onKey = vi.fn(() => true);
+        renderHook(() => useRegionSelectorKeys(chart, onKey));
+        outside.focus();
+        expect(press(outside, "ArrowRight").defaultPrevented).toBe(true);
+        otherButton.focus();
+        expect(press(otherButton, "ArrowRight").defaultPrevented).toBe(false);
+        expect(onKey).toHaveBeenCalledTimes(1);
+    });
+
     test("leaves keys alone outside the chart, in menus and when turned off", () => {
         const { chart, outside } = setUp();
         const onKey = vi.fn(() => true);
