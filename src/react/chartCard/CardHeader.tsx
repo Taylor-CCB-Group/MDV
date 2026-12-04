@@ -22,7 +22,8 @@ type Props = {
     runtime: CardRuntime;
     locked: boolean;
     fullscreen: boolean;
-    onToggleLock: () => void;
+    /** left out where charts cannot be locked in place, as in a tiling */
+    onToggleLock?: () => void;
     onToggleFullscreen: () => void;
     onOpenSettings: () => void;
     onHide: () => void;
@@ -135,12 +136,14 @@ export default function CardHeader({
                     </ListItemIcon>
                     {fullscreenLabel}
                 </MenuItem>
-                <MenuItem dense onClick={choose(onToggleLock)}>
-                    <ListItemIcon>
-                        <LockToggleIcon size={16} />
-                    </ListItemIcon>
-                    {locked ? "Unlock position" : "Lock position"}
-                </MenuItem>
+                {onToggleLock && (
+                    <MenuItem dense onClick={choose(onToggleLock)}>
+                        <ListItemIcon>
+                            <LockToggleIcon size={16} />
+                        </ListItemIcon>
+                        {locked ? "Unlock position" : "Lock position"}
+                    </MenuItem>
+                )}
                 <MenuItem dense onClick={choose(onHide)}>
                     <ListItemIcon>
                         <EyeOffIcon size={16} />

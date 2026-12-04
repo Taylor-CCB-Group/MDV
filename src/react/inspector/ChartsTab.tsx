@@ -7,7 +7,8 @@ export type ChartsTabProps = {
     state: InspectorState;
     onPick: (chartId: string) => void;
     onToggleHidden: (chartId: string) => void;
-    onToggleLock: (chartId: string) => void;
+    /** left out where charts cannot be locked in place, as in a tiling */
+    onToggleLock?: (chartId: string) => void;
 };
 
 /** The view's charts in reading order, then the hidden ones. */
@@ -45,16 +46,18 @@ export default function ChartsTab({ state, onPick, onToggleHidden, onToggleLock 
                                 {filtering && <span className="workspace-chart-filtering">Filtering</span>}
                                 <span className="workspace-card-ds">{dataSource}</span>
                             </button>
-                            <button
-                                type="button"
-                                disabled={hidden}
-                                aria-label={`Lock position of ${title}`}
-                                aria-pressed={locked}
-                                title={locked ? "Unlock position" : "Lock position"}
-                                onClick={() => onToggleLock(id)}
-                            >
-                                {locked ? <LockIcon aria-hidden="true" /> : <LockOpenIcon aria-hidden="true" />}
-                            </button>
+                            {onToggleLock && (
+                                <button
+                                    type="button"
+                                    disabled={hidden}
+                                    aria-label={`Lock position of ${title}`}
+                                    aria-pressed={locked}
+                                    title={locked ? "Unlock position" : "Lock position"}
+                                    onClick={() => onToggleLock(id)}
+                                >
+                                    {locked ? <LockIcon aria-hidden="true" /> : <LockOpenIcon aria-hidden="true" />}
+                                </button>
+                            )}
                         </li>
                     );
                 })}

@@ -129,8 +129,8 @@
 }
 /* The workspace header replaces the chart's title bar. One that holds an input of its own (the
    genome browser's location box) stays, for that input alone. */
-.workspace-prototype .lab-card .ciview-chart-titlebar:not(:has(input, select)),
-.workspace-prototype .lab-card .ciview-chart-titlebar .ciview-chart-title,
-.workspace-prototype .lab-card .ciview-chart-menuspace > span {
+.workspace-prototype :is(.lab-card, .workspace-tile) .ciview-chart-titlebar:not(:has(input, select)),
+.workspace-prototype :is(.lab-card, .workspace-tile) .ciview-chart-titlebar .ciview-chart-title,
+.workspace-prototype :is(.lab-card, .workspace-tile) .ciview-chart-menuspace > span {
     display: none;
 }

@@ -2,6 +2,7 @@
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
 import type { DataSourceSummary, InspectorRuntime } from "@/react/inspector/types";
 import type { Layout12 } from "@/react/layout/engine";
+import type { Pane } from "@/react/layout/tiling";
 
 export type ViewSnapshot = {
     viewId: string;
@@ -9,6 +10,8 @@ export type ViewSnapshot = {
     dataSources: readonly DataSourceSummary[];
     charts: readonly ChartSummary[];
     layout: Layout12;
+    /** the view's charts where its old panes had them, from which its first tiling is made */
+    panes: readonly Pane[];
 };
 
 export type RuntimeEvent =
@@ -40,7 +43,15 @@ export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
     chartSources(): { name: string; label: string }[];
     openAddChart(dataSource: string): void;
     openUpload(): Promise<void>;
+    /** Whether the project has views to save, add and delete. */
+    readonly hasViews: boolean;
+    /** Saving writes the view as the host app saves it: until the persistence checkpoint, without the workspace's arrangement. */
+    saveView(): Promise<void>;
+    saveViewAs(): void;
+    deleteView(): void;
     openView(viewId: string): void;
+    /** Shows every view with its thumbnail, to search, open, rename and reorder. */
+    openGallery(): void;
     addView(): void;
     getTheme(): "dark" | "light";
     toggleTheme(): "dark" | "light";

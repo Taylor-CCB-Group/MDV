@@ -8,6 +8,7 @@ import type BaseChart from "@/charts/BaseChart";
 import type { BaseConfig } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
+import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import type { PaneGeometry } from "@/charts/viewChartConfigs";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
@@ -16,7 +17,7 @@ import type { DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
-import { convertPaneView, type LegacyChart } from "./convertPaneView";
+import { convertPaneView, type LegacyChart, panesOf } from "./convertPaneView";
 import { ViewSwitch } from "./viewSwitch";
 
 /** What `ContextMenu` accepts. */
@@ -102,6 +103,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             dataSources: this.dataSourceSummaries(),
             charts: internalCharts.flatMap(({ id }) => this.summary(id) ?? []),
             layout: convertPaneView(this.cm, internalCharts),
+            panes: panesOf(this.cm, internalCharts),
         };
     }
 
@@ -308,8 +310,30 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         return host;
     }
 
+    openGallery() {
+        // the gallery belongs to the old menu bar, under the workspace, which opens it when asked
+        this.cm.viewManager.setShowGallery(true);
+    }
+
     addView() {
         this.cm.viewManager.checkAndAddView();
+    }
+
+    get hasViews(): boolean {
+        return !!this.cm.config.all_views;
+    }
+
+    /** Saves the view in the old pane layout, with each chart where its pane had it. */
+    async saveView() {
+        await this.cm.viewManager.saveView();
+    }
+
+    saveViewAs() {
+        new ViewDialogWrapper("save_as");
+    }
+
+    deleteView() {
+        new ViewDialogWrapper("delete");
     }
 
     getTheme(): "dark" | "light" {

@@ -143,6 +143,31 @@ the showcase:
   card reports its own data's state: computing, stale, unavailable, or made by a newer MDV. One
   slow table must not then hold up the whole view.
 
+#### Replacing a store (#736), and where the seam goes
+
+With the preview on, replacing a derived datasource's store (#736) leaves its cards empty:
+`ChartManager.replaceDataStore` rebuilds the charts on it, and nothing tells the workspace.
+
+**The direction** (from review with xinaesthete): not a more observable `ChartManager`, but a
+project-level representation of datasources and their stores that the rest of MDV observes, so
+the system reacts to any relevant state change rather than `ChartManager` being responsible for
+announcing it.
+
+- **Reaction rather than events.** Once datasources and their stores are observable, the
+  adapter's job reduces to mapping the model to what the workspace shows. Derived tables, a
+  replaced store and changes from the server all arrive the same way.
+- **Replacing a store is the model's own operation**, not `ChartManager` removing and rebuilding
+  charts. A chart that reads its store from the model can then adapt in place.
+- **This is where `ProjectDataAdapter` ends up**, rather than something designed separately. It
+  is a data-layer item for the v2 review and needs design review before any work starts.
+
+**Until then, the #736 fix stays inside `workspace/legacy/`.**
+- No new events or public API on `ChartManager`.
+- Whatever the adapter needs is kept as small as possible and used only by the adapter: the
+  signal that a datasource's charts were rebuilt, and keeping their pane positions.
+- It is written so that a reaction to the new model can replace it without the workspace UI
+  changing, which talks only to `WorkspaceRuntime`.
+
 ## Code changes
 
 All on this branch, `docs/workspace-redesign-plan` (PR #719). The layout lab sits in `src/react/prototypes/layoutLab/`; the showcase built on it, and it is kept for now as a quick comparison.
@@ -157,7 +182,7 @@ runtime later should mostly mean replacing that folder. Each folder keeps its ow
 
 | Folder | What it holds |
 |---|---|
-| `src/react/layout/` | The grid engine and its layout functions (`engine.ts`, unit-tested), the grid component (`Grid.tsx`, behind the ADR 0027 seam), gestures and their measurement, and the first tiling of a view (`tiling.ts`) |
+| `src/react/layout/` | The grid engine and its layout functions (`engine.ts`, unit-tested), the grid component (`Grid.tsx`, behind the ADR 0027 seam), gestures and their measurement, the tiling format with the first tiling of a view and its edits (`tiling.ts`), and the tiling component (`Tiles.tsx`, dockview, loaded only when a view is tiled) with the conversion to and from dockview's format (`dockviewTiling.ts`) |
 | `src/react/chartCard/` | A chart's card header, the host that moves the chart's own div into the card and resizes it after a gesture, and what a card needs from the runtime (`CardRuntime`) |
 | `src/react/inspector/` | The docked inspector and its Chart, Charts and Data tabs, using the existing `SettingsDialogComponent`; `InspectorRuntime` |
 | `src/react/workspace/` | `Workspace.tsx` (the frame, canvas and inspector together), `WorkspaceSession.ts` (current view, layout, selection, dirty state, persistence boundary), `WorkspaceRuntime` in `types.ts`, full screen, the theme tokens |
@@ -167,6 +192,34 @@ runtime later should mostly mean replacing that folder. Each folder keeps its ow
 The layout lab stays in `src/react/prototypes/layoutLab/` as a quick way to compare engines on a
 project. It uses the workspace's engine and conversions; its gridstack, dockview and mosaic modes
 are its own.
+
+### Layout modes
+
+Each view is shown in one of two modes, chosen in the status bar or the View menu, so that the
+team can try both on their own projects before the layout checkpoint decides.
+
+- **Grid**: the 12-column grid, as before.
+- **Tiling**: the charts fill the canvas, which scrolls when they need more height. Drag a card's
+  header onto an edge of another to split it, or onto its middle to stack them as tabs; drag a
+  divider to resize both sides. Dockview shows and edits it, but the workspace keeps the tiling
+  in our own format (`Tile` in `tiling.ts`): a chart, a tab group, or a row or column split with
+  percentage sizes. Another tiling library, such as mosaic, can replace dockview behind
+  `Tiles.tsx` without changing the format.
+
+What the modes remember, and how they differ:
+
+- A view keeps both layouts while it is open: switching mode loses neither. The first tiling is
+  made from the view's old panes (`tilePanes`), which keeps more of their arrangement than the
+  grid does. View → Re-tile from the original view makes it afresh.
+- Nothing is saved yet: a view opens on the grid, as converted. The mode and the tiling are in
+  Copy JSON, as candidates for the persistence checkpoint.
+- Tiling has no lock. Hiding a chart takes its tile out, and showing it again adds it along the
+  right edge. A new chart goes beside the selected one, and a copy beside its original.
+- Full screen works in both: the card covers the canvas and the others keep their size behind
+  it, so none is redrawn.
+- Below a 960 px canvas, where the grid is no longer editable, a tiling is shown by the grid as
+  one chart above another in the tiling's reading order. Nothing is edited there, so there is no
+  third layout to maintain.
 
 ### Changed, small hooks
 
@@ -353,6 +406,9 @@ Direction from review:
 - Selections can link across slides.
 - Tables are joined when needed, without concatenating all samples up front.
 - Charts stop depending on `columnIndex[field].data`, as part of a wider TypeScript/React pass.
+- Datasources and their stores live in one observable project-level model that the workspace and
+  charts react to, rather than `ChartManager` announcing changes (see "Replacing a store (#736)"
+  above).
 
 Open questions:
 
@@ -396,8 +452,8 @@ people building on it need to be able to rely on `main`.
 - With the preview off, the shared code behaves as before: the selection-tool Playwright specs
   (`scatter_selection_tools`, `density_grid_selection`) pass.
 - The dev server hot-reloads as on `main` (#706, fixed in #740).
-- The layout lab and its libraries (dockview, mosaic, gridstack 14) stay out of the production
-  build.
+- The layout lab and its libraries (mosaic, gridstack 14) stay out of the production build.
+  Dockview is in it, in a chunk loaded only when a view is tiled.
 - The pull request lists every change to shared code.
 
 ### Gate 2: make it the default (the v2 release)

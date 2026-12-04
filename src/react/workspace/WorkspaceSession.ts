@@ -11,9 +11,13 @@ import {
     toItems,
     toLayout,
 } from "@/react/layout/engine";
+import { type Pane, type Tiling, withoutTile, withTile } from "@/react/layout/tiling";
 import type { ExportedView, ViewSnapshot } from "./types";
 
 const DEFAULT_SIZE = { w: 4, h: 7 };
+
+/** How a view's charts are laid out: on the 12-column grid, or tiled to fill the canvas. */
+export type LayoutMode = "grid" | "tiling";
 
 export type WorkspaceSnapshot = {
     generation: number;
@@ -24,6 +28,14 @@ export type WorkspaceSnapshot = {
     dataSources: readonly DataSourceSummary[];
     charts: readonly ChartSummary[];
     layout: Layout12;
+    /** the view's charts where its old panes had them, from which its first tiling is made */
+    panes: readonly Pane[];
+    mode: LayoutMode;
+    /**
+     * The view's tiling, kept while the grid is shown so that switching back loses nothing.
+     * Undefined until the view is first tiled, which is done from its old panes.
+     */
+    tiling?: Tiling;
     selectedChartIds: readonly string[];
     /** charts that keep their place; others flow around them */
     lockedChartIds: ReadonlySet<string>;
@@ -42,12 +54,15 @@ export class WorkspaceSession {
     private state: WorkspaceSnapshot;
     /** where removed charts were, so one that is replaced under the same id (a legacy conversion) goes back */
     private vacated = new Map<string, Rect>();
+    /** the tiling before a chart was removed, for the same reason */
+    private vacatedTilings = new Map<string, Tiling>();
 
     constructor(snapshot: ViewSnapshot) {
         this.state = {
             generation: 0,
             status: "ready",
             ...snapshot,
+            mode: "grid",
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
@@ -77,12 +92,14 @@ export class WorkspaceSession {
             viewId,
             charts: [],
             layout: {},
+            panes: [],
+            tiling: undefined,
             selectedChartIds: [],
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
             dirty: false,
         };
-        this.vacated.clear();
+        this.clearVacated();
         this.emit();
     }
 
@@ -91,12 +108,15 @@ export class WorkspaceSession {
             generation: this.state.generation + 1,
             status: "ready",
             ...snapshot,
+            // no mode or tiling is saved yet, so a view opens as it was converted
+            mode: "grid",
+            tiling: undefined,
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
             dirty: false,
         };
-        this.vacated.clear();
+        this.clearVacated();
         this.emit();
     }
 
@@ -113,10 +133,12 @@ export class WorkspaceSession {
             ...this.state,
             charts: [...this.state.charts, chart],
             layout: this.layoutWith(chart.id, place),
+            tiling: this.tilingWith(chart.id, copyOf ?? this.state.selectedChartIds[0]),
             selectedChartIds: [chart.id],
             dirty: true,
         };
         this.vacated.delete(chart.id);
+        this.vacatedTilings.delete(chart.id);
         this.emit();
     }
 
@@ -131,6 +153,8 @@ export class WorkspaceSession {
                 ...this.state,
                 hiddenCharts,
                 layout: this.layoutWith(chartId, hiddenPlace),
+                // its tile is gone, so it comes back along the right edge
+                tiling: withTile(this.state.tiling, chartId),
                 selectedChartIds: [chartId],
                 dirty: true,
             };
@@ -144,6 +168,7 @@ export class WorkspaceSession {
                 ...this.state,
                 hiddenCharts,
                 lockedChartIds: locks,
+                tiling: this.tilingWithout(chartId),
                 ...this.without(chartId, charts, rest, locks),
             };
         }
@@ -161,6 +186,7 @@ export class WorkspaceSession {
         const place = gridPlace ?? this.state.hiddenCharts.get(chartId);
         if (this.state.status !== "ready" || !place) return;
         this.vacated.set(chartId, place);
+        if (this.state.tiling) this.vacatedTilings.set(chartId, this.state.tiling);
         const hiddenCharts = new Map(this.state.hiddenCharts);
         hiddenCharts.delete(chartId);
         const charts = this.state.charts.filter(({ id }) => id !== chartId);
@@ -170,6 +196,7 @@ export class WorkspaceSession {
             charts,
             lockedChartIds,
             hiddenCharts,
+            tiling: this.tilingWithout(chartId),
             ...this.without(chartId, charts, rest, lockedChartIds),
         };
         this.emit();
@@ -200,14 +227,29 @@ export class WorkspaceSession {
         this.emit();
     }
 
+    setMode(mode: LayoutMode) {
+        if (this.state.mode === mode) return;
+        this.state = { ...this.state, mode, dirty: true };
+        this.emit();
+    }
+
+    /** The tiling as it now is; `undefined` makes the view be tiled afresh from its old panes. */
+    setTiling(tiling: Tiling | undefined) {
+        if (this.state.tiling === tiling) return;
+        this.state = { ...this.state, tiling, dirty: true };
+        this.emit();
+    }
+
     /** The view in the candidate saved shape (ADR 0026), plus which charts are locked or hidden. Highlights are left out. */
     copyableState(exported: ExportedView) {
-        const { viewId, layout, lockedChartIds, hiddenCharts } = this.state;
+        const { viewId, layout, mode, tiling, lockedChartIds, hiddenCharts } = this.state;
         return {
             version: 2,
             viewId,
             ...exported,
+            mode,
             layout,
+            tiling: tiling?.root,
             locked: [...lockedChartIds],
             hidden: Object.fromEntries(hiddenCharts),
         };
@@ -219,6 +261,27 @@ export class WorkspaceSession {
         const items = compact(toItems(layout), COLS, lockedChartIds);
         const pushed = compact([...items, { i: chartId, ...place }], COLS, new Set([...lockedChartIds, chartId]));
         return toLayout(compact(pushed, COLS, lockedChartIds));
+    }
+
+    /** The tiling with a new chart beside `beside`, or as it was if the chart is back under the same id. */
+    private tilingWith(chartId: string, beside?: string): Tiling | undefined {
+        const { tiling } = this.state;
+        const before = this.vacatedTilings.get(chartId);
+        // only if nothing else has changed since it went
+        const after = before && withoutTile(before, chartId);
+        if (before && after && tiling && JSON.stringify(after.root) === JSON.stringify(tiling.root)) return before;
+        return withTile(tiling, chartId, beside);
+    }
+
+    /** The tiling without a chart. With no charts left the view is tiled afresh when it next has some. */
+    private tilingWithout(chartId: string): Tiling | undefined {
+        const { tiling } = this.state;
+        return tiling && withoutTile(tiling, chartId);
+    }
+
+    private clearVacated() {
+        this.vacated.clear();
+        this.vacatedTilings.clear();
     }
 
     /** What changes when a chart leaves the grid: `rest` closes up, and the selection moves on. */

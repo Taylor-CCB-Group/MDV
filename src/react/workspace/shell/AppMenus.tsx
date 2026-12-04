@@ -52,7 +52,11 @@ export default function AppMenus({ menus }: { menus: readonly AppMenu[] }) {
                             disabled={disabled}
                             role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
                             aria-checked={checked}
-                            sx={danger ? { color: "error.main" } : undefined}
+                            sx={{
+                                fontSize: 14.5,
+                                "&:not(:last-of-type)": { borderBottom: 1, borderColor: "divider" },
+                                ...(danger && { color: "error.main" }),
+                            }}
                             onClick={() => {
                                 const at = open?.at ?? { x: 0, y: 0 };
                                 setOpen(undefined);

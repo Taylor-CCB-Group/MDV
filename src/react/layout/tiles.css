@@ -1,0 +1,98 @@
+/* Tiling: dockview's chrome made to look like the grid's cards. Loaded with the tiling, after dockview's own styles. */
+.workspace-tiles-body {
+    position: relative;
+    min-height: 100%;
+}
+.workspace-tiles-empty {
+    margin: 48px auto;
+    text-align: center;
+    color: var(--lab-muted);
+}
+.workspace-tiles [class*="dockview-theme-"] {
+    --dv-background-color: transparent;
+    --dv-group-view-background-color: var(--lab-surface);
+    --dv-tabs-and-actions-container-background-color: var(--lab-surface);
+    --dv-tabs-and-actions-container-height: 36px;
+    --dv-tabs-and-actions-container-font-size: 13px;
+    --dv-activegroup-visiblepanel-tab-background-color: var(--lab-surface);
+    --dv-inactivegroup-visiblepanel-tab-background-color: var(--lab-surface);
+    --dv-activegroup-visiblepanel-tab-color: var(--lab-fg);
+    --dv-inactivegroup-visiblepanel-tab-color: var(--lab-fg);
+    --dv-activegroup-hiddenpanel-tab-color: var(--lab-muted);
+    --dv-inactivegroup-hiddenpanel-tab-color: var(--lab-muted);
+    --dv-separator-border: var(--lab-border);
+    --dv-paneview-active-outline-color: transparent;
+    --dv-drag-over-background-color: var(--lab-accent-soft);
+    --dv-drag-over-border-color: var(--lab-accent);
+    --dv-sash-color: transparent;
+    --dv-active-sash-color: var(--lab-accent);
+    background: transparent;
+    padding: 0;
+}
+.workspace-tiles .dv-tabs-and-actions-container {
+    border-bottom: 1px solid var(--lab-border);
+}
+.workspace-tiles .dv-tab {
+    padding: 0;
+    min-width: 0;
+}
+.workspace-tiles .dv-tab:focus-within::after,
+.workspace-tiles .dv-tab:focus::after {
+    outline: none;
+}
+.workspace-tile-tab {
+    display: flex;
+    align-items: center;
+    height: 100%;
+}
+/* a tab alone in its tile is the card's whole header */
+.workspace-tile-tab:has(> .workspace-card-head) {
+    container: workspace-card / inline-size;
+    width: 100%;
+    min-width: 0;
+}
+.workspace-tile-tab > .workspace-card-head {
+    flex: 1;
+    min-width: 0;
+    border-bottom: 0;
+    background: transparent;
+}
+.workspace-tile-tab.is-selected > .workspace-card-head {
+    background: var(--lab-accent-soft);
+}
+@media (hover: hover) {
+    .workspace-tile-tab:not(:hover, .is-selected, :focus-within) .workspace-card-actions .is-optional {
+        opacity: 0;
+    }
+}
+.workspace-tile-tab-title {
+    max-width: 220px;
+    padding: 0 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: grab;
+}
+.workspace-tile {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--lab-surface);
+}
+/* full screen: the card covers the canvas in view, which does not scroll; the rest stay as they are, unseen */
+.workspace-tiles.has-full {
+    overflow: hidden;
+}
+.workspace-tiles.has-full :is(.dv-groupview, .dv-render-overlay:not(:has(.is-full))) {
+    visibility: hidden;
+}
+.workspace-tiles.has-full .dv-sash-container {
+    display: none;
+}
+.workspace-tiles.has-full .dv-render-overlay:has(.is-full) {
+    top: var(--full-top) !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: var(--full-height) !important;
+    z-index: 2;
+}
