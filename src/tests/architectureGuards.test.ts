@@ -126,4 +126,45 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
             }
         }
     });
+
+    test("Playwright project specs avoid networkidle, `as unknown as`, and new `as any` / DOM setAttribute mutations", () => {
+        // Legacy ratchet caps (discovered during ablation eval: 8/9 replicates copied `as any` and
+        // 2/9 copied `setAttribute` from existing specs). New specs must stay at 0; legacy caps only shrink.
+        const legacyAsAnyCap: Record<string, number> = {
+            "tests_playwright/project/charts/chart_creation_single.spec.ts": 1,
+            "tests_playwright/project/charts/color_legend_categorical.spec.ts": 1,
+            "tests_playwright/project/charts/color_legend_continuous.spec.ts": 1,
+            "tests_playwright/project/charts/density_grid_selection.spec.ts": 6,
+            "tests_playwright/project/charts/scatter_selection_tools.spec.ts": 12,
+            "tests_playwright/project/table_react/rename_table_column.spec.ts": 6,
+            "tests_playwright/project/table_react/soft_delete_column.spec.ts": 14,
+        };
+        const legacySetAttributeAllowlist = new Set([
+            "tests_playwright/project/charts/density_grid_selection.spec.ts",
+            "tests_playwright/project/charts/scatter_selection_tools.spec.ts",
+        ]);
+
+        const specFiles = walkFiles(path.join(REPO_ROOT, "tests_playwright/project"), (f) => f.endsWith(".spec.ts"));
+        expect(specFiles.length).toBeGreaterThan(0);
+
+        for (const file of specFiles) {
+            const rel = path.relative(REPO_ROOT, file).split(path.sep).join("/");
+            const code = stripComments(fs.readFileSync(file, "utf8"));
+            expect(code, `${rel} must not use flaky waitForLoadState("networkidle")`).not.toContain("networkidle");
+            expect(code, `${rel} must not use \`as unknown as\` casts`).not.toMatch(/\bas\s+unknown\s+as\b/);
+
+            const asAnyCount = (code.match(/\bas\s+any\b/g) ?? []).length;
+            const maxAllowed = legacyAsAnyCap[rel] ?? 0;
+            expect(
+                asAnyCount,
+                `${rel} has ${asAnyCount} \`as any\` casts (max allowed: ${maxAllowed}); add typed helpers instead`,
+            ).toBeLessThanOrEqual(maxAllowed);
+
+            if (!legacySetAttributeAllowlist.has(rel)) {
+                expect(code, `${rel} must not mutate app DOM via setAttribute() inside tests`).not.toMatch(
+                    /\.setAttribute\s*\(/,
+                );
+            }
+        }
+    });
 });

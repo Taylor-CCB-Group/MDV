@@ -28,7 +28,7 @@ Runner layer:
 Optional browser exploration/debugging tool:
 
 - local `playwright-cli` via `pnpm exec playwright-cli`
-- installed skill in `.agents/skills/playwright-cli/`
+- `@playwright/cli` dev dependency for interactive exploration (`pnpm exec playwright-cli`)
 - useful for authoring and debugging
 - not part of the canonical suite execution contract
 

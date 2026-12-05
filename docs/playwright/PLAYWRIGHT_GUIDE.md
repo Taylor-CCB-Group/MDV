@@ -2,8 +2,6 @@
 
 Developer reference for setting up, running, writing, and debugging Playwright tests.
 
-**LLM / agent?** Read `docs/playwright/PLAYWRIGHT_AGENT.md` instead.
-
 Reference docs:
 - `PLAYWRIGHT_ARCHITECTURE.md` — fixtures, project lifecycle, execution policy
 - `PLAYWRIGHT_WRITING_TESTS.md` — how to add and extend tests

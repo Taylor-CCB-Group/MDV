@@ -1,8 +1,10 @@
 import type { ShapesRenderData, SpatialData } from "@spatialdata/core";
 import { RENDER_STACK_SCHEMA_VERSION, type RenderStack, type RenderStackEntry } from "@spatialdata/layers";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { VIV_CHANNEL_INDEX_PLACEHOLDER } from "@vivjs/constants";
 import { makeAutoObservable } from "mobx";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import VivContrastExtension from "@/webgl/VivContrastExtension";
 
 const mockUseChart = vi.fn();
 const mockUseConfig = vi.fn();
@@ -147,6 +149,18 @@ describe("spatial image channel controls & generation invariants", () => {
             brightness: [0.5, 0.5],
             contrast: [0.5, 0.5],
         });
+    });
+
+    test("every tone key returned by toneFromVivLayerProps is declared as a VivContrastExtension shader uniform", () => {
+        const toneKeys = Object.keys(toneFromVivLayerProps(undefined, 1));
+        const templates = new VivContrastExtension().getVivShaderTemplates();
+        const uniformTypes = templates.modules[0]?.uniformTypes ?? {};
+        for (const key of toneKeys) {
+            expect(
+                uniformTypes,
+                `VivContrastExtension must declare uniform ${key}${VIV_CHANNEL_INDEX_PLACEHOLDER} for persisted tone key "${key}"`,
+            ).toHaveProperty(`${key}${VIV_CHANNEL_INDEX_PLACEHOLDER}`);
+        }
     });
 
     test("useImageLayerRuntime performs a one-way projection into zustand stores without calling persistence writers", () => {
