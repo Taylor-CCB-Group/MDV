@@ -28,8 +28,14 @@ ADR 0026 left a persistence checkpoint open before the workspace could save. Sin
 - **Each chart has its own data binding.** It names a datasource today, and must be able to name
   a table instance later, so the format never treats the name alone as a table's identity.
 - **Highlights are a separate map, keyed by data binding, and store row keys, not row indices.**
-  Row indices stop being valid when a table is recomputed or reordered. A datasource without a key
-  column can't save highlights until it has one.
+  Row indices stop being valid when a table is recomputed or reordered. A key may span several
+  columns, and must be unique across the whole datasource. For a spatial table it is the
+  `region_key` and `instance_key` pair, since an instance id is only unique within its region. A
+  datasource without a key can't save highlights until it has one.
+- **Converting an old view never carries row indices forward.** A pane view stores highlights as
+  row indices. On conversion, indices on a table with a key become keys (its rows haven't changed
+  yet); on a table without a key they are dropped, and the conversion alert says so. So the first
+  save of a converted view writes keys or nothing.
 - **The computed graph is not part of a view.** A view refers to derived datasources by name. It
   doesn't contain their definitions. Today the graph is one `computed_graph.json`; how it is split
   up is a separate open question (below).

@@ -172,7 +172,7 @@ later. One chart on its own data comes first.
 |---|---|
 | `workspace/legacy/LegacyChartAdapter.ts` sitting on `_init` | A stopgap. Shrinks as the runtime takes over each concern, then goes. |
 | `paneGeometry` (keeps pane positions so a legacy save works with the preview on) | A stopgap, removed once the workspace has its own save. Until then, the workspace should warn that the old Save writes the pane version. |
-| `convertPaneView.ts` | Kept. It is the one-way migration. |
+| `convertPaneView.ts` | Kept. It is the one-way migration. Its input becomes the saved `views.json` entry alone: each chart's saved config (`position` and `size`, or `gsposition` and `gssize`), and each pane's `layout` flag and `panelWidth` from the entry's `dataSources`. It already reads only these, though today through the live `ChartManager`; nothing is measured from the page. No legacy runtime runs during conversion. |
 | `WorkspaceSession`, `layout/`, `chartCard/`, `inspector/`, the shell | Kept. They are already the new system. |
 | The hooks added to shared code (`BaseChart.toolHost`, `onFullscreenExit`, `SelectionOverlay`'s tool host) | Kept. They serve the charts, not the old runtime. |
 
@@ -209,8 +209,12 @@ In order. Each step is its own PR or doc and leaves the preview usable.
    the chart host, taking a host context, so the workspace isn't its only possible caller. Old
    views still arrive by conversion. This also fixes the #736 emptied cards and derived tables as
    cards, since there are no panes.
-4. **Saving and view operations** in the runtime. Remove `paneGeometry` and the old Save from the
-   workspace.
+   **The old Save is hidden in the preview from this step.** Once the workspace builds charts
+   itself, `ChartManager` no longer knows every chart, so the old Save would write an incomplete
+   view. Keeping its chart list current instead would be the compatibility layer this plan rules
+   out. So that preview users are never left unable to save, step 3 reaches them in the same
+   release as step 4.
+4. **Saving and view operations** in the runtime. Remove `paneGeometry`.
 5. **The remaining concerns**, in the order the audit sets: links, column loading, pop-outs, gates.
 6. **Charts move to the new data interface, then `DataStore` is replaced behind it.** This is the
    second replacement, after `ChartManager`'s. Putting the interface in front of `DataStore`
@@ -227,7 +231,6 @@ Layout modes (grid or tiling per view) don't depend on any of this and continue 
 - **How far step 3 goes before it merges.** Constructing charts without `_init` may surface more
   coupling than the audit predicts, for example charts that look themselves up through
   `window.mdv.chartManager`.
-- **Old Save in the preview until step 4:** hide it, or keep it with a warning?
 - **Python and `mdvtools`:** keep writing the pane format (converted on open) until v2, or gain a
   workspace-format writer sooner?
 - **The v2 migration:** batch-convert all old views, or keep converting them as they open?

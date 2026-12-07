@@ -76,7 +76,7 @@ type DataSourceEntry = {
     readonly name: string;
     readonly origin: DataSourceOrigin;
     readonly dataStore: DataStore;   // observable ref: replaced when the row count changes
-    readonly keyColumn?: string;     // see change 4
+    readonly keyColumns?: readonly string[];  // together unique; see change 4
 };
 
 interface ProjectData {
@@ -118,10 +118,21 @@ interface ProjectData {
 - **The rebuild signal (decided, xinaesthete): the promise on the record.** `replaceDataStore` keeps
   the promise of the rebuild in progress on the datasource record (`ds.rebuilding`, cleared when it
   settles). The adapter's reaction to the store change awaits it, then hosts the rebuilt charts in
-  their existing cards. A test with the fake host can await the same promise. If a second
-  replacement starts before the first settles, the adapter acts only on the latest promise; whether
-  `replaceDataStore` itself must queue or reject overlapping replacements is still to check.
-  (The alternative, an observable rebuild counter, was not chosen.)
+  their existing cards. A test with the fake host can await the same promise. (The alternative, an
+  observable rebuild counter, was not chosen.)
+- **A chart that fails to rebuild** (proposed). Today `replaceDataStore` only logs the failure, and
+  the chart disappears. Instead, the promise settles with each chart's outcome. Charts that rebuilt
+  are hosted in their cards as usual. A card whose chart failed shows a failed-chart placeholder
+  with the error, and offers Retry (add the chart again from its kept config, on the current store)
+  and Remove. Its config is kept, so saving doesn't silently lose the chart.
+- **Overlapping replacements are serialised** (proposed). Today nothing stops a second
+  `replaceDataStore` on the same datasource while the first is still adding charts, so a chart can
+  be built on a store that has already been replaced. Instead, replacements of one datasource run
+  one after another, and a waiting replacement is superseded by a newer one, so only the latest
+  store is built. A chart counts as rebuilt only if it was built on the datasource's current store;
+  one built on a superseded store is removed and built again. `ds.rebuilding` is the promise of the
+  whole queue. A test with the fake host starts two replacements back to back and checks that every
+  chart ends up on the second store.
 - **Positions.** `replaceDataStore` reads each chart's position from its div's offsets. With the
   preview on, that div is inside a card, so the numbers are card-relative. The workspace ignores
   them (the card keeps its place), but they become the rebuilt chart's `config.position`, which a
@@ -201,11 +212,15 @@ The persistence checkpoint in `PLAN.md` gains these requirements:
 - **No `dataSources` section** (change 3). Highlights move to their own top-level map keyed by data
   binding, with entries only for tables that have highlighted rows.
 - **Highlights are stored by key, not row index.** Row indices are wrong as soon as a derived table
-  recomputes with different rows. Each table should declare a key column (`keyColumn` above);
-  spatial tables already have one in `instance_key`, so they are the first straightforward case,
-  and the open "pick into shared highlights" half of
-  [spatial-tables/00](../spatial-tables/00-table-element-association.md) builds on it. A table
-  without a key column drops its saved highlights when its rows change.
+  recomputes with different rows. Each table should declare its key (`keyColumns` above), which
+  may span several columns and must be unique across the datasource. Spatial tables already have
+  one: the `region_key` and `instance_key` pair, since an instance id is only unique within its
+  region. They are the first straightforward case, and the open "pick into shared highlights" half
+  of [spatial-tables/00](../spatial-tables/00-table-element-association.md) builds on it. A table
+  without a key can't save highlights.
+- **Converting an old view drops highlights it can't key** (ADR 0028). Row indices on a table with
+  a key become keys at conversion; on a table without one they are dropped, and the conversion
+  alert says so.
 
 And one known cost: `_init` awaits `computed.prepareView` before a view is ready, so a slow derived
 table holds up the whole view. "Readiness per table" stays a later item, now with a concrete reason.
