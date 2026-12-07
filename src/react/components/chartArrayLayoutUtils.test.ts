@@ -208,4 +208,11 @@ describe("arrangeChartArray", () => {
         expect(withScrollbar.fillsViewport).toBe(false);
         expect(withScrollbar.cellSize).toEqual({ width: 168, height: 94 });
     });
+
+    test("has no more columns than the width the scrollbar leaves has room for", () => {
+        // 47 columns fit 415 wide, but leave cells less than a pixel of the 400 there is
+        const arrangement = arrangeChartArray(64, 400, 8, 1, sizing, { columns: 64, gap: 8 }, 15);
+        expect(arrangement.columns).toBe(45);
+        expect(arrangement.cellSize).toEqual({ width: 1, height: 1 });
+    });
 });

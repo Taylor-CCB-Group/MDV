@@ -230,7 +230,7 @@ export type ChartArrayArrangement = ChartArrayGridChoice & { rows: number; cellS
  * `chooseChartArrayGrid`). `scrollbarWidth` is what a scrollbar takes of the area's width now: the
  * grid is chosen as if it took none, so whether the cells scroll doesn't turn on the scrollbar
  * that scrolling brings (see `.mdv-chart-array-scroll` in chartArrayLayout.css); the cells are
- * sized to the width there is.
+ * sized to the width there is, and are no more columns than it has room for.
  */
 export function arrangeChartArray(
     cellCount: number,
@@ -242,7 +242,10 @@ export function arrangeChartArray(
     scrollbarWidth = 0,
 ): ChartArrayArrangement {
     const sizing = chartArraySizingFor(baseSizing, layout);
-    const choice = chooseChartArrayGrid(cellCount, innerWidth + scrollbarWidth, innerHeight, sizing, layout);
+    const chosen = chooseChartArrayGrid(cellCount, innerWidth + scrollbarWidth, innerHeight, sizing, layout);
+    // no more columns than leave every cell a pixel of the width there is
+    const columns = Math.min(chosen.columns, maxFixedChartArrayColumns(cellCount, innerWidth, sizing.gap));
+    const choice = { ...chosen, columns };
     const cellSize = chartArrayCellSize(cellCount, choice, innerWidth, innerHeight, devicePixelRatio, sizing, layout);
     return { ...choice, rows: Math.ceil(Math.max(1, cellCount) / choice.columns), cellSize };
 }
