@@ -23,6 +23,7 @@ const newSession = () =>
         dataSources: [],
         charts: ["a", "b", "c"].map(chart),
         layout,
+        panes: [],
     });
 const overlaps = (l: Layout12) => {
     const items = toItems(l);
@@ -152,6 +153,7 @@ describe("a view that fails to load", () => {
             dataSources: [],
             charts: [chart("d")],
             layout: {},
+            panes: [],
         });
         expect(session.getSnapshot().status).toBe("ready");
         expect(session.getSnapshot().charts.map(({ id }) => id)).toEqual(["d"]);

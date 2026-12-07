@@ -10,15 +10,15 @@ import {
     type DockviewReadyEvent,
     type IDockviewPanelHeaderProps,
     type IDockviewPanelProps,
-    Orientation,
     type SerializedDockview,
     themeDark,
     themeLightSpaced,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { useRef, useSyncExternalStore } from "react";
+import { toDockview } from "@/react/layout/dockviewTiling";
 import type { Measurement } from "@/react/layout/gestures";
-import { MIN_TILE, type Pane, type Tile, type Tiling } from "@/react/layout/tiling";
+import type { Pane, Tiling } from "@/react/layout/tiling";
 import ChartHost from "./ChartHost";
 import type { LabChart } from "./labShared";
 import TilingFrame, { loadTiling, saveTiling, startGesture } from "./TilingFrame";
@@ -32,50 +32,6 @@ export type TilingProps = {
 };
 
 type PanelParams = { chartId: string };
-type GridNode = SerializedDockview["grid"]["root"];
-
-/** Dockview's own format for a tiling: the direction of a branch alternates with its depth. */
-function toDockview({ root, height }: Tiling, width: number, charts: readonly LabChart[]): SerializedDockview {
-    const node = (tile: Tile, size: number, w: number, h: number): GridNode => {
-        if (typeof tile === "string") {
-            return { type: "leaf", size, data: { id: `group-${tile}`, views: [tile], activeView: tile } };
-        }
-        const row = tile.split === "row";
-        return {
-            type: "branch",
-            size,
-            data: tile.children.map((child, n) => {
-                const length = ((row ? w : h) * tile.sizes[n]) / 100;
-                return node(child, length, row ? length : w, row ? h : length);
-            }),
-        };
-    };
-    const tree: Tile = typeof root === "string" ? { split: "row", sizes: [100], children: [root] } : root;
-    const row = tree.split === "row";
-    return {
-        grid: {
-            root: node(tree, row ? height : width, width, height),
-            width,
-            height,
-            orientation: row ? Orientation.HORIZONTAL : Orientation.VERTICAL,
-        },
-        panels: Object.fromEntries(
-            charts.map(({ id, title }) => [
-                id,
-                {
-                    id,
-                    contentComponent: "chart",
-                    title: title || id,
-                    params: { chartId: id },
-                    renderer: "always",
-                    minimumWidth: MIN_TILE.width / 2,
-                    minimumHeight: MIN_TILE.height / 2,
-                },
-            ]),
-        ),
-    };
-}
-
 function useDarkTheme() {
     return useSyncExternalStore(
         (onChange) => {

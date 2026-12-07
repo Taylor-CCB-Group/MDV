@@ -4,10 +4,11 @@
  * line passes between its charts. It is plain data, so any tiling library can be given it. Reading
  * the panes from a legacy view is `panesOf` in the workspace's legacy folder.
  */
-import type { Rect } from "./engine";
+import type { Layout12, Rect } from "./engine";
 
-/** A chart, or a split of the space it is given: `sizes` are percentages. */
-export type Tile = string | TileSplit;
+/** A chart, charts stacked as tabs, or a split of the space it is given: `sizes` are percentages. */
+export type Tile = string | TileTabs | TileSplit;
+export type TileTabs = { tabs: string[]; active: string };
 export type TileSplit = { split: "row" | "column"; sizes: number[]; children: Tile[] };
 /** `height` is what the tiles need; more than the canvas has means it scrolls. */
 export type Tiling = { root: Tile; height: number };
@@ -161,7 +162,7 @@ function toTile(node: Node, width: number, scale: number): Tile {
         const size = (100 * lengths[n]) / total(lengths);
         const tile = toTile(child, widths[n], scale);
         // a split inside one of its own direction is the same as having its parts here
-        if (typeof tile !== "string" && tile.split === split) {
+        if (isTileSplit(tile) && tile.split === split) {
             result.children.push(...tile.children);
             result.sizes.push(...tile.sizes.map((part) => (part * size) / 100));
         } else {
@@ -188,4 +189,110 @@ export function tilePanes(panes: readonly Pane[], canvas: { width: number; heigh
     };
 }
 
-export const tileIds = (tile: Tile): string[] => (typeof tile === "string" ? [tile] : tile.children.flatMap(tileIds));
+export const isTileSplit = (tile: Tile): tile is TileSplit => typeof tile !== "string" && "split" in tile;
+
+/** The charts in a tile, in reading order: left to right, then top to bottom, tabs in order. */
+export const tileIds = (tile: Tile): string[] =>
+    typeof tile === "string" ? [tile] : isTileSplit(tile) ? tile.children.flatMap(tileIds) : [...tile.tabs];
+
+/** A split with one child is that child, and one inside a split of its own direction is merged into it. */
+export function tidy(tile: Tile): Tile {
+    if (!isTileSplit(tile)) return tile;
+    const sizes: number[] = [];
+    const children: Tile[] = [];
+    tile.children.forEach((child, n) => {
+        const tidied = tidy(child);
+        if (isTileSplit(tidied) && tidied.split === tile.split) {
+            children.push(...tidied.children);
+            sizes.push(...tidied.sizes.map((part) => (part * tile.sizes[n]) / 100));
+        } else {
+            children.push(tidied);
+            sizes.push(tile.sizes[n]);
+        }
+    });
+    if (children.length === 1) return children[0];
+    const sum = total(sizes);
+    return { split: tile.split, sizes: sizes.map((size) => (100 * size) / sum), children };
+}
+
+function without(tile: Tile, id: string): Tile | undefined {
+    if (typeof tile === "string") return tile === id ? undefined : tile;
+    if (!isTileSplit(tile)) {
+        const tabs = tile.tabs.filter((tab) => tab !== id);
+        if (!tabs.length) return undefined;
+        return tabs.length === 1 ? tabs[0] : { tabs, active: tabs.includes(tile.active) ? tile.active : tabs[0] };
+    }
+    const kept = tile.children.map((child, n) => ({ tile: without(child, id), size: tile.sizes[n] }));
+    const left = kept.flatMap(({ tile, size }) => (tile === undefined ? [] : [{ tile, size }]));
+    if (!left.length) return undefined;
+    return { split: tile.split, sizes: left.map(({ size }) => size), children: left.map(({ tile }) => tile) };
+}
+
+/** The tiling without a chart: its neighbours share its space. */
+export function withoutTile(tiling: Tiling, id: string): Tiling | undefined {
+    const root = without(tiling.root, id);
+    return root === undefined ? undefined : { ...tiling, root: tidy(root) };
+}
+
+/** Splits the tile holding `beside` in two, with the new chart on its right; a tab group is split as a whole. */
+function besideOf(tile: Tile, beside: string, id: string): Tile {
+    if (!isTileSplit(tile)) {
+        return tileIds(tile).includes(beside) ? { split: "row", sizes: [50, 50], children: [tile, id] } : tile;
+    }
+    return { ...tile, children: tile.children.map((child) => besideOf(child, beside, id)) };
+}
+
+/**
+ * The tiling with one more chart: beside the chart `beside` if it is there, or else along the
+ * right edge as one more column, as wide as the others are on average. Undefined `tiling` is no
+ * tiling yet, which stays so: the first tiling is made from the view when it is needed.
+ */
+export function withTile(tiling: Tiling | undefined, id: string, beside?: string): Tiling | undefined {
+    if (!tiling || tileIds(tiling.root).includes(id)) return tiling;
+    const { root } = tiling;
+    if (beside && tileIds(root).includes(beside)) return { ...tiling, root: tidy(besideOf(root, beside, id)) };
+    const columns =
+        isTileSplit(root) && root.split === "row" ? root : { split: "row" as const, sizes: [100], children: [root] };
+    const n = columns.children.length;
+    return {
+        ...tiling,
+        root: tidy({
+            split: "row",
+            sizes: [...columns.sizes.map((size) => (size * n) / (n + 1)), 100 / (n + 1)],
+            children: [...columns.children, id],
+        }),
+    };
+}
+
+/**
+ * The charts one above another at full width, in the tiling's reading order, each as tall as it is
+ * on the grid. A narrow screen shows a tiling like this.
+ */
+export function stackedLayout(order: readonly string[], layout: Layout12): Layout12 {
+    let y = 0;
+    return Object.fromEntries(
+        order.map((id) => {
+            const h = layout[id]?.h ?? 7;
+            const place = { x: 0, y, w: 12, h };
+            y += h;
+            return [id, place];
+        }),
+    );
+}
+
+/** A view's first tiling, of the charts shown; any its panes do not have go along the right edge. */
+export function firstTiling(
+    panes: readonly Pane[],
+    shownIds: readonly string[],
+    canvas: { width: number; height: number },
+): Tiling | undefined {
+    const shown = new Set(shownIds);
+    const kept = panes.map((pane) => ({ ...pane, charts: pane.charts.filter(({ id }) => shown.has(id)) }));
+    let tiling = tilePanes(kept, canvas);
+    const placed = new Set(tiling ? tileIds(tiling.root) : []);
+    for (const id of shownIds) {
+        if (placed.has(id)) continue;
+        tiling = tiling ? withTile(tiling, id) : { root: id, height: canvas.height };
+    }
+    return tiling;
+}

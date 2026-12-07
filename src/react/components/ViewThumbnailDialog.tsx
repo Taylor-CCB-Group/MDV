@@ -88,7 +88,7 @@ const ViewThumbnailDialog = ({ open, setOpen }: ViewThumbnailDialogProps) => {
     // Switch to the selected view. Ignore click if user is in the middle of renaming.
     const handleCardClick = async (name: string) => {
         if (renaming !== null) return;
-        viewManager.checkAndChangeView(name);
+        viewManager.openView(name);
         onClose();
     };
 

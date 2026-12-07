@@ -2,12 +2,13 @@
  * PROTOTYPE — compatibility boundary between the workspace and today's ChartManager runtime.
  * Keep legacy objects private so the workspace can outlive this adapter.
  */
-import { runInAction } from "mobx";
+import { reaction, runInAction } from "mobx";
 import { createElement, type ReactNode } from "react";
 import type BaseChart from "@/charts/BaseChart";
 import type { BaseConfig } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
+import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import type { PaneGeometry } from "@/charts/viewChartConfigs";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
@@ -16,7 +17,7 @@ import type { DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
-import { convertPaneView, type LegacyChart } from "./convertPaneView";
+import { convertPaneView, type LegacyChart, panesOf } from "./convertPaneView";
 import { ViewSwitch } from "./viewSwitch";
 
 /** What `ContextMenu` accepts. */
@@ -76,6 +77,14 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             },
             (event) => this.emit(event),
         );
+        // views chosen in the gallery, and the next one after a view is deleted, open through the switch
+        cm.viewManager.viewOpener = (viewId) => this.views.open(viewId);
+        cm.viewManager.onViewRenamed = (oldName, newName) => this.views.renamed(oldName, newName);
+        // a rename, a reorder or a delete changes the list of views whether or not a view then loads
+        reaction(
+            () => [cm.viewManager.current_view, cm.viewManager.all_views] as const,
+            ([viewId, views]) => this.emit({ type: "views-changed", viewId, availableViews: [...views] }),
+        );
         const id = `workspace-adapter-${nextListenerId++}`;
         this.cm.addListener(id, (type: string, _cm: ChartManager, value: BaseChart<any>) => {
             // the switch says when a view it opened is ready
@@ -102,6 +111,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             dataSources: this.dataSourceSummaries(),
             charts: internalCharts.flatMap(({ id }) => this.summary(id) ?? []),
             layout: convertPaneView(this.cm, internalCharts),
+            panes: panesOf(this.cm, internalCharts),
         };
     }
 
@@ -308,8 +318,30 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         return host;
     }
 
+    openGallery() {
+        // the gallery belongs to the old menu bar, under the workspace, which opens it when asked
+        this.cm.viewManager.setShowGallery(true);
+    }
+
     addView() {
         this.cm.viewManager.checkAndAddView();
+    }
+
+    get hasViews(): boolean {
+        return !!this.cm.config.all_views;
+    }
+
+    /** Saves the view in the old pane layout, with each chart where its pane had it. */
+    async saveView() {
+        await this.cm.viewManager.saveView();
+    }
+
+    saveViewAs() {
+        new ViewDialogWrapper("save_as");
+    }
+
+    deleteView() {
+        new ViewDialogWrapper("delete");
     }
 
     getTheme(): "dark" | "light" {

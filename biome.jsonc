@@ -51,8 +51,12 @@
             }
         },
         {
-            // the lab overrides gridstack, and cards the chart title bar: both set their own inline styles
-            "includes": ["src/react/prototypes/layoutLab/layoutLab.css", "src/react/layout/layout.css"],
+            // the lab overrides gridstack, cards the chart title bar, and full screen dockview's overlays: all set their own inline styles
+            "includes": [
+                "src/react/prototypes/layoutLab/layoutLab.css",
+                "src/react/layout/layout.css",
+                "src/react/layout/tiles.css"
+            ],
             "linter": {
                 "rules": {
                     "complexity": { "noImportantStyles": "off" }

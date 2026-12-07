@@ -238,6 +238,9 @@ importers:
       docdash:
         specifier: ^2.0.0
         version: 2.0.2
+      dockview-react:
+        specifier: 8.9.1
+        version: 8.9.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       dompurify:
         specifier: ^3.4.1
         version: 3.4.1
@@ -494,9 +497,6 @@ importers:
       dockview:
         specifier: 8.9.1
         version: 8.9.1
-      dockview-react:
-        specifier: 8.9.1
-        version: 8.9.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       eslint:
         specifier: ^10.4.1
         version: 10.6.0(jiti@2.7.0)
