@@ -186,8 +186,13 @@ own references may be the right source for that, rather than the view.
 
 The persistence checkpoint in `PLAN.md` gains these requirements:
 
-- **The workspace's save must write `computed_graph.json`** as `getState` does today, and refuse to
+- **The workspace's save must write the computed graph** as `getState` does today, and refuse to
   overwrite a graph this runtime couldn't read (`computed.savedGraph()` returns nothing then).
+- **The graph shouldn't stay one big file for good (xinaesthete).** Like `views.json`, one
+  `computed_graph.json` grows with every analysis, conflicts when several users edit, and shows
+  every node to everyone. Splitting it is harder than splitting views, because nodes feed each
+  other and views share derived tables. Mostly out of scope for this note, but it should be
+  reviewed before code depends on one file. ADR 0028 lists it as an open question.
 - **Editing the graph is an unsaved change** in the workspace's own unsaved-changes state, as it is
   for the legacy view.
 - **Data references in the new view format** refer to a derived datasource by name, and must not

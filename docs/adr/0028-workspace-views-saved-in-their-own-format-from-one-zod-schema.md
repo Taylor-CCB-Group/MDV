@@ -30,8 +30,9 @@ ADR 0026 left a persistence checkpoint open before the workspace could save. Sin
 - **Highlights are a separate map, keyed by data binding, and store row keys, not row indices.**
   Row indices stop being valid when a table is recomputed or reordered. A datasource without a key
   column can't save highlights until it has one.
-- **The computed graph stays in `computed_graph.json`.** A view refers to derived datasources by
-  name. It doesn't contain their definitions.
+- **The computed graph is not part of a view.** A view refers to derived datasources by name. It
+  doesn't contain their definitions. Today the graph is one `computed_graph.json`; how it is split
+  up is a separate open question (below).
 
 ### One schema, and how Python uses it
 
@@ -77,7 +78,7 @@ The layout rules are 0026's: 12-column grid units, no pixels, narrower layouts d
   a separate choice behind the server's save and load routes: `views_v2.json` keyed by view name
   (0026's candidate), one file per view, or the project's Icechunk repository (ADR 0023, which
   already moves the project JSON's history there). Storing one document per view, wherever it is,
-  gives each view its own history, and lets a save commit a view and `computed_graph.json`
+  gives each view its own history, and lets a save commit a view and the computed graph
   together. The static build still needs plain JSON files, exported from the repository. One file
   per view is the likely answer. It also makes room for views with different audiences: scratch
   workspaces, possibly belonging to individual users, alongside polished published views, without
@@ -90,6 +91,13 @@ The layout rules are 0026's: 12-column grid units, no pixels, narrower layouts d
   `projectRuntime.ts`, the static build and Import project read the whole file. The workspace
   would use a view store with list, load, save, rename and delete, supplied by the host like
   `viewLoader`, so a server, a static folder or an embedding host can each provide one.
+- **How the computed graph is stored (xinaesthete).** One `computed_graph.json` has the same
+  problems as one `views.json`: it grows with every analysis, users editing at once conflict, and
+  everyone sees every node, so there is no room for one user's scratch analysis beside the
+  project's shared ones. Splitting it is harder than splitting views, because nodes take other
+  nodes' outputs as inputs and several views can share one derived table, so a split per view
+  doesn't fit. Candidates: one file per node or group of related nodes, grouping by owner, or
+  Icechunk. Mostly out of scope here, but it should be reviewed before code depends on one file.
 - **Category references.** Filters and selections store a reference the data layer resolves. The
   format doesn't commit to labels or codes.
 - **Row height.** Whether the format version fixes it.
