@@ -215,4 +215,12 @@ describe("arrangeChartArray", () => {
         expect(arrangement.columns).toBe(45);
         expect(arrangement.cellSize).toEqual({ width: 1, height: 1 });
     });
+
+    test("rechecks whether the cells fit once the width without the scrollbar costs them a column", () => {
+        // two columns fit 75 wide; the 60 there is takes one, and two rows don't fit
+        const tall = arrangeChartArray(2, 60, 55, 1, sizing, { columns: 2, gap: 64, aspect_ratio: 0.1 }, 15);
+        expect(tall).toMatchObject({ columns: 1, fillsViewport: false, cellSize: { width: 60, height: 600 } });
+        const square = arrangeChartArray(10, 575, 40, 1, sizing, { columns: 10, gap: 64, aspect_ratio: 1 }, 15);
+        expect(square).toMatchObject({ columns: 9, fillsViewport: false, cellSize: { width: 7, height: 7 } });
+    });
 });

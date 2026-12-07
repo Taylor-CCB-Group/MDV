@@ -243,9 +243,13 @@ export function arrangeChartArray(
 ): ChartArrayArrangement {
     const sizing = chartArraySizingFor(baseSizing, layout);
     const chosen = chooseChartArrayGrid(cellCount, innerWidth + scrollbarWidth, innerHeight, sizing, layout);
-    // no more columns than leave every cell a pixel of the width there is
-    const columns = Math.min(chosen.columns, maxFixedChartArrayColumns(cellCount, innerWidth, sizing.gap));
-    const choice = { ...chosen, columns };
+    // no more columns than leave every cell a pixel of the width there is; fewer columns make more
+    // rows, which may no longer fit
+    const most = maxFixedChartArrayColumns(cellCount, innerWidth, sizing.gap);
+    const choice =
+        chosen.columns > most
+            ? chooseChartArrayGrid(cellCount, innerWidth, innerHeight, sizing, { ...layout, columns: most })
+            : chosen;
     const cellSize = chartArrayCellSize(cellCount, choice, innerWidth, innerHeight, devicePixelRatio, sizing, layout);
     return { ...choice, rows: Math.ceil(Math.max(1, cellCount) / choice.columns), cellSize };
 }
