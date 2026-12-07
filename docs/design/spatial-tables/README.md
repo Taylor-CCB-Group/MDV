@@ -20,6 +20,13 @@
 > describes the plan. Column types: [ADR-0024](../../adr/0024-one-column-type-contract-built-on-zarr-data-types.md).
 > Theme 2 has largely landed (by-region grouping, table provenance columns), and theme 3 is
 > partly done: a chart now shares its store with its own layer dialog (#611), not across charts.
+>
+> **Theme 4 has been overtaken by the workspace** (#719, behind the Workspace preview setting) and
+> by derived datasources (#736). One shared canvas replaces per-datasource panes, Add chart picks
+> its datasource, and the remaining views/datasources work continues in
+> [workspace/DATASOURCE-MODEL.md](../workspace/DATASOURCE-MODEL.md). See
+> [04](04-views-datasources-chartmanager.md#since-this-was-written). The *Suggested sequencing*
+> below put the invasive view changes last; the layout half has since been done first.
 
 ## The core deliverable
 
@@ -99,7 +106,9 @@ These recur across every theme and largely determine what is cheap vs. expensive
   coexists with the h5 *write* path for free — the only new concept needed is a `backing`
   hint on column metadata for **read routing** (zarr vs `/get_data`), not for permissions.
 
-- **Almost everything is keyed by DataSource *name*.** `views.json` is `viewName → {dataSources,
+- **Almost everything is keyed by DataSource *name*.** *(Still true of `views.json` and the legacy
+  runtime. No longer a direction: ADR 0026 gives each chart its own `dataSource` binding, and the
+  data layer is moving to table instances and key columns, so a name alone won't identify a table.)* `views.json` is `viewName → {dataSources,
   initialCharts}` keyed by ds name; `addChart(dsName, config)` takes a name; a chart's ds
   binding is *only* which `initialCharts[dsName]` array it sits in — the chart config never
   names its datasource ([src/charts/ViewManager.ts:9](../../../src/charts/ViewManager.ts),
