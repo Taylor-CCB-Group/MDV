@@ -71,7 +71,7 @@ export default function StatusBar({
                         </button>
                     ))}
                 </fieldset>
-                <span className="workspace-layout-status">
+                <span className="workspace-layout-status" role="status">
                     {snapshot.mode === "grid"
                         ? `${columns}-column grid`
                         : stacked

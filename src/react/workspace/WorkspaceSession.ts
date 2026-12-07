@@ -11,7 +11,7 @@ import {
     toItems,
     toLayout,
 } from "@/react/layout/engine";
-import { type Pane, type Tiling, withoutTile, withTile } from "@/react/layout/tiling";
+import { type Pane, type Tiling, tileIds, withoutTile, withTile } from "@/react/layout/tiling";
 import type { ExportedView, ViewSnapshot } from "./types";
 
 const DEFAULT_SIZE = { w: 4, h: 7 };
@@ -120,6 +120,16 @@ export class WorkspaceSession {
         this.emit();
     }
 
+    /**
+     * The project's views, and the shown view's name, after a rename, reorder or delete. Nothing
+     * else changes: no view has loaded. While one loads or after it failed, its name stays.
+     */
+    updateViews(viewId: string, availableViews: readonly string[]) {
+        const renamed = this.state.status === "ready" ? viewId : this.state.viewId;
+        this.state = { ...this.state, viewId: renamed, availableViews };
+        this.emit();
+    }
+
     /** Places a new chart in the first free spot, the size of the chart it copies if it is a copy. */
     addChart(chart: ChartSummary, copyOf?: string) {
         // charts arriving while a view loads are in the snapshot that ends the load
@@ -186,7 +196,9 @@ export class WorkspaceSession {
         const place = gridPlace ?? this.state.hiddenCharts.get(chartId);
         if (this.state.status !== "ready" || !place) return;
         this.vacated.set(chartId, place);
-        if (this.state.tiling) this.vacatedTilings.set(chartId, this.state.tiling);
+        // only a chart with a tile can have its tile back; a hidden one has none
+        const { tiling } = this.state;
+        if (tiling && tileIds(tiling.root).includes(chartId)) this.vacatedTilings.set(chartId, tiling);
         const hiddenCharts = new Map(this.state.hiddenCharts);
         hiddenCharts.delete(chartId);
         const charts = this.state.charts.filter(({ id }) => id !== chartId);
@@ -269,7 +281,7 @@ export class WorkspaceSession {
         const before = this.vacatedTilings.get(chartId);
         // only if nothing else has changed since it went
         const after = before && withoutTile(before, chartId);
-        if (before && after && tiling && JSON.stringify(after.root) === JSON.stringify(tiling.root)) return before;
+        if (before && after && tiling && JSON.stringify(after) === JSON.stringify(tiling)) return before;
         return withTile(tiling, chartId, beside);
     }
 

@@ -11,10 +11,16 @@ export type ChartsTabProps = {
     onToggleLock?: (chartId: string) => void;
 };
 
-/** The view's charts in reading order, then the hidden ones. */
+/** The view's charts in reading order, or in their layout's own order, then the hidden ones. */
 export default function ChartsTab({ state, onPick, onToggleHidden, onToggleLock }: ChartsTabProps) {
-    const { layout, hiddenCharts, lockedChartIds, selectedChartIds } = state;
-    const charts = [...inReadingOrder(state.charts, layout), ...state.charts.filter(({ id }) => hiddenCharts.has(id))];
+    const { layout, hiddenCharts, lockedChartIds, selectedChartIds, order } = state;
+    const shown = order
+        ? [
+              ...order.flatMap((id) => state.charts.find((chart) => chart.id === id) ?? []),
+              ...state.charts.filter(({ id }) => !order.includes(id) && !hiddenCharts.has(id)),
+          ]
+        : inReadingOrder(state.charts, layout);
+    const charts = [...shown, ...state.charts.filter(({ id }) => hiddenCharts.has(id))];
     return (
         <>
             <ul className="workspace-chart-list">
@@ -64,7 +70,7 @@ export default function ChartsTab({ state, onPick, onToggleHidden, onToggleLock 
             </ul>
             <p className="workspace-inspector-note">
                 {charts.length
-                    ? "In reading order. A hidden chart keeps its place and any filter it has."
+                    ? `In ${order ? "tile" : "reading"} order. A hidden chart keeps its place and any filter it has.`
                     : "No charts in this view yet."}
             </p>
         </>

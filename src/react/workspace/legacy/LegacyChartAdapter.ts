@@ -2,7 +2,7 @@
  * PROTOTYPE — compatibility boundary between the workspace and today's ChartManager runtime.
  * Keep legacy objects private so the workspace can outlive this adapter.
  */
-import { runInAction } from "mobx";
+import { reaction, runInAction } from "mobx";
 import { createElement, type ReactNode } from "react";
 import type BaseChart from "@/charts/BaseChart";
 import type { BaseConfig } from "@/charts/BaseChart";
@@ -76,6 +76,13 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
                 change: (viewId) => cm.viewManager.checkAndChangeView(viewId),
             },
             (event) => this.emit(event),
+        );
+        // views chosen in the gallery, and the next one after a view is deleted, open through the switch
+        cm.viewManager.viewOpener = (viewId) => this.views.open(viewId);
+        // a rename, a reorder or a delete changes the list of views whether or not a view then loads
+        reaction(
+            () => [cm.viewManager.current_view, cm.viewManager.all_views] as const,
+            ([viewId, views]) => this.emit({ type: "views-changed", viewId, availableViews: [...views] }),
         );
         const id = `workspace-adapter-${nextListenerId++}`;
         this.cm.addListener(id, (type: string, _cm: ChartManager, value: BaseChart<any>) => {

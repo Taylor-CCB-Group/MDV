@@ -160,6 +160,35 @@ describe("WorkspaceSession in tiling mode", () => {
         session.addChart(chart("b"));
         expect(session.getSnapshot().tiling).toBe(three);
     });
+    test("gives a tile to a chart that was hidden when it was replaced", () => {
+        const session = newSession();
+        session.toggleHidden("a");
+        session.removeChart("a");
+        session.addChart(chart("a"));
+        expect(shownIds(session)).toContain("a");
+    });
+    test("keeps a height set after a chart was removed when the chart comes back", () => {
+        const session = newSession();
+        session.removeChart("b");
+        const without = session.getSnapshot().tiling;
+        if (!without) throw new Error("no tiling");
+        session.setTiling({ ...without, height: 1200 });
+        session.addChart(chart("b"));
+        expect(session.getSnapshot().tiling).toMatchObject({ height: 1200 });
+        expect(shownIds(session)).toContain("b");
+    });
+    test("follows a renamed view without loading it again", () => {
+        const session = newSession();
+        session.updateViews("v2", ["v2", "w"]);
+        expect(session.getSnapshot()).toMatchObject({ viewId: "v2", availableViews: ["v2", "w"], tiling: three });
+    });
+    test("keeps the name of a view that failed to load when the list of views changes", () => {
+        const session = newSession();
+        session.beginViewChange();
+        session.failViewChange("w");
+        session.updateViews("x", ["x"]);
+        expect(session.getSnapshot()).toMatchObject({ viewId: "w", availableViews: ["x"] });
+    });
     test("opens another view on the grid, tiled afresh when asked", () => {
         const session = newSession();
         session.beginViewChange();

@@ -11,6 +11,7 @@ import {
     Suspense,
     useCallback,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -22,7 +23,7 @@ import ChartHost from "@/react/chartCard/ChartHost";
 import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
 import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
-import { stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
+import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
@@ -94,6 +95,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         return session.replaceView(runtime.snapshot());
                     case "view-failed":
                         return session.failViewChange(event.viewId);
+                    case "views-changed":
+                        return session.updateViews(event.viewId, event.availableViews);
                     case "data-changed":
                         return session.updateDataSources(runtime.dataSourceSummaries());
                     case "chart-changed":
@@ -161,15 +164,27 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             {renderBody(chartId)}
         </>
     );
-    const setMode = (mode: LayoutMode) => {
-        session.setMode(mode);
-        setColumns(12);
-    };
+    // the grid reports its columns whenever it is shown, so switching mode leaves them to it
+    const setMode = (mode: LayoutMode) => session.setMode(mode);
     const shownCharts = snapshot.charts.filter(({ id }) => !snapshot.hiddenCharts.has(id));
     const panelsKey = JSON.stringify(shownCharts.map(({ id, title }) => [id, title]));
     // a new list only when the charts shown or their titles change, which dockview is then given
     // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by value, not by the list's identity
     const tilePanels = useMemo(() => shownCharts.map(({ id, title }) => ({ id, title })), [panelsKey]);
+    // a view is first tiled when it is first shown tiled, as tiles or, on a narrow canvas, as a stack
+    const needsTiling = tiled && snapshot.status === "ready" && !snapshot.tiling && tilePanels.length > 0;
+    useLayoutEffect(() => {
+        const canvas = canvasRef.current;
+        if (!needsTiling || !canvas) return;
+        const { width, height } = { width: canvas.clientWidth, height: canvas.clientHeight };
+        session.setTiling(
+            firstTiling(
+                snapshot.panes,
+                tilePanels.map(({ id }) => id),
+                { width, height },
+            ),
+        );
+    }, [needsTiling, snapshot.panes, tilePanels, session]);
     const stackLayout = useMemo(
         () => (stacked && snapshot.tiling ? stackedLayout(tileIds(snapshot.tiling.root), snapshot.layout) : undefined),
         [stacked, snapshot.tiling, snapshot.layout],
@@ -376,7 +391,6 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                                 key={`${snapshot.viewId}-${snapshot.generation}`}
                                 charts={tilePanels}
                                 tiling={snapshot.tiling}
-                                panes={snapshot.panes}
                                 onTilingChange={setTiling}
                                 renderHeader={renderHeader}
                                 renderBody={renderBody}
@@ -409,7 +423,9 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                 {inspectorOpen && (
                     <Inspector
                         runtime={runtime}
-                        state={snapshot}
+                        state={
+                            tiled && snapshot.tiling ? { ...snapshot, order: tileIds(snapshot.tiling.root) } : snapshot
+                        }
                         tab={inspectorTab}
                         onTab={setInspectorTab}
                         onClose={() => setInspectorOpen(false)}

@@ -27,15 +27,14 @@ import {
 } from "react";
 import { fromDockview, type TilePanel, toDockview } from "./dockviewTiling";
 import { gestureStart, gestureStop, type Measurement, meterStart, meterStop } from "./gestures";
-import { type Pane, type Tiling, tileIds, tilePanes, withTile } from "./tiling";
+import type { Tiling } from "./tiling";
 import "./tiles.css";
 
 type Props = {
     /** the charts shown: the view's charts that are not hidden */
     charts: readonly TilePanel[];
-    /** undefined until the view is first tiled, which is done here from `panes` */
+    /** undefined while no chart is shown */
     tiling: Tiling | undefined;
-    panes: readonly Pane[];
     onTilingChange: (tiling: Tiling | undefined) => void;
     /** a card's header, which is also what is dragged to move it */
     renderHeader: (chartId: string) => ReactNode;
@@ -136,42 +135,65 @@ function startGesture(label: string, onMeasured: (m: Measurement) => void) {
     };
 }
 
-/** The view's first tiling, of the charts shown; any its panes do not have go along the right edge. */
-function firstTiling(panes: readonly Pane[], charts: readonly TilePanel[], canvas: { width: number; height: number }) {
-    const shown = new Set(charts.map(({ id }) => id));
-    const kept = panes.map((pane) => ({ ...pane, charts: pane.charts.filter(({ id }) => shown.has(id)) }));
-    let tiling = tilePanes(kept, canvas);
-    const placed = new Set(tiling ? tileIds(tiling.root) : []);
-    for (const { id } of charts) {
-        if (placed.has(id)) continue;
-        tiling = tiling ? withTile(tiling, id) : { root: id, height: canvas.height };
-    }
-    return tiling;
-}
-
 /** How near the top or bottom of the canvas a dragged tile starts it scrolling, and how fast at the very edge, per frame. */
 const AUTOSCROLL_EDGE = 72;
 const AUTOSCROLL_SPEED = 18;
 /** Dockview's bands for docking across a whole side, wider than its own 10px so they are easy to hit. */
 const DOCK_EDGES = { activationSize: { type: "pixels", value: 32 }, size: { type: "pixels", value: 48 } } as const;
 
+type AutoScroll = { speed: number; last: number; frame: number };
+
+/**
+ * While a tile is dragged near the top or bottom of the canvas, the canvas scrolls, so that the
+ * ends of a tiling taller than the screen, where dockview docks across the whole width, can be
+ * reached. It scrolls only while the drag keeps reporting where it is, so nothing is left running
+ * when a drag ends however it ends.
+ */
+function scrollNear(el: HTMLElement, state: AutoScroll, clientY: number) {
+    const { top, bottom } = el.getBoundingClientRect();
+    const near = Math.min(AUTOSCROLL_EDGE, el.clientHeight / 4);
+    const depth =
+        clientY < top + near ? clientY - (top + near) : clientY > bottom - near ? clientY - (bottom - near) : 0;
+    state.speed = (depth / near) * AUTOSCROLL_SPEED;
+    state.last = performance.now();
+    if (!state.speed || state.frame) return;
+    const step = () => {
+        if (!state.speed || performance.now() - state.last > 200) {
+            state.frame = 0;
+            return;
+        }
+        el.scrollTop += state.speed;
+        state.frame = requestAnimationFrame(step);
+    };
+    state.frame = requestAnimationFrame(step);
+}
+
+/** Calls `end` once, when the pointer that started a gesture is released or cancelled. */
+function onRelease(pointerId: number, end: () => void) {
+    const release = (e: PointerEvent) => {
+        if (e.pointerId === pointerId) end();
+    };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+        window.removeEventListener("pointerup", release, true);
+        window.removeEventListener("pointercancel", release, true);
+    };
+}
+
 export default function Tiles(props: Props) {
-    const { charts, tiling, panes, onTilingChange, fullId, selectedChartId, onMeasured } = props;
+    const { charts, tiling, fullId, selectedChartId } = props;
     const dark = useDarkTheme();
     const scrollRef = useRef<HTMLDivElement>(null);
     const [api, setApi] = useState<DockviewApi>();
     // what dockview shows: a tiling given that is not this is applied to it
     const shown = useRef<Tiling | undefined>(undefined);
     const applying = useRef(false);
-    const latest = useRef({ onTilingChange, onMeasured, charts, height: tiling?.height ?? 0 });
-    latest.current = { onTilingChange, onMeasured, charts, height: tiling?.height ?? 0 };
-
-    // the first tiling needs the canvas's size
-    useLayoutEffect(() => {
-        const el = scrollRef.current;
-        if (tiling || !el || !charts.length) return;
-        onTilingChange(firstTiling(panes, charts, { width: el.clientWidth, height: el.clientHeight }));
-    }, [tiling, panes, charts, onTilingChange]);
+    const latest = useRef({ props, height: tiling?.height ?? 0 });
+    latest.current = { props, height: tiling?.height ?? 0 };
+    const autoScroll = useRef<AutoScroll>({ speed: 0, last: 0, frame: 0 });
+    /** ends the drag or resize under way, if any: idempotent, and also run on unmount */
+    const endGesture = useRef<() => void>(undefined);
 
     useEffect(() => {
         if (!api || !tiling || tiling === shown.current) return;
@@ -180,7 +202,10 @@ export default function Tiles(props: Props) {
         try {
             api.fromJSON(toDockview(tiling, api.width || scrollRef.current?.clientWidth || 1200, charts, "chart"));
         } finally {
-            applying.current = false;
+            // dockview reports the change in a microtask it queued during `fromJSON`, which runs before this one
+            queueMicrotask(() => {
+                applying.current = false;
+            });
         }
         // charts only change with the tiling, which is when they are given to dockview
     }, [api, tiling, charts]);
@@ -191,24 +216,46 @@ export default function Tiles(props: Props) {
             if (applying.current) return;
             const next = fromDockview(api.toJSON(), latest.current.height);
             shown.current = next;
-            latest.current.onTilingChange(next);
+            latest.current.props.onTilingChange(next);
         };
         const layout = api.onDidLayoutChange(record);
-        // a drag is a move gesture: one redraw after it lands, and a measurement
-        const startDrag = () => {
-            const stop = startGesture("tiling move", (m) => latest.current.onMeasured(m));
+        // a tab chosen by the user, with the keyboard too, selects its chart; one made active by
+        // restoring a tiling (`fromJSON`, an "api" change) leaves the selection as it is
+        const active = api.onDidActivePanelChange(({ panel, origin }) => {
+            if (origin === "user" && panel) latest.current.props.onSelectChart(panel.id);
+        });
+        // a drag is a move gesture: one redraw after it lands, and a measurement. A mouse drag is
+        // an HTML drag; a touch or pen drag is dockview's own, made of pointer events
+        const startDrag = ({ nativeEvent }: { nativeEvent: DragEvent | PointerEvent }) => {
+            endGesture.current?.();
+            const stop = startGesture("tiling move", (m) => latest.current.props.onMeasured(m));
+            const el = scrollRef.current;
+            const pointerId = nativeEvent instanceof PointerEvent ? nativeEvent.pointerId : undefined;
+            const onMove = (e: PointerEvent) => {
+                if (el && e.pointerId === pointerId) scrollNear(el, autoScroll.current, e.clientY);
+            };
+            const unrelease = pointerId === undefined ? () => {} : onRelease(pointerId, () => end());
             const end = () => {
                 window.removeEventListener("dragend", end, true);
                 window.removeEventListener("drop", end, true);
+                window.removeEventListener("pointermove", onMove, true);
+                unrelease();
+                autoScroll.current.speed = 0;
+                if (endGesture.current === end) endGesture.current = undefined;
                 stop();
             };
-            window.addEventListener("dragend", end, true);
-            window.addEventListener("drop", end, true);
+            if (pointerId !== undefined) window.addEventListener("pointermove", onMove, true);
+            else {
+                window.addEventListener("dragend", end, true);
+                window.addEventListener("drop", end, true);
+            }
+            endGesture.current = end;
         };
         const panelDrag = api.onWillDragPanel(startDrag);
         const groupDrag = api.onWillDragGroup(startDrag);
         return () => {
             layout.dispose();
+            active.dispose();
             panelDrag.dispose();
             groupDrag.dispose();
         };
@@ -239,46 +286,40 @@ export default function Tiles(props: Props) {
         return () => observer.disconnect();
     }, [fullId]);
 
-    // a gesture still running when this unmounts must not leave redraws held back
-    useEffect(() => gestureStop, []);
+    // a gesture still running when this unmounts must not leave listeners behind or redraws held back
+    useEffect(
+        () => () => {
+            endGesture.current?.();
+            gestureStop();
+            cancelAnimationFrame(autoScroll.current.frame);
+        },
+        [],
+    );
 
     const onPointerDown = (e: React.PointerEvent) => {
-        // dragging a divider is a resize gesture
+        // dragging a divider is a resize gesture, which ends when its pointer is released or cancelled
         if (!(e.target instanceof Element) || !e.target.closest(".dv-sash")) return;
-        const stop = startGesture("tiling resize", (m) => latest.current.onMeasured(m));
-        window.addEventListener("pointerup", stop, { capture: true, once: true });
+        endGesture.current?.();
+        const stop = startGesture("tiling resize", (m) => latest.current.props.onMeasured(m));
+        const unrelease = onRelease(e.pointerId, () => end());
+        const end = () => {
+            unrelease();
+            if (endGesture.current === end) endGesture.current = undefined;
+            stop();
+        };
+        endGesture.current = end;
     };
 
-    // While a tile is dragged near the top or bottom of the canvas, the canvas scrolls, so that the
-    // ends of a tiling taller than the screen, where dockview docks across the whole width, can be
-    // reached. It scrolls only while dragover events keep coming, so nothing is left running when a
-    // drag ends however it ends.
-    const autoScroll = useRef({ speed: 0, last: 0, frame: 0 });
-    useEffect(() => () => cancelAnimationFrame(autoScroll.current.frame), []);
+    // dockview closes a focused tab on Delete or Backspace, which would take the chart out of the
+    // tiling without hiding or deleting it; charts leave only through the workspace's own actions
+    const onKeyDown = (e: React.KeyboardEvent) => {
+        if ((e.key === "Delete" || e.key === "Backspace") && e.target instanceof Element) {
+            if (e.target.classList.contains("dv-tab")) e.stopPropagation();
+        }
+    };
+
     const onDragOver = (e: React.DragEvent) => {
-        const el = scrollRef.current;
-        if (!el) return;
-        const { top, bottom } = el.getBoundingClientRect();
-        const near = Math.min(AUTOSCROLL_EDGE, el.clientHeight / 4);
-        const depth =
-            e.clientY < top + near
-                ? e.clientY - (top + near)
-                : e.clientY > bottom - near
-                  ? e.clientY - (bottom - near)
-                  : 0;
-        const state = autoScroll.current;
-        state.speed = (depth / near) * AUTOSCROLL_SPEED;
-        state.last = performance.now();
-        if (!state.speed || state.frame) return;
-        const step = () => {
-            if (!state.speed || performance.now() - state.last > 200) {
-                state.frame = 0;
-                return;
-            }
-            el.scrollTop += state.speed;
-            state.frame = requestAnimationFrame(step);
-        };
-        state.frame = requestAnimationFrame(step);
+        if (scrollRef.current) scrollNear(scrollRef.current, autoScroll.current, e.clientY);
     };
 
     return (
@@ -306,6 +347,7 @@ export default function Tiles(props: Props) {
                             }),
                         }}
                         onPointerDownCapture={onPointerDown}
+                        onKeyDownCapture={onKeyDown}
                     >
                         <TileContext.Provider value={props}>
                             <DockviewReact

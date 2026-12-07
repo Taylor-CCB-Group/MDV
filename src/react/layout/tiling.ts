@@ -279,3 +279,20 @@ export function stackedLayout(order: readonly string[], layout: Layout12): Layou
         }),
     );
 }
+
+/** A view's first tiling, of the charts shown; any its panes do not have go along the right edge. */
+export function firstTiling(
+    panes: readonly Pane[],
+    shownIds: readonly string[],
+    canvas: { width: number; height: number },
+): Tiling | undefined {
+    const shown = new Set(shownIds);
+    const kept = panes.map((pane) => ({ ...pane, charts: pane.charts.filter(({ id }) => shown.has(id)) }));
+    let tiling = tilePanes(kept, canvas);
+    const placed = new Set(tiling ? tileIds(tiling.root) : []);
+    for (const id of shownIds) {
+        if (placed.has(id)) continue;
+        tiling = tiling ? withTile(tiling, id) : { root: id, height: canvas.height };
+    }
+    return tiling;
+}
