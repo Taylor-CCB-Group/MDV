@@ -20,6 +20,7 @@ import {
 import { workspacePreviewSetting } from "@/lib/browserSettings";
 import CardHeader from "@/react/chartCard/CardHeader";
 import ChartHost from "@/react/chartCard/ChartHost";
+import RebuildPlaceholder from "@/react/chartCard/RebuildPlaceholder";
 import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
 import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
@@ -103,6 +104,10 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         return session.updateChart(event.chart);
                     case "chart-removed":
                         return session.removeChart(event.chartId);
+                    case "data-source-rebuilding":
+                        return session.beginRebuild(event.dataSource);
+                    case "data-source-rebuilt":
+                        return session.endRebuild(event.dataSource, event.chartIds);
                     case "chart-added":
                         session.addChart(event.chart, event.copyOf);
                         // once the card has rendered
@@ -157,7 +162,17 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             )
         );
     };
-    const renderBody = (chartId: string) => <ChartHost runtime={runtime} chartId={chartId} />;
+    const renderBody = (chartId: string) => {
+        const rebuild = snapshot.rebuilding.get(chartId);
+        if (!rebuild) return <ChartHost runtime={runtime} chartId={chartId} />;
+        return (
+            <RebuildPlaceholder
+                failed={rebuild === "failed"}
+                onRetry={() => runtime.retryChart(chartId)}
+                onRemove={() => runtime.deleteChart(chartId)}
+            />
+        );
+    };
     const renderChart = (chartId: string) => (
         <>
             {renderHeader(chartId)}

@@ -1,5 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
-import { type DataStoreReplacementHost, replaceDataStore } from "@/charts/dataStoreReplacement";
+import {
+    type DataStoreReplacementHost,
+    type ReplaceableDataSource,
+    replaceDataStore,
+} from "@/charts/dataStoreReplacement";
 import type DataStore from "@/datastore/DataStore";
 import { createStore } from "../datastore/dimensionHarness";
 
@@ -28,7 +32,7 @@ function fakeChart(id: string, left = 10, top = 20) {
 function setup(layout?: string) {
     const oldStore = createStore(2, [{ field: "v", datatype: "double", data: [1, 2] }]);
     const otherStore = createStore(2, [{ field: "v", datatype: "double", data: [1, 2] }]);
-    const patches = { name: "patches", dataStore: oldStore };
+    const patches: ReplaceableDataSource = { name: "patches", dataStore: oldStore };
     const cells = { name: "cells", dataStore: otherStore };
     const a = fakeChart("a");
     const b = fakeChart("b", 30, 40);
@@ -108,6 +112,46 @@ describe("replaceDataStore", () => {
         expect(added.map((x) => x.config.id)).toEqual(["b"]);
         expect(error).toHaveBeenCalled();
         error.mockRestore();
+    });
+
+    test("the datasource holds the rebuild's promise from before its store changes until it settles", async () => {
+        const { host, patches } = setup();
+        const next = createStore(1, [{ field: "v", datatype: "double", data: [1] }]);
+        let seen: unknown;
+        host._attachDataStore = vi.fn(() => {
+            seen = patches.rebuilding;
+        });
+        const done = replaceDataStore(host, "patches", next);
+        expect(seen).toBeInstanceOf(Promise);
+        const outcome = await patches.rebuilding;
+        expect(outcome).toEqual({ rebuilt: ["a", "b"], failed: [] });
+        await expect(done).resolves.toEqual(outcome);
+        expect(patches.rebuilding).toBeUndefined();
+    });
+
+    test("the outcome names charts that failed to rebuild", async () => {
+        const { host } = setup();
+        const addChart = host.addChart;
+        // as ChartManager does, a chart that fails is kept aside rather than added to `charts`
+        host.addChart = vi.fn(async (ds: string, config: Record<string, unknown>) =>
+            config.id === "b" ? undefined : addChart(ds, config),
+        );
+        const outcome = await replaceDataStore(
+            host,
+            "patches",
+            createStore(1, [{ field: "v", datatype: "double", data: [1] }]),
+        );
+        expect(outcome).toEqual({ rebuilt: ["a"], failed: ["b"] });
+    });
+
+    test("a chart shown outside its pane is rebuilt at the pane's place and size", async () => {
+        const { host, a, added } = setup();
+        Object.assign(a, { paneGeometry: { position: [100, 200], size: [300, 400] } });
+        await replaceDataStore(host, "patches", createStore(1, [{ field: "v", datatype: "double", data: [1] }]));
+        expect(added[0].config.position).toEqual([100, 200]);
+        expect(added[0].config.size).toEqual([300, 400]);
+        // the others are measured where they are
+        expect(added[1].config.position).toEqual([30, 40]);
     });
 
     test("the same store, or an unknown datasource", async () => {
