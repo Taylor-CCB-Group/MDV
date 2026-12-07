@@ -63,6 +63,8 @@ class ViewManager {
      * (the workspace preview), so that it knows when one loads or fails. Unset, views open as usual.
      */
     viewOpener?: (view: string) => void;
+    /** Told of each rename, so that whatever `viewOpener` opens views through knows the view shown by its new name. */
+    onViewRenamed?: (oldName: string, newName: string) => void;
     private cm: ChartManager;
     /** The alert that the charts converted as a view loads share, and how many it has counted. */
     private legacyConversionAlert?: { id: string; count: number };
@@ -492,6 +494,7 @@ class ViewManager {
             if (this.current_view === oldName) {
                 this.setView(newName);
             }
+            this.onViewRenamed?.(oldName, newName);
         } catch (error) {
             console.error("error renaming view", error);
             throw error;

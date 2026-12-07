@@ -141,13 +141,14 @@ const AUTOSCROLL_SPEED = 18;
 /** Dockview's bands for docking across a whole side, wider than its own 10px so they are easy to hit. */
 const DOCK_EDGES = { activationSize: { type: "pixels", value: 32 }, size: { type: "pixels", value: 48 } } as const;
 
-type AutoScroll = { speed: number; last: number; frame: number };
+/** `held` while a touch or pen drag is under way: it reports nothing while the pointer rests at an edge */
+type AutoScroll = { speed: number; last: number; frame: number; held: boolean };
 
 /**
  * While a tile is dragged near the top or bottom of the canvas, the canvas scrolls, so that the
  * ends of a tiling taller than the screen, where dockview docks across the whole width, can be
- * reached. It scrolls only while the drag keeps reporting where it is, so nothing is left running
- * when a drag ends however it ends.
+ * reached. An HTML drag scrolls only while it keeps reporting where it is, so nothing is left
+ * running when it ends however it ends; a touch or pen drag scrolls until it moves away or ends.
  */
 function scrollNear(el: HTMLElement, state: AutoScroll, clientY: number) {
     const { top, bottom } = el.getBoundingClientRect();
@@ -158,7 +159,7 @@ function scrollNear(el: HTMLElement, state: AutoScroll, clientY: number) {
     state.last = performance.now();
     if (!state.speed || state.frame) return;
     const step = () => {
-        if (!state.speed || performance.now() - state.last > 200) {
+        if (!state.speed || (!state.held && performance.now() - state.last > 200)) {
             state.frame = 0;
             return;
         }
@@ -191,7 +192,7 @@ export default function Tiles(props: Props) {
     const applying = useRef(false);
     const latest = useRef({ props, height: tiling?.height ?? 0 });
     latest.current = { props, height: tiling?.height ?? 0 };
-    const autoScroll = useRef<AutoScroll>({ speed: 0, last: 0, frame: 0 });
+    const autoScroll = useRef<AutoScroll>({ speed: 0, last: 0, frame: 0, held: false });
     /** ends the drag or resize under way, if any: idempotent, and also run on unmount */
     const endGesture = useRef<() => void>(undefined);
 
@@ -199,12 +200,25 @@ export default function Tiles(props: Props) {
         if (!api || !tiling || tiling === shown.current) return;
         shown.current = tiling;
         applying.current = true;
+        let fronted = false;
         try {
             api.fromJSON(toDockview(tiling, api.width || scrollRef.current?.clientWidth || 1200, charts, "chart"));
+            // the selected chart is the front tab of its stack, as it is when picked
+            const selected = latest.current.props.selectedChartId;
+            const panel = selected ? api.getPanel(selected) : undefined;
+            if (panel && !panel.api.isActive) {
+                panel.api.setActive();
+                fronted = true;
+            }
         } finally {
             // dockview reports the change in a microtask it queued during `fromJSON`, which runs before this one
             queueMicrotask(() => {
                 applying.current = false;
+                // that report is skipped, so a tab brought to the front is recorded here
+                if (fronted) {
+                    shown.current = fromDockview(api.toJSON(), latest.current.height);
+                    latest.current.props.onTilingChange(shown.current);
+                }
             });
         }
         // charts only change with the tiling, which is when they are given to dockview
@@ -241,11 +255,14 @@ export default function Tiles(props: Props) {
                 window.removeEventListener("pointermove", onMove, true);
                 unrelease();
                 autoScroll.current.speed = 0;
+                autoScroll.current.held = false;
                 if (endGesture.current === end) endGesture.current = undefined;
                 stop();
             };
-            if (pointerId !== undefined) window.addEventListener("pointermove", onMove, true);
-            else {
+            if (pointerId !== undefined) {
+                autoScroll.current.held = true;
+                window.addEventListener("pointermove", onMove, true);
+            } else {
                 window.addEventListener("dragend", end, true);
                 window.addEventListener("drop", end, true);
             }

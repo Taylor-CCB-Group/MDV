@@ -79,6 +79,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         );
         // views chosen in the gallery, and the next one after a view is deleted, open through the switch
         cm.viewManager.viewOpener = (viewId) => this.views.open(viewId);
+        cm.viewManager.onViewRenamed = (oldName, newName) => this.views.renamed(oldName, newName);
         // a rename, a reorder or a delete changes the list of views whether or not a view then loads
         reaction(
             () => [cm.viewManager.current_view, cm.viewManager.all_views] as const,

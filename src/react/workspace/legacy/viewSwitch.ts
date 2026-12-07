@@ -32,6 +32,11 @@ export class ViewSwitch {
         this.emit({ type: "view-ready" });
     }
 
+    /** Call when a view is renamed, so that the view shown keeps being known by its new name. */
+    renamed(oldName: string, newName: string) {
+        if (this.loaded === oldName) this.loaded = newName;
+    }
+
     open(viewId: string) {
         if (!this.pending && viewId === this.loaded && viewId === this.views.current()) return;
         const pending = {};
@@ -45,7 +50,8 @@ export class ViewSwitch {
                 if (this.pending !== pending) return;
                 this.pending = undefined;
                 if (ok) {
-                    this.loaded = viewId;
+                    // the view's name now, which a rename while it loaded has changed
+                    this.loaded = this.views.current();
                     this.emit({ type: "view-ready" });
                 } else this.emit({ type: "view-failed", viewId });
             });

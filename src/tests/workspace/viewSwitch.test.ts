@@ -25,7 +25,12 @@ function switchWith(outcome: (viewId: string) => Outcome) {
         },
         (event: RuntimeEvent) => events.push(event.type === "view-failed" ? `failed ${event.viewId}` : event.type),
     );
-    return { views, events, current: () => current };
+    /** Like ViewManager.renameView, which renames the current view if it is the one renamed. */
+    const rename = (from: string, to: string) => {
+        if (current === from) current = to;
+        views.renamed(from, to);
+    };
+    return { views, events, current: () => current, rename };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve));
@@ -93,5 +98,18 @@ describe("opening a view", () => {
         const { views, events } = switchWith(() => "loads");
         views.viewLoaded();
         expect(events).toEqual(["view-ready"]);
+    });
+
+    test("knows the view shown by its new name once it is renamed", async () => {
+        const { views, events, rename } = switchWith(() => "loads");
+        await open(views, "b");
+        rename("b", "c");
+        events.length = 0;
+        await open(views, "c");
+        expect(events).toEqual([]);
+        // a view given the old name is another view, and opens
+        rename("a", "b");
+        await open(views, "b");
+        expect(events).toEqual(["view-loading", "view-ready"]);
     });
 });
