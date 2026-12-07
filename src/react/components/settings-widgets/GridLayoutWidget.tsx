@@ -146,7 +146,8 @@ export default observer(function GridLayoutWidget({ props }: { props: GuiSpec<"g
     const source = props.preview?.() ?? EXAMPLE_PREVIEW_SOURCE;
     const cellCount = source.cellCount ?? 6;
     const sizing = chartArraySizingFor(source.sizing, layout);
-    const arrangement = arrangeChartArray(cellCount, source.innerWidth, source.innerHeight, 1, source.sizing, layout);
+    const { innerWidth, innerHeight, scrollbarWidth } = source;
+    const arrangement = arrangeChartArray(cellCount, innerWidth, innerHeight, 1, source.sizing, layout, scrollbarWidth);
     const minSizeId = useId();
     const gapId = useId();
 

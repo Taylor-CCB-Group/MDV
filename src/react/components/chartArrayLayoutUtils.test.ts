@@ -198,4 +198,29 @@ describe("arrangeChartArray", () => {
             cellSize: { width: 400, height: 400 },
         });
     });
+
+    test("chooses as if no scrollbar took any width, and sizes the cells to the width left", () => {
+        // one column of six wide cells: 183 wide they overflow, the 168 a scrollbar leaves they fit
+        const layout = { columns: 1, aspect_ratio: 16 / 9, min_size: 120, gap: 4 };
+        expect(arrangeChartArray(6, 183, 588, 1, sizing, layout).fillsViewport).toBe(false);
+        expect(arrangeChartArray(6, 168, 588, 1, sizing, layout).fillsViewport).toBe(true);
+        const withScrollbar = arrangeChartArray(6, 168, 588, 1, sizing, layout, 15);
+        expect(withScrollbar.fillsViewport).toBe(false);
+        expect(withScrollbar.cellSize).toEqual({ width: 168, height: 94 });
+    });
+
+    test("has no more columns than the width the scrollbar leaves has room for", () => {
+        // 47 columns fit 415 wide, but leave cells less than a pixel of the 400 there is
+        const arrangement = arrangeChartArray(64, 400, 8, 1, sizing, { columns: 64, gap: 8 }, 15);
+        expect(arrangement.columns).toBe(45);
+        expect(arrangement.cellSize).toEqual({ width: 1, height: 1 });
+    });
+
+    test("rechecks whether the cells fit once the width without the scrollbar costs them a column", () => {
+        // two columns fit 75 wide; the 60 there is takes one, and two rows don't fit
+        const tall = arrangeChartArray(2, 60, 55, 1, sizing, { columns: 2, gap: 64, aspect_ratio: 0.1 }, 15);
+        expect(tall).toMatchObject({ columns: 1, fillsViewport: false, cellSize: { width: 60, height: 600 } });
+        const square = arrangeChartArray(10, 575, 40, 1, sizing, { columns: 10, gap: 64, aspect_ratio: 1 }, 15);
+        expect(square).toMatchObject({ columns: 9, fillsViewport: false, cellSize: { width: 7, height: 7 } });
+    });
 });

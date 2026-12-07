@@ -225,7 +225,13 @@ export function chartArrayCellSize(
 /** A grid's arrangement: its columns and rows, whether it fits, and every cell's size. */
 export type ChartArrayArrangement = ChartArrayGridChoice & { rows: number; cellSize: ChartArrayCellSize };
 
-/** How `cellCount` cells are arranged in an area, with a chart's layout options (see `chooseChartArrayGrid`). */
+/**
+ * How `cellCount` cells are arranged in an area, with a chart's layout options (see
+ * `chooseChartArrayGrid`). `scrollbarWidth` is what a scrollbar takes of the area's width now: the
+ * grid is chosen as if it took none, so whether the cells scroll doesn't turn on the scrollbar
+ * that scrolling brings (see `.mdv-chart-array-scroll` in chartArrayLayout.css); the cells are
+ * sized to the width there is, and are no more columns than it has room for.
+ */
 export function arrangeChartArray(
     cellCount: number,
     innerWidth: number,
@@ -233,15 +239,29 @@ export function arrangeChartArray(
     devicePixelRatio: number,
     baseSizing: ChartArrayLayoutSizing,
     layout: ChartGridLayout | null | undefined,
+    scrollbarWidth = 0,
 ): ChartArrayArrangement {
     const sizing = chartArraySizingFor(baseSizing, layout);
-    const choice = chooseChartArrayGrid(cellCount, innerWidth, innerHeight, sizing, layout);
+    const chosen = chooseChartArrayGrid(cellCount, innerWidth + scrollbarWidth, innerHeight, sizing, layout);
+    // no more columns than leave every cell a pixel of the width there is; fewer columns make more
+    // rows, which may no longer fit
+    const most = maxFixedChartArrayColumns(cellCount, innerWidth, sizing.gap);
+    const choice =
+        chosen.columns > most
+            ? chooseChartArrayGrid(cellCount, innerWidth, innerHeight, sizing, { ...layout, columns: most })
+            : chosen;
     const cellSize = chartArrayCellSize(cellCount, choice, innerWidth, innerHeight, devicePixelRatio, sizing, layout);
     return { ...choice, rows: Math.ceil(Math.max(1, cellCount) / choice.columns), cellSize };
 }
 
 /** The area a grid lays its cells out in, padding excluded, and the stylesheet's sizing. */
-export type ChartArrayArea = { innerWidth: number; innerHeight: number; sizing: ChartArrayLayoutSizing };
+export type ChartArrayArea = {
+    innerWidth: number;
+    innerHeight: number;
+    sizing: ChartArrayLayoutSizing;
+    /** The width a vertical scrollbar (or the space kept for one) takes from the area now. */
+    scrollbarWidth: number;
+};
 
 /**
  * The area of a grid's root (`.mdv-chart-array`), whose parent scrolls it: the root's width and the
@@ -252,10 +272,13 @@ export function measureChartArrayArea(root: HTMLElement, scrollRoot: HTMLElement
     const sizing = readChartArraySizingFromRoot(root);
     const width = Math.min(root.clientWidth, root.getBoundingClientRect().width);
     const height = Math.min(scrollRoot.clientHeight, scrollRoot.getBoundingClientRect().height);
+    const scrollStyles = getComputedStyle(scrollRoot);
+    const borderX = parseCssPx(scrollStyles.borderLeftWidth) + parseCssPx(scrollStyles.borderRightWidth);
     return {
         innerWidth: Math.max(0, width - sizing.paddingX),
         innerHeight: Math.max(0, height - sizing.paddingY),
         sizing,
+        scrollbarWidth: Math.max(0, scrollRoot.offsetWidth - scrollRoot.clientWidth - borderX),
     };
 }
 
@@ -283,6 +306,7 @@ export function readChartArrayPreviewSource(content: HTMLElement): ChartArrayPre
         innerWidth: Math.max(0, width - sizing.paddingX),
         innerHeight: Math.max(0, height - sizing.paddingY),
         sizing,
+        scrollbarWidth: 0,
         cellCount: undefined,
     };
 }
