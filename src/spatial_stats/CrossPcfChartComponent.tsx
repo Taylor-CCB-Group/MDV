@@ -132,12 +132,16 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
     const rText = (b: RBin) =>
         b === "mean" ? `mean, r < ${(res.r[res.nBins - 1] + res.r[0]).toFixed(0)} ${res.frame.unit}` : binText(b);
     // every bin by its range, to pick an r exactly rather than by dragging a band
+    const binIndices = Array.from({ length: res.nBins }, (_, k) => k);
     const binOptions = (current?: number) =>
-        Array.from({ length: res.nBins }, (_, k) => (
-            <option key={binText(k)} value={k} disabled={k !== current && bins.includes(k)}>
+        binIndices.map((k) => (
+            <option key={k} value={k} disabled={k !== current && bins.includes(k)}>
                 {binText(k)}
             </option>
         ));
+    // While a new r max or bin width computes, the result shown still has the old bins: an index
+    // picked from them would land on a different r in the new ones, so r's can't move until it's in.
+    const stale = res.nBins !== config.n_bins || Math.abs(dr * res.nBins - config.r_max) > 1e-9 * config.r_max;
     const binSelect = {
         background: "transparent",
         color: "inherit",
@@ -196,6 +200,7 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                             <select
                                 aria-label={`Move ${rText(bin)}`}
                                 value={bin}
+                                disabled={stale}
                                 style={binSelect}
                                 onChange={(e) => moveR(i, Number(e.target.value))}
                             >
@@ -219,6 +224,7 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                     <select
                         aria-label="Add an r"
                         value=""
+                        disabled={stale}
                         className="opacity-70 hover:opacity-100 px-1 rounded"
                         style={{ ...binSelect, border: "1px dashed currentColor" }}
                         onChange={(e) => addR(Number(e.target.value))}
@@ -259,8 +265,8 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                         focus={focus}
                         onFocus={setFocus}
                         rs={rs}
-                        onMoveR={moveR}
-                        onAddR={addR}
+                        onMoveR={stale ? undefined : moveR}
+                        onAddR={stale ? undefined : addR}
                         rFocus={rFocus}
                         onRFocus={setRFocus}
                         unit={res.frame.unit}

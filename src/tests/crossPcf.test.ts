@@ -523,7 +523,9 @@ describe("r bins by width and range", () => {
     test("a bin is named by the range it covers, as the tables name gr20", () => {
         expect(binRangeText(2, 10, "µm")).toBe("20–30 µm");
         expect(binRangeText(1, 2.5, "µm")).toBe("2.5–5 µm");
-        expect(binRangeText(0, 1 / 3, "px")).toBe("0–0.33 px");
+        expect(binRangeText(0, 1 / 3, "px")).toBe("0–0.333 px");
+        // fine bins keep neighbouring edges apart
+        expect(binRangeText(1, 0.005, "µm")).toBe("0.005–0.01 µm");
     });
 
     test("bin width sets the bin count, within bounds", () => {
@@ -541,6 +543,15 @@ describe("r bins by width and range", () => {
         // a shorter r max with the same width drops what is past it, merging into the last bin
         setBins(c, 50, 5);
         expect(c).toEqual({ r_max: 50, n_bins: 5, r_bins: [2, 4, "mean"] });
+        // narrowing again keeps the lower half: 20–30 → 20–25, 40–50 → 40–45
+        setBins(c, 50, 10);
+        expect(c.r_bins).toEqual([4, 8, "mean"]);
+    });
+
+    test("stepping r max at a fixed width doesn't walk an r down", () => {
+        const c = { r_max: 100, n_bins: 20, r_bins: [4] as (number | "mean")[] };
+        for (const rMax of [101, 102, 103, 104, 105]) setBins(c, rMax, binCount(rMax, c.r_max / c.n_bins));
+        expect(c.r_bins).toEqual([4]);
     });
 });
 

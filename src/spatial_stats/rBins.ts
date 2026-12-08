@@ -13,14 +13,23 @@ export function rBinsFrom(c: { r_bins?: readonly RBin[]; r_bin?: RBin }): RBin[]
     return c.r_bin !== undefined ? [c.r_bin] : ["mean"];
 }
 
-/** A number as briefly as it reads: 20, 2.5, 0.25. */
-const brief = (v: number) => String(Number(v.toFixed(2)));
+/** Decimals that show multiples of `width` exactly, or two past its first significant digit when
+ *  none does (a third of a unit), so neighbouring bin edges always read differently. */
+function decimalsFor(width: number) {
+    const most = Math.max(0, Math.ceil(-Math.log10(width))) + 2;
+    for (let d = 0; d < most; d++) {
+        if (Math.abs(Number(width.toFixed(d)) - width) <= width * 1e-9) return d;
+    }
+    return most;
+}
 
 /**
  * Bin `k` by the range it covers, `[k·dr, (k+1)·dr)`, e.g. "20–30 µm": the way precomputed tables
  * name it (`gr20` is the 20–30 µm bin), where its centre (25) would match nothing.
  */
 export function binRangeText(k: number, dr: number, unit: string) {
+    const d = decimalsFor(dr);
+    const brief = (v: number) => String(Number(v.toFixed(d)));
     return `${brief(k * dr)}–${brief((k + 1) * dr)} ${unit}`;
 }
 
@@ -77,13 +86,17 @@ export function binCount(rMax: number, width: number) {
 }
 
 /**
- * New r max and bin count: each chosen r moves to the bin holding its start, so 20–25 µm becomes
- * 20–30 µm when the bins widen to 10 µm, rather than whatever bin has its old index.
+ * New r max and bin count: each chosen r moves to the bin holding its centre (the lower one on a
+ * tie), so 20–25 µm becomes 20–30 µm when the bins widen to 10 µm, rather than whatever bin has its
+ * old index. By centre, not start: a small change of width (r max stepped with the spinner) leaves
+ * every r where it is, where starts would round down a bin at a time.
  */
 export function setBins(c: { r_max: number; n_bins: number; r_bins: RBin[] }, rMax: number, n: number) {
     const was = c.r_max / c.n_bins;
     const width = rMax / n;
-    const moved = c.r_bins.map((b) => (b === "mean" ? b : Math.floor((b * was) / width + 1e-9)));
+    const moved = c.r_bins.map((b) =>
+        b === "mean" ? b : Math.max(0, Math.ceil(((b + 0.5) * was) / width - 1e-9) - 1),
+    );
     c.r_max = rMax;
     c.n_bins = n;
     c.r_bins = clampBins(moved, n);
