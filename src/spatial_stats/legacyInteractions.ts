@@ -9,7 +9,7 @@ import type { LabelPair } from "./pairSelection";
  */
 
 /** A highlighted legacy row, read through the link's `interaction_columns` and `pivot_column`. */
-export type LegacyInteractionRow = { a: string; b: string; pivot: string };
+export type LegacyInteractionRow = { a: string; b: string; pivot: string | number };
 
 /** What a cross-PCF chart following legacy rows changes. */
 export type CrossPcfFollowPatch = { pairs: LabelPair[]; domain_source?: DomainSourceRef };
@@ -37,6 +37,8 @@ export function crossPcfFollowPatch(
     const b = matchCategory(typeCategories, row.b);
     if (!a || !b) return undefined;
     const patch: CrossPcfFollowPatch = { pairs: [{ a, b }] };
-    if (regions?.includes(row.pivot)) patch.domain_source = { kind: "region", region: row.pivot };
+    // region keys are strings; a numeric pivot names one all the same
+    const pivot = String(row.pivot);
+    if (regions?.includes(pivot)) patch.domain_source = { kind: "region", region: pivot };
     return patch;
 }

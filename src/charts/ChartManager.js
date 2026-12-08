@@ -458,8 +458,11 @@ export class ChartManager {
                 { link_to: pc, col: pc },
             ],
         });
+        // every highlight, a clear included, supersedes one still waiting for its columns
+        let highlightGeneration = 0;
         ds.addListener(`${ds.name}-${ods.name}_interaction`, async (type, data) => {
             if (type === "data_highlighted") {
+                const generation = ++highlightGeneration;
                 // a cleared highlight has no row: filtering on its (undefined) pair would hide every cell
                 if (data.indexes[0] === undefined) {
                     interactionFilter.removeFilter();
@@ -467,9 +470,11 @@ export class ChartManager {
                 }
                 //get the two interacting items plus pivot
                 await this._getColumnsAsync(ds.name, [c1, c2, pc]);
+                if (generation !== highlightGeneration) return;
                 const info = ds.getRowAsObject(data.indexes[0], [c1, c2, pc]);
                 //get pivot from the other datasource
                 await this._getColumnsAsync(ods.name, [icols[2]]);
+                if (generation !== highlightGeneration) return;
                 //filter the two interacting items
                 //would be nice if this could be maybe async / lazy / different ways of composing filters?
 
@@ -482,13 +487,17 @@ export class ChartManager {
                 this._followInteractionRow(ods, charts, { a: info[c1], b: info[c2], pivot: info[pc] }, links);
                 //show the region if not already displayed
                 if (links.is_single_region && ods.regions && this.dsPanes[ods.name]) {
-                    const region = info[pc];
-                    // a SpatialData grid by region already shows every region
-                    const shown = charts.some((x) => x.config.region === region || x.config.grid?.by === "region");
+                    // region keys are strings; a numeric pivot names one all the same
+                    const region = String(info[pc]);
+                    // a SpatialData grid by region shows every region with SpatialData
+                    // (as `spatialRegionCells` has it: a store and a coordinate system)
+                    const spatial = ods.regions.all_regions?.[region]?.spatial;
+                    const isSpatial = !!(spatial?.file && spatial?.coordinate_system);
+                    const shown = charts.some(
+                        (x) => x.config.region === region || (isSpatial && x.config.grid?.by === "region"),
+                    );
                     if (!shown) {
-                        const type = ods.regions.all_regions?.[region]?.spatial
-                            ? "SpatialDataMdvRegionReact"
-                            : "image_scatter_plot";
+                        const type = isSpatial ? "SpatialDataMdvRegionReact" : "image_scatter_plot";
                         const conf = { type };
                         //add the default parameters
                         BaseChart.types[type].init(conf, ods, { region });
@@ -505,7 +514,7 @@ export class ChartManager {
      * pair and, for a single-region link, its region.
      * @param {DataStore} ods
      * @param {any[]} charts the charts on `ods`
-     * @param {{a: string, b: string, pivot: string}} row
+     * @param {{a: string, b: string, pivot: string | number}} row
      * @param {{is_single_region?: boolean}} links
      */
     _followInteractionRow(ods, charts, row, links) {

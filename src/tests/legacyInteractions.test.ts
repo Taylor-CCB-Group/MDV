@@ -30,4 +30,11 @@ describe("legacy interactions → cross-PCF", () => {
     test("a pair the chart's type column lacks changes nothing", () => {
         expect(crossPcfFollowPatch({ a: "Platelets", b: "B cells", pivot: "ROI_1" }, types, regions)).toBeUndefined();
     });
+
+    test("a numeric pivot names a region by its key", () => {
+        expect(crossPcfFollowPatch({ a: "B cells", b: "B cells", pivot: 2 }, types, ["1", "2"])).toEqual({
+            pairs: [{ a: "B cells", b: "B cells" }],
+            domain_source: { kind: "region", region: "2" },
+        });
+    });
 });
