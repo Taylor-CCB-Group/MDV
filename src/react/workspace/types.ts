@@ -19,6 +19,8 @@ export type RuntimeEvent =
     | { type: "chart-added"; chart: ChartSummary; copyOf?: string }
     | { type: "chart-changed"; chart: ChartSummary }
     | { type: "chart-removed"; chartId: string }
+    /** the chart asked to show one of its panels (see `chartPanels`), which it would otherwise open as a dialog */
+    | { type: "panel-requested"; chartId: string; panel: string }
     /** a view asked for with `openView` did not load; the view it replaced is already gone */
     | { type: "view-failed"; viewId: string }
     /** the project's views, or the current one's name, changed without a view loading: a rename, say */

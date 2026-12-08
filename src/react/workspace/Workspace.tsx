@@ -20,7 +20,9 @@ import {
 import { workspacePreviewSetting } from "@/lib/browserSettings";
 import CardHeader from "@/react/chartCard/CardHeader";
 import ChartHost from "@/react/chartCard/ChartHost";
+import type { PanelRequest } from "@/react/inspector/ChartTab";
 import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
+import { loadPlacement, savePlacement } from "@/react/inspector/placement";
 import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
@@ -58,6 +60,9 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const [canvasWidth, setCanvasWidth] = useState(0);
     const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia(INSPECTOR_DOCKS).matches);
     const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chart");
+    const [panelRequest, setPanelRequest] = useState<PanelRequest>();
+    const [inspectorPlacement, setInspectorPlacement] = useState(loadPlacement);
+    useEffect(() => savePlacement(inspectorPlacement), [inspectorPlacement]);
     const openInspector = (tab: InspectorTab) => {
         setInspectorTab(tab);
         setInspectorOpen(true);
@@ -103,6 +108,15 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         return session.updateChart(event.chart);
                     case "chart-removed":
                         return session.removeChart(event.chartId);
+                    case "panel-requested":
+                        session.selectChart(event.chartId);
+                        setInspectorTab("chart");
+                        setInspectorOpen(true);
+                        return setPanelRequest((last) => ({
+                            chartId: event.chartId,
+                            panel: event.panel,
+                            seq: (last?.seq ?? 0) + 1,
+                        }));
                     case "chart-added":
                         session.addChart(event.chart, event.copyOf);
                         // once the card has rendered
@@ -429,6 +443,9 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         tab={inspectorTab}
                         onTab={setInspectorTab}
                         onClose={() => setInspectorOpen(false)}
+                        panelRequest={panelRequest}
+                        placement={inspectorPlacement}
+                        onPlacement={setInspectorPlacement}
                         onPick={pickChart}
                         onToggleHidden={toggleHidden}
                         onToggleLock={tiled ? undefined : (chartId) => session.toggleLock(chartId)}

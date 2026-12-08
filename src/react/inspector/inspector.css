@@ -1,10 +1,13 @@
 /* PROTOTYPE — the docked inspector. */
 /* ---------- inspector ---------- */
 .workspace-inspector {
+    position: relative;
     display: flex;
     flex: none;
     flex-direction: column;
     width: 340px;
+    /* the canvas keeps some room, however wide the inspector was made on a wider window */
+    max-width: max(280px, calc(100% - 320px));
     min-height: 0;
     border-left: 1px solid var(--lab-border);
     background: var(--lab-chrome);
@@ -23,7 +26,8 @@
     overflow: hidden auto;
     padding-bottom: 16px;
 }
-.workspace-inspector svg {
+/* the inspector's own icons: other drawings in it, such as a chart's histograms, keep their size */
+.workspace-inspector svg.lucide {
     flex: none;
     width: 16px;
     height: 16px;
@@ -200,4 +204,130 @@
     height: 100%;
     border-radius: inherit;
     background: var(--lab-accent);
+}
+/* a chart's settings and its other panels, such as its layers, each folding away */
+.workspace-inspector-section + .workspace-inspector-section {
+    border-top: 1px solid var(--lab-border);
+}
+.workspace-inspector-section-head {
+    font-size: 13px;
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    margin: 0;
+    background: var(--lab-chrome);
+}
+.workspace-inspector-section-head button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 8px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--lab-fg);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+}
+.workspace-inspector-section-head button:hover {
+    background: var(--lab-accent-soft);
+}
+.workspace-inspector-section-head button:focus-visible {
+    outline: 2px solid var(--lab-accent);
+    outline-offset: -2px;
+}
+/* the docked inspector's left edge, dragged to set its width */
+.workspace-inspector-edge {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    bottom: 0;
+    left: -3px;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+}
+.workspace-inspector-edge:hover,
+.workspace-inspector-edge:focus-visible {
+    outline: none;
+    background: linear-gradient(
+        to right,
+        transparent 2px,
+        var(--lab-accent) 2px,
+        var(--lab-accent) 4px,
+        transparent 4px
+    );
+}
+/* popped out: over the canvas, moved by its grip and sized from its corner */
+.workspace-inspector.is-floating {
+    position: absolute;
+    z-index: 40;
+    right: auto;
+    bottom: auto;
+    max-width: none;
+    overflow: hidden;
+    border: 1px solid var(--lab-border);
+    border-radius: 10px;
+    box-shadow: var(--lab-shadow-2);
+    resize: both;
+}
+.workspace-inspector-head > .workspace-inspector-grip {
+    margin-right: 0;
+    cursor: grab;
+    touch-action: none;
+}
+.workspace-inspector-head > .workspace-inspector-grip:active {
+    cursor: grabbing;
+}
+.workspace-inspector-head > button + button {
+    margin-left: 0;
+}
+/* the tabs: a segmented control, the chosen tab raised from its track */
+.workspace-inspector-tabs {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+    margin: 8px 0 8px 8px;
+    padding: 3px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--lab-fg) 6%, var(--lab-chrome));
+}
+.workspace-inspector-tabs [role="tab"] {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    overflow: hidden;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--lab-muted);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition:
+        background-color 120ms var(--lab-ease),
+        color 120ms var(--lab-ease);
+}
+.workspace-inspector-tabs [role="tab"]:hover {
+    color: var(--lab-fg);
+}
+.workspace-inspector-tabs [role="tab"][aria-selected="true"] {
+    background: var(--lab-chrome);
+    box-shadow: var(--lab-shadow-1);
+    color: var(--lab-fg);
+}
+.workspace-inspector-tabs [role="tab"]:focus-visible {
+    outline: 2px solid var(--lab-accent);
+    outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .workspace-inspector-tabs [role="tab"] {
+        transition: none;
+    }
 }
