@@ -314,7 +314,8 @@ Both are observable, so a node that binds an input re-keys when it changes.
   `{ schemaVersion, nodes: ComputedNodeSpec[] }`, stored as `computed_graph.json` beside
   `datasources.json`. It sits beside the datasources list rather than in it; why is explained
   under schema versions, below. Node ids are unique across the project,
-  so any node can be the end of an edge, wherever its output lands.
+  so any node can be the end of an edge, wherever its output lands. One file for the whole
+  graph is a first cut; see the open questions.
 - **Derived datasources are not listed separately.** They are the `datasource` outputs of nodes in
   the graph, assembled by name and joined on their `key`. A derived datasource has no `size`
   until computed. A view refers to it by name, like any datasource.
@@ -915,3 +916,7 @@ Each step is useful alone:
   that no store backs, with an in-memory associated table, and what that means for its loaders
   and picking.
 - **Who may edit a shared project's nodes.** Same rules as gates and annotations, presumably.
+- **One graph file per project.** `computed_graph.json` is loaded whole, and every save rewrites
+  it. That will not scale as analyses accumulate or several people edit a project. It could be
+  split per analysis or per node. Settle it with the Icechunk store (ADR-0023) rather than invent
+  a file layout first.
