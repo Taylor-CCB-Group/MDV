@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type DataStore from "@/datastore/DataStore";
 import { showFeaturePreviews } from "@/lib/browserSettings";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
-import { outputTable } from "../computedSpec";
+import { type ComputedNodeSpec, outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import { type PatchGridNodeOptions, PatchGridParamsSchema, patchGridOp } from "../ops/patchGrid";
 
@@ -70,7 +70,7 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
     const spec = computed.runtime.spec(nodeId);
     const table = spec && outputTable(spec);
     if (!spec || spec.op !== patchGridOp.id || !table) return undefined;
-    const { x, y, regionColumn } = spec.inputs;
+    const { x, y, regionColumn, frame } = spec.inputs;
     const params = PatchGridParamsSchema.safeParse(spec.params);
     if (x?.kind !== "column" || y?.kind !== "column" || !params.success) return undefined;
     if (typeof x.field !== "string" || typeof y.field !== "string") return undefined;
@@ -82,13 +82,21 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
         y: y.field,
         regionField:
             regionColumn?.kind === "column" && typeof regionColumn.field === "string" ? regionColumn.field : undefined,
-        region: params.data.region,
+        // the region the grid is over: its param only when a region column filters the cells, so
+        // otherwise its frame's (or its element's coordinates')
+        region: params.data.region ?? (frame?.kind === "frame" ? frame.region : undefined) ?? elementRegion(spec),
         size: params.data.size,
         stride: params.data.stride,
         minCells: params.data.minCells,
         resolution: params.data.resolution,
         live: spec.live,
     };
+}
+
+function elementRegion(spec: ComputedNodeSpec): string | undefined {
+    const out = spec.output;
+    if (out.kind !== "element") return undefined;
+    return out.coordinates.region;
 }
 
 export function uniqueName(base: string, taken: (name: string) => boolean) {

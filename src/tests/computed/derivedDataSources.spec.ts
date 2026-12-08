@@ -223,6 +223,24 @@ describe("derived datasources", () => {
         expect(host.stores.get("derived")?.size).toBe(3);
     });
 
+    test("a binding stopped before its first result settles ready, so no caller waits forever", async () => {
+        const { project } = setup(node({ n: 3 }));
+        const held = project.acquire("derived");
+        held.release();
+        await expect(held.binding.ready).rejects.toThrow(/removed before/);
+    });
+
+    test("a new binding whose first result fails settles ready, though an older store stays", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }));
+        const first = project.acquire("derived");
+        await first.binding.ready;
+        first.release();
+        runtime.setParams("make_derived", { fail: true });
+        const again = project.acquire("derived").binding;
+        await expect(again.ready).rejects.toThrow(/rows failed/);
+        expect(host.stores.get("derived")?.size).toBe(3);
+    });
+
     test("a view computes the derived datasources it uses, and releases those it stops using", async () => {
         const { runtime, host, project } = setup(node({ n: 2 }, "a"), node({ n: 3 }, "b"));
         await project.prepareView(["cells", "a"]);

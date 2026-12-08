@@ -99,6 +99,7 @@ export class DerivedDataSourceBinding {
         this.error = error;
     }
 
+    /** Report an error; rejects `ready` if nothing has settled it yet (a no-op once it has). */
     private fail(error: string) {
         this.setStatus("error", error);
         this.readiness.reject(new Error(error));
@@ -165,9 +166,10 @@ export class DerivedDataSourceBinding {
                 (s) => {
                     if (s === undefined) return;
                     if (typeof s === "string") {
-                        // keep showing the last good store; a first result that fails is reported
-                        if (!this.host.derivedDataStore(this.name)) this.fail(s);
-                        else this.setStatus("error", s);
+                        // a store from an earlier binding keeps its last rows, but this binding's
+                        // first result failed all the same: `fail` settles `ready` either way (a
+                        // no-op once it has resolved), so whoever waits on it can report the error
+                        this.fail(s);
                         return;
                     }
                     this.enqueue(s);
@@ -200,8 +202,7 @@ export class DerivedDataSourceBinding {
                 } catch (e) {
                     const message = e instanceof Error ? e.message : String(e);
                     console.error(`Derived datasource "${this.name}":`, e);
-                    if (!this.host.derivedDataStore(this.name)) this.fail(message);
-                    else this.setStatus("error", message);
+                    this.fail(message);
                 }
             }
         } finally {
@@ -223,10 +224,14 @@ export class DerivedDataSourceBinding {
         if (isDerivedTable(own)) this.setApplied(own);
     }
 
-    /** Stop following the node. The registered store stays, with its last rows. */
+    /**
+     * Stop following the node. The registered store stays, with its last rows. A binding stopped
+     * before its first result rejects `ready`, so a caller waiting on it is not left waiting.
+     */
     dispose() {
         this.disposed = true;
         for (const stop of this.stops.splice(0)) stop();
+        this.readiness.reject(new Error(`Derived datasource "${this.name}" was removed before it was computed`));
     }
 }
 

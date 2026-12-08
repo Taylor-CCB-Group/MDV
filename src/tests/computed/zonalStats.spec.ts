@@ -12,7 +12,13 @@ import {
 } from "intraspatial/spatial/zonal";
 import { describe, expect, test } from "vitest";
 import type { ResolvedInputs } from "@/computed/inputs";
-import { type ZonalFn, ZonalStatsParamsSchema, zonalStatsNodeSpec, zonalStatsRun } from "@/computed/ops/zonalStats";
+import {
+    levelStretch,
+    type ZonalFn,
+    ZonalStatsParamsSchema,
+    zonalStatsNodeSpec,
+    zonalStatsRun,
+} from "@/computed/ops/zonalStats";
 import type { RasterInput } from "@/computed/raster/spatialDataRaster";
 import { frameFromMatrix } from "@/spatial_stats/analysisFrame";
 
@@ -263,5 +269,23 @@ describe("zonal statistics op", () => {
             ],
         });
         expect(Object.keys(spec.inputs).sort()).toEqual(["acquired", "collagen", "regions"]);
+    });
+
+    test("a coarse level is placed by the scale the pyramid declares, not its dimensions' ratio", () => {
+        const odd = {
+            ms: {
+                voxelDims0: [9, 9, 1],
+                levelDims: [
+                    [9, 9, 1],
+                    [4, 4, 1],
+                ],
+            },
+        };
+        // intraspatial divides by 9 / 4; the pyramid says 2
+        const [sx, sy] = levelStretch(odd, 1, [2, 2]);
+        expect((3.2 * sx) / (9 / 4)).toBeCloseTo(3.2 / 2);
+        expect(sy).toBeCloseTo(9 / 4 / 2);
+        expect(levelStretch(odd, 0, [1, 1])).toEqual([1, 1]);
+        expect(levelStretch(odd, 1, undefined)).toEqual([1, 1]);
     });
 });

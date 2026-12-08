@@ -5,7 +5,7 @@ import { type AnalysisFrame, withPhysicalUnit } from "@/spatial_stats/analysisFr
 import type { DomainSource } from "@/spatial_stats/domainSource";
 import { type DomainSourceEnv, resolveDomainSourceRef } from "@/spatial_stats/domainSourceRef";
 import type { ComputedNodeSpec, DerivedDataSource, InputRef } from "./computedSpec";
-import { joinDerivedTable } from "./derivedTable";
+import { baseNode, joinDerivedTable } from "./derivedTable";
 import { digest, stableJSON } from "./digest";
 import type { RasterInput } from "./raster/spatialDataRaster";
 
@@ -107,12 +107,21 @@ export function columnValues(c: LoadedDataColumn<DataType>): ArrayLike<number> |
     return out;
 }
 
-/** Reads the upstream runs while binding, so a reaction that binds re-runs when they settle. */
-function writerRuns(derived: DerivedSource): [string, UpstreamNode][] {
+/**
+ * The runs of the writers `fields` need: the base node, which makes the rows, and the nodes that
+ * make those columns (upstream of the reader, as the graph's checks require). Read while binding,
+ * so a reaction that binds re-runs when they settle. Other writers are left out: one stopped
+ * mid-run, or failed, must not hold up or fail a reader that does not use its columns.
+ */
+function writerRuns(derived: DerivedSource, fields: readonly string[]): [string, UpstreamNode][] {
+    const wanted = new Set(fields);
+    const needed = new Set([baseNode(derived.ds)]);
+    for (const c of derived.ds.columns) if (wanted.has(c.field)) needed.add(c.node);
     const runs: [string, UpstreamNode][] = [];
     for (const id of derived.ds.nodes) {
+        if (!needed.has(id)) continue;
         const run = derived.writer(id);
-        if (!run) continue; // not upstream of the reader: the reader does not need its columns
+        if (!run) continue;
         void run.status;
         void run.key;
         runs.push([id, run]);
@@ -142,7 +151,7 @@ async function joinedWriters(
 }
 
 function bindDerivedColumns(name: string, fields: string[], derived: DerivedSource): BoundInput {
-    const runs = writerRuns(derived);
+    const runs = writerRuns(derived, fields);
     return {
         load: async (signal) => {
             const { table, keys } = await joinedWriters(name, derived, runs, signal);

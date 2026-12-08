@@ -3,11 +3,13 @@ import { COMPUTED_GRAPH_SCHEMA_VERSION } from "@/computed/computedSpec";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
+import { zonalStatsNodeSpec } from "@/computed/ops/zonalStats";
 import {
     addZonalChannel,
     portName,
     removeZonalChannel,
     screenNodeSpec,
+    setMinSupportFraction,
     setZonalLevel,
     zonalEdit,
     zonalNodesFor,
@@ -91,7 +93,10 @@ describe("patch statistics edits", () => {
             channel: "Cu",
             channelName: "Cu",
             support: { kind: "image", element: "laicpmsi_processed" },
-            supportChannels: ["Cu", "Zn"],
+            supportChannels: [
+                { ref: "Cu", name: "Cu" },
+                { ref: "Zn", name: "Zn" },
+            ],
         });
         const specs = zonalNodesFor(runtime, "grid");
         expect(specs).toHaveLength(1);
@@ -168,5 +173,88 @@ describe("patch statistics edits", () => {
         );
         expect(again.isNew).toBe(false);
         expect(again.spec.id).toBe(spec.id);
+    });
+
+    test("edits keep the settings the panel does not edit", () => {
+        const runtime = setup();
+        const cu = { kind: "raster", region: "R", element: "la", channel: "Cu" } as const;
+        runtime.addNode(
+            zonalStatsNodeSpec({
+                id: "z",
+                regionsNode: "grid",
+                table: "cells_patches",
+                key: "patch_id",
+                channels: [{ port: "cu", raster: cu }],
+                valid: { cu: "positive" },
+                bins: 256,
+            }),
+        );
+        setMinSupportFraction(runtime, "z", 0.5);
+        expect(runtime.spec("z")?.params).toMatchObject({
+            valid: { cu: "positive" },
+            bins: 256,
+            minSupportFraction: 0.5,
+        });
+    });
+
+    test("two rasters that make one port are refused, not merged", () => {
+        const runtime = setup();
+        addZonalChannel(runtime, "grid", collagen);
+        // "IMC-ROI-label-map" makes the port of the "imc_roi_label_map" already in use
+        expect(() =>
+            addZonalChannel(runtime, "grid", {
+                ...collagen,
+                channel: "Ki-67",
+                channelName: "Ki-67",
+                support: { kind: "labels", element: "IMC-ROI-label-map" },
+            }),
+        ).toThrow(/already stands for/);
+        // the same raster again is shared
+        expect(() =>
+            addZonalChannel(runtime, "grid", { ...collagen, channel: "SMA", channelName: "SMA" }),
+        ).not.toThrow();
+    });
+
+    test("a channel another one counts over stays as its support when removed", () => {
+        const runtime = setup();
+        const la = { region: "R", element: "la", support: { kind: "image", element: "la" } } as const;
+        const both = [
+            { ref: "Cu", name: "Cu" },
+            { ref: "Zn", name: "Zn" },
+        ];
+        addZonalChannel(runtime, "grid", { ...la, channel: "Cu", channelName: "Cu", supportChannels: both });
+        addZonalChannel(runtime, "grid", { ...la, channel: "Zn", channelName: "Zn", supportChannels: both });
+        const id = zonalNodesFor(runtime, "grid")[0].id;
+        removeZonalChannel(runtime, id, "la_zn");
+        const spec = runtime.spec(id);
+        expect(spec?.params.support).toEqual({ la_cu: ["la_cu", "la_zn"] });
+        expect(spec?.inputs.la_zn).toMatchObject({ kind: "raster", element: "la", channel: "Zn" });
+    });
+
+    test("a channel the screen reads cannot be removed", () => {
+        const runtime = setup();
+        for (const name of ["Collagen I", "Ki-67", "SMA"]) {
+            addZonalChannel(runtime, "grid", {
+                ...collagen,
+                channel: name,
+                channelName: name,
+                support: { kind: "none" },
+            });
+        }
+        const zonal = zonalNodesFor(runtime, "grid")[0].id;
+        const { spec } = screenNodeSpec(
+            runtime,
+            zonal,
+            {
+                anchor: "imc_processed_collagen_i_median",
+                features: ["imc_processed_ki_67_median"],
+                filtered: false,
+                permutations: 9,
+            },
+            () => false,
+        );
+        runtime.addNode(spec);
+        expect(() => removeZonalChannel(runtime, zonal, "imc_processed_ki_67")).toThrow(/screen reads/);
+        expect(removeZonalChannel(runtime, zonal, "imc_processed_sma")).toBeUndefined();
     });
 });

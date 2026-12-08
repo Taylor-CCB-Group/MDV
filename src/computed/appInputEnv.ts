@@ -27,8 +27,9 @@ function regionStore(region: string): { url: string; cs: string } {
 function raster(ref: RasterRef) {
     const { url, cs } = regionStore(ref.region);
     return {
-        // the store is never written (ADR-0023): its path, element, channel and level name the data
-        key: `raster:${stableJSON([url, ref.element, ref.channel, ref.level ?? 0])}`,
+        // the store is never written (ADR-0023): its path, element, channel and level name the data;
+        // the coordinate system places it, so a raster in another one is another input
+        key: `raster:${stableJSON([url, cs, ref.element, ref.channel, ref.level ?? 0])}`,
         load: async () => {
             const sdata = await sharedSpatialDataReader().read(url).promise;
             return rasterSources.resolve(sdata, url, cs, ref);
@@ -38,7 +39,12 @@ function raster(ref: RasterRef) {
 
 /** Inputs as the running app has them: datastores from the chart manager. */
 export const appInputEnv: InputEnv = {
-    dataStore: (name) => window.mdv.chartManager.getDataSource(name),
+    dataStore: (name) => {
+        const cm = window.mdv.chartManager;
+        // observed, so a binding that found a derived datasource unregistered re-binds once it is
+        void cm.derivedRevision;
+        return cm.getDataSource(name);
+    },
     domainEnv: domainSourceEnv,
     loadColumn: (dataStore, field) => loadColumn(dataStore.name, field),
     resolveFrame: resolveAnalysisFrame,

@@ -40,15 +40,20 @@ import {
 /** The rasters of a SpatialData store, for the pickers: images with their channels, and labels. */
 type Rasters = { images: { name: string; channels: string[] }[]; labels: string[] };
 
+/**
+ * The rasters of the store behind `cells`' region. What it returns is for the current `cells` and
+ * `region` only: while another store is read, it returns nothing, not the last one's.
+ */
 function useRasters(cells: string, region: string | undefined): { region?: string; rasters?: Rasters; error?: string } {
-    const [state, setState] = useState<{ region?: string; rasters?: Rasters; error?: string }>({});
+    const source = `${cells}\0${region ?? ""}`;
+    const [state, setState] = useState<{ source?: string; region?: string; rasters?: Rasters; error?: string }>({});
     useEffect(() => {
         let current = true;
         const ds = window.mdv.chartManager.getDataSource(cells);
         const key = region ?? spatialRegionKeys(ds)[0];
         const url = key ? spatialDataUrlForRegion(ds.regions?.all_regions?.[key]) : null;
         if (!key || !url) {
-            setState({ error: `"${cells}" has no SpatialData store to read images from` });
+            setState({ source, error: `"${cells}" has no SpatialData store to read images from` });
             return;
         }
         sharedSpatialDataReader()
@@ -60,15 +65,27 @@ function useRasters(cells: string, region: string | undefined): { region?: strin
                         name,
                         channels: el.channels.map((c, i) => c.label ?? String(i)),
                     }));
-                    setState({ region: key, rasters: { images, labels: Object.keys(sdata.labels ?? {}) } });
+                    setState({ source, region: key, rasters: { images, labels: Object.keys(sdata.labels ?? {}) } });
                 },
-                (e) => current && setState({ error: `Could not read the SpatialData store: ${e}` }),
+                (e) => current && setState({ source, error: `Could not read the SpatialData store: ${e}` }),
             );
         return () => {
             current = false;
         };
-    }, [cells, region]);
-    return state;
+    }, [cells, region, source]);
+    return state.source === source ? state : {};
+}
+
+/**
+ * An image's channels as picker options. The value is the channel's index, so two channels with
+ * one label stay apart; the ref names a channel by its label where that is unique (readable, and
+ * what older specs hold), else by index, and so does its port.
+ */
+function channelOptions(labels: readonly string[]) {
+    return labels.map((label, index) => {
+        const unique = labels.indexOf(label) === labels.lastIndexOf(label) && label !== String(index);
+        return { value: String(index), label, ref: unique ? label : index, name: unique ? label : `${label}_${index}` };
+    });
 }
 
 function Labeled({ id, label, children }: { id: string; label: string; children: ReactNode }) {
@@ -111,6 +128,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     /** Colour the layer by a column, as a channel is added. */
     onColorBy(field: string): void;
 }) {
+    const cm = useChartManager();
     const runtime = computed.runtime;
     const { region: rasterRegion, rasters, error: rasterError } = useRasters(cells, region);
     const zonal = zonalNodesFor(runtime, patchNode)
@@ -121,24 +139,40 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     const [channel, setChannel] = useState("");
     const [support, setSupport] = useState<SupportChoice>({ kind: "none" });
     const [error, setError] = useState<string>();
+    // the choices belong to one store: another cells datasource or region starts them again
+    const [choicesFor, setChoicesFor] = useState(rasterRegion);
+    if (choicesFor !== rasterRegion) {
+        setChoicesFor(rasterRegion);
+        setElement("");
+        setChannel("");
+        setSupport({ kind: "none" });
+    }
 
     const image = rasters?.images.find((i) => i.name === element);
     const isLabels = rasters?.labels.includes(element) ?? false;
-    const channels = image?.channels ?? (isLabels ? ["0"] : []);
+    const channels = image ? channelOptions(image.channels) : [];
+    const picked = channels.find((c) => c.value === channel);
+    const supportListed =
+        support.kind === "none" ||
+        (support.kind === "labels"
+            ? (rasters?.labels.includes(support.element) ?? false)
+            : (rasters?.images.some((i) => i.name === support.element && i.channels.length > 1) ?? false));
+    const ready = !!rasterRegion && (isLabels || (!!image && !!picked)) && supportListed;
     const level = zonal?.channels[0]?.raster.level ?? 0;
 
     const add = () => {
-        if (!rasterRegion || !element || channel === "") return;
+        // checked against the store as read now, not as it was when the choices were made
+        if (!rasterRegion || !ready) return;
         try {
             const port = addZonalChannel(runtime, patchNode, {
                 region: rasterRegion,
                 element,
-                channel: isLabels ? 0 : channel,
-                channelName: isLabels ? "" : channel,
+                channel: isLabels ? 0 : (picked?.ref ?? 0),
+                channelName: isLabels ? "" : (picked?.name ?? ""),
                 support,
                 supportChannels:
                     support.kind === "image"
-                        ? rasters?.images.find((i) => i.name === support.element)?.channels
+                        ? channelOptions(rasters?.images.find((i) => i.name === support.element)?.channels ?? [])
                         : undefined,
             });
             // the first channel colours the layer; later ones leave the choice alone
@@ -181,13 +215,21 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                             label={`${c.port}${describeSupport(c.port)}`}
                             title={`${c.raster.element} · ${c.raster.channel}`}
                             onDelete={() => {
-                                const last = removeZonalChannel(runtime, zonal.id, c.port);
-                                if (last)
-                                    computed.removeNodes(
-                                        [screenNodeFor(runtime, zonal.id)?.id, zonal.id].filter(
-                                            (id) => id !== undefined,
-                                        ),
-                                    );
+                                try {
+                                    const last = removeZonalChannel(runtime, zonal.id, c.port);
+                                    if (!last) return;
+                                    // the last channel takes the screen with it: as with its own remove button,
+                                    // not while the view shows the screen's table
+                                    const screen = screenNodeFor(runtime, zonal.id);
+                                    const screenTable = screen && outputTable(screen)?.name;
+                                    if (screenTable && cm.viewData.dataSources[screenTable]) {
+                                        setError(`Close the ${screenTable} pane first: the view still shows it`);
+                                        return;
+                                    }
+                                    computed.removeNodes([screen?.id, zonal.id].filter((id) => id !== undefined));
+                                } catch (e) {
+                                    setError(message(e));
+                                }
                             }}
                         />
                     ))}
@@ -203,7 +245,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                                 value={element}
                                 onChange={(e) => {
                                     setElement(e.target.value);
-                                    setChannel(rasters.labels.includes(e.target.value) ? "0" : "");
+                                    setChannel("");
                                 }}
                             >
                                 {rasters.images.map((i) => (
@@ -222,13 +264,13 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                             <Select
                                 labelId={`${patchNode}-channel`}
                                 label="Channel"
-                                value={channels.includes(channel) ? channel : ""}
+                                value={picked ? channel : ""}
                                 onChange={(e) => setChannel(e.target.value)}
                                 disabled={!element || isLabels}
                             >
                                 {channels.map((c) => (
-                                    <MenuItem key={c} value={c}>
-                                        {c}
+                                    <MenuItem key={c.value} value={c.value}>
+                                        {c.label}
                                     </MenuItem>
                                 ))}
                             </Select>
@@ -256,13 +298,8 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                                 ))}
                         </Select>
                     </Labeled>
-                    <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={add}
-                        disabled={!element || (channel === "" && !isLabels)}
-                    >
-                        Add {element && channel !== "" ? portName(element, isLabels ? "" : channel) : "channel"}
+                    <Button size="small" variant="outlined" onClick={add} disabled={!ready}>
+                        Add {ready ? portName(element, isLabels ? "" : (picked?.name ?? "")) : "channel"}
                     </Button>
                 </>
             )}

@@ -81,20 +81,42 @@ function regionsOf(value: unknown, key: string): { quads: Float32Array; keys: Ar
 
 /**
  * Quads in the analysis frame → polygons in the rasters' level-0 array coordinates, through the
- * inverse of the rasters' array → frame transform.
+ * inverse of the rasters' array → frame transform. `stretch` multiplies the result per axis: see
+ * `levelStretch`.
  */
-export function regionPolygons(quads: Float32Array, toAnalysis: readonly number[]): PolygonDomain[] {
+export function regionPolygons(
+    quads: Float32Array,
+    toAnalysis: readonly number[],
+    stretch: readonly [number, number] = [1, 1],
+): PolygonDomain[] {
     const toArray = new Matrix4(toAnalysis).invert();
     const out: PolygonDomain[] = [];
     for (let o = 0; o < quads.length; o += 8) {
         const ring: [number, number][] = [];
         for (let k = 0; k < 4; k++) {
             const [x, y] = toArray.transformAsPoint([quads[o + 2 * k], quads[o + 2 * k + 1], 0]);
-            ring.push([x, y]);
+            ring.push([x * stretch[0], y * stretch[1]]);
         }
         out.push(polygonDomain(ring));
     }
     return out;
+}
+
+/**
+ * intraspatial places a coarse level by the ratio of the levels' dimensions (9 / 4 = 2.25 for an
+ * odd-sized level 0), where the multiscales declare the scale (2). Polygons given in level-0
+ * coordinates are stretched by ratio / declared, so its division by the ratio lands them where
+ * the declared scale puts them. Level 0, or a pyramid that declares nothing, needs none.
+ */
+export function levelStretch(
+    raster: { ms: { voxelDims0: readonly number[]; levelDims?: readonly (readonly number[])[] } },
+    level: number,
+    declared: readonly [number, number] | undefined,
+): [number, number] {
+    const dims = raster.ms.levelDims?.[level];
+    if (level === 0 || !declared || !dims) return [1, 1];
+    const [d0x, d0y] = raster.ms.voxelDims0;
+    return [d0x / dims[0] / declared[0], d0y / dims[1] / declared[1]];
 }
 
 const sameMatrix = (a: readonly number[], b: readonly number[]) =>
@@ -139,7 +161,14 @@ export async function zonalStatsRun(
     let lap = performance.now();
     const result = await zonal({
         level: first.level,
-        regions: { kind: "polygons", polygons: regionPolygons(quads, first.toAnalysis) },
+        regions: {
+            kind: "polygons",
+            polygons: regionPolygons(
+                quads,
+                first.toAnalysis,
+                levelStretch(first.raster, first.level, first.levelScale),
+            ),
+        },
         channels: params.channels.map((port) => ({
             source: rasterInput(inputs, port).raster,
             support: (params.support[port] ?? []).map((s) => rasterInput(inputs, s).raster),
@@ -212,6 +241,8 @@ export type ZonalStatsNodeOptions = {
     stats?: ZonalStat[];
     exact?: boolean;
     minSupportFraction?: number;
+    valid?: ZonalStatsParams["valid"];
+    bins?: number;
 };
 
 /** The columns a zonal node adds to the regions' table. */
@@ -241,6 +272,8 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
             support: o.support ?? {},
             exact: o.exact ?? true,
             ...(o.minSupportFraction ? { minSupportFraction: o.minSupportFraction } : {}),
+            ...(o.valid && Object.keys(o.valid).length ? { valid: o.valid } : {}),
+            ...(o.bins !== undefined ? { bins: o.bins } : {}),
             regionKey: o.key,
         },
         output: { kind: "datasource", name: o.table, key: o.key, columns: zonalStatsColumns(channels, stats) },

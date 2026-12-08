@@ -57,6 +57,18 @@ const featuresOp = defineOp({
     },
 });
 
+/** Another writer of the table, whose columns the screen does not read: it fails. */
+const brokenOp = defineOp({
+    id: "broken",
+    version: 1,
+    params: z.object({}),
+    run: {
+        main: async (): Promise<DerivedTable> => {
+            throw new Error("broken writer");
+        },
+    },
+});
+
 /** The real screen, on the main thread (the app runs it in the compute worker). */
 const screenOp = defineOp({
     id: "anchorScreen",
@@ -137,7 +149,16 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-function setup(filtered = false) {
+const broken: ComputedNodeSpec = {
+    id: "broken",
+    op: "broken",
+    opVersion: 1,
+    inputs: { regions: { kind: "node", node: "regions" } },
+    params: {},
+    output: { kind: "datasource", name: "tbl", key: "id", columns: [{ field: "other", datatype: "double" }] },
+};
+
+function setup(filtered = false, extra: ComputedNodeSpec[] = []) {
     const host = new FakeHost();
     const env: InputEnv = {
         dataStore: (name) => {
@@ -153,10 +174,10 @@ function setup(filtered = false) {
         },
         resolveFrame: async () => identityFrame("µm"),
     };
-    const ops = new Map<string, AnyComputedOp>([regionsOp, featuresOp, screenOp].map((o) => [o.id, o]));
+    const ops = new Map<string, AnyComputedOp>([regionsOp, featuresOp, screenOp, brokenOp].map((o) => [o.id, o]));
     for (const op of ops.values()) op.cache.clear();
     const runtime = new ComputedGraphRuntime(env, (id) => ops.get(id));
-    runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: nodes(filtered) });
+    runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [...nodes(filtered), ...extra] });
     project = new ProjectComputed(runtime, host);
     return { runtime, host, project };
 }
@@ -192,6 +213,16 @@ describe("anchor screen node", () => {
         expect(host.stores.has("tbl")).toBe(false);
         expect(cell(store, "p", 0)).toBeGreaterThan(0);
         expect(cell(store, "skip", 0)).toBe("none");
+    });
+
+    test("a writer of the table whose columns the screen does not read cannot fail it", async () => {
+        const { host, project } = setup(false, [broken]);
+        // the table's binding follows every writer, the broken one included
+        const table = project.acquire("tbl");
+        await table.binding.ready;
+        expect(table.binding.status).toBe("error");
+        await project.acquire("screen").binding.ready;
+        expect(rhos(host.stores.get("screen"))).toEqual({ "A|up": 1, "A|down": -1, "B|up": 1, "B|down": -1 });
     });
 
     test("a screen that follows the table's filter reruns on the regions it passes", async () => {

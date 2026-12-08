@@ -5,7 +5,9 @@ import { anchorScreenNodeSpec, anchorScreenOp } from "../ops/anchorScreen";
 import {
     type ZonalChannelRef,
     type ZonalStat,
+    type ZonalStatsParams,
     ZonalStatsParamsSchema,
+    zonalStatsColumns,
     zonalStatsNodeSpec,
     zonalStatsOp,
 } from "../ops/zonalStats";
@@ -29,6 +31,9 @@ export type ZonalEdit = {
     stats: ZonalStat[];
     exact: boolean;
     minSupportFraction: number;
+    /** Not edited here, but kept: a node made elsewhere may set them. */
+    valid: ZonalStatsParams["valid"];
+    bins?: number;
 };
 
 /** A port name from parts: lower case, `_` for anything else, so it reads well as a column prefix. */
@@ -80,6 +85,9 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
         stats: params.data.stats,
         exact: params.data.exact,
         minSupportFraction: params.data.minSupportFraction,
+        valid: params.data.valid,
+        // only when the node says: the schema's default is not written back into specs that left it out
+        ...(typeof spec.params.bins === "number" ? { bins: params.data.bins } : {}),
     };
 }
 
@@ -91,7 +99,21 @@ function rebuild(e: ZonalEdit): ComputedNodeSpec {
         ...e,
         supportRasters: e.supportRasters.filter((s) => used.has(s.port) && !channelPorts.has(s.port)),
         support: Object.fromEntries(Object.entries(e.support).filter(([port]) => channelPorts.has(port))),
+        valid: Object.fromEntries(Object.entries(e.valid).filter(([port]) => channelPorts.has(port))),
     });
+}
+
+const sameRaster = (a: RasterRef, b: RasterRef) =>
+    a.region === b.region && a.element === b.element && a.channel === b.channel && (a.level ?? 0) === (b.level ?? 0);
+
+/** Throws if `port` already names a different raster in `e`: two names can make one port (`ROI-A`, `ROI_A`). */
+function checkPort(e: ZonalEdit, port: string, raster: RasterRef) {
+    const taken = [...e.channels, ...e.supportRasters].find((c) => c.port === port);
+    if (taken && !sameRaster(taken.raster, raster)) {
+        throw new Error(
+            `"${port}" already stands for ${taken.raster.element} · ${taken.raster.channel}; rename the element or channel to add this one`,
+        );
+    }
 }
 
 export type AddChannel = {
@@ -101,8 +123,11 @@ export type AddChannel = {
     /** The channel's name, for its port. */
     channelName: string;
     support: SupportChoice;
-    /** For `support.kind === "image"`: that image's channel names. */
-    supportChannels?: string[];
+    /**
+     * For `support.kind === "image"`: that image's channels, each as its ref names it (a label,
+     * or an index where labels repeat) and the name its port is made from.
+     */
+    supportChannels?: { ref: string | number; name: string }[];
     level?: number;
 };
 
@@ -119,9 +144,9 @@ function supportRefs(a: AddChannel): ZonalChannelRef[] {
             },
         ];
     }
-    return (a.supportChannels ?? []).map((name) => ({
+    return (a.supportChannels ?? []).map(({ ref, name }) => ({
         port: portName(s.element, name),
-        raster: { kind: "raster", region: a.region, element: s.element, channel: name, ...level },
+        raster: { kind: "raster", region: a.region, element: s.element, channel: ref, ...level },
     }));
 }
 
@@ -164,10 +189,16 @@ export function addZonalChannel(
         support: {},
         stats,
         exact: true,
+        valid: {},
         // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
         minSupportFraction: 0.5,
     };
     if (e.channels.some((c) => c.port === port)) throw new Error(`"${port}" is already summarised`);
+    checkPort(e, port, raster);
+    for (const s of support) checkPort(e, s.port, s.raster);
+    if (support.some((s) => s.port === port && !sameRaster(s.raster, raster))) {
+        throw new Error(`"${port}" would stand for two rasters; rename the element or channel to add this one`);
+    }
     const known = new Set([...e.channels, ...e.supportRasters].map((c) => c.port));
     const next: ZonalEdit = {
         ...e,
@@ -180,7 +211,11 @@ export function addZonalChannel(
     return port;
 }
 
-/** Remove a channel; the zonal node goes with its last one (and the screen over it, see `pruneComputedNodes`). */
+/**
+ * Remove a channel. A channel the screen over this node reads is refused: change the screen
+ * first. The zonal node goes with its last one (and the screen over it), so for the last channel
+ * nothing changes here and the spec is returned for the caller to remove.
+ */
 export function removeZonalChannel(
     runtime: ComputedGraphRuntime,
     zonalNode: string,
@@ -189,9 +224,26 @@ export function removeZonalChannel(
     const spec = runtime.spec(zonalNode);
     const e = spec && zonalEdit(spec);
     if (!e) return undefined;
-    const next = { ...e, channels: e.channels.filter((c) => c.port !== port) };
-    if (next.channels.length === 0) return spec;
-    runtime.replaceNode(rebuild(next));
+    const removed = e.channels.find((c) => c.port === port);
+    if (!removed) return undefined;
+    const remaining = e.channels.filter((c) => c.port !== port);
+    if (remaining.length === 0) return spec;
+    const screen = screenNodeFor(runtime, zonalNode);
+    const choice = screen && screenChoice(screen);
+    if (choice) {
+        const columns = new Set(zonalStatsColumns([port], e.stats).map((c) => c.field));
+        const read = [choice.anchor, ...choice.features].filter((f) => columns.has(f));
+        if (read.length) throw new Error(`The anchor screen reads ${read.join(", ")}: change the screen first`);
+    }
+    // a channel that is also another's support stays as a support-only input
+    const stillSupport = remaining.some((c) => e.support[c.port]?.includes(port));
+    runtime.replaceNode(
+        rebuild({
+            ...e,
+            channels: remaining,
+            supportRasters: stillSupport ? [...e.supportRasters, removed] : e.supportRasters,
+        }),
+    );
     return undefined;
 }
 
