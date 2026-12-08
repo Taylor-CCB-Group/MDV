@@ -20,13 +20,7 @@ import { describe, expect, test } from "vitest";
 const repoRoot = path.resolve(__dirname, "../../..");
 
 /** Every outDir the build scripts in package.json write to. */
-const BUILD_OUT_DIRS = [
-    "vite-dist",
-    "dist",
-    "dist/flask",
-    "dist/mdv",
-    "python/mdvtools/static",
-];
+const BUILD_OUT_DIRS = ["vite-dist", "dist", "dist/flask", "dist/mdv", "python/mdvtools/static"];
 
 /**
  * Rolldown chunk output only — not the build root, `examples/` (publicDir) or the copied
