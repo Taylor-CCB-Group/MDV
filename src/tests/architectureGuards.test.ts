@@ -69,7 +69,7 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
         }
     });
 
-    test("every file calling usePointsFeatureState opts out of React Compiler via 'use no memo'", () => {
+    test("every component calling usePointsFeatureState opts out of React Compiler via 'use no memo'", () => {
         const srcFiles = walkFiles(
             path.join(REPO_ROOT, "src"),
             (f) => (f.endsWith(".ts") || f.endsWith(".tsx")) && !f.includes(`${path.sep}tests${path.sep}`),
@@ -78,10 +78,15 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
         const callers: string[] = [];
         for (const file of srcFiles) {
             const code = stripComments(fs.readFileSync(file, "utf8"));
-            if (/\busePointsFeatureState\s*\(/.test(code)) {
-                const rel = path.relative(REPO_ROOT, file);
+            const rel = path.relative(REPO_ROOT, file);
+            for (const call of code.matchAll(/\busePointsFeatureState\s*\(/g)) {
                 callers.push(rel);
-                expect(code, `${rel} calls usePointsFeatureState and must include 'use no memo'`).toMatch(
+                const before = code.slice(0, call.index);
+                const starts = [
+                    ...before.matchAll(/^(?:export\s+)?(?:default\s+)?(?:function\s+\w+|const\s+\w+\s*=)/gm),
+                ];
+                const component = before.slice(starts.at(-1)?.index ?? 0);
+                expect(component, `${rel}: each component calling usePointsFeatureState needs 'use no memo'`).toMatch(
                     /["']use no memo["']/,
                 );
             }
@@ -118,11 +123,12 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
             expect(code, `${rel} must not import deprecated tempProject`).not.toMatch(/from\s+["'][^"']*tempProject/);
 
             if (rel.startsWith(`tests_playwright${path.sep}project${path.sep}`) && rel.endsWith(".spec.ts")) {
-                if (code.includes("createTemporaryProject")) {
-                    expect(code, `${rel} creates a temp project without finally { cleanup() }`).toMatch(
-                        /\bfinally\s*\{[\s\S]*?\.cleanup\s*\(/,
-                    );
-                }
+                const created = code.match(/\bcreateTemporaryProject\w*\s*\(/g)?.length ?? 0;
+                const cleaned = code.match(/\bfinally\s*\{[^}]*?\.cleanup\s*\(/g)?.length ?? 0;
+                expect(
+                    cleaned,
+                    `${rel} creates ${created} temp projects but has ${cleaned} finally { cleanup() }`,
+                ).toBeGreaterThanOrEqual(created);
             }
         }
     });
