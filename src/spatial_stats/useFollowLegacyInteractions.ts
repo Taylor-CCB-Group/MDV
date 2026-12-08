@@ -45,7 +45,8 @@ export function useFollowLegacyInteractions(config: CrossPcfConfig) {
                 const [c1, c2] = link.interaction_columns;
                 const columns = [c1, c2, link.pivot_column];
                 chartManager.loadColumnSet(columns, table.name, () => {
-                    if (!active || request !== latest) return;
+                    // the setting can be turned off while the columns load
+                    if (!active || request !== latest || config.follow_interactions === false) return;
                     const values = table.getRowAsObject(index, columns);
                     const row = legacyInteractionRow(values[c1], values[c2], values[link.pivot_column]);
                     // the column the chart computes with, its default included
