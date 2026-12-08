@@ -29,13 +29,16 @@ import {
 import { labelGutter, MIN_CELL, matrixCells, panelLayout } from "@/spatial_stats/layout";
 import { cellsAlong, continuePaint, resolvePairs, startPaint, togglePair } from "@/spatial_stats/pairSelection";
 import {
-    addBin,
-    clampBins,
+    addRAt,
+    binGrid,
+    binRangeText,
     matrixGrid,
-    moveBin,
+    moveRAt,
     nearestBin,
-    rBinsFrom,
-    removeBin,
+    type RAt,
+    rAtFrom,
+    removeRAt,
+    shownBins,
     toSelection,
 } from "@/spatial_stats/rBins";
 import { boundsDomain, imageExtentFromShape } from "@/spatial_stats/regionDomain";
@@ -516,21 +519,81 @@ describe("curve interaction helpers", () => {
     });
 });
 
-describe("several r's", () => {
-    test("old single r_bin configs migrate; default is the mean", () => {
-        expect(rBinsFrom({ r_bin: 4 })).toEqual([4]);
-        expect(rBinsFrom({})).toEqual(["mean"]);
-        expect(rBinsFrom({ r_bins: [2, "mean"], r_bin: 4 })).toEqual([2, "mean"]);
+describe("r bins by width and range", () => {
+    test("a bin is named by the range it covers, as the tables name gr20", () => {
+        expect(binRangeText(2, 10, "µm")).toBe("20–30 µm");
+        expect(binRangeText(1, 2.5, "µm")).toBe("2.5–5 µm");
+        expect(binRangeText(0, 1 / 3, "px")).toBe("0–0.333 px");
+        // fine bins keep neighbouring edges apart
+        expect(binRangeText(1, 0.005, "µm")).toBe("0.005–0.01 µm");
     });
 
-    test("editing keeps one matrix at least and no duplicates", () => {
-        expect(addBin([2], 2)).toEqual([2]);
-        expect(addBin([2], 7)).toEqual([2, 7]);
-        expect(removeBin([2], 0)).toEqual([2]);
-        expect(removeBin([2, 7, "mean"], 1)).toEqual([2, "mean"]);
-        expect(moveBin([2, 7], 1, 9)).toEqual([2, 9]);
-        expect(moveBin([2, 7], 1, 2)).toEqual([2, 7]); // never onto another r's bin
-        expect(clampBins([3, 18, 19, "mean"], 10)).toEqual([3, 9, "mean"]);
+    test("the bins are whole bins of the width set, as many as reach nearest r max", () => {
+        expect(binGrid({ r_max: 100, r_bin_width: 10 })).toEqual({ nBins: 10, rMax: 100, width: 10 });
+        expect(binGrid({ r_max: 100, r_bin_width: 7 })).toEqual({ nBins: 14, rMax: 98, width: 7 });
+        expect(binGrid({ r_max: 103, r_bin_width: 5 })).toEqual({ nBins: 21, rMax: 105, width: 5 });
+        expect(binGrid({ r_max: 0.3, r_bin_width: 0.1 })).toEqual({ nBins: 3, rMax: 0.3, width: 0.1 });
+        // past the limit, the width gives way and r max stays
+        expect(binGrid({ r_max: 100, r_bin_width: 0.01 })).toEqual({ nBins: 200, rMax: 100, width: 0.5 });
+    });
+
+    /** The range each configured r shows in, for a config's bins. */
+    const shownRanges = (c: { r_max: number; r_bin_width: number; r_at: RAt[] }) => {
+        const { width, nBins } = binGrid(c);
+        return shownBins(c.r_at, width, nBins).bins.map((b) => (b === "mean" ? b : binRangeText(b, width, "µm")));
+    };
+
+    test("stepping the bin width moves no r and no r max, however many steps", () => {
+        const c = { r_max: 100, r_bin_width: 5, r_at: [22.5] as RAt[] };
+        const seen: string[] = [];
+        for (const w of [6, 7, 8, 9, 10, 11, 10, 9, 8, 7, 6, 5]) {
+            c.r_bin_width = w;
+            seen.push(shownRanges(c)[0] as string);
+        }
+        expect(seen.slice(0, 5)).toEqual(["18–24 µm", "21–28 µm", "16–24 µm", "18–27 µm", "20–30 µm"]);
+        expect(seen.at(-1)).toBe("20–25 µm");
+        expect(binGrid(c).rMax).toBe(100);
+    });
+
+    test("stepping r max moves no r", () => {
+        const c = { r_max: 100, r_bin_width: 5, r_at: [22.5] as RAt[] };
+        for (let r = 101; r <= 200; r++) {
+            c.r_max = r;
+            expect(shownRanges(c)).toEqual(["20–25 µm"]);
+        }
+        expect(binGrid(c)).toEqual({ nBins: 40, rMax: 200, width: 5 });
+    });
+
+    test("saved bin indices become the distances they stood for", () => {
+        // 20–30 of 10 µm bins is stored at 25: still 20–30 at 10 µm, the lower half at 5 µm
+        expect(rAtFrom({ r_bins: [2, "mean"] }, 10)).toEqual([25, "mean"]);
+        expect(rAtFrom({ r_bin: 4 }, 5)).toEqual([22.5]);
+        expect(rAtFrom({}, 5)).toEqual(["mean"]);
+        expect(rAtFrom({ r_at: [12], r_bins: [3] }, 5)).toEqual([12]);
+        expect(shownRanges({ r_max: 100, r_bin_width: 10, r_at: [25] })).toEqual(["20–30 µm"]);
+        expect(shownRanges({ r_max: 100, r_bin_width: 5, r_at: [25] })).toEqual(["20–25 µm"]);
+    });
+});
+
+describe("several r's", () => {
+    test("editing keeps one matrix at least and no two r's in a bin", () => {
+        const at10 = (r: RAt[]) => shownBins(r, 10, 10);
+        expect(addRAt([25], at10([25]), 2, 10)).toEqual([25]);
+        expect(addRAt([25], at10([25]), 7, 10)).toEqual([25, 75]);
+        expect(removeRAt([25], at10([25]), 0)).toEqual([25]);
+        expect(removeRAt([25, 75, "mean"], at10([25, 75, "mean"]), 1)).toEqual([25, "mean"]);
+        expect(moveRAt([25, 75], at10([25, 75]), 1, 9, 10)).toEqual([25, 95]);
+        expect(moveRAt([25, 75], at10([25, 75]), 1, 2, 10)).toEqual([25, 75]); // never onto another r's bin
+    });
+
+    test("r's sharing a bin after a widening show, move and remove as one; the rest keep their distance", () => {
+        const r: RAt[] = [22.5, 27.5, "mean"]; // 20–25 and 25–30 at 5 µm
+        const at10 = shownBins(r, 10, 10);
+        expect(at10).toEqual({ bins: [2, "mean"], entries: [[0, 1], [2]] });
+        expect(removeRAt(r, at10, 0)).toEqual(["mean"]);
+        expect(moveRAt(r, at10, 0, 5, 10)).toEqual([55, "mean"]);
+        // left alone, both come back apart at 5 µm
+        expect(shownBins(r, 5, 20).bins).toEqual([4, 5, "mean"]);
     });
 
     test("the nearest band is the one a plain drag moves; the mean has no band", () => {
