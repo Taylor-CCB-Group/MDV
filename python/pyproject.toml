@@ -115,8 +115,8 @@ required-version = ">=0.11.14"
 
 [tool.uv.build-backend]
 module-root = ""
-wheel-exclude = ["test_projects", "tests", "stress_tests", "*.ipynb", "*.map"]
-source-exclude = ["test_projects", "tests", "stress_tests", "*.ipynb", "*.map"]
+wheel-exclude = ["test_projects", "tests", "*.ipynb", "*.map"]
+source-exclude = ["test_projects", "tests", "*.ipynb", "*.map"]
 
 [build-system]
 requires = ["uv_build>=0.11.1,<0.12.0"]
