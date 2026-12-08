@@ -461,6 +461,9 @@ export class ChartManager {
         let highlightGeneration = 0;
         ds.addListener(`${ds.name}-${ods.name}_interaction`, async (type, data) => {
             if (type === "data_highlighted") {
+                // with a row data loader, an event can arrive after a newer highlight (a clear
+                // included) has replaced it: only the store's current highlight counts
+                if (data.indexes !== ds.getHighlightedData()) return;
                 const generation = ++highlightGeneration;
                 // a cleared highlight has no row: filtering on its (undefined) pair would hide every cell
                 if (data.indexes[0] === undefined) {

@@ -41,7 +41,24 @@ export function interactionSourcesInto<T extends { links?: unknown }>(
 }
 
 /** A highlighted legacy row, read through the link's `interaction_columns` and `pivot_column`. */
-export type LegacyInteractionRow = { a: string; b: string; pivot: string | number };
+export type LegacyInteractionRow = { a: string; b: string; pivot?: string | number };
+
+/** A row value as a label: a string, or a number as one; anything else (an out-of-range category
+ *  code reads as `undefined`) is none. */
+function labelOf(value: unknown): string | undefined {
+    if (typeof value === "string") return value;
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    return undefined;
+}
+
+/** The row a highlight names, or undefined when either type has no label. A pivot without one only
+ *  means the row names no region. */
+export function legacyInteractionRow(a: unknown, b: unknown, pivot: unknown): LegacyInteractionRow | undefined {
+    const typeA = labelOf(a);
+    const typeB = labelOf(b);
+    if (typeA === undefined || typeB === undefined) return undefined;
+    return { a: typeA, b: typeB, pivot: labelOf(pivot) };
+}
 
 /** What a cross-PCF chart following legacy rows changes. */
 export type CrossPcfFollowPatch = { pairs: LabelPair[]; domain_source?: DomainSourceRef };
@@ -70,7 +87,7 @@ export function crossPcfFollowPatch(
     if (!a || !b) return undefined;
     const patch: CrossPcfFollowPatch = { pairs: [{ a, b }] };
     // region keys are strings; a numeric pivot names one all the same
-    const pivot = String(row.pivot);
-    if (regions?.includes(pivot)) patch.domain_source = { kind: "region", region: pivot };
+    const pivot = row.pivot === undefined ? undefined : String(row.pivot);
+    if (pivot !== undefined && regions?.includes(pivot)) patch.domain_source = { kind: "region", region: pivot };
     return patch;
 }

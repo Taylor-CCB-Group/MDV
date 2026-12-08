@@ -3,9 +3,10 @@ import { useEffect } from "react";
 import { useDataStore } from "../react/context";
 import { useChartID, useChartManager, useDataSources } from "../react/hooks";
 import type { CrossPcfConfig } from "./CrossPcfChart";
-import { crossPcfFollowPatch, interactionSourcesInto } from "./legacyInteractions";
+import { defaultTypeColumn } from "./crossPcf";
+import { crossPcfFollowPatch, interactionSourcesInto, legacyInteractionRow } from "./legacyInteractions";
 
-type HighlightEvent = { indexes?: ArrayLike<number> };
+type HighlightEvent = { indexes?: number[] };
 
 /**
  * Point the chart at the pair (and, for a per-region table, the region) of a row highlighted in any
@@ -34,24 +35,27 @@ export function useFollowLegacyInteractions(config: CrossPcfConfig) {
         for (const { dataStore: table, link } of sources) {
             table.addListener(key, (type: string, data: HighlightEvent) => {
                 if (type !== "data_highlighted") return;
+                // with a row data loader, an event can arrive after a newer highlight (a clear
+                // included) has replaced it: only the store's current highlight counts
+                const indexes = data?.indexes;
+                if (!indexes || indexes !== table.getHighlightedData()) return;
                 const request = ++latest;
-                const index = data?.indexes?.[0];
-                if (index === undefined || config.follow_interactions === false || !config.type_column) return;
+                const index = indexes[0];
+                if (index === undefined || config.follow_interactions === false) return;
                 const [c1, c2] = link.interaction_columns;
                 const columns = [c1, c2, link.pivot_column];
                 chartManager.loadColumnSet(columns, table.name, () => {
                     if (!active || request !== latest) return;
-                    const row = table.getRowAsObject(index, columns);
-                    const typeColumn = config.type_column;
-                    const categories = (typeColumn && dataStore.columnIndex[typeColumn]?.values) || [];
+                    const values = table.getRowAsObject(index, columns);
+                    const row = legacyInteractionRow(values[c1], values[c2], values[link.pivot_column]);
+                    // the column the chart computes with, its default included
+                    const typeColumn = config.type_column || defaultTypeColumn(dataStore);
+                    if (!row || !typeColumn) return;
+                    const categories = dataStore.columnIndex[typeColumn]?.values ?? [];
                     const regions = link.is_single_region
                         ? Object.keys(dataStore.regions?.all_regions ?? {})
                         : undefined;
-                    const patch = crossPcfFollowPatch(
-                        { a: String(row[c1]), b: String(row[c2]), pivot: String(row[link.pivot_column]) },
-                        categories,
-                        regions,
-                    );
+                    const patch = crossPcfFollowPatch(row, categories, regions);
                     if (!patch) return;
                     runInAction(() => {
                         config.pairs = patch.pairs;

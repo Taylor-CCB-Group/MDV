@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { crossPcfFollowPatch, interactionSourcesInto, matchCategory } from "@/spatial_stats/legacyInteractions";
+import {
+    crossPcfFollowPatch,
+    interactionSourcesInto,
+    legacyInteractionRow,
+    matchCategory,
+} from "@/spatial_stats/legacyInteractions";
 
 const types = ["B cells", "Blood vessels", "CD8 T cells", "Neutrophils"];
 const regions = ["ROI_1", "ROI_2"];
@@ -58,5 +63,25 @@ describe("legacy interaction tables linked into a datasource", () => {
 
     test("skips a link without its interaction columns", () => {
         expect(interactionSourcesInto([broken], "cells")).toEqual([]);
+    });
+});
+
+describe("reading a highlighted legacy row", () => {
+    test("types need labels; a number reads as its string", () => {
+        expect(legacyInteractionRow("B cells", "Neutrophils", 2)).toEqual({
+            a: "B cells",
+            b: "Neutrophils",
+            pivot: "2",
+        });
+        // an out-of-range category code reads as undefined
+        expect(legacyInteractionRow(undefined, "Neutrophils", "ROI_1")).toBeUndefined();
+    });
+
+    test("a pivot without a label names no region, but the pair still follows", () => {
+        const row = legacyInteractionRow("B cells", "Neutrophils", undefined);
+        expect(row).toEqual({ a: "B cells", b: "Neutrophils", pivot: undefined });
+        expect(row && crossPcfFollowPatch(row, types, regions)).toEqual({
+            pairs: [{ a: "B cells", b: "Neutrophils" }],
+        });
     });
 });
