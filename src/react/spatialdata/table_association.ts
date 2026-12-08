@@ -806,6 +806,41 @@ function useLoadedColumnsVersion(columnsByDataSource: Record<string, string[]>) 
     return version;
 }
 
+/**
+ * A version that advances when rows are added to a datasource, or values change in one of the
+ * given columns: for the join columns, so an edit to a region or instance id re-joins rows.
+ * Edits to other columns (a fill colour, say) leave it alone.
+ */
+function useColumnsChangedVersion(
+    tableByAssociationKey: Record<string, AssociatedElementTable>,
+    columnsByDataSource: Record<string, string[]>,
+) {
+    const [version, setVersion] = useState(0);
+    const instanceId = useId();
+
+    useEffect(() => {
+        const listenerId = `spatial-table-join-columns-${instanceId}`;
+        const stores = new Map<DataStore, Set<string>>();
+        for (const table of Object.values(tableByAssociationKey)) {
+            const columns = table.status === "resolved" ? columnsByDataSource[table.dataSourceName] : undefined;
+            if (columns && table.status === "resolved") stores.set(table.dataStore, new Set(columns));
+        }
+        for (const [dataStore, columns] of stores) {
+            dataStore.addListener(listenerId, (type: string, data?: { columns?: string[] }) => {
+                const changed =
+                    type === "data_added" ||
+                    (type === "data_changed" && (data?.columns ?? []).some((column) => columns.has(column)));
+                if (changed) setVersion((current) => current + 1);
+            });
+        }
+        return () => {
+            for (const dataStore of stores.keys()) dataStore.removeListener(listenerId);
+        };
+    }, [tableByAssociationKey, columnsByDataSource, instanceId]);
+
+    return version;
+}
+
 function layerFillAlpha(layer: LayerConfig): number {
     if (layer.type === "shapes") return layer.fillColor?.[3] ?? 180;
     return 255;
@@ -911,12 +946,14 @@ export function useAssociatedShapesLayerInputs(
         [tableByAssociationKey, rowPlanByAssociationKey],
     );
     const loadedRowKeyColumnsVersion = useLoadedColumnsVersion(rowKeyColumnsByDataSource);
+    const rowKeyColumnsChangedVersion = useColumnsChangedVersion(tableByAssociationKey, rowKeyColumnsByDataSource);
     // Feature id → DataStore row, per element. Rows reported by `@spatialdata/core`
     // index ONE zarr table; the datasource may hold several (see `table_rows.ts`).
     // Depends on geometry, association and key columns only — never on layer props —
     // so a cosmetic edit reuses these maps and the per-feature cache below holds.
     const rowIndexByFeatureIdByAssociationKey = useMemo(() => {
         loadedRowKeyColumnsVersion;
+        rowKeyColumnsChangedVersion;
         return measureSpatial("association.rows", () => {
             const entries: Array<[string, Map<string, number>]> = [];
             const add = (
@@ -951,6 +988,7 @@ export function useAssociatedShapesLayerInputs(
         });
     }, [
         loadedRowKeyColumnsVersion,
+        rowKeyColumnsChangedVersion,
         shapeKeys,
         labelKeys,
         renderDataByElementKey,

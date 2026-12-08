@@ -21,6 +21,8 @@ export type TableRowSource = {
     size: number;
     columnsWithData: string[];
     columnIndex: Record<string, { getValue: (index: number) => string | number } | undefined>;
+    /** Changes whenever a column's values do (`DataStore.columnVersion`). */
+    columnVersion?: (field: string) => number;
 };
 
 export type TableRowPlan =
@@ -247,9 +249,10 @@ function regionsResolver(source: TableRowSource, plan: Extract<TableRowPlan, { k
 /**
  * Built once per datasource, size and plan, and reused by every element and layer that
  * asks — including a batch of unique ids from a future points → cells join. Keyed by
- * value so a fresh-but-equal plan does not rebuild the join index.
+ * value so a fresh-but-equal plan does not rebuild the join index. An edit to a column the
+ * join reads (its version changes) replaces the plan's resolver.
  */
-const resolverCache = new WeakMap<TableRowSource, Map<string, TableRowResolver>>();
+const resolverCache = new WeakMap<TableRowSource, Map<string, { versions: string; resolver: TableRowResolver }>>();
 
 /**
  * The resolver for `plan` over `source`, or `undefined` while the columns the join reads
@@ -267,21 +270,22 @@ export function getTableRowResolver(source: TableRowSource, plan: TableRowPlan):
             : plan.kind === "regions"
               ? ["regions", source.size, plan.regionColumn, plan.instanceColumn ?? "", ...plan.regions].join("\0")
               : [source.size, plan.tableId, plan.region ?? "", plan.regionColumn ?? "", plan.instanceColumn].join("\0");
+    const versions =
+        plan.kind === "positional" ? "" : plan.columns.map((column) => source.columnVersion?.(column) ?? 0).join("\0");
     let bySource = resolverCache.get(source);
     if (!bySource) {
         bySource = new Map();
         resolverCache.set(source, bySource);
     }
-    let resolver = bySource.get(key);
-    if (!resolver) {
-        resolver =
-            plan.kind === "positional"
-                ? positionalResolver(source.size)
-                : plan.kind === "regions"
-                  ? regionsResolver(source, plan)
-                  : valueResolver(source, plan);
-        bySource.set(key, resolver);
-    }
+    const cached = bySource.get(key);
+    if (cached?.versions === versions) return cached.resolver;
+    const resolver =
+        plan.kind === "positional"
+            ? positionalResolver(source.size)
+            : plan.kind === "regions"
+              ? regionsResolver(source, plan)
+              : valueResolver(source, plan);
+    bySource.set(key, { versions, resolver });
     return resolver;
 }
 

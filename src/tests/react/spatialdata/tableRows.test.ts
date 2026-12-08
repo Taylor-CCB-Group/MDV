@@ -191,4 +191,26 @@ describe("SpatialData table rows → datasource rows, through MDV regions", () =
         const plan = planRegionTableRows({ regionColumn: "roi", regions: ["a"] }, undefined, ["roi"]);
         expect(getTableRowResolver(rowSource(rows, []), plan)).toBeUndefined();
     });
+    test("re-joins after an edit to a join column, and reuses the join until then", () => {
+        const edited = rows.map((row) => ({ ...row }));
+        const versions: Record<string, number> = {};
+        const source = { ...rowSource(edited), columnVersion: (field: string) => versions[field] ?? 0 };
+        const plan = planRegionTableRows({ regionColumn: "roi", regions: ["a"] }, "instance_id", [
+            "roi",
+            "instance_id",
+        ]);
+        const before = getTableRowResolver(source, plan);
+        expect(Array.from(before?.resolveRows("cells", ["1", "4"], [-1, -1]) ?? [])).toEqual([2, -1]);
+
+        // an edit elsewhere in the datasource keeps the join
+        versions.annotation = 1;
+        expect(getTableRowResolver(source, plan)).toBe(before);
+
+        // instance 1 of region a becomes 4, as `dataChanged(["instance_id"])` reports it
+        edited[2].instance_id = 4;
+        versions.instance_id = 1;
+        const after = getTableRowResolver(source, plan);
+        expect(after).not.toBe(before);
+        expect(Array.from(after?.resolveRows("cells", ["1", "4"], [-1, -1]) ?? [])).toEqual([-1, 2]);
+    });
 });
