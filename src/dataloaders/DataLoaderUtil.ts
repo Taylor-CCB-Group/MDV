@@ -88,7 +88,9 @@ export function buildPath(...args: string[]) {
  */
 export function getProjectURL(url: string, trailingSlash = true) {
     if (url.startsWith(projectRoot)) return url; //<<--- review this, test calling it multiple times
-    const p = buildPath(projectRoot, url).replace("./", "/") + (trailingSlash ? "/" : "");
+    // "./images" against root "http://host" joins to "http://host/./images": drop the "./" without
+    // leaving "//", which the dev server's proxy does not route.
+    const p = buildPath(projectRoot, url).replace(/(^|\/)\.\//, "/") + (trailingSlash ? "/" : "");
     // https://github.com/hms-dbmi/viv/issues/756
     if (p.startsWith("/")) return new URL(p, window.location.href).href;
     return p;
