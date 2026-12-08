@@ -5,26 +5,49 @@
 // styles in cascade order: tokens, the canvas and its cards, then each part (each imports its own), the frame last
 import "./theme.css";
 import "@/react/layout/layout.css";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+    lazy,
+    type ReactNode,
+    Suspense,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { workspacePreviewSetting } from "@/lib/browserSettings";
 import CardHeader from "@/react/chartCard/CardHeader";
 import ChartHost from "@/react/chartCard/ChartHost";
 import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
 import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
+import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
 import ToolRail from "./shell/ToolRail";
 import type { WorkspaceRuntime } from "./types";
 import { useFullscreen } from "./useFullscreen";
-import { WorkspaceSession } from "./WorkspaceSession";
+import { type LayoutMode, WorkspaceSession } from "./WorkspaceSession";
 import "./workspace.css";
 
 /** At least this wide, the grid keeps its 12 columns beside the inspector; below, the inspector lies over it. */
 const INSPECTOR_DOCKS = "(min-width: 1360px)";
+/** Below this canvas width the grid is not editable, and a tiling is shown as a stack (`colsFor`). */
+const TILES_MIN_WIDTH = 960;
+// dockview comes only with a view that is tiled
+const Tiles = lazy(() => import("@/react/layout/Tiles"));
 
-export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
+type Props = {
+    runtime: WorkspaceRuntime;
+    /** the host app's own actions, before the menus and at the end of the app bar */
+    appStart?: ReactNode;
+    appEnd?: ReactNode;
+};
+
+export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const [session] = useState(() => new WorkspaceSession(runtime.snapshot()));
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const [measurement, setMeasurement] = useState<Measurement>();
@@ -32,6 +55,7 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
     const [theme, setTheme] = useState(runtime.getTheme());
     const [columns, setColumns] = useState(12);
     const canvasRef = useRef<HTMLElement>(null);
+    const [canvasWidth, setCanvasWidth] = useState(0);
     const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia(INSPECTOR_DOCKS).matches);
     const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chart");
     const openInspector = (tab: InspectorTab) => {
@@ -44,6 +68,15 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
         const onChange = () => setInspectorOpen(docks.matches);
         docks.addEventListener("change", onChange);
         return () => docks.removeEventListener("change", onChange);
+    }, []);
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const observer = new ResizeObserver(() => setCanvasWidth(canvas.clientWidth));
+        observer.observe(canvas);
+        setCanvasWidth(canvas.clientWidth);
+        return () => observer.disconnect();
     }, []);
 
     const reveal = useCallback((chartId: string) => {
@@ -62,6 +95,8 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                         return session.replaceView(runtime.snapshot());
                     case "view-failed":
                         return session.failViewChange(event.viewId);
+                    case "views-changed":
+                        return session.updateViews(event.viewId, event.availableViews);
                     case "data-changed":
                         return session.updateDataSources(runtime.dataSourceSummaries());
                     case "chart-changed":
@@ -77,6 +112,8 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
         [runtime, session, reveal],
     );
 
+    const setTiling = useCallback((tiling: Tiling | undefined) => session.setTiling(tiling), [session]);
+    const selectChart = useCallback((chartId: string) => session.selectChart(chartId), [session]);
     const selectedId = snapshot.selectedChartIds[0] ?? "";
     const fullscreen = useFullscreen();
     // full screen shows the selected chart, so picking another in the inspector shows that one
@@ -97,29 +134,61 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
     const toggleHidden = (chartId: string) => {
         if (snapshot.hiddenCharts.has(chartId) || runtime.canHide(chartId)) session.toggleHidden(chartId);
     };
-    const renderChart = (chartId: string) => {
+    const tiled = snapshot.mode === "tiling";
+    // a tiling on a narrow canvas is shown by the grid, one chart above another, and is not edited there
+    const stacked = tiled && canvasWidth > 0 && canvasWidth < TILES_MIN_WIDTH;
+    const renderHeader = (chartId: string) => {
         const chart = snapshot.charts.find(({ id }) => id === chartId);
         return (
-            <>
-                {chart && (
-                    <CardHeader
-                        chart={chart}
-                        runtime={runtime}
-                        locked={snapshot.lockedChartIds.has(chartId)}
-                        fullscreen={fullId === chartId}
-                        onToggleLock={() => session.toggleLock(chartId)}
-                        onToggleFullscreen={() => toggleFullscreen(chartId)}
-                        onOpenSettings={() => {
-                            session.selectChart(chartId);
-                            openInspector("chart");
-                        }}
-                        onHide={() => toggleHidden(chartId)}
-                    />
-                )}
-                <ChartHost runtime={runtime} chartId={chartId} />
-            </>
+            chart && (
+                <CardHeader
+                    chart={chart}
+                    runtime={runtime}
+                    locked={!tiled && snapshot.lockedChartIds.has(chartId)}
+                    fullscreen={fullId === chartId}
+                    onToggleLock={tiled ? undefined : () => session.toggleLock(chartId)}
+                    onToggleFullscreen={() => toggleFullscreen(chartId)}
+                    onOpenSettings={() => {
+                        session.selectChart(chartId);
+                        openInspector("chart");
+                    }}
+                    onHide={() => toggleHidden(chartId)}
+                />
+            )
         );
     };
+    const renderBody = (chartId: string) => <ChartHost runtime={runtime} chartId={chartId} />;
+    const renderChart = (chartId: string) => (
+        <>
+            {renderHeader(chartId)}
+            {renderBody(chartId)}
+        </>
+    );
+    // the grid reports its columns whenever it is shown, so switching mode leaves them to it
+    const setMode = (mode: LayoutMode) => session.setMode(mode);
+    const shownCharts = snapshot.charts.filter(({ id }) => !snapshot.hiddenCharts.has(id));
+    const panelsKey = JSON.stringify(shownCharts.map(({ id, title }) => [id, title]));
+    // a new list only when the charts shown or their titles change, which dockview is then given
+    // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by value, not by the list's identity
+    const tilePanels = useMemo(() => shownCharts.map(({ id, title }) => ({ id, title })), [panelsKey]);
+    // a view is first tiled when it is first shown tiled, as tiles or, on a narrow canvas, as a stack
+    const needsTiling = tiled && snapshot.status === "ready" && !snapshot.tiling && tilePanels.length > 0;
+    useLayoutEffect(() => {
+        const canvas = canvasRef.current;
+        if (!needsTiling || !canvas) return;
+        const { width, height } = { width: canvas.clientWidth, height: canvas.clientHeight };
+        session.setTiling(
+            firstTiling(
+                snapshot.panes,
+                tilePanels.map(({ id }) => id),
+                { width, height },
+            ),
+        );
+    }, [needsTiling, snapshot.panes, tilePanels, session]);
+    const stackLayout = useMemo(
+        () => (stacked && snapshot.tiling ? stackedLayout(tileIds(snapshot.tiling.root), snapshot.layout) : undefined),
+        [stacked, snapshot.tiling, snapshot.layout],
+    );
     const pickChart = (chartId: string) => {
         if (snapshot.hiddenCharts.has(chartId)) session.toggleHidden(chartId);
         else session.selectChart(chartId);
@@ -146,7 +215,22 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
             name: "File",
             items: [
                 ...(runtime.editable
-                    ? [{ label: "Upload data…", disabled: loading, run: () => void runtime.openUpload() }]
+                    ? [
+                          // saving keeps the charts and their settings, in the old layout: the workspace's arrangement has no saved form yet
+                          { label: "Save view (old layout)", disabled: loading, run: () => void runtime.saveView() },
+                          { label: "Save view as… (old layout)", disabled: loading, run: () => runtime.saveViewAs() },
+                          ...(runtime.hasViews
+                              ? [
+                                    {
+                                        label: "Delete view…",
+                                        disabled: loading,
+                                        danger: true,
+                                        run: () => runtime.deleteView(),
+                                    },
+                                ]
+                              : []),
+                          { label: "Upload data…", disabled: loading, run: () => void runtime.openUpload() },
+                      ]
                     : []),
                 { label: "Copy view as JSON", disabled: loading, run: copyJson },
                 { label: "Leave preview", run: leavePreview },
@@ -177,12 +261,24 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                     disabled: noChart,
                     run: () => toggleFullscreen(selectedId),
                 },
-                {
-                    label: "Lock chart position",
-                    checked: snapshot.lockedChartIds.has(selectedId),
-                    disabled: noChart,
-                    run: () => session.toggleLock(selectedId),
-                },
+                { label: "Grid layout", checked: !tiled, disabled: loading, run: () => setMode("grid") },
+                { label: "Tiling layout", checked: tiled, disabled: loading, run: () => setMode("tiling") },
+                ...(tiled
+                    ? [
+                          {
+                              label: "Re-tile from the original view",
+                              disabled: loading || stacked,
+                              run: () => session.setTiling(undefined),
+                          },
+                      ]
+                    : [
+                          {
+                              label: "Lock chart position",
+                              checked: snapshot.lockedChartIds.has(selectedId),
+                              disabled: noChart,
+                              run: () => session.toggleLock(selectedId),
+                          },
+                      ]),
                 {
                     label: "Hide chart",
                     disabled: noChart,
@@ -219,6 +315,7 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
             data-workspace-generation={snapshot.generation}
         >
             <header className="workspace-appbar">
+                {appStart}
                 <div className="workspace-brand">
                     <span className="workspace-prototype-mark">Workspace preview</span>
                     <strong>{projectTitle}</strong>
@@ -248,11 +345,13 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                 <button type="button" className="workspace-button" onClick={leavePreview}>
                     Leave preview
                 </button>
+                {appEnd}
             </header>
 
             <SelectionToolbar
                 chart={selectedChart}
                 runtime={runtime}
+                loading={loading}
                 inspectorOpen={inspectorOpen}
                 onOpenSettings={() => openInspector("chart")}
                 onToggleInspector={() => setInspectorOpen(!inspectorOpen)}
@@ -280,6 +379,27 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                         <div className="workspace-loading" role="status">
                             Loading view…
                         </div>
+                    ) : tiled && !stacked ? (
+                        <Suspense
+                            fallback={
+                                <div className="workspace-loading" role="status">
+                                    Loading tiling…
+                                </div>
+                            }
+                        >
+                            <Tiles
+                                key={`${snapshot.viewId}-${snapshot.generation}`}
+                                charts={tilePanels}
+                                tiling={snapshot.tiling}
+                                onTilingChange={setTiling}
+                                renderHeader={renderHeader}
+                                renderBody={renderBody}
+                                selectedChartId={snapshot.selectedChartIds[0]}
+                                onSelectChart={selectChart}
+                                fullId={fullId}
+                                onMeasured={setMeasurement}
+                            />
+                        </Suspense>
                     ) : (
                         <Grid
                             key={`${snapshot.viewId}-${snapshot.generation}`}
@@ -288,13 +408,13 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                                 title: chart.title,
                                 dsName: chart.dataSource,
                             }))}
-                            layout={snapshot.layout}
-                            lockedIds={snapshot.lockedChartIds}
+                            layout={stackLayout ?? snapshot.layout}
+                            lockedIds={stackLayout ? undefined : snapshot.lockedChartIds}
                             fullId={fullId}
                             selectedChartId={snapshot.selectedChartIds[0]}
                             onSelectChart={(chartId) => session.selectChart(chartId)}
                             onColumnsChange={setColumns}
-                            onLayoutChange={(layout) => session.setLayout(layout)}
+                            onLayoutChange={(layout) => !stackLayout && session.setLayout(layout)}
                             onMeasured={setMeasurement}
                             renderChart={renderChart}
                         />
@@ -303,18 +423,26 @@ export default function Workspace({ runtime }: { runtime: WorkspaceRuntime }) {
                 {inspectorOpen && (
                     <Inspector
                         runtime={runtime}
-                        state={snapshot}
+                        state={
+                            tiled && snapshot.tiling ? { ...snapshot, order: tileIds(snapshot.tiling.root) } : snapshot
+                        }
                         tab={inspectorTab}
                         onTab={setInspectorTab}
                         onClose={() => setInspectorOpen(false)}
                         onPick={pickChart}
                         onToggleHidden={toggleHidden}
-                        onToggleLock={(chartId) => session.toggleLock(chartId)}
+                        onToggleLock={tiled ? undefined : (chartId) => session.toggleLock(chartId)}
                     />
                 )}
             </div>
 
-            <StatusBar runtime={runtime} snapshot={snapshot} columns={columns} />
+            <StatusBar
+                runtime={runtime}
+                snapshot={snapshot}
+                columns={columns}
+                stacked={stacked}
+                onModeChange={setMode}
+            />
         </div>
     );
 }

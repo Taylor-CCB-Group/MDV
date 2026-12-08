@@ -20,8 +20,8 @@ has_auth_dependencies = all(
 )
 
 if not has_backend_dependencies:
-    collect_ignore.append("mdvtools/dbutils/test")
-    collect_ignore_glob.append("mdvtools/dbutils/test/**/*.py")
+    collect_ignore.append("mdvtools/dbutils/tests")
+    collect_ignore_glob.append("mdvtools/dbutils/tests/**/*.py")
 
 if not (has_backend_dependencies and has_auth_dependencies):
     collect_ignore.append("mdvtools/auth/tests")

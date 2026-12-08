@@ -3,21 +3,34 @@ import { CopyIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "luc
 import { useState } from "react";
 import { chartIcon } from "@/react/chartCard/chartIcon";
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
+import type { WorkspaceRuntime } from "../types";
+import AddChartButton from "./AddChartButton";
 import "./shell.css";
 
 type Props = {
     chart?: ChartSummary;
-    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart">;
+    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart"> &
+        Pick<WorkspaceRuntime, "chartSources" | "openAddChart">;
+    loading: boolean;
     inspectorOpen: boolean;
     onOpenSettings: () => void;
     onToggleInspector: () => void;
 };
 
-export default function SelectionToolbar({ chart, runtime, inspectorOpen, onOpenSettings, onToggleInspector }: Props) {
+export default function SelectionToolbar({
+    chart,
+    runtime,
+    loading,
+    inspectorOpen,
+    onOpenSettings,
+    onToggleInspector,
+}: Props) {
     const [duplicating, setDuplicating] = useState(false);
     const Icon = chart && chartIcon(chart.type);
     return (
-        <div className="workspace-toolbar" role="toolbar" aria-label="Selected chart">
+        <div className="workspace-toolbar" role="toolbar" aria-label="Toolbar">
+            <AddChartButton runtime={runtime} disabled={loading} />
+            <span className="workspace-toolbar-sep" />
             {chart && Icon ? (
                 <>
                     <Icon className="workspace-card-type" aria-hidden="true" />

@@ -68,6 +68,7 @@ export const EXAMPLE_PREVIEW_SOURCE: ChartArrayPreviewSource = {
     innerWidth: 800,
     innerHeight: 600,
     sizing: CHART_ARRAY_LAYOUT_DEFAULT_SIZING,
+    scrollbarWidth: 0,
     cellCount: undefined,
 };
 

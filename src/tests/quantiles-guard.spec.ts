@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 /**
- * Tests for the guard logic used in HeatMap.js and MultiBoxPlot.js
+ * Tests for the guard logic used in HeatMap.js
  * to safely access col.quantiles[q][0] and col.quantiles[q][1]
  *
  * The guard pattern is:
@@ -15,7 +15,7 @@ import { describe, expect, test } from "vitest";
  */
 
 describe("Quantiles guard pattern", () => {
-    // Helper function that mimics the guard pattern used in HeatMap.js and MultiBoxPlot.js
+    // Helper function that mimics the guard pattern used in HeatMap.js
     function getQuantileWithGuard(q: string | null | undefined, col: { quantiles?: any }) {
         const quantile = q && col.quantiles && col.quantiles !== "NA" && col.quantiles[q];
         return quantile;
@@ -99,7 +99,7 @@ describe("Quantiles guard pattern", () => {
 });
 
 describe("Fallback to min/max behavior", () => {
-    // Mimics the complete pattern used in HeatMap.js and MultiBoxPlot.js
+    // Mimics the complete pattern used in HeatMap.js
     function getScaleValues(
         q: string | null | undefined,
         col: { quantiles?: any },

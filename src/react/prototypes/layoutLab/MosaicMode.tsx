@@ -8,7 +8,7 @@ import { useRef, useState } from "react";
 import { Mosaic, type MosaicChangeMeta, type MosaicNode, MosaicWindow } from "react-mosaic-component";
 import "react-mosaic-component/react-mosaic-component.css";
 import type { Measurement } from "@/react/layout/gestures";
-import { MIN_TILE, type Tile, type Tiling } from "@/react/layout/tiling";
+import { isTileSplit, MIN_TILE, type Tile, type Tiling, tileIds } from "@/react/layout/tiling";
 import ChartHost from "./ChartHost";
 import type { LabChart } from "./labShared";
 import TilingFrame, { loadTiling, saveTiling, startGesture } from "./TilingFrame";
@@ -16,9 +16,10 @@ import type { TilingProps } from "./TilingMode";
 
 type Tree = MosaicNode<string> | null;
 
+// the lab's first tilings have no tabs
 const toMosaic = (tile: Tile): MosaicNode<string> =>
-    typeof tile === "string"
-        ? tile
+    !isTileSplit(tile)
+        ? tileIds(tile)[0]
         : {
               type: "split",
               direction: tile.split,

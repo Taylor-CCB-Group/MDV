@@ -1,6 +1,6 @@
 import type { DataSourceSummary } from "@/react/inspector/types";
 import type { WorkspaceRuntime } from "../types";
-import type { WorkspaceSnapshot } from "../WorkspaceSession";
+import type { LayoutMode, WorkspaceSnapshot } from "../WorkspaceSession";
 import ViewTabs from "./ViewTabs";
 import "./shell.css";
 
@@ -32,25 +32,58 @@ function DataSourcesMenu({ dataSources }: { dataSources: readonly DataSourceSumm
     );
 }
 
-/** The view's tabs, the grid's columns, data sources and how many charts there are. */
+const MODES: { mode: LayoutMode; label: string; title: string }[] = [
+    { mode: "grid", label: "Grid", title: "Lay the view out on a 12-column grid" },
+    { mode: "tiling", label: "Tiling", title: "Tile the view's charts to fill the canvas" },
+];
+
+/** The view's tabs, its layout mode, data sources and how many charts there are. */
 export default function StatusBar({
     runtime,
     snapshot,
     columns,
+    stacked,
+    onModeChange,
 }: {
-    runtime: Pick<WorkspaceRuntime, "openView" | "addView">;
+    runtime: Pick<WorkspaceRuntime, "openView" | "addView" | "openGallery">;
     snapshot: WorkspaceSnapshot;
     columns: number;
+    /** a tiling too narrow to show as tiles, shown one chart above another */
+    stacked: boolean;
+    onModeChange: (mode: LayoutMode) => void;
 }) {
+    const loading = snapshot.status !== "ready";
     return (
         <footer className="workspace-statusbar">
             <ViewTabs runtime={runtime} snapshot={snapshot} />
-            <span className="workspace-layout-status">{columns}-column grid</span>
-            <DataSourcesMenu dataSources={snapshot.dataSources} />
-            <span className="workspace-count">
-                {snapshot.charts.length} charts
-                {snapshot.hiddenCharts.size > 0 && ` · ${snapshot.hiddenCharts.size} hidden`}
-            </span>
+            <div className="workspace-status-info">
+                <fieldset className="workspace-mode-switch" aria-label="Layout">
+                    {MODES.map(({ mode, label, title }) => (
+                        <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={snapshot.mode === mode}
+                            title={title}
+                            disabled={loading}
+                            onClick={() => onModeChange(mode)}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </fieldset>
+                <span className="workspace-layout-status" role="status">
+                    {snapshot.mode === "grid"
+                        ? `${columns}-column grid`
+                        : stacked
+                          ? "Stacked: widen the window to edit tiles"
+                          : "Tiled"}
+                </span>
+                <DataSourcesMenu dataSources={snapshot.dataSources} />
+                <span className="workspace-count">
+                    {snapshot.charts.length} charts
+                    {snapshot.hiddenCharts.size > 0 && ` · ${snapshot.hiddenCharts.size} hidden`}
+                </span>
+            </div>
         </footer>
     );
 }

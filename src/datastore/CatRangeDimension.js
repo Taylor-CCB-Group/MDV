@@ -35,21 +35,6 @@ class CatRangeDimension extends RangeDimension {
         ]);
     }
 
-    getMultiBoxPlotData(callback, columns, config = {}) {
-        const cIndex = this.parent.columnIndex;
-        const t = performance.now();
-        const buffs = columns.map((x) => [cIndex[x].buffer, c.Index[x].datatype]);
-        config.analysis = "multi";
-        config.cat = this.parent.getColumnValues(columns[0]).indexOf(config.category);
-
-        const action = (e) => {
-            console.log(`calculate multiboxplot cols:${columns.length} time: ${performance.now() - t}`);
-            callback(e.data);
-        };
-        this.worker.onmessage = action;
-        this.worker.postMessage([this.filterBuffer, this.parent.filterBuffer, buffs.slice(1), buffs[0], config]);
-    }
-
     getBoxPlotData(callback, columns, config = {}) {
         const t = performance.now();
         const cat = this.parent.columnIndex[columns[0]];

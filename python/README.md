@@ -206,7 +206,7 @@ MDV supports user-provided configuration for extensions via a JSON file specifie
 
 ### Running Tests
 
-To run the standard test suite (excluding performance tests):
+To run the standard test suite, including the backend and auth tests (not performance tests):
 
 ```bash
 make test

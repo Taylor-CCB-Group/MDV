@@ -1,5 +1,4 @@
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
-import type { ReactNode } from "react";
 import type { DatasourceSummary, TiffSummary, UploadErrorPayload } from "@/utils/file_upload/fileUploadTypes";
 import DebugErrorComponent from "../DebugErrorComponent";
 import {
@@ -101,7 +100,6 @@ export function TabularReviewView({
     isDatasourceDisabled,
     onUpload,
     onCancel,
-    columnPreview,
 }: {
     datasourceName: string;
     datasourceSummary: DatasourceSummary;
@@ -109,7 +107,6 @@ export function TabularReviewView({
     isDatasourceDisabled: boolean;
     onUpload: () => void;
     onCancel: () => void;
-    columnPreview?: ReactNode;
 }) {
     return (
         <>
@@ -137,7 +134,6 @@ export function TabularReviewView({
                     <strong>{"File size"}</strong> {datasourceSummary.fileSize} MB
                 </FileSummaryText>
             </FileSummary>
-            {columnPreview}
             <div className="flex justify-center items-center gap-6 mt-4">
                 <Button marginTop="mt-1" onClick={onUpload}>
                     {"Upload"}
@@ -156,7 +152,6 @@ export function TiffReviewView({
     onToggleView,
     onUpload,
     onCancel,
-    datasourceDropdown,
 }: {
     tiffSummary: TiffSummary;
     tiffMetadata: unknown;
@@ -165,7 +160,6 @@ export function TiffReviewView({
     onToggleView: () => void;
     onUpload: () => void;
     onCancel: () => void;
-    datasourceDropdown?: ReactNode;
 }) {
     return (
         <div className="h-full w-full flex">
@@ -180,7 +174,6 @@ export function TiffReviewView({
                             <FileSummaryText>
                                 <strong>{"File size:"}</strong> {tiffSummary.fileSize} MB
                             </FileSummaryText>
-                            {datasourceDropdown}
                         </FileSummary>
                     </div>
                 </div>
@@ -189,33 +182,11 @@ export function TiffReviewView({
                         <FileSummaryText>
                             <strong>Image Preview:</strong>
                         </FileSummaryText>
-                        {/* <TiffVisualization
-                            metadata={
-                                tiffMetadata
-                            }
-                            file={
-                                selectedFile
-                            }
-                        /> */}
                     </div>
                 </div>
             </div>
             <div className="w-2/3">
-                <div className="flex items-start justify-start h-[70%] min-h-[420px]">
-                    {/* {showMetadata ? (
-                        <TiffMetadataTable
-                            metadata={
-                                tiffMetadata
-                            }
-                        />
-                    ) : (
-                        <TiffPreview
-                            metadata={
-                                tiffMetadata
-                            }
-                        />
-                    )} */}
-                </div>
+                <div className="flex items-start justify-start h-[70%] min-h-[420px]"></div>
                 <div className="flex justify-between items-center ml-4 mr-2 mt-12">
                     <Button color="gray" size="px-6 py-2.5" marginTop="mt-1" onClick={onToggleView}>
                         {showMetadata ? "View Metadata as XML" : "View Metadata as Table"}
@@ -259,10 +230,6 @@ export function H5ReviewView({
                     <strong>File size:</strong> {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
                 </FileSummaryText>
             </FileSummary>
-
-            {/*<H5MetadataPreview
-                metadata={h5Metadata}
-            /> */}
 
             <div className="flex justify-center items-center gap-6 mt-4">
                 <Button marginTop="mt-1" onClick={onUpload}>

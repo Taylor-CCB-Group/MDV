@@ -49,11 +49,19 @@ export function useChartArrayLayoutGeometry(
             const scrollRoot = root?.parentElement;
             if (!root || !scrollRoot) return;
 
-            const { innerWidth, innerHeight, sizing } = measureChartArrayArea(root, scrollRoot);
+            const { innerWidth, innerHeight, sizing, scrollbarWidth } = measureChartArrayArea(root, scrollRoot);
             // the chart's own window: a popped-out chart may be on a screen of another density
             const pixelRatio = root.ownerDocument.defaultView?.devicePixelRatio ?? 1;
             const options = { columns, aspect_ratio, min_size, gap };
-            const choice = arrangeChartArray(cellCount, innerWidth, innerHeight, pixelRatio, sizing, options);
+            const choice = arrangeChartArray(
+                cellCount,
+                innerWidth,
+                innerHeight,
+                pixelRatio,
+                sizing,
+                options,
+                scrollbarWidth,
+            );
             const { cellSize } = choice;
             setGeometry((previous) =>
                 previous.gridColumns === choice.columns &&

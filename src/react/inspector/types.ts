@@ -30,4 +30,6 @@ export type InspectorState = {
     selectedChartIds: readonly string[];
     lockedChartIds: ReadonlySet<string>;
     hiddenCharts: ReadonlyMap<string, Rect>;
+    /** the shown charts in order where they are not on the grid, such as when tiled */
+    order?: readonly string[];
 };

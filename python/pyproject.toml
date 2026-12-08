@@ -175,7 +175,7 @@ markers = [
     "integration: marks tests as integration tests"
 ]
 
-testpaths = ["mdvtools/tests"]
+testpaths = ["mdvtools/tests", "mdvtools/dbutils/tests", "mdvtools/auth/tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]

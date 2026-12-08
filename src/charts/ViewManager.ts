@@ -58,6 +58,13 @@ class ViewManager {
     @observable accessor all_views: string[];
     @observable accessor lastSavedState: State;
     @observable accessor showGallery = false;
+    /**
+     * Opens views in place of `checkAndChangeView` while something other than the panes shows them
+     * (the workspace preview), so that it knows when one loads or fails. Unset, views open as usual.
+     */
+    viewOpener?: (view: string) => void;
+    /** Told of each rename, so that whatever `viewOpener` opens views through knows the view shown by its new name. */
+    onViewRenamed?: (oldName: string, newName: string) => void;
     private cm: ChartManager;
     /** The alert that the charts converted as a view loads share, and how many it has counted. */
     private legacyConversionAlert?: { id: string; count: number };
@@ -212,6 +219,12 @@ class ViewManager {
         // } else {
         this.cm.showAddViewDialog();
         // }
+    }
+
+    /** Opens a view chosen by the user, through `viewOpener` if one is set. */
+    openView(view: string) {
+        if (this.viewOpener) this.viewOpener(view);
+        else void this.checkAndChangeView(view);
     }
 
     // Check for any unsaved changes and change view
@@ -425,7 +438,9 @@ class ViewManager {
                 // set current view to initial view
                 const nextView = updatedViews[0];
                 this.setView(nextView);
-                this.checkAndChangeView(nextView, true);
+                // the view is already deleted, so loading the next one again after a failure deletes nothing
+                if (this.viewOpener) this.viewOpener(nextView);
+                else this.checkAndChangeView(nextView, true);
             } else {
                 // no other views exist
                 this.cm.removeAllCharts();
@@ -479,6 +494,7 @@ class ViewManager {
             if (this.current_view === oldName) {
                 this.setView(newName);
             }
+            this.onViewRenamed?.(oldName, newName);
         } catch (error) {
             console.error("error renaming view", error);
             throw error;

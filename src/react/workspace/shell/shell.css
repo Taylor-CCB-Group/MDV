@@ -18,15 +18,29 @@
     height: 40px;
     padding: 0 8px 0 6px;
     border-top: 1px solid var(--lab-border);
-    font-size: 11px;
+    font-size: 12px;
+}
+/* the layout and data summary, set apart from the view tabs */
+.workspace-status-info {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    flex: none;
+    gap: 8px;
+    margin-right: -8px;
+    padding: 0 10px 0 12px;
+    border-left: 1px solid var(--lab-border);
+    background: var(--lab-canvas);
 }
 .workspace-brand {
     display: flex;
     align-items: center;
     gap: 9px;
     min-width: 0;
+    overflow: hidden;
 }
 .workspace-brand strong {
+    min-width: 0;
     overflow: hidden;
     max-width: 280px;
     text-overflow: ellipsis;
@@ -193,11 +207,15 @@
     padding: 0 16px;
     border: 0;
     border-top: 2px solid transparent;
+    border-right: 1px solid var(--lab-border);
     border-radius: 0;
     background: transparent;
     color: var(--lab-muted);
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+.workspace-viewtab-strip button:first-child {
+    border-left: 1px solid var(--lab-border);
 }
 .workspace-viewtab-strip button:hover {
     background: var(--lab-accent-soft);
@@ -398,4 +416,61 @@
     .workspace-toolbar button span {
         display: none;
     }
+}
+/* ---------- layout mode switch ---------- */
+.workspace-mode-switch {
+    display: inline-flex;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    flex: none;
+    border: 1px solid var(--lab-border);
+    border-radius: 6px;
+    overflow: hidden;
+}
+.workspace-mode-switch button {
+    padding: 1px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--lab-muted);
+    font: inherit;
+    cursor: pointer;
+}
+.workspace-mode-switch button + button {
+    border-left: 1px solid var(--lab-border);
+}
+.workspace-mode-switch button[aria-pressed="true"] {
+    background: var(--lab-accent-soft);
+    color: var(--lab-accent);
+}
+.workspace-mode-switch button:disabled {
+    cursor: default;
+}
+/* ---------- the host app's actions ---------- */
+.workspace-app-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    color: var(--lab-fg);
+}
+.workspace-permission {
+    display: inline-flex;
+    margin: 0 6px;
+    color: var(--lab-muted);
+}
+/* the toolbar's one primary action, as in the prototype */
+.workspace-toolbar button.workspace-primary-button {
+    padding: 0 10px;
+    border: 1px solid var(--lab-accent);
+    border-radius: 8px;
+    background: var(--lab-accent);
+    color: var(--lab-accent-fg);
+    font-weight: 500;
+}
+.workspace-toolbar button.workspace-primary-button:hover {
+    background: var(--lab-accent-strong);
+}
+.workspace-toolbar button.workspace-primary-button:disabled {
+    cursor: default;
 }
