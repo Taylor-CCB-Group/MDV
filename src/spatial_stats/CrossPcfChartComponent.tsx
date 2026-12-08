@@ -14,11 +14,13 @@ import { defaultDomainSourceRef, resolveDomainSourceRef } from "./domainSourceRe
 import { labelGutter, panelLayout } from "./layout";
 import { continuePaint, type PaintMode, removePair, resolvePairs, startPaint } from "./pairSelection";
 import { addBin, clampBins, moveBin, type RBin, rColour, removeBin, toSelection } from "./rBins";
+import { useFollowLegacyInteractions } from "./useFollowLegacyInteractions";
 
 export const CrossPcfChartComponent = observer(() => {
     const config = useConfig<CrossPcfConfig>();
     const dataStore = useDataStore();
     const [width, height] = useChartSize();
+    useFollowLegacyInteractions(config);
 
     // Reading the source here (inside `observer`) tracks the other chart's selection and the gate map.
     const env = domainSourceEnv(dataStore);
