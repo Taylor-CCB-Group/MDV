@@ -7,10 +7,98 @@ export type RBin = number | "mean";
 export const R_COLOURS = ["#ffc800", "#5fd3ff", "#ff7ad9", "#a8ff5f", "#ffffff"];
 export const rColour = (index: number) => R_COLOURS[index % R_COLOURS.length];
 
-/** The configured r's, migrating a chart saved with the single `r_bin` of earlier versions. */
-export function rBinsFrom(c: { r_bins?: readonly RBin[]; r_bin?: RBin }): RBin[] {
-    if (c.r_bins && c.r_bins.length > 0) return [...c.r_bins];
-    return c.r_bin !== undefined ? [c.r_bin] : ["mean"];
+/**
+ * One r the chart shows, as configured: a distance in the analysis frame's unit (the centre of the
+ * bin it was picked as), or the mean over all bins. Distances, not bin indices, so changing the bins
+ * (their width, r max) never moves an r: it shows in whichever bin now holds it, and over any
+ * sequence of edits it comes back to the bin it was picked as.
+ */
+export type RAt = number | "mean";
+
+/** The most bins a chart computes. */
+export const MAX_BINS = 200;
+
+/** The bins a computation uses: count, outer edge and width. */
+export type BinGrid = { nBins: number; rMax: number; width: number };
+
+/** `n` bins of `width`, without float dust (3 × 0.1 is 0.30000000000000004). */
+function wholeBins(width: number, n: number) {
+    return Number((width * n).toPrecision(12));
+}
+
+/**
+ * The bins a config asks for: whole bins of `r_bin_width`, as many as reach nearest `r_max`. Both
+ * stay as set, so stepping either never changes the other. Past `MAX_BINS` the width gives way: that
+ * many bins up to `r_max`.
+ */
+export function binGrid(c: { r_max: number; r_bin_width: number }): BinGrid {
+    const wanted = c.r_max > 0 && c.r_bin_width > 0 ? Math.max(1, Math.round(c.r_max / c.r_bin_width)) : 1;
+    if (wanted > MAX_BINS) return { nBins: MAX_BINS, rMax: c.r_max, width: c.r_max / MAX_BINS };
+    return { nBins: wanted, rMax: wholeBins(c.r_bin_width, wanted), width: c.r_bin_width };
+}
+
+/** The bin holding distance `r` (the lower one on an edge), within `nBins`. */
+export function binOf(r: number, width: number, nBins: number) {
+    return Math.min(nBins - 1, Math.max(0, Math.ceil(r / width - 1e-9) - 1));
+}
+
+/** The distance an r picked as bin `k` is stored as: the bin's centre. */
+export function binCentre(k: number, width: number) {
+    return Number(((k + 0.5) * width).toPrecision(12));
+}
+
+/**
+ * The configured r's as bins of a grid, one entry per bin, with the config entries each stands
+ * for: after a widening, two r's can share a bin, and show (and are removed) as one.
+ */
+export function shownBins(rAt: readonly RAt[], width: number, nBins: number): { bins: RBin[]; entries: number[][] } {
+    const bins: RBin[] = [];
+    const entries: number[][] = [];
+    rAt.forEach((r, i) => {
+        const b: RBin = r === "mean" ? "mean" : binOf(r, width, nBins);
+        const j = bins.indexOf(b);
+        if (j < 0) {
+            bins.push(b);
+            entries.push([i]);
+        } else entries[j].push(i);
+    });
+    return { bins, entries };
+}
+
+type Shown = ReturnType<typeof shownBins>;
+
+/** Move shown r `index` to bin `k`, unless another r shows there (so bands and matrices stay one
+ *  per r). Only that r's config entries change. */
+export function moveRAt(rAt: readonly RAt[], shown: Shown, index: number, k: number, width: number): RAt[] {
+    const entries = shown.entries[index];
+    if (!entries || shown.bins.some((b, i) => b === k && i !== index)) return [...rAt];
+    const [first] = entries;
+    return rAt.flatMap((r, i) => (i === first ? [binCentre(k, width)] : entries.includes(i) ? [] : [r]));
+}
+
+/** The configured r's plus bin `b`, unless an r already shows there. */
+export function addRAt(rAt: readonly RAt[], shown: Shown, b: RBin, width: number): RAt[] {
+    if (shown.bins.includes(b)) return [...rAt];
+    return [...rAt, b === "mean" ? "mean" : binCentre(b, width)];
+}
+
+/** Without shown r `index` (every config entry it stands for); the last one stays, so there is
+ *  always a matrix. */
+export function removeRAt(rAt: readonly RAt[], shown: Shown, index: number): RAt[] {
+    const entries = shown.entries[index];
+    if (shown.bins.length <= 1 || !entries) return [...rAt];
+    return rAt.filter((_, i) => !entries.includes(i));
+}
+
+/**
+ * The configured r's, migrating earlier versions: bin indices (`r_bins`, before that one `r_bin`)
+ * become the centres of those bins, at the width they were saved with.
+ */
+export function rAtFrom(c: { r_at?: readonly RAt[]; r_bins?: readonly RBin[]; r_bin?: RBin }, width: number): RAt[] {
+    if (c.r_at && c.r_at.length > 0) return [...c.r_at];
+    const bins: readonly RBin[] =
+        c.r_bins && c.r_bins.length > 0 ? c.r_bins : c.r_bin !== undefined ? [c.r_bin] : ["mean"];
+    return bins.map((b) => (b === "mean" ? b : binCentre(b, width)));
 }
 
 /** Decimals that show multiples of `width` exactly, or two past its first significant digit when
@@ -50,88 +138,6 @@ export function nearestBin(bins: readonly RBin[], k: number): number {
         }
     });
     return best;
-}
-
-/** Move r `index` to bin `k` — unless another r is already there, so indices into `bins` (bands,
- *  matrices) stay one-to-one with distinct r's. */
-export function moveBin(bins: readonly RBin[], index: number, k: number): RBin[] {
-    if (bins.some((b, i) => b === k && i !== index)) return [...bins];
-    return bins.map((b, i) => (i === index ? k : b));
-}
-
-/** `bins` plus `b`, unless it is already there. */
-export function addBin(bins: readonly RBin[], b: RBin): RBin[] {
-    return bins.includes(b) ? [...bins] : [...bins, b];
-}
-
-/** `bins` without entry `index`; the last one stays, so there is always a matrix. */
-export function removeBin(bins: readonly RBin[], index: number): RBin[] {
-    return bins.length <= 1 ? [...bins] : bins.filter((_, i) => i !== index);
-}
-
-/** Clamp numeric r's to a (possibly reduced) bin count, dropping duplicates that creates. */
-export function clampBins(bins: readonly RBin[], nBins: number): RBin[] {
-    const out: RBin[] = [];
-    for (const b of bins) {
-        const c = b === "mean" ? b : Math.min(b, nBins - 1);
-        if (!out.includes(c)) out.push(c);
-    }
-    return out;
-}
-
-/** Bins of about `width` up to `rMax`: at least one, at most 200. */
-export function binCount(rMax: number, width: number) {
-    if (!(width > 0) || !(rMax > 0)) return 1;
-    return Math.min(200, Math.max(1, Math.round(rMax / width)));
-}
-
-/**
- * New r max and bin count: each chosen r moves to the bin holding its centre (the lower one on a
- * tie), so 20–25 µm becomes 20–30 µm when the bins widen to 10 µm, rather than whatever bin has its
- * old index. By centre, not start: a small change of width (r max stepped with the spinner) leaves
- * every r where it is, where starts would round down a bin at a time.
- */
-export function setBins(c: BinsConfig, rMax: number, n: number) {
-    const was = c.r_max / c.n_bins;
-    const width = rMax / n;
-    const moved = c.r_bins.map((b) =>
-        b === "mean" ? b : Math.max(0, Math.ceil(((b + 0.5) * was) / width - 1e-9) - 1),
-    );
-    c.r_max = rMax;
-    c.n_bins = n;
-    c.r_bins = clampBins(moved, n);
-}
-
-/** `n` bins of `width`, without float dust (3 × 0.1 is 0.30000000000000004). */
-function wholeBins(width: number, n: number) {
-    return Number((width * n).toPrecision(12));
-}
-
-type BinsConfig = { r_max: number; n_bins: number; r_bins: RBin[] };
-
-/**
- * A new r max at the current bin width. r max moves to a whole number of bins, rounded in the
- * direction of the change: stepping up from 100 at 5 µm gives 105 rather than staying at 100.
- * The width never changes, so each r keeps its range over any number of edits.
- */
-export function setRMax(c: BinsConfig, rMax: number) {
-    const width = c.r_max / c.n_bins;
-    if (!(width > 0) || !(rMax > 0)) return;
-    const bins = rMax / width;
-    const n = rMax >= c.r_max ? Math.ceil(bins - 1e-9) : Math.floor(bins + 1e-9);
-    const clamped = Math.min(200, Math.max(1, n));
-    setBins(c, wholeBins(width, clamped), clamped);
-}
-
-/**
- * A new bin width, exactly: r max moves to the nearest whole number of the new bins. Past the bin
- * limit (more than 200 bins) r max stays and the width is as close as the limit allows.
- */
-export function setBinWidth(c: BinsConfig, width: number) {
-    if (!(width > 0)) return;
-    const n = binCount(c.r_max, width);
-    if (Math.round(c.r_max / width) > n) setBins(c, c.r_max, n);
-    else setBins(c, wholeBins(width, n), n);
 }
 
 /** Columns × rows for `m` square matrices in a `width × height` area, maximising each one's side. */

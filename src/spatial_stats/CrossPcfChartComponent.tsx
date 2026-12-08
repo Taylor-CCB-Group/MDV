@@ -13,7 +13,7 @@ import { domainSourceEnv } from "./domainSourceEnv";
 import { defaultDomainSourceRef, resolveDomainSourceRef } from "./domainSourceRef";
 import { labelGutter, panelLayout } from "./layout";
 import { continuePaint, type PaintMode, removePair, resolvePairs, startPaint } from "./pairSelection";
-import { addBin, binRangeText, clampBins, moveBin, type RBin, rColour, removeBin, toSelection } from "./rBins";
+import { addRAt, binGrid, binRangeText, moveRAt, type RBin, rColour, removeRAt, shownBins, toSelection } from "./rBins";
 import { useFollowLegacyInteractions } from "./useFollowLegacyInteractions";
 
 export const CrossPcfChartComponent = observer(() => {
@@ -33,6 +33,7 @@ export const CrossPcfChartComponent = observer(() => {
         const domain = config.domain_source ?? defaultDomainSourceRef(env);
         const typeColumn = config.type_column || defaultTypeColumn(dataStore);
         if (!typeColumn) throw new Error("No categorical cell-type column found: pick one in settings");
+        const grid = binGrid(config);
         return crossPcfNodeSpec({
             id: config.id,
             datasource: dataStore.name,
@@ -40,8 +41,8 @@ export const CrossPcfChartComponent = observer(() => {
             source: resolveDomainSourceRef(domain, env),
             typeColumn,
             regionField: dataStore.regions?.region_field,
-            rMax: config.r_max,
-            nBins: config.n_bins,
+            rMax: grid.rMax,
+            nBins: grid.nBins,
             edgeCorrected: config.edge_corrected,
             micrometresPerUnit: config.um_per_unit,
         });
@@ -114,20 +115,21 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
         setFocus(null);
     });
 
-    // r's: one band on the curves and one matrix each
-    const bins = clampBins(config.r_bins, res.nBins);
+    // r's: one band on the curves and one matrix each, in the bins of the result shown
+    const dr = res.r[0] * 2; // bin width: r holds the bin centres
+    const shown = shownBins(config.r_at, dr, res.nBins);
+    const bins = shown.bins;
     const rs = bins.map((bin, i) => ({ bin, colour: rColour(i) }));
     const moveR = action((index: number, k: number) => {
-        config.r_bins = moveBin(config.r_bins, index, k);
+        config.r_at = moveRAt(config.r_at, shown, index, k, dr);
     });
     const addR = action((b: RBin) => {
-        config.r_bins = addBin(config.r_bins, b);
+        config.r_at = addRAt(config.r_at, shown, b, dr);
     });
     const removeR = action((index: number) => {
-        config.r_bins = removeBin(config.r_bins, index);
+        config.r_at = removeRAt(config.r_at, shown, index);
         setRFocus(null); // indices shift
     });
-    const dr = res.r[0] * 2; // bin width: r holds the bin centres
     const binText = (k: number) => `r ${binRangeText(k, dr, res.frame.unit)}`;
     const rText = (b: RBin) =>
         b === "mean" ? `mean, r < ${(res.r[res.nBins - 1] + res.r[0]).toFixed(0)} ${res.frame.unit}` : binText(b);
@@ -139,9 +141,10 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                 {binText(k)}
             </option>
         ));
-    // While a new r max or bin width computes, the result shown still has the old bins: an index
-    // picked from them would land on a different r in the new ones, so r's can't move until it's in.
-    const stale = res.nBins !== config.n_bins || Math.abs(dr * res.nBins - config.r_max) > 1e-9 * config.r_max;
+    // While a new r max or bin width computes, the result shown still has the old bins: an r picked
+    // from them would be stored at an old bin's centre, so r's can't change until it's in.
+    const wanted = binGrid(config);
+    const stale = res.nBins !== wanted.nBins || Math.abs(dr * res.nBins - wanted.rMax) > 1e-9 * wanted.rMax;
     const binSelect = {
         background: "transparent",
         color: "inherit",
