@@ -21,8 +21,6 @@ import "./DotPlot";
 import "./ImageTableChart";
 import "./CellRadialChart";
 import "./RowSummaryBox";
-import "./VivScatterPlot";
-import "./ImageTableChart";
 import "./ImageScatterChart";
 import "./CustomBoxPlot";
 import "./SingleSeriesChart";

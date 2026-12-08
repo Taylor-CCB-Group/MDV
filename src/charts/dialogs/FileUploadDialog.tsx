@@ -84,18 +84,6 @@ const FileUploadDialogComponent: React.FC<FileUploadDialogComponentProps> = obse
     ({ onClose, onResize, onLoadingStateChange, socketioClientRef }: FileUploadDialogComponentProps) => {
         const { root, chartManager, mainApiRoute } = useProject();
 
-        const [, setSelectedOption] = useState<string | null>(null);
-
-        // biome-ignore lint/correctness/noUnusedVariables: parked: see the commented-out <DatasourceDropdown> below
-        const [updatedNamesArray, setUpdatedNamesArray] = useState<string[]>([]);
-
-        // biome-ignore lint/correctness/noUnusedVariables: parked: see the commented-out <DatasourceDropdown> below
-        const handleSelect = useCallback((value: string) => {
-            setSelectedOption(value);
-            setDatasourceName(value);
-            console.log("Selected:", value);
-        }, []);
-
         const [datasourceName, setDatasourceName] = useState("");
 
         const [showMetadata, setShowMetadata] = useState(true);
@@ -245,9 +233,6 @@ const FileUploadDialogComponent: React.FC<FileUploadDialogComponentProps> = obse
                         break;
                     }
                     case "tiff": {
-                        const dataSources = window.mdv.chartManager?.dataSources ?? [];
-                        const namesArray = dataSources.map((dataSource) => dataSource.name);
-                        setUpdatedNamesArray([...namesArray, "new datasource"]);
                         setTiffSummary({
                             fileName: file.name,
                             fileSize: formatFileSizeMb(file.size),
@@ -340,7 +325,7 @@ const FileUploadDialogComponent: React.FC<FileUploadDialogComponentProps> = obse
             return context.measureText(text).width;
         };
 
-        // Function to calculate the maximum total width needed for the ColumnPreview component
+        // Function to calculate the maximum total width needed for a column preview
         const calculateTotalWidth = (columnNames: string[], columnTypes: string[], secondRowValues: string[]) => {
             const canvas = document.createElement("canvas");
             const context = canvas.getContext("2d");
@@ -361,7 +346,7 @@ const FileUploadDialogComponent: React.FC<FileUploadDialogComponentProps> = obse
             // Calculate the maximum width of second row values
             maxColumnSecondRowWidth = Math.max(...secondRowValues.map((value) => getTextWidth(canvas, context, value)));
 
-            // Calculate the total width needed for the ColumnPreview component
+            // Calculate the total width needed for a column preview
             const totalWidth = maxColumnNameWidth + maxColumnTypeWidth + maxColumnSecondRowWidth + 32; // Add padding
             canvas.remove();
             return Math.max(800, totalWidth);
@@ -780,15 +765,6 @@ const FileUploadDialogComponent: React.FC<FileUploadDialogComponentProps> = obse
                                 isDatasourceDisabled={state.selectedFiles.length === 0}
                                 onUpload={handleUploadClick}
                                 onCancel={handleClose}
-                                columnPreview={
-                                    <>
-                                        {/* <ColumnPreview
-                                            columnNames={columnNames}
-                                            columnTypes={columnTypes}
-                                            secondRowValues={secondRowValues}
-                                        /> */}
-                                    </>
-                                }
                             />
                         )}
 
@@ -801,16 +777,6 @@ const FileUploadDialogComponent: React.FC<FileUploadDialogComponentProps> = obse
                                 onToggleView={toggleView}
                                 onUpload={handleUploadClick}
                                 onCancel={handleClose}
-                                datasourceDropdown={
-                                    <>
-                                        {/* <DatasourceDropdown
-                                            options={
-                                                updatedNamesArray
-                                            }
-                                            onSelect={handleSelect}
-                                        /> */}
-                                    </>
-                                }
                             />
                         )}
 
