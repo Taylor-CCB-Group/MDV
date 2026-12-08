@@ -103,7 +103,7 @@ PLAYWRIGHT_HTML_OPEN=never TEST_BASE_URL=http://localhost:5055 pnpm run playwrig
 ## Writing a new test
 
 1. Copy `tests_playwright/project/_template.spec.ts` to `tests_playwright/project/<area>/<name>.spec.ts`.
-2. Use `createTemporaryProjectViaSyntheticAnndata` — do not use `testUtils.ts` (legacy).
+2. Use `createTemporaryProjectViaSyntheticAnndata`.
 3. Wrap the test body in `try / finally { await handle.cleanup() }`.
 4. Use helpers from `tests_playwright/utils/helpers.ts` for common UI actions.
 5. Run with `pnpm run playwright-test-project <file> --project=chromium --reporter=list`.

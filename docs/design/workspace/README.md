@@ -91,7 +91,7 @@ decisions and an ordered set of build-slice issues.
 - Backend: Flask is expected at `http://127.0.0.1:5055`; run it normally, for example in Docker.
 - Open a project with `?layoutLab=inhouse` or `?layoutLab=gridstack` in a development build.
 - Checks are in `src/react/prototypes/layoutLab/checks/`. Read
-  `docs/playwright/PLAYWRIGHT_AGENT.md` before Playwright work.
+  `docs/playwright/PLAYWRIGHT_GUIDE.md` before Playwright work.
 - Use three kinds of private test project: spatial, on the WebGPU backend; a dense
   view (the lab used 23 charts); and a view over three data sources with mixed old pane layouts.
   Never commit their names.

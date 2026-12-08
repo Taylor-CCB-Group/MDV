@@ -198,7 +198,6 @@ LLMs should use repo scripts for:
 
 Avoid:
 
-- using `tests_playwright/utils/testUtils.ts` for new backend-backed project specs
 - mixing smoke checks and destructive flows in one file
 - sharing one backend project across mutation-heavy tests
 - calling `run_playwright_cli.mjs` directly as the default mixed-suite command (use `pnpm run playwright-test` instead)

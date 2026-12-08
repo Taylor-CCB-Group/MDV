@@ -44,11 +44,6 @@ UI helper layer:
 
 - `tests_playwright/utils/helpers.ts`
 
-Legacy seam:
-
-- `tests_playwright/utils/testUtils.ts`
-- `tests_playwright/utils/tempProject.ts`
-
 ## Fixture Hierarchy
 
 Use `tests_playwright/utils/projectFixtures`.
@@ -64,12 +59,6 @@ Use `tests_playwright/utils/projectFixtures`.
 - `importZip`
   - import-workflow fixture only
   - not the default for general project tests
-
-Legacy:
-
-- `tests_playwright/utils/testUtils.ts` is not the canonical setup path for new
-backend-backed project specs
-- `tests_playwright/utils/tempProject.ts` is compatibility re-export only
 
 ## Synthetic Project Lifecycle
 
