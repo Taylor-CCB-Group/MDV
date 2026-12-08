@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { crossPcfFollowPatch, matchCategory } from "@/spatial_stats/legacyInteractions";
+import { crossPcfFollowPatch, interactionSourcesInto, matchCategory } from "@/spatial_stats/legacyInteractions";
 
 const types = ["B cells", "Blood vessels", "CD8 T cells", "Neutrophils"];
 const regions = ["ROI_1", "ROI_2"];
@@ -36,5 +36,27 @@ describe("legacy interactions → cross-PCF", () => {
             pairs: [{ a: "B cells", b: "B cells" }],
             domain_source: { kind: "region", region: "2" },
         });
+    });
+});
+
+describe("legacy interaction tables linked into a datasource", () => {
+    const link = { interaction_columns: ["Cell Type 1", "Cell Type 2", "Cell Type"], pivot_column: "ROI" };
+    const interactions = {
+        name: "interactions",
+        links: { cells: { interactions: { ...link, is_single_region: true } } },
+    };
+    const other = { name: "summary", links: { genes: { interactions: link } } };
+    const unlinked = { name: "cells", links: undefined };
+    const broken = { name: "broken", links: { cells: { interactions: { pivot_column: "ROI" } } } };
+
+    test("finds each table whose links name the datasource", () => {
+        expect(interactionSourcesInto([interactions, other, unlinked], "cells")).toEqual([
+            { dataStore: interactions, link: { ...link, is_single_region: true } },
+        ]);
+        expect(interactionSourcesInto([interactions, other], "genes").map((s) => s.dataStore)).toEqual([other]);
+    });
+
+    test("skips a link without its interaction columns", () => {
+        expect(interactionSourcesInto([broken], "cells")).toEqual([]);
     });
 });

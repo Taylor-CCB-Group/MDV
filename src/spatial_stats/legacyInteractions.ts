@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import type { DomainSourceRef } from "./domainSourceRef";
 import type { LabelPair } from "./pairSelection";
 
@@ -6,7 +7,38 @@ import type { LabelPair } from "./pairSelection";
  * cell-type pair and pivot value) to the live cross-PCF chart: highlighting a row points the chart
  * at that pair and, when the pivot is a region, that region. See `docs/design/cell-interactions.md`
  * § Legacy interop. Interim: when interaction sets land, a row highlight becomes a focus instead.
+ *
+ * The chart follows rows itself (`useFollowLegacyInteractions`): `ChartManager` only filters cells
+ * and opens the region, as it always has.
  */
+
+/** The part of an `interactions` link (`InteractionsConfigSchema`) a follower reads. */
+const InteractionLinkSchema = z.object({
+    interaction_columns: z.array(z.string()).min(2),
+    pivot_column: z.string(),
+    is_single_region: z.boolean().optional(),
+});
+export type InteractionLink = z.infer<typeof InteractionLinkSchema>;
+
+/** A legacy interactions table and its link into the datasource named `target`. */
+export type InteractionSource<T> = { dataStore: T; link: InteractionLink };
+
+/**
+ * Every datasource whose `links` declare legacy interactions into `target`: `links[target].interactions`
+ * in its config. A link that doesn't parse is skipped.
+ */
+export function interactionSourcesInto<T extends { links?: unknown }>(
+    dataStores: readonly T[],
+    target: string,
+): InteractionSource<T>[] {
+    return dataStores.flatMap((dataStore) => {
+        const parsed = z
+            .record(z.string(), z.object({ interactions: InteractionLinkSchema }).partial())
+            .safeParse(dataStore.links);
+        const link = parsed.success ? parsed.data[target]?.interactions : undefined;
+        return link ? [{ dataStore, link }] : [];
+    });
+}
 
 /** A highlighted legacy row, read through the link's `interaction_columns` and `pivot_column`. */
 export type LegacyInteractionRow = { a: string; b: string; pivot: string | number };
