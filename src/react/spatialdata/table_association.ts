@@ -1,10 +1,11 @@
 import type { ShapesRenderData, SpatialData } from "@spatialdata/core";
 import { loadAssociatedTableFeatureRows } from "@spatialdata/core";
 import type { LayerConfig, LayerType, RenderStackLayerInputs, SpatialFeatureTooltipItem } from "@spatialdata/vis";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type DataStore from "@/datastore/DataStore";
 import { useChartManager, useDataSources } from "@/react/hooks";
+import { useListenerKey } from "@/react/hooks/useListenerKey";
 import { fillColorSchemeFromDataStore } from "@/react/spatialdata/fill_color_scheme";
 import { measureSpatial, recordSpatialPerf } from "@/react/spatialdata/perf";
 import {
@@ -15,6 +16,7 @@ import {
     type RegionTableLink,
     regionTableLink,
     type TableRowPlan,
+    type TableRowResolver,
 } from "@/react/spatialdata/table_rows";
 
 type ShapesLayerConfig = Extract<LayerConfig, { type: "shapes" }>;
@@ -93,17 +95,32 @@ function validAssociatedRow(rowIndex: number | undefined, rowCount: number): num
     return rowIndex;
 }
 
+/**
+ * How many of an element's shapes have a datasource row. With `rows` (the element's row plan,
+ * once the columns it joins on have loaded), shapes are mapped through it, so a table row is not
+ * mistaken for a datasource row; without, a table row counts when the datasource has that row.
+ */
 export function getShapesTableAssociation(
     renderData: ShapesRenderData | undefined,
     rowCount: number,
     tableName: string,
     dataSourceName: string,
+    rows?: { resolver: TableRowResolver; elementKey: string },
 ): TableAssociation {
     if (!renderData) return NO_TABLE_ASSOCIATION;
 
     let matchedFeatureCount = 0;
-    for (const rowIndex of renderData.rowIndexByFeatureIndex) {
-        if (validAssociatedRow(rowIndex, rowCount) !== null) matchedFeatureCount++;
+    if (rows) {
+        const resolved = rows.resolver.resolveRows(
+            rows.elementKey,
+            renderData.featureIds,
+            renderData.rowIndexByFeatureIndex,
+        );
+        for (const row of resolved) if (row >= 0) matchedFeatureCount++;
+    } else {
+        for (const rowIndex of renderData.rowIndexByFeatureIndex) {
+            if (validAssociatedRow(rowIndex, rowCount) !== null) matchedFeatureCount++;
+        }
     }
 
     if (matchedFeatureCount === 0) return NO_TABLE_ASSOCIATION;
@@ -172,6 +189,16 @@ function tableNamesForDataSource<TDataStore>(dataSource: DataSourceAssociationCa
     }
 
     return Array.from(names);
+}
+
+/** How a resolved table's rows map to its datasource's rows (see `table_rows.ts`). */
+function planRowsForTable(
+    table: Extract<AssociatedElementTable, { status: "resolved" }>,
+    spatialDataName: string | undefined,
+): TableRowPlan {
+    return table.regionLink
+        ? planRegionTableRows(table.regionLink, table.instanceKey, Object.keys(table.dataStore.columnIndex))
+        : planTableRows(table.dataStore.config.spatialdata_tables, table.tableName, spatialDataName);
 }
 
 /**
@@ -620,7 +647,14 @@ export function useElementTableAssociation(
     }
     const renderData = renderDataByElementKey[elementKey];
     if (!renderData) return { status: "loading" };
-    return getShapesTableAssociation(renderData, table.dataStore.size, table.tableName, table.dataSourceName);
+    const resolver = getTableRowResolver(table.dataStore, planRowsForTable(table, spatialDataName));
+    return getShapesTableAssociation(
+        renderData,
+        table.dataStore.size,
+        table.tableName,
+        table.dataSourceName,
+        resolver ? { resolver, elementKey } : undefined,
+    );
 }
 
 export function useShapesTableAssociation(
@@ -718,14 +752,9 @@ function categoryVisibleRows(
  */
 export function useDataStoreFilterVersion(dataStores: DataStore[]) {
     const [version, setVersion] = useState(0);
-    // `DataStore.addListener` is keyed, and a duplicate key silently REPLACES the
-    // existing listener while cleanup deletes by that key. `useId` gives each hook
-    // instance a key React guarantees is distinct; a random suffix only made a
-    // collision unlikely.
-    const instanceId = useId();
+    const listenerId = useListenerKey("spatial-table-association");
 
     useEffect(() => {
-        const listenerId = `spatial-table-association-${instanceId}`;
         const listener = (type: string) => {
             if (type === "filtered" || type === "data_added" || type === "data_changed") {
                 setVersion((current) => current + 1);
@@ -740,7 +769,7 @@ export function useDataStoreFilterVersion(dataStores: DataStore[]) {
                 dataStore.removeListener(listenerId);
             }
         };
-    }, [dataStores, instanceId]);
+    }, [dataStores, listenerId]);
 
     return version;
 }
@@ -816,10 +845,9 @@ function useColumnsChangedVersion(
     columnsByDataSource: Record<string, string[]>,
 ) {
     const [version, setVersion] = useState(0);
-    const instanceId = useId();
+    const listenerId = useListenerKey("spatial-table-join-columns");
 
     useEffect(() => {
-        const listenerId = `spatial-table-join-columns-${instanceId}`;
         const stores = new Map<DataStore, Set<string>>();
         for (const table of Object.values(tableByAssociationKey)) {
             const columns = table.status === "resolved" ? columnsByDataSource[table.dataSourceName] : undefined;
@@ -836,7 +864,7 @@ function useColumnsChangedVersion(
         return () => {
             for (const dataStore of stores.keys()) dataStore.removeListener(listenerId);
         };
-    }, [tableByAssociationKey, columnsByDataSource, instanceId]);
+    }, [tableByAssociationKey, columnsByDataSource, listenerId]);
 
     return version;
 }
@@ -931,9 +959,7 @@ export function useAssociatedShapesLayerInputs(
         const entries: Array<[string, TableRowPlan]> = [];
         for (const [associationKey, table] of Object.entries(tableByAssociationKey)) {
             if (table.status !== "resolved") continue;
-            const plan = table.regionLink
-                ? planRegionTableRows(table.regionLink, table.instanceKey, Object.keys(table.dataStore.columnIndex))
-                : planTableRows(table.dataStore.config.spatialdata_tables, table.tableName, spatialDataName);
+            const plan = planRowsForTable(table, spatialDataName);
             if (plan.kind === "unresolved") {
                 console.warn(`No DataStore rows for ${associationKey} in '${table.dataSourceName}': ${plan.reason}`);
             }

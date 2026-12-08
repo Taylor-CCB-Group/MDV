@@ -106,11 +106,13 @@ export function useLayerFillGridCells(spatialData: SpatialData | undefined): Lay
     const hideEmpty = !!categorical && hidesEmptyCells(config.grid);
     const filteredStores = useMemo(() => (hideEmpty && dataStore ? [dataStore] : []), [hideEmpty, dataStore]);
     const filterVersion = useDataStoreFilterVersion(filteredStores);
+    // The column's data arrives in place when it loads (the canvas's table association loads fill
+    // columns and re-renders this component); until then every category counts as present.
+    const loadedData = categorical?.data;
     // biome-ignore lint/correctness/useExhaustiveDependencies: the filter changes in place (`filterVersion`)
     const presentKey = useMemo(
-        () =>
-            hideEmpty && dataStore && categorical ? categoriesWithRows(dataStore, categorical.data, values.length) : "",
-        [hideEmpty, dataStore, categorical, valuesKey, filterVersion],
+        () => (hideEmpty && dataStore && categorical ? categoriesWithRows(dataStore, loadedData, values.length) : ""),
+        [hideEmpty, dataStore, categorical, loadedData, valuesKey, filterVersion],
     );
 
     const layerId = gridLayer;
