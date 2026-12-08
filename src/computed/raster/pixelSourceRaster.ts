@@ -1,6 +1,7 @@
 import { TileCache } from "intraspatial/datasource/tileCache";
 import type { ChunkId, Multiscale, Tile } from "intraspatial/datasource/types";
 import type { TiledRaster } from "intraspatial/gpu/spatial/zonalTiled";
+import { beginSpatialPerf } from "@/react/spatialdata/perf";
 
 /**
  * One level of an OME-Zarr image as zarrextra serves it (`loadOmeZarrMultiscalesFromStore`): the
@@ -101,7 +102,8 @@ export function pixelSourceRaster(
             async getChunk(id: ChunkId): Promise<Tile> {
                 const level = levels[id.level];
                 if (!level) throw new Error(`Raster has no level ${id.level}`);
-                const t = await level.getTile({ x: id.x, y: id.y, selection: [...selection] });
+                const done = beginSpatialPerf("zonal.fetch");
+                const t = await level.getTile({ x: id.x, y: id.y, selection: [...selection] }).finally(done);
                 const values = samples(t.data);
                 if (values.length !== t.width * t.height) {
                     throw new Error(

@@ -7,6 +7,7 @@ import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { frameInput, nodeInput, type ResolvedInputs, rasterInput } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
 import { typedArrayBytes } from "@/computed/resultCache";
+import { beginSpatialPerf, recordSpatialPerf } from "@/react/spatialdata/perf";
 
 /** The per-channel statistics a zonal node can output, as `zonalTable` names them. */
 export const ZONAL_STATS = [
@@ -134,6 +135,8 @@ export async function zonalStatsRun(
         return { size: 0, columns };
     }
     ctx.signal.throwIfAborted();
+    const endRun = beginSpatialPerf("zonal.run");
+    let lap = performance.now();
     const result = await zonal({
         level: first.level,
         regions: { kind: "polygons", polygons: regionPolygons(quads, first.toAnalysis) },
@@ -149,9 +152,12 @@ export async function zonalStatsRun(
         onTile: (pass, done, total) => {
             // intraspatial's driver has no signal: stopping between tiles is as soon as it can stop
             ctx.signal.throwIfAborted();
+            const t = performance.now();
+            recordSpatialPerf(`zonal.block.${pass}`, t - lap);
+            lap = t;
             ctx.progress?.(done, total, pass);
         },
-    });
+    }).finally(endRun);
     const { labels } = result.table;
     if (labels.length !== n || labels.some((l, i) => l !== i + 1)) {
         throw new Error("Zonal statistics: the table's rows are not the regions in order");

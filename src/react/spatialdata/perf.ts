@@ -32,6 +32,18 @@
  * | `render:spatial.viewer` / `.canvas` | one per interaction step, under ~16ms | More than one per step means something downstream is setting state during the render that follows an edit. |
  * | `loaded:first` | one per chart opened | Time from opening the chart to the first frame with every layer fully loaded. Long means slow metadata, chunk fetches or decoding; check `raster_health.ts` issues for the image. |
  * | `loaded:settle` | one per pan or zoom that needed new tiles | Time from the last view change to every visible tile loaded. Long with a high count usually means oversized chunks. |
+ *
+ * ### Zonal statistics (`src/computed`)
+ *
+ * The computed path reads the same image chunks, so it is timed here too. Capture one run: reset,
+ * change a param, wait for the table.
+ *
+ * | Label | Healthy | What it means when it is not |
+ * |---|---|---|
+ * | `zonal.run` | one per recompute | More than one per edit: something re-keyed the node. |
+ * | `zonal.fetch` | `count` ≈ chunks visited × rasters, once | Each count is a tile decoded (a cache miss). A multiple of the visited chunks means passes after the first decode again: the level does not fit the tile cache. |
+ * | `zonal.fetch.busy` | `totalMs` well under `zonal.run` | Wall time with any fetch in flight. `zonal.fetch.totalMs / zonal.fetch.busy.totalMs` is the mean chunks in flight; near the block size (4) means fetches are not overlapping each other or the GPU. `zonal.run − busy` is join + GPU + readback. |
+ * | `zonal.block.<pass>` | — | Fetch + join + GPU of one block, per pass (`range`, `bin`, `collect`). |
  */
 import { recordBrowserTiming } from "@/utils/browserTelemetry";
 
@@ -144,6 +156,30 @@ export function measureSpatial<T>(label: string, fn: () => T): T {
 export function recordSpatialLoaded(kind: "first" | "settle", ms: number, context: Record<string, string>) {
     if (ENABLED) bump(`loaded:${kind}`, ms);
     recordBrowserTiming(`mdv_spatial_${kind}_load`, { duration_ms: ms }, context);
+}
+
+const inFlight = new Map<string, { n: number; since: number }>();
+
+/**
+ * Start an async step timed under `label`; call the returned function when it settles. The wall
+ * time any `label` step is in flight is recorded under `<label>.busy`, so overlapping steps can be
+ * told from serial ones. No-op when disabled.
+ */
+export function beginSpatialPerf(label: string): () => void {
+    if (!ENABLED) return () => {};
+    const t0 = performance.now();
+    let f = inFlight.get(label);
+    if (!f) {
+        f = { n: 0, since: t0 };
+        inFlight.set(label, f);
+    }
+    if (f.n++ === 0) f.since = t0;
+    const busy = f;
+    return () => {
+        const t = performance.now();
+        bump(label, t - t0);
+        if (--busy.n === 0) bump(`${label}.busy`, t - busy.since);
+    };
 }
 
 /** React `<Profiler onRender>` adapter — records committed render duration per id. */
