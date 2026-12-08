@@ -213,6 +213,8 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                                 aria-label={`Remove ${rText(bin)}`}
                                 className="opacity-60 hover:opacity-100"
                                 style={chipButton}
+                                // while the grid is stale, chips index the old result's bins, not the config's
+                                disabled={stale}
                                 onClick={() => removeR(i)}
                             >
                                 ×

@@ -39,6 +39,8 @@ import {
     rBinsFrom,
     removeBin,
     setBins,
+    setBinWidth,
+    setRMax,
     toSelection,
 } from "@/spatial_stats/rBins";
 import { boundsDomain, imageExtentFromShape } from "@/spatial_stats/regionDomain";
@@ -548,10 +550,31 @@ describe("r bins by width and range", () => {
         expect(c.r_bins).toEqual([4, 8, "mean"]);
     });
 
-    test("stepping r max at a fixed width doesn't walk an r down", () => {
+    test("r max moves in whole bins, so an r keeps its range over any number of edits", () => {
         const c = { r_max: 100, n_bins: 20, r_bins: [4] as (number | "mean")[] };
-        for (const rMax of [101, 102, 103, 104, 105]) setBins(c, rMax, binCount(rMax, c.r_max / c.n_bins));
-        expect(c.r_bins).toEqual([4]);
+        // the spinner stepped up by one at a time, to 200: each step adds a bin
+        while (c.r_max < 200) setRMax(c, c.r_max + 1);
+        expect(c.r_max).toBe(200);
+        expect(c.r_max / c.n_bins).toBe(5);
+        expect(c.r_max % 5).toBe(0);
+        expect(binRangeText(c.r_bins[0] as number, c.r_max / c.n_bins, "µm")).toBe("20–25 µm");
+
+        // typed values round toward the change; down by one drops a bin
+        const d = { r_max: 100, n_bins: 20, r_bins: [4] as (number | "mean")[] };
+        setRMax(d, 103);
+        expect(d).toEqual({ r_max: 105, n_bins: 21, r_bins: [4] });
+        setRMax(d, 104);
+        expect(d).toEqual({ r_max: 100, n_bins: 20, r_bins: [4] });
+    });
+
+    test("a bin width is kept exactly; r max moves to whole bins of it", () => {
+        const c = { r_max: 100, n_bins: 10, r_bins: [2] as (number | "mean")[] };
+        setBinWidth(c, 7);
+        expect(c).toEqual({ r_max: 98, n_bins: 14, r_bins: [3] });
+        // 980 bins would pass the limit: r max stays, at 200 bins
+        setBinWidth(c, 0.1);
+        expect(c.r_max).toBe(98);
+        expect(c.n_bins).toBe(200);
     });
 });
 

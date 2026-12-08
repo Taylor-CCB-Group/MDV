@@ -91,7 +91,7 @@ export function binCount(rMax: number, width: number) {
  * old index. By centre, not start: a small change of width (r max stepped with the spinner) leaves
  * every r where it is, where starts would round down a bin at a time.
  */
-export function setBins(c: { r_max: number; n_bins: number; r_bins: RBin[] }, rMax: number, n: number) {
+export function setBins(c: BinsConfig, rMax: number, n: number) {
     const was = c.r_max / c.n_bins;
     const width = rMax / n;
     const moved = c.r_bins.map((b) =>
@@ -100,6 +100,38 @@ export function setBins(c: { r_max: number; n_bins: number; r_bins: RBin[] }, rM
     c.r_max = rMax;
     c.n_bins = n;
     c.r_bins = clampBins(moved, n);
+}
+
+/** `n` bins of `width`, without float dust (3 × 0.1 is 0.30000000000000004). */
+function wholeBins(width: number, n: number) {
+    return Number((width * n).toPrecision(12));
+}
+
+type BinsConfig = { r_max: number; n_bins: number; r_bins: RBin[] };
+
+/**
+ * A new r max at the current bin width. r max moves to a whole number of bins, rounded in the
+ * direction of the change: stepping up from 100 at 5 µm gives 105 rather than staying at 100.
+ * The width never changes, so each r keeps its range over any number of edits.
+ */
+export function setRMax(c: BinsConfig, rMax: number) {
+    const width = c.r_max / c.n_bins;
+    if (!(width > 0) || !(rMax > 0)) return;
+    const bins = rMax / width;
+    const n = rMax >= c.r_max ? Math.ceil(bins - 1e-9) : Math.floor(bins + 1e-9);
+    const clamped = Math.min(200, Math.max(1, n));
+    setBins(c, wholeBins(width, clamped), clamped);
+}
+
+/**
+ * A new bin width, exactly: r max moves to the nearest whole number of the new bins. Past the bin
+ * limit (more than 200 bins) r max stays and the width is as close as the limit allows.
+ */
+export function setBinWidth(c: BinsConfig, width: number) {
+    if (!(width > 0)) return;
+    const n = binCount(c.r_max, width);
+    if (Math.round(c.r_max / width) > n) setBins(c, c.r_max, n);
+    else setBins(c, wholeBins(width, n), n);
 }
 
 /** Columns × rows for `m` square matrices in a `width × height` area, maximising each one's side. */
