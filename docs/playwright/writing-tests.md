@@ -206,13 +206,13 @@ Avoid:
 
 ## When To Update Other Docs
 
-Update `docs/playwright/PLAYWRIGHT_ARCHITECTURE.md` when:
+Update `docs/playwright/architecture.md` when:
 
 - a new fixture seam is added
 - execution policy changes
 - spec classification changes
 
-Update `docs/playwright/PLAYWRIGHT_GUIDE.md` when:
+Update `docs/playwright/guide.md` when:
 
 - a supported command changes
 - setup prerequisites change

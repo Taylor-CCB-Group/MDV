@@ -5,9 +5,9 @@ setup, fixture architecture, and migration path. It is not the day-to-day guide.
 
 For current usage, use:
 
-- `docs/playwright/PLAYWRIGHT_GUIDE.md`
-- `docs/playwright/PLAYWRIGHT_ARCHITECTURE.md`
-- `docs/playwright/PLAYWRIGHT_WRITING_TESTS.md`
+- `docs/playwright/guide.md`
+- `docs/playwright/architecture.md`
+- `docs/playwright/writing-tests.md`
 
 ## Why The Current Architecture Exists
 

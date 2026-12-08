@@ -364,7 +364,7 @@ python /app/examples/load_network_examples.py
 - **Chart**: `/app/src/charts/FlexibleNetworkChart.js`
 - **Example Script**: `/app/examples/load_network_examples.py`
 - **Example Data**: `/app/examples/data/*network*.csv`
-- **This Guide**: `/app/docs/NETWORK_GRAPH_GUIDE.md`
+- **This Guide**: `docs/network-graph.md`
 
 ---
 

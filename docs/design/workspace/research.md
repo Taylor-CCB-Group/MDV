@@ -149,7 +149,7 @@ timing or persistence ownership.
 - The layout lab proved that it can host real chart DOM when kept behind a narrow seam.
 
 The engine comparison did not answer the product-level question of scrolling grid versus
-tiling or a hybrid. That is the next checkpoint in [LAYOUT-EVALUATION.md](LAYOUT-EVALUATION.md).
+tiling or a hybrid. That is the next checkpoint in [layout-evaluation.md](layout-evaluation.md).
 
 ## Chart chrome, settings, tools and filters
 
@@ -180,7 +180,7 @@ saved, uniform contract. A workspace filter presentation needs at least:
 - a clear action
 
 Linked-data-source and colour-legend filters, plus charts that cannot describe a filter, remain
-explicit design questions in [PLAN.md](PLAN.md).
+explicit design questions in [plan.md](plan.md).
 
 ## Theme and colour ownership
 
@@ -216,4 +216,4 @@ colours.
 - The long-term `datasources_v2` / SpatialData / AnnData hydration lifecycle.
 
 These are not reasons to expand the initial showcase. They are constraints and checkpoints in
-[PLAN.md](PLAN.md).
+[plan.md](plan.md).

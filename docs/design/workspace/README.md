@@ -11,9 +11,9 @@ persistence format, project/data lifecycle or final mobile experience.
 
 | Document | Purpose |
 |---|---|
-| [PLAN.md](PLAN.md) | Showcase scope, architecture guardrails, implementation sequence, checkpoints and open decisions |
-| [RESEARCH.md](RESEARCH.md) | Consolidated inventory of current layout, view, chart-chrome and theme code |
-| [LAYOUT-EVALUATION.md](LAYOUT-EVALUATION.md) | Layout-lab evidence and the next grid/tiling/hybrid comparison |
+| [plan.md](plan.md) | Showcase scope, architecture guardrails, implementation sequence, checkpoints and open decisions |
+| [research.md](research.md) | Consolidated inventory of current layout, view, chart-chrome and theme code |
+| [layout-evaluation.md](layout-evaluation.md) | Layout-lab evidence and the next grid/tiling/hybrid comparison |
 | [prototype.html](prototype.html) | Executable visual reference; open it directly in a browser |
 | [ADR 0026](../../adr/0026-preview-one-view-workspace-saved-to-views-v2.md) | Preview boundary, in-memory model and candidate persistence |
 | [ADR 0027](../../adr/0027-build-the-workspace-grid-on-the-prototypes-own-engine.md) | In-house engine as the initial baseline behind a replaceable seam |
@@ -57,11 +57,11 @@ decisions and an ordered set of build-slice issues.
 1. **Complete:** the Day 0 investigation established the `view_loaded` readiness boundary,
    workspace-session and legacy-chart-adapter ownership, the future project-data seam, and the
    small #706/HMR prerequisite.
-2. **Complete:** the bounded first slice in [PLAN.md](PLAN.md): real charts mounted through the
+2. **Complete:** the bounded first slice in [plan.md](plan.md): real charts mounted through the
    agreed boundary, on the in-house grid, with pane views converted in memory.
 3. **In progress:** the workspace frame and card chrome, then the docked inspector, Add chart and
-   filter bar (days 2–4 in [PLAN.md](PLAN.md)).
-4. Run the [layout checkpoint](LAYOUT-EVALUATION.md) with shared Playwright scenarios and human
+   filter bar (days 2–4 in [plan.md](plan.md)).
+4. Run the [layout checkpoint](layout-evaluation.md) with shared Playwright scenarios and human
    trials; choose grid, tiling or hybrid.
 5. Agree the canonical schema, Python derivation and durable format; then implement save/reload.
 6. Settle chart chrome, inspector, tools, filters, theme, undo and rollout with the showcase
@@ -70,17 +70,17 @@ decisions and an ordered set of build-slice issues.
 
 ## Working rules
 
-- Two gates (see "Merging and the v2 release" in [PLAN.md](PLAN.md)): the workspace merges to
+- Two gates (see "Merging and the v2 release" in [plan.md](plan.md)): the workspace merges to
   `main` behind the preview setting once nothing changes for people who have not opted in, and
   becomes the default only in the v2 release, once the team has tried it and the layout and
   persistence checkpoints are resolved.
-- ADR 0019 applies: extract legacy UI into React in place; restyling is a separate change.
+- ADR 0030 applies: extract legacy UI into React in place; restyling is a separate change.
 - Keep engine details behind the layout seam and find cards in tests by roles and
   `data-chart-id`, not engine classes.
 - A workspace session owns view, layout, selection, dirty state and persistence. Reach existing
   chart machinery through the smallest legacy adapter; do not add workspace orchestration to
   `ChartManager`.
-- Preserve the chart-hosting findings in [LAYOUT-EVALUATION.md](LAYOUT-EVALUATION.md).
+- Preserve the chart-hosting findings in [layout-evaluation.md](layout-evaluation.md).
 - Keep project names and data from development servers out of this public repository.
 - Every implementation must work on the hosted Flask/Docker server. Static-build support is a
   rollout decision and must be settled before the legacy workspace retires.
@@ -91,7 +91,7 @@ decisions and an ordered set of build-slice issues.
 - Backend: Flask is expected at `http://127.0.0.1:5055`; run it normally, for example in Docker.
 - Open a project with `?layoutLab=inhouse` or `?layoutLab=gridstack` in a development build.
 - Checks are in `src/react/prototypes/layoutLab/checks/`. Read
-  `docs/playwright/PLAYWRIGHT_GUIDE.md` before Playwright work.
+  `docs/playwright/guide.md` before Playwright work.
 - Use three kinds of private test project: spatial, on the WebGPU backend; a dense
   view (the lab used 23 charts); and a view over three data sources with mixed old pane layouts.
   Never commit their names.
@@ -102,6 +102,6 @@ decisions and an ordered set of build-slice issues.
 - A full phone workspace beyond a safe basic fallback.
 - The desktop app (`mdv_desktop`) and embedding MDV in other pages.
 
-Before changing the workspace, read this file, [PLAN.md](PLAN.md), ADRs 0026 and 0027, and open
+Before changing the workspace, read this file, [plan.md](plan.md), ADRs 0026 and 0027, and open
 [prototype.html](prototype.html). Then explain what is agreed, what is only a working baseline
 and which checkpoint the proposed work belongs to.

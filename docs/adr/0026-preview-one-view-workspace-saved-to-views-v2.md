@@ -42,7 +42,7 @@ asks for the data source first. The absolute/gridstack layout menu goes.
 **A view's data sources** are the keys of the view's `dataSources` when it opens, including a
 pane that had no charts, plus any data source a chart is added for. None is dropped while the
 view is open. Highlighted rows are saved per data source, filter events reach `ChartManager`
-listeners only for data sources that have been shown (ADR 0019), and an interaction link adds
+listeners only for data sources that have been shown (ADR 0030), and an interaction link adds
 an image chart only for a data source in the view; all three keep working on this set.
 
 ### Converting a pane view
@@ -120,9 +120,9 @@ are derived from the saved 12-column layout in reading order and are never store
 | 600–959 px | 6 | everything except moving and resizing charts; the inspector slides over the grid; added charts go at the end |
 | under 600 px | 1 | viewing, filtering, selecting and full screen |
 
-## Why a preference, when ADR 0019 rejected flags
+## Why a preference, when ADR 0030 rejected flags
 
-ADR 0019 rejected keeping two implementations behind a flag for a single extraction, which is
+ADR 0030 rejected keeping two implementations behind a flag for a single extraction, which is
 easy to revert as one commit. This replaces the whole workspace and the view shape, and its
 design is still settling, so it needs to be tried on real projects before the pane workspace
 goes. The preference follows a pattern the app already has, and saving to a separate file means
