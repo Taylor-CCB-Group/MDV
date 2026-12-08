@@ -329,6 +329,8 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                                             aria-label={`Remove matrix at ${rText(bin)}`}
                                             className="opacity-60 hover:opacity-100"
                                             style={chipButton}
+                                            // as for the chips: a stale grid's index is not the config's
+                                            disabled={stale}
                                             onClick={() => removeR(i)}
                                         >
                                             ×
