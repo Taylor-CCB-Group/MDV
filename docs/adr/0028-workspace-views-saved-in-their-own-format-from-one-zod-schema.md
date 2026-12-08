@@ -11,7 +11,7 @@ ADR 0026 left a persistence checkpoint open before the workspace could save. Sin
 - The preview merged (#719) without saving anything: the workspace never writes a view, and the
   old menu bar's Save still writes `views.json`.
 - Derived datasources (#736) showed the cost of keeping the workspace compatible with the old
-  runtime ([RUNTIME-PLAN.md](../design/workspace/RUNTIME-PLAN.md)).
+  runtime ([runtime-plan.md](../design/workspace/runtime-plan.md)).
 - Review set the principle that the workspace is not concerned with compatibility back to the old
   runtime. Migration is one-way.
 
@@ -122,7 +122,7 @@ The layout rules are 0026's: 12-column grid units, no pixels, narrower layouts d
 ## Considered
 
 - **Keep saving into `views.json` so both runtimes can open a view.** That ties the workspace's
-  format to what the old runtime needs, which is the coupling RUNTIME-PLAN removes.
+  format to what the old runtime needs, which is the coupling runtime-plan.md removes.
 - **Hand-written Python models kept in step with zod by review.** They drift. A generated,
   CI-checked JSON Schema can't.
 - **Keep the hand-written pydantic emitter.** It covers only the cases it was written for, and a

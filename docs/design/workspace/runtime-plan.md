@@ -1,7 +1,7 @@
 # A workspace runtime without backward compatibility
 
-Status: proposal for review (2026-12-03). Changes the direction of [PLAN.md](PLAN.md)
-("Integration boundary") and of change 3 in [DATASOURCE-MODEL.md](DATASOURCE-MODEL.md). Neither has
+Status: proposal for review (2026-12-03). Changes the direction of [plan.md](plan.md)
+("Integration boundary") and of change 3 in [datasource-model.md](datasource-model.md). Neither has
 been edited yet; this note says what would change in them.
 
 ## Summary
@@ -91,7 +91,7 @@ is a first guess.
 | Opening a view | `_init` builds panes per datasource, then charts | **First.** Reads the workspace view and builds its charts. No panes, no `viewData.dataSources`. |
 | Constructing a chart | `addChart` / `_addChart` builds the div in the datasource's pane, loads columns, constructs the chart | **First.** The chart host constructs the chart into any element (here, its card), from the chart registry (`BaseChart.types`), the data model and a host context. |
 | Removing a chart | `removeChart` | **First.** Its own, sharing the link clean-up. |
-| Datasources | `dataSources`, `dsIndex`, `_addDSListeners` | **First,** through `ProjectData` (DATASOURCE-MODEL.md change 1). |
+| Datasources | `dataSources`, `dsIndex`, `_addDSListeners` | **First,** through `ProjectData` (datasource-model.md change 1). |
 | Saving | `getState`, `_getUpdatedColumns` | **With the persistence checkpoint.** Writes the workspace view and the computed graph. Column edits still go through the existing save path until the data layer replaces it. |
 | Unsaved changes | `ViewManager`'s unsaved-changes state | **With saving.** Already partly in `WorkspaceSession`. |
 | Switching, adding, renaming, deleting views | `ViewManager` | **With saving,** on workspace entries. |
@@ -101,14 +101,14 @@ is a first guess.
 | Drag and resize | `_makeChartRD`, gridstack | **Already replaced** by the workspace layout. |
 | Pop-outs | `_popOutChart` | **Later.** Calls the old code meanwhile, if it works. |
 | Theme | `setTheme` | **Shared.** Already applied to the workspace. |
-| Gates, computed graph, filter events (ADR 0019) | Hooks in `ChartManager` | **Audit.** Each needs a workspace answer that doesn't depend on `viewData.dataSources`. |
+| Gates, computed graph, filter events (ADR 0030) | Hooks in `ChartManager` | **Audit.** Each needs a workspace answer that doesn't depend on `viewData.dataSources`. |
 
 ### Replacing `DataStore`, later and behind an interface
 
 This starts only after `ChartManager` has been replaced for workspace views. Until then, both the
 workspace runtime and the old runtime use the existing `DataStore` unchanged.
 
-1. **A reactive interface in front of it.** `ProjectData` for datasources (DATASOURCE-MODEL.md), and
+1. **A reactive interface in front of it.** `ProjectData` for datasources (datasource-model.md), and
    the column objects the computed-columns design already plans: a chart receives a column object
    instead of looking up `columnIndex[field]` by name. At first these wrap the existing `DataStore`.
 2. **Charts move to the interface**, one at a time, in the chart migration. The workspace runtime
@@ -178,14 +178,14 @@ later. One chart on its own data comes first.
 
 ## Changes to other docs
 
-- **DATASOURCE-MODEL.md, change 3:** drop the "translate" route (a synthesised `viewData.dataSources`
+- **datasource-model.md, change 3:** drop the "translate" route (a synthesised `viewData.dataSources`
   and a staging pane). Workspace views are opened by the workspace runtime, so they need neither.
-- **DATASOURCE-MODEL.md, change 2:** the fix for emptied cards still uses the rebuild promise, but in
+- **datasource-model.md, change 2:** the fix for emptied cards still uses the rebuild promise, but in
   the workspace runtime rather than in `workspace/legacy/`. Carrying `paneGeometry` over to rebuilt
   charts is only needed while the old Save is offered.
-- **PLAN.md, "Integration boundary":** replace "the workspace runs on the legacy runtime through one
+- **plan.md, "Integration boundary":** replace "the workspace runs on the legacy runtime through one
   adapter" with this note's runtime, and add the principle above.
-- **PLAN.md, persistence checkpoint:** saving no longer has to keep the old format working. It also
+- **plan.md, persistence checkpoint:** saving no longer has to keep the old format working. It also
   has to decide what the Python side reads: `/get_view`, the catalog thumbnail, ChatMDV,
   `mdvtools`' view builders and the static build all read `views.json` today. Each either learns the
   workspace format or stays pane-only until v2.
@@ -222,7 +222,7 @@ In order. Each step is its own PR or doc and leaves the preview usable.
    waits until no chart reads its internals, and may continue into v2. The new implementation
    must work without `SharedArrayBuffer`, so charts can be embedded.
 7. **The v2 release:** the workspace is the default, the old runtime and `DataStore` internals are
-   retired, and the v2 checklist in PLAN.md applies.
+   retired, and the v2 checklist in plan.md applies.
 
 Layout modes (grid or tiling per view) don't depend on any of this and continue in parallel.
 
