@@ -26,7 +26,6 @@ const BUILD_OUT_DIRS = [
     "dist/flask",
     "dist/mdv",
     "python/mdvtools/static",
-    "python/dist_hotfix/flask",
 ];
 
 /**
