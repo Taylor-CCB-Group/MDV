@@ -124,7 +124,16 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
 
             if (rel.startsWith(`tests_playwright${path.sep}project${path.sep}`) && rel.endsWith(".spec.ts")) {
                 const created = code.match(/\bcreateTemporaryProject\w*\s*\(/g)?.length ?? 0;
-                const cleaned = code.match(/\bfinally\s*\{[^}]*?\.cleanup\s*\(/g)?.length ?? 0;
+                const cleaned = [...code.matchAll(/\bfinally\s*\{/g)].filter((m) => {
+                    let depth = 0;
+                    let end = m.index + m[0].length - 1;
+                    do {
+                        if (code[end] === "{") depth++;
+                        else if (code[end] === "}") depth--;
+                        end++;
+                    } while (depth > 0 && end < code.length);
+                    return /\.cleanup\s*\(/.test(code.slice(m.index, end));
+                }).length;
                 expect(
                     cleaned,
                     `${rel} creates ${created} temp projects but has ${cleaned} finally { cleanup() }`,
