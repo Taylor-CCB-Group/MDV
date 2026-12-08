@@ -41,7 +41,7 @@ With `FARO_COLLECTOR_URL` set, MDV's pages check `GET telemetry/config` on their
 
 ## Names the dashboards read
 
-The stack's dashboards and Grafana settings query these names. Renaming or removing one, or changing its labels, needs a matching change to the stack.
+The stack's dashboards and Grafana settings query these names. Renaming or removing one, or changing its labels, needs a matching change to the stack. A pull request that changes a name in this section fails the Telemetry dashboard names check until its description has a line starting with "Dashboards:" that says how the stack will follow.
 
 Server metrics, with the name Prometheus stores in brackets:
 
