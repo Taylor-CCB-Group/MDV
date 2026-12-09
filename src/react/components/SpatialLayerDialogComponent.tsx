@@ -522,6 +522,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
     onSolo,
     soloFocus = false,
     soloDimmed = false,
+    onUserToggleVisible,
 }: {
     entryId: string;
     selected: boolean;
@@ -546,6 +547,8 @@ const LayerTreeRow = observer(function LayerTreeRow({
     onSolo?: (entryId: string) => void;
     soloFocus?: boolean;
     soloDimmed?: boolean;
+    /** Checkbox visibility change from the user (may clear Solo highlight). */
+    onUserToggleVisible?: (entryId: string, visible: boolean) => void;
 }) {
     const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
     const config = useConfig<SpatialDataMdvReactConfig>();
@@ -607,11 +610,14 @@ const LayerTreeRow = observer(function LayerTreeRow({
         onToggleProps?.(entryId);
     };
 
+    const rowInactive = !entry.visible;
     return (
         <div
             ref={setNodeRef}
             style={style}
-            className={soloDimmed && !soloFocus ? "opacity-80" : undefined}
+            className={
+                soloDimmed && !soloFocus ? "opacity-80" : rowInactive ? "opacity-60" : undefined
+            }
         >
             <div
                 style={{ paddingLeft: padLeft }}
@@ -768,7 +774,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
                         <AddIcon fontSize="small" />
                     </IconButton>
                 )}
-                <div className={ROW_SLIDER_SLOT_CLASS}>
+                <div className={`${ROW_SLIDER_SLOT_CLASS}${rowInactive ? " opacity-40" : ""}`}>
                     {supportsOpacity ? (
                         <Slider
                             size="small"
@@ -776,6 +782,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
                             max={1}
                             step={0.01}
                             value={layerOpacity}
+                            disabled={rowInactive}
                             aria-label={`${name} opacity`}
                             onChange={(_, value) => {
                                 if (typeof value === "number") patchProps({ opacity: value });
@@ -817,7 +824,11 @@ const LayerTreeRow = observer(function LayerTreeRow({
                         size="small"
                         checked={entry.visible}
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setEntriesVisible([entryId], e.target.checked)}
+                        onChange={(e) => {
+                            const visible = e.target.checked;
+                            if (onUserToggleVisible) onUserToggleVisible(entryId, visible);
+                            else setEntriesVisible([entryId], visible);
+                        }}
                         sx={{ p: 0.25 }}
                         inputProps={{ "aria-label": `show ${name}` }}
                     />
@@ -906,6 +917,8 @@ const OverlayGroupRow = observer(function OverlayGroupRow({
     onToggleProps,
     onSolo,
     solo,
+    onUserToggleVisible,
+    onDismissSolo,
 }: {
     label: string;
     deckIds: DeckOverlayId[];
@@ -916,6 +929,8 @@ const OverlayGroupRow = observer(function OverlayGroupRow({
     onToggleProps: (entryId: string) => void;
     onSolo: (entryId: string) => void;
     solo: SoloState | null;
+    onUserToggleVisible?: (entryId: string, visible: boolean) => void;
+    onDismissSolo?: () => void;
 }) {
     const config = useConfig<SpatialDataMdvReactConfig>();
     const setEntriesVisible = useSetEntriesVisible();
@@ -941,7 +956,10 @@ const OverlayGroupRow = observer(function OverlayGroupRow({
                     size="small"
                     checked={shown.length === entryIds.length}
                     indeterminate={shown.length > 0 && shown.length < entryIds.length}
-                    onChange={(e) => setEntriesVisible(entryIds, e.target.checked)}
+                    onChange={(e) => {
+                        onDismissSolo?.();
+                        setEntriesVisible(entryIds, e.target.checked);
+                    }}
                     sx={{ p: 0.25, flexShrink: 0 }}
                     inputProps={{ "aria-label": `show ${label}` }}
                 />
@@ -963,6 +981,7 @@ const OverlayGroupRow = observer(function OverlayGroupRow({
                         onSolo={onSolo}
                         soloFocus={solo?.focusId === id}
                         soloDimmed={solo !== null}
+                        onUserToggleVisible={onUserToggleVisible}
                     />
                 ))}
             </Collapse>
@@ -984,6 +1003,7 @@ function SortableLayerTreeRow(props: {
     onSolo?: (entryId: string) => void;
     soloFocus?: boolean;
     soloDimmed?: boolean;
+    onUserToggleVisible?: (entryId: string, visible: boolean) => void;
 }) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: props.entryId,
@@ -1038,7 +1058,6 @@ const SpatialLayerDialogComponent = observer(() => {
     const exitSolo = useCallback(() => {
         if (!solo) {
             setSolo(null);
-            setExpandedEntryId(null);
             return;
         }
         const snapshot = solo.snapshot;
@@ -1048,8 +1067,23 @@ const SpatialLayerDialogComponent = observer(() => {
             }
         });
         setSolo(null);
-        setExpandedEntryId(null);
+        // Leave expand/collapse alone — Solo must not change the tree open state.
     }, [mutateStack, solo]);
+
+    /** Drop Solo highlight without restoring the snapshot (user changed visibility themselves). */
+    const dismissSoloHighlight = useCallback(() => {
+        setSolo(null);
+    }, []);
+
+    const onUserToggleVisible = useCallback(
+        (entryId: string, visible: boolean) => {
+            if (solo && (entryId !== solo.focusId || !visible)) {
+                setSolo(null);
+            }
+            setEntriesVisible([entryId], visible);
+        },
+        [setEntriesVisible, solo],
+    );
 
     const onSolo = useCallback(
         (entryId: string) => {
@@ -1066,7 +1100,6 @@ const SpatialLayerDialogComponent = observer(() => {
             setSolo({ focusId: entryId, snapshot });
             if (hideIds.length) setEntriesVisible(hideIds, false);
             setEntriesVisible([entryId], true);
-            setExpandedEntryId(entryId);
             setSelectedEntryId(entryId);
         },
         [exitSolo, setEntriesVisible, solo, stack],
@@ -1252,10 +1285,11 @@ const SpatialLayerDialogComponent = observer(() => {
 
     const onEnableAvailable = useCallback(
         (elementType: RenderStackSpatialElementType, elementKey: string) => {
-            if (solo) exitSolo();
+            // Enabling another catalog row leaves current visibility as-is; just drop Solo chrome.
+            if (solo) dismissSoloHighlight();
             onInsert({ kind: "spatial", type: elementType, elementKey, label: `${elementType}: ${elementKey}` }, null);
         },
-        [exitSolo, onInsert, solo],
+        [dismissSoloHighlight, onInsert, solo],
     );
 
     /** Enable an available catalog element and solo it immediately. */
@@ -1292,7 +1326,6 @@ const SpatialLayerDialogComponent = observer(() => {
             if (hideIds.length) setEntriesVisible(hideIds, false);
             setEntriesVisible([id], true);
             setSelectedEntryId(id);
-            setExpandedEntryId(id);
         },
         [mutateStack, setEntriesVisible, solo, stack],
     );
@@ -1444,6 +1477,7 @@ const SpatialLayerDialogComponent = observer(() => {
                                         onSolo={onSolo}
                                         soloFocus={solo?.focusId === row.id}
                                         soloDimmed={solo !== null}
+                                        onUserToggleVisible={onUserToggleVisible}
                                         expander={
                                             row.isGroup
                                                 ? {
@@ -1507,6 +1541,7 @@ const SpatialLayerDialogComponent = observer(() => {
                                             onSolo={onSolo}
                                             soloFocus={solo?.focusId === entryId}
                                             soloDimmed={solo !== null}
+                                            onUserToggleVisible={onUserToggleVisible}
                                         />
                                     );
                                 }
@@ -1523,6 +1558,8 @@ const SpatialLayerDialogComponent = observer(() => {
                                         onToggleProps={onToggleProps}
                                         onSolo={onSolo}
                                         solo={solo}
+                                        onUserToggleVisible={onUserToggleVisible}
+                                        onDismissSolo={dismissSoloHighlight}
                                     />
                                 );
                             })}
