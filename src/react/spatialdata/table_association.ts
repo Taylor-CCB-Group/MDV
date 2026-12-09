@@ -902,6 +902,10 @@ function instanceColumnsOf(tables: Iterable<AssociatedElementTable>): InstanceCo
     return columns;
 }
 
+function instanceColumnsKey(columns: InstanceColumn[]) {
+    return columns.map(({ dataStore, column }) => dataStore.columnVersion(column)).join();
+}
+
 /**
  * A version that advances when one of `columns` is added, restored, edited or removed, so a row
  * plan that depends on the column being there is made again. Adding a column emits no DataStore
@@ -909,12 +913,18 @@ function instanceColumnsOf(tables: Iterable<AssociatedElementTable>): InstanceCo
  */
 function useInstanceColumnsVersion(columns: InstanceColumn[]) {
     const [version, setVersion] = useState(0);
+    // What this render planned from: a change between render and subscribing still counts.
+    const renderedKey = useRef("");
+    renderedKey.current = instanceColumnsKey(columns);
 
     useEffect(
         () =>
             reaction(
-                () => columns.map(({ dataStore, column }) => dataStore.columnVersion(column)).join(),
-                () => setVersion((current) => current + 1),
+                () => instanceColumnsKey(columns),
+                (key) => {
+                    if (key !== renderedKey.current) setVersion((current) => current + 1);
+                },
+                { fireImmediately: true },
             ),
         [columns],
     );

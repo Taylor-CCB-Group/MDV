@@ -249,14 +249,15 @@ def _write_converted_project(
     frame = source.get_datasource_as_dataframe(datasource)
     column_groups = list(metadata.get("columnGroups") or [])
     layout = classify_columns(frame, column_groups, position_fields)
+    # classify_columns refuses a kept column of this name, but not one it consumed (a position field)
+    if INSTANCE_KEY in frame.columns:
+        raise ValueError(f"Column {INSTANCE_KEY!r} clashes with the join key the converted datasource gains")
+    instance_ids = _instance_ids(frame[OBJECT_ID_FIELD])
 
     project = MDVProject(str(output_path), delete_existing=False)
     kept = _columns_except_markers(frame, layout)
     cells = frame.loc[:, kept].copy()
-    cells[INSTANCE_KEY] = np.array(
-        [_whole_number(value, OBJECT_ID_FIELD) for value in frame[OBJECT_ID_FIELD].tolist()],
-        dtype=np.int64,
-    )
+    cells[INSTANCE_KEY] = instance_ids
     project.add_datasource(datasource, cells, add_to_view=None)
     for name, columns in _groups_among(column_groups, set(kept)):
         project.set_column_group(datasource, name, columns)
@@ -809,6 +810,19 @@ def _cell_ids(values: pd.Series, region_name: str) -> np.ndarray:
     if len(set(ids.tolist())) != len(ids):
         raise ValueError(f"Object Id values are not unique within region {region_name!r}")
     return ids
+
+
+def _instance_ids(values: pd.Series) -> np.ndarray:
+    """``Object Id`` as the datasource's copy of the tables' instance key.
+
+    int32, which MDV stores exactly (wider integers become float32), so every value still
+    equals its instance id. Ids outside int32 are refused rather than rounded.
+    """
+    ids = np.array([_whole_number(value, OBJECT_ID_FIELD) for value in values.tolist()], dtype=np.int64)
+    bounds = np.iinfo(np.int32)
+    if ids.size and (ids.min() < bounds.min or ids.max() > bounds.max):
+        raise ValueError(f"{OBJECT_ID_FIELD} values must fit int32 to be stored exactly as {INSTANCE_KEY!r}")
+    return ids.astype(np.int32)
 
 
 def _whole_number(value: object, label: str) -> int:
