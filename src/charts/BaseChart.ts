@@ -111,6 +111,8 @@ export type SettingsDialogState = {
     searchTerm: string;
     folderStates: Record<string, SettingsDialogFolderState>;
 };
+/** Something a chart shows in a dialog of its own, which a host may show beside its settings instead. */
+export type ChartPanel = { id: string; label: string; render(): ReactNode };
 /**
  * A JSON string representing a chart configuration.
  *
@@ -159,6 +161,8 @@ class BaseChart<T extends BaseConfig> {
     onFullscreenExit?: () => void;
     /** Set by a host that shows the chart outside its pane: where it was in the pane, which saving the view keeps. */
     paneGeometry?: PaneGeometry;
+    /** Set by a host that shows the chart's panels itself: opening one asks the host instead of opening its dialog. */
+    panelHost?: { open(panelId: string): void };
     fullscreenIcon: HTMLSpanElement;
     _fullscreenChangeHandler: () => void;
     // activeQueries: Record<string, (string | MultiColumnQuery)[]> = {};
@@ -1052,6 +1056,11 @@ class BaseChart<T extends BaseConfig> {
         const { color_by } = this.config;
         //@ts-expect-error LegacyColorBy should be gone by here; colorByColumn is decorated to accept queries
         this.colorByColumn?.(this.activeQueries.activeValue("colorByColumn", color_by));
+    }
+
+    /** The panels a host may show beside the chart's settings; see `panelHost`. */
+    panels(): ChartPanel[] {
+        return [];
     }
 
     /**
