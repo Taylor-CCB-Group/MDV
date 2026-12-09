@@ -8,8 +8,8 @@ import type { InspectorRuntime } from "./types";
 export default function ChartTab({ chart, runtime }: { chart?: ChartSummary; runtime: InspectorRuntime }) {
     // building a chart's settings can be slow, and a chart is selected as it starts to be dragged
     const shown = useDeferredValue(chart);
-    const shownId = shown?.id;
-    const panels = useMemo(() => (shownId ? runtime.chartPanels(shownId) : []), [runtime, shownId]);
+    // a chart replaced under the same id, and so a new summary, may have other panels
+    const panels = useMemo(() => (shown ? runtime.chartPanels(shown.id) : []), [runtime, shown]);
     if (!shown) return <p className="workspace-inspector-note">Select a chart to change its settings here.</p>;
     const Icon = chartIcon(shown.type);
     return (
