@@ -538,17 +538,18 @@ describe("r bins by width and range", () => {
     });
 
     /** The range each configured r shows in, for a config's bins. */
-    const shownRanges = (c: { r_max: number; r_bin_width: number; r_at: RAt[] }) => {
+    type RangeConfig = { r_max: number; r_bin_width: number; r_at: RAt[] };
+    const shownRanges = (c: RangeConfig) => {
         const { width, nBins } = binGrid(c);
         return shownBins(c.r_at, width, nBins).bins.map((b) => (b === "mean" ? b : binRangeText(b, width, "µm")));
     };
 
     test("stepping the bin width moves no r and no r max, however many steps", () => {
-        const c = { r_max: 100, r_bin_width: 5, r_at: [22.5] as RAt[] };
+        const c: RangeConfig = { r_max: 100, r_bin_width: 5, r_at: [22.5] };
         const seen: string[] = [];
         for (const w of [6, 7, 8, 9, 10, 11, 10, 9, 8, 7, 6, 5]) {
             c.r_bin_width = w;
-            seen.push(shownRanges(c)[0] as string);
+            seen.push(...shownRanges(c).slice(0, 1));
         }
         expect(seen.slice(0, 5)).toEqual(["18–24 µm", "21–28 µm", "16–24 µm", "18–27 µm", "20–30 µm"]);
         expect(seen.at(-1)).toBe("20–25 µm");
@@ -556,7 +557,7 @@ describe("r bins by width and range", () => {
     });
 
     test("stepping r max moves no r", () => {
-        const c = { r_max: 100, r_bin_width: 5, r_at: [22.5] as RAt[] };
+        const c: RangeConfig = { r_max: 100, r_bin_width: 5, r_at: [22.5] };
         for (let r = 101; r <= 200; r++) {
             c.r_max = r;
             expect(shownRanges(c)).toEqual(["20–25 µm"]);
