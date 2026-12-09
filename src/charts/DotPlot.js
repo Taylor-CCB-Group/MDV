@@ -161,6 +161,7 @@ class DotPlot extends SVGChart {
 
     updateAxis() {
         super.updateAxis();
+        this.y_axis_svg?.selectAll(".tick text").attr("font-weight", 700);
         // full name on hover, as labels may be shortened
         this.x_axis_svg
             .selectAll(".tick")
