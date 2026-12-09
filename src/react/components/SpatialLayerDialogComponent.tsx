@@ -23,6 +23,7 @@ import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import {
     Alert,
     AlertTitle,
+    Button,
     Checkbox,
     Collapse,
     Divider,
@@ -72,7 +73,11 @@ import {
     useRenderStackEntry,
     useRenderStackMutation,
 } from "@/react/spatialdata/render_stack_control";
-import { defaultPropsForSpatialElement, listAvailableSpatialEntries } from "@/react/spatialdata/render_stack_defaults";
+import {
+    defaultPropsForSpatialElement,
+    listAvailableSpatialEntries,
+    listSpatialElementsMissingFromStack,
+} from "@/react/spatialdata/render_stack_defaults";
 import {
     customDisplayName,
     DISPLAY_NAME_PROP,
@@ -126,11 +131,58 @@ const GROUP_INSERT_OPTION: InsertOption = { kind: "group", label: "Group" };
 /** How far each level of the layer tree is indented, and how far a drag must go sideways to change level. */
 const TREE_INDENT_PX = 20;
 
+/**
+ * Shared row columns for stack + available catalog rows:
+ * [drag][expand] name | type | blend | Solo | slider | remove | on/off
+ */
+const ROW_PAD_LEFT_PX = 8;
+const ROW_DRAG_SLOT_CLASS = "box-border flex h-[30px] w-[30px] shrink-0 items-center justify-center";
+const ROW_EXPAND_SLOT_CLASS = "box-border flex h-[24px] w-[24px] shrink-0 items-center justify-center";
+const ROW_TYPE_SLOT_CLASS =
+    "box-border w-16 shrink-0 truncate text-right font-mono text-[11px] leading-none text-gray-500 dark:text-gray-400";
+const ROW_BLEND_SLOT_CLASS = "box-border flex h-[30px] w-[30px] shrink-0 items-center justify-center";
+const ROW_SLIDER_SLOT_CLASS = "box-border w-20 shrink-0 px-1";
+const ROW_REMOVE_SLOT_CLASS = "box-border flex h-[30px] w-[30px] shrink-0 items-center justify-center";
+const ROW_CHECK_SLOT_CLASS = "box-border flex h-[30px] w-[30px] shrink-0 items-center justify-center";
+const rowLeadingPad = (nested: boolean, depth: number) =>
+    ROW_PAD_LEFT_PX + (nested ? 20 : 0) + depth * TREE_INDENT_PX;
+
+/** Dialog-only solo: hide every other stack entry, then restore on exit. */
+type SoloState = { focusId: string; snapshot: Record<string, boolean> };
+
 function isLayerConfigOfType<TType extends LayerConfig["type"]>(
     layer: LayerConfig | undefined,
     type: TType,
 ): layer is Extract<LayerConfig, { type: TType }> {
     return layer?.type === type;
+}
+
+/**
+ * Status chip only for states the checkbox cannot show (solo / error).
+ * Visibility is the checkbox; on / hidden / available chips are redundant.
+ */
+function LayerStatusChip({ label, tone }: { label: string; tone: "error" | "solo" }) {
+    const toneClass =
+        tone === "error"
+            ? "text-red-700 border-red-600/40 dark:text-red-400"
+            : "text-blue-700 border-blue-600/45 dark:text-blue-300";
+    return (
+        <span
+            className={`shrink-0 rounded border px-1 py-px font-mono text-[10px] leading-none ${toneClass}`}
+        >
+            {label}
+        </span>
+    );
+}
+
+function statusChipForEntry(args: {
+    failure: boolean;
+    loadError: boolean;
+    soloFocus: boolean;
+}): { label: string; tone: "error" | "solo" } | null {
+    if (args.soloFocus) return { label: "solo", tone: "solo" };
+    if (args.failure || args.loadError) return { label: "error", tone: "error" };
+    return null;
 }
 
 /**
@@ -309,6 +361,35 @@ const LayerDetails = observer(function LayerDetails({ entryId }: { entryId: stri
     }
 });
 
+/** Properties nested under an expanded layer row (replaces the old bottom select-to-view pane). */
+const InlineLayerProperties = observer(function InlineLayerProperties({
+    entryId,
+    onUngroup,
+}: {
+    entryId: string;
+    onUngroup: (entryId: string) => void;
+}) {
+    return (
+        <ErrorBoundary
+            FallbackComponent={({ error }) => (
+                <ErrorComponentReactWrapper
+                    error={{ message: error.message, stack: error.stack }}
+                    title={`Error in ${entryId}`}
+                    extraMetaData={{}}
+                />
+            )}
+        >
+            <div className="border-t border-dashed border-gray-200 bg-gray-50 px-2 py-2 dark:border-gray-700 dark:bg-gray-900/40">
+                <LayerHeader entryId={entryId} />
+                <LayerFailureDetails entryId={entryId} />
+                <LayerStatusDetails entryId={entryId} />
+                <LayerDetails entryId={entryId} />
+                <GroupLayerPanel entryId={entryId} onUngroup={onUngroup} />
+            </div>
+        </ErrorBoundary>
+    );
+});
+
 /**
  * Edits an entry's name. The draft is local and committed on Enter or blur, so typing
  * does not patch the stack once per keystroke; an empty name goes back to the default.
@@ -436,6 +517,11 @@ const LayerTreeRow = observer(function LayerTreeRow({
     expander,
     onUngroup,
     onAddInto,
+    propsExpanded = false,
+    onToggleProps,
+    onSolo,
+    soloFocus = false,
+    soloDimmed = false,
 }: {
     entryId: string;
     selected: boolean;
@@ -454,6 +540,12 @@ const LayerTreeRow = observer(function LayerTreeRow({
     onUngroup?: (entryId: string) => void;
     /** For a layer group's row: open the add-layer menu, adding into this group. */
     onAddInto?: (groupId: string, anchor: HTMLElement) => void;
+    /** Whether this row's property panel is open under the row. */
+    propsExpanded?: boolean;
+    onToggleProps?: (entryId: string) => void;
+    onSolo?: (entryId: string) => void;
+    soloFocus?: boolean;
+    soloDimmed?: boolean;
 }) {
     const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
     const config = useConfig<SpatialDataMdvReactConfig>();
@@ -472,6 +564,25 @@ const LayerTreeRow = observer(function LayerTreeRow({
     const computed = entry.kind === "host" && nodeIdFromComputedHostLayerId(entry.source.hostLayerId) !== null;
     const supportsOpacity = entry.kind === "spatial" || entry.kind === "group" || computed;
     const name = renderStackEntryDisplayName(entry, config.renderStack);
+    // Element column prefers the store key (or rename); type sits in its own column.
+    const elementLabel =
+        entry.kind === "spatial"
+            ? (customDisplayName(entry) ??
+              (() => {
+                  const key = entry.source.elementKey;
+                  const stack = config.renderStack;
+                  if (!stack) return key;
+                  const siblings = Array.from(walkRenderStackEntries(stack.entries)).filter(
+                      (item) =>
+                          item.kind === "spatial" &&
+                          item.source.elementType === entry.source.elementType &&
+                          item.source.elementKey === entry.source.elementKey,
+                  );
+                  return siblings.length < 2 ? key : `${key} (${siblings.indexOf(entry) + 1})`;
+              })())
+            : name;
+    const typeClass =
+        entry.kind === "spatial" ? entry.source.elementType : entry.kind === "group" ? "group" : "";
     const computedNodeId = entry.kind === "host" ? nodeIdFromComputedHostLayerId(entry.source.hostLayerId) : null;
     const table =
         entry.kind === "spatial"
@@ -485,164 +596,298 @@ const LayerTreeRow = observer(function LayerTreeRow({
         gridded && entry.kind === "group" && expander && !expander.expanded
             ? Array.from(walkRenderStackEntries(entry.children)).find((child) => child.id === gridded.entryId)
             : undefined;
+    const chip = statusChipForEntry({
+        failure: Boolean(failure),
+        loadError: Boolean(status && status.errors.length > 0),
+        soloFocus,
+    });
+    const padLeft = rowLeadingPad(nested, depth);
+    const toggleProps = () => {
+        onSelect(entryId);
+        onToggleProps?.(entryId);
+    };
 
     return (
         <div
             ref={setNodeRef}
-            style={{ paddingLeft: (nested ? 40 : 20) + depth * TREE_INDENT_PX, ...style }}
-            className={`flex items-center gap-1 py-0.5 rounded pr-1 ${selected ? "bg-blue-100 dark:bg-blue-900/30" : failure ? "bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/30 dark:hover:bg-amber-900/50" : "hover:bg-gray-100 dark:hover:bg-gray-800"}`}
-            title={failure ? `Failed and turned off: ${failure.reason}` : undefined}
+            style={style}
+            className={soloDimmed && !soloFocus ? "opacity-80" : undefined}
         >
-            {dragHandle ? (
-                <IconButton
-                    {...dragHandle.attributes}
-                    {...dragHandle.listeners}
-                    size="small"
-                    sx={{ cursor: "grab", flexShrink: 0 }}
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <DragIndicatorIcon fontSize="small" />
-                </IconButton>
-            ) : (
-                <span className="w-[30px] shrink-0" />
-            )}
-            {expander && (
-                <IconButton
-                    size="small"
-                    sx={{ flexShrink: 0, p: 0 }}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        expander.onToggle();
-                    }}
-                    aria-label={expander.expanded ? `collapse ${name}` : `expand ${name}`}
-                    aria-expanded={expander.expanded}
-                >
-                    {expander.expanded ? <ExpandMoreIcon fontSize="small" /> : <ChevronRightIcon fontSize="small" />}
-                </IconButton>
-            )}
-            <Checkbox
-                size="small"
-                checked={entry.visible}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => setEntriesVisible([entryId], e.target.checked)}
-                sx={{ p: 0.25, flexShrink: 0 }}
-                inputProps={{ "aria-label": `show ${name}` }}
-            />
-            {failure && <WarningAmberIcon fontSize="small" color="warning" sx={{ flexShrink: 0 }} />}
-            {!failure && status && (
-                <span
-                    className="flex shrink-0"
-                    title={
-                        status.errors.length > 0
-                            ? `Could not load: ${status.errors.map(({ error }) => error.message).join(" ")}`
-                            : status.notices.map((notice) => notice.message).join(" ")
-                    }
-                >
-                    {status.errors.length > 0 ? (
-                        <ErrorOutlineIcon fontSize="small" color="error" />
-                    ) : (
-                        <InfoOutlinedIcon fontSize="small" color="info" />
-                    )}
+            <div
+                style={{ paddingLeft: padLeft }}
+                className={`flex items-center gap-1 py-0.5 rounded pr-1 ${propsExpanded || selected ? "bg-blue-100 dark:bg-blue-900/30" : failure ? "bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/30 dark:hover:bg-amber-900/50" : "hover:bg-gray-100 dark:hover:bg-gray-800"}`}
+                title={failure ? `Failed and turned off: ${failure.reason}` : undefined}
+            >
+                <span className={ROW_DRAG_SLOT_CLASS}>
+                    {dragHandle ? (
+                        <IconButton
+                            {...dragHandle.attributes}
+                            {...dragHandle.listeners}
+                            size="small"
+                            sx={{ cursor: "grab", width: 30, height: 30, p: 0 }}
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <DragIndicatorIcon fontSize="small" />
+                        </IconButton>
+                    ) : null}
                 </span>
-            )}
-            {renaming ? (
-                <div className="grow min-w-0">
-                    <LayerNameField entryId={entryId} autoFocus variant="standard" onDone={() => setRenaming(false)} />
-                </div>
-            ) : (
-                <Typography
-                    variant="body2"
-                    // grows to fill the row between its controls, so it is the row's click target
-                    className="grow truncate select-none cursor-pointer rounded focus-visible:outline-solid focus-visible:outline-2"
-                    title="Double-click (or F2) to rename"
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={selected}
-                    onClick={() => onSelect(entryId)}
-                    onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            onSelect(entryId);
-                        } else if (e.key === "F2") {
-                            e.preventDefault();
+                <span className={ROW_EXPAND_SLOT_CLASS}>
+                    <IconButton
+                        size="small"
+                        sx={{ width: 24, height: 24, p: 0 }}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            toggleProps();
+                        }}
+                        aria-label={propsExpanded ? `collapse properties for ${name}` : `expand properties for ${name}`}
+                        aria-expanded={propsExpanded}
+                    >
+                        {propsExpanded ? <ExpandMoreIcon fontSize="small" /> : <ChevronRightIcon fontSize="small" />}
+                    </IconButton>
+                </span>
+                {expander && (
+                    <span className={ROW_EXPAND_SLOT_CLASS}>
+                        <IconButton
+                            size="small"
+                            sx={{ width: 24, height: 24, p: 0 }}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                expander.onToggle();
+                            }}
+                            aria-label={expander.expanded ? `collapse ${name}` : `expand ${name}`}
+                            aria-expanded={expander.expanded}
+                            title="Show or hide layers in this group"
+                        >
+                            {expander.expanded ? (
+                                <ExpandMoreIcon fontSize="small" color="action" />
+                            ) : (
+                                <ChevronRightIcon fontSize="small" color="action" />
+                            )}
+                        </IconButton>
+                    </span>
+                )}
+                {failure && <WarningAmberIcon fontSize="small" color="warning" sx={{ flexShrink: 0 }} />}
+                {!failure && status && (
+                    <span
+                        className="flex shrink-0"
+                        title={
+                            status.errors.length > 0
+                                ? `Could not load: ${status.errors.map(({ error }) => error.message).join(" ")}`
+                                : status.notices.map((notice) => notice.message).join(" ")
+                        }
+                    >
+                        {status.errors.length > 0 ? (
+                            <ErrorOutlineIcon fontSize="small" color="error" />
+                        ) : (
+                            <InfoOutlinedIcon fontSize="small" color="info" />
+                        )}
+                    </span>
+                )}
+                {renaming ? (
+                    <div className="grow min-w-0">
+                        <LayerNameField
+                            entryId={entryId}
+                            autoFocus
+                            variant="standard"
+                            onDone={() => setRenaming(false)}
+                        />
+                    </div>
+                ) : (
+                    <Typography
+                        variant="body2"
+                        className={`grow truncate select-none cursor-pointer rounded focus-visible:outline-solid focus-visible:outline-2 ${entry.visible ? "font-medium text-inherit" : "italic text-gray-600 dark:text-gray-300"}`}
+                        title="Click to edit properties · double-click (or F2) to rename"
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={propsExpanded}
+                        onClick={() => toggleProps()}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                toggleProps();
+                            } else if (e.key === "F2") {
+                                e.preventDefault();
+                                onSelect(entryId);
+                                setRenaming(true);
+                            }
+                        }}
+                        onDoubleClick={(e) => {
+                            e.stopPropagation();
                             onSelect(entryId);
                             setRenaming(true);
-                        }
-                    }}
-                    onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        onSelect(entryId);
-                        setRenaming(true);
-                    }}
-                >
-                    {name}
-                </Typography>
-            )}
-            {table && <ElementTableIcon summary={table} />}
-            {gridded?.entryId === entryId && <GridByIcon gridded={gridded} />}
-            {gridded && hiddenGridLayer && (
-                <GridByIcon
-                    gridded={gridded}
-                    layerName={renderStackEntryDisplayName(hiddenGridLayer, config.renderStack)}
-                />
-            )}
-            {hasCompositing(entry.kind, entryId) && <CompositingButton entryId={entryId} name={name} />}
-            {entry.kind === "group" && onAddInto && (
-                <IconButton
-                    size="small"
-                    sx={{ flexShrink: 0 }}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onAddInto(entryId, e.currentTarget);
-                    }}
-                    aria-label={`add a layer to ${name}`}
-                    title="Add a layer to this group"
-                >
-                    <AddIcon fontSize="small" />
-                </IconButton>
-            )}
-            {supportsOpacity && (
-                <div className="w-20 px-1 shrink-0">
-                    <Slider
-                        size="small"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={layerOpacity}
-                        aria-label={`${name} opacity`}
-                        onChange={(_, value) => {
-                            if (typeof value === "number") patchProps({ opacity: value });
                         }}
+                    >
+                        {elementLabel}
+                    </Typography>
+                )}
+                {chip && <LayerStatusChip label={chip.label} tone={chip.tone} />}
+                {table && <ElementTableIcon summary={table} />}
+                {gridded?.entryId === entryId && <GridByIcon gridded={gridded} />}
+                {gridded && hiddenGridLayer && (
+                    <GridByIcon
+                        gridded={gridded}
+                        layerName={renderStackEntryDisplayName(hiddenGridLayer, config.renderStack)}
                     />
+                )}
+                <span className={ROW_TYPE_SLOT_CLASS} title={typeClass || undefined}>
+                    {typeClass}
+                </span>
+                <span className={ROW_BLEND_SLOT_CLASS}>
+                    {hasCompositing(entry.kind, entryId) ? (
+                        <CompositingButton entryId={entryId} name={name} />
+                    ) : null}
+                </span>
+                {onSolo ? (
+                    <Button
+                        size="small"
+                        variant={soloFocus ? "contained" : "text"}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onSolo(entryId);
+                        }}
+                        sx={{ minWidth: 40, px: 0.75, py: 0, fontSize: 11, flexShrink: 0 }}
+                        aria-pressed={soloFocus}
+                        title={soloFocus ? "Exit solo" : "Show only this layer"}
+                    >
+                        Solo
+                    </Button>
+                ) : (
+                    <span className="inline-block w-10 shrink-0" aria-hidden />
+                )}
+                {entry.kind === "group" && onAddInto && (
+                    <IconButton
+                        size="small"
+                        sx={{ flexShrink: 0 }}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onAddInto(entryId, e.currentTarget);
+                        }}
+                        aria-label={`add a layer to ${name}`}
+                        title="Add a layer to this group"
+                    >
+                        <AddIcon fontSize="small" />
+                    </IconButton>
+                )}
+                <div className={ROW_SLIDER_SLOT_CLASS}>
+                    {supportsOpacity ? (
+                        <Slider
+                            size="small"
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            value={layerOpacity}
+                            aria-label={`${name} opacity`}
+                            onChange={(_, value) => {
+                                if (typeof value === "number") patchProps({ opacity: value });
+                            }}
+                        />
+                    ) : null}
+                </div>
+                {entry.kind === "group" && onUngroup && (
+                    <IconButton
+                        size="small"
+                        sx={{ flexShrink: 0 }}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onUngroup(entryId);
+                        }}
+                        aria-label="ungroup"
+                        title="Ungroup: keep the layers, remove the group"
+                    >
+                        <LayersClearIcon fontSize="small" />
+                    </IconButton>
+                )}
+                <span className={ROW_REMOVE_SLOT_CLASS}>
+                    {(entry.kind === "spatial" || computed) && isRemovableRenderStackEntry(entry) ? (
+                        <IconButton
+                            size="small"
+                            sx={{ width: 30, height: 30, p: 0 }}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onRemove(entryId);
+                            }}
+                            aria-label="remove layer"
+                        >
+                            <HighlightOffIcon fontSize="small" />
+                        </IconButton>
+                    ) : null}
+                </span>
+                <span className={ROW_CHECK_SLOT_CLASS}>
+                    <Checkbox
+                        size="small"
+                        checked={entry.visible}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEntriesVisible([entryId], e.target.checked)}
+                        sx={{ p: 0.25 }}
+                        inputProps={{ "aria-label": `show ${name}` }}
+                    />
+                </span>
+            </div>
+            {propsExpanded && (
+                <div style={{ paddingLeft: padLeft + 8 }}>
+                    <InlineLayerProperties entryId={entryId} onUngroup={onUngroup ?? (() => undefined)} />
                 </div>
             )}
-            {entry.kind === "group" && onUngroup && (
-                <IconButton
+        </div>
+    );
+});
+
+/** Greyed catalog row for a store element not yet in the render stack. */
+const AvailableSpatialRow = observer(function AvailableSpatialRow({
+    elementType,
+    elementKey,
+    onEnable,
+    onSolo,
+}: {
+    elementType: RenderStackSpatialElementType;
+    elementKey: string;
+    onEnable: () => void;
+    onSolo: () => void;
+}) {
+    const label = `${elementType}: ${elementKey}`;
+    return (
+        <div
+            className="flex items-center gap-1 py-0.5 pr-1 hover:bg-gray-100 dark:hover:bg-gray-800"
+            style={{ paddingLeft: rowLeadingPad(false, 0) }}
+        >
+            <span className={ROW_DRAG_SLOT_CLASS} aria-hidden />
+            <span className={ROW_EXPAND_SLOT_CLASS} aria-hidden />
+            <Typography
+                variant="body2"
+                className="grow truncate italic text-gray-600 dark:text-gray-300 select-none"
+                title={label}
+            >
+                {elementKey}
+            </Typography>
+            <span className={ROW_TYPE_SLOT_CLASS} title={elementType}>
+                {elementType}
+            </span>
+            <span className={ROW_BLEND_SLOT_CLASS} aria-hidden />
+            <Button
+                size="small"
+                variant="text"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onSolo();
+                }}
+                sx={{ minWidth: 40, px: 0.75, py: 0, fontSize: 11, flexShrink: 0 }}
+                title="Add and show only this layer"
+            >
+                Solo
+            </Button>
+            <div className={ROW_SLIDER_SLOT_CLASS}>
+                <Slider size="small" min={0} max={1} step={0.01} value={1} disabled aria-label={`${label} opacity`} />
+            </div>
+            <span className={ROW_REMOVE_SLOT_CLASS} aria-hidden />
+            <span className={ROW_CHECK_SLOT_CLASS}>
+                <Checkbox
                     size="small"
-                    sx={{ flexShrink: 0 }}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onUngroup(entryId);
-                    }}
-                    aria-label="ungroup"
-                    title="Ungroup: keep the layers, remove the group"
-                >
-                    <LayersClearIcon fontSize="small" />
-                </IconButton>
-            )}
-            {(entry.kind === "spatial" || computed) && isRemovableRenderStackEntry(entry) && (
-                <IconButton
-                    size="small"
-                    sx={{ flexShrink: 0 }}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onRemove(entryId);
-                    }}
-                    aria-label="remove layer"
-                >
-                    <HighlightOffIcon fontSize="small" />
-                </IconButton>
-            )}
+                    checked={false}
+                    onChange={() => onEnable()}
+                    sx={{ p: 0.25 }}
+                    inputProps={{ "aria-label": `add and show ${label}` }}
+                />
+            </span>
         </div>
     );
 });
@@ -657,12 +902,20 @@ const OverlayGroupRow = observer(function OverlayGroupRow({
     selectedEntryId,
     onSelect,
     onRemove,
+    expandedEntryId,
+    onToggleProps,
+    onSolo,
+    solo,
 }: {
     label: string;
     deckIds: DeckOverlayId[];
     selectedEntryId: string | null;
     onSelect: (entryId: string) => void;
     onRemove: (entryId: string) => void;
+    expandedEntryId: string | null;
+    onToggleProps: (entryId: string) => void;
+    onSolo: (entryId: string) => void;
+    solo: SoloState | null;
 }) {
     const config = useConfig<SpatialDataMdvReactConfig>();
     const setEntriesVisible = useSetEntriesVisible();
@@ -705,6 +958,11 @@ const OverlayGroupRow = observer(function OverlayGroupRow({
                         onSelect={onSelect}
                         onRemove={onRemove}
                         nested
+                        propsExpanded={expandedEntryId === id}
+                        onToggleProps={onToggleProps}
+                        onSolo={onSolo}
+                        soloFocus={solo?.focusId === id}
+                        soloDimmed={solo !== null}
                     />
                 ))}
             </Collapse>
@@ -721,6 +979,11 @@ function SortableLayerTreeRow(props: {
     expander?: { expanded: boolean; onToggle: () => void };
     onUngroup?: (entryId: string) => void;
     onAddInto?: (groupId: string, anchor: HTMLElement) => void;
+    propsExpanded?: boolean;
+    onToggleProps?: (entryId: string) => void;
+    onSolo?: (entryId: string) => void;
+    soloFocus?: boolean;
+    soloDimmed?: boolean;
 }) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: props.entryId,
@@ -742,7 +1005,10 @@ const SpatialLayerDialogComponent = observer(() => {
     const { spatialData } = useChartSpatialData();
     const stack = config.renderStack;
     const mutateStack = useRenderStackMutation();
+    const setEntriesVisible = useSetEntriesVisible();
     const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+    /** Which row's properties are expanded under the tree (dialog-only). */
+    const [expandedEntryId, setExpandedEntryId] = useState<string | null>(null);
     const [spatialCollapsed, setSpatialCollapsed] = useState(false);
     // Layer groups whose children are hidden in the list. Dialog state only, not saved.
     const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
@@ -751,6 +1017,8 @@ const SpatialLayerDialogComponent = observer(() => {
     // The open add-layer menu: where it hangs, and the group it adds into (null: the top level).
     const [addMenu, setAddMenu] = useState<{ anchor: HTMLElement; parentId: string | null } | null>(null);
     const [deckCollapsed, setDeckCollapsed] = useState(false);
+    const [catalogFilter, setCatalogFilter] = useState("");
+    const [solo, setSolo] = useState<SoloState | null>(null);
     const tableSummary = useElementTableSummary();
     const coordinateSystem = //todo datasources schema including spatial regions when referring to dataStore here.
         (chart.dataStore.regions?.all_regions[config.region] as { spatial?: { coordinate_system?: string } })?.spatial
@@ -760,6 +1028,53 @@ const SpatialLayerDialogComponent = observer(() => {
         if (!spatialData || !coordinateSystem) return;
         seedRenderStackFromSpatialData(config, spatialData, coordinateSystem, chart);
     }, [chart, config, coordinateSystem, spatialData]);
+
+    const filterQuery = catalogFilter.trim().toLowerCase();
+    const matchesFilter = useCallback(
+        (label: string) => !filterQuery || label.toLowerCase().includes(filterQuery),
+        [filterQuery],
+    );
+
+    const exitSolo = useCallback(() => {
+        if (!solo) {
+            setSolo(null);
+            setExpandedEntryId(null);
+            return;
+        }
+        const snapshot = solo.snapshot;
+        mutateStack((s) => {
+            for (const [id, visible] of Object.entries(snapshot)) {
+                patchRenderStackEntry(s, id, { visible });
+            }
+        });
+        setSolo(null);
+        setExpandedEntryId(null);
+    }, [mutateStack, solo]);
+
+    const onSolo = useCallback(
+        (entryId: string) => {
+            if (!stack) return;
+            if (solo?.focusId === entryId) {
+                exitSolo();
+                return;
+            }
+            const snapshot: Record<string, boolean> = {};
+            for (const entry of walkRenderStackEntries(stack.entries)) {
+                snapshot[entry.id] = entry.visible;
+            }
+            const hideIds = Object.keys(snapshot).filter((id) => id !== entryId);
+            setSolo({ focusId: entryId, snapshot });
+            if (hideIds.length) setEntriesVisible(hideIds, false);
+            setEntriesVisible([entryId], true);
+            setExpandedEntryId(entryId);
+            setSelectedEntryId(entryId);
+        },
+        [exitSolo, setEntriesVisible, solo, stack],
+    );
+
+    const onToggleProps = useCallback((entryId: string) => {
+        setExpandedEntryId((current) => (current === entryId ? null : entryId));
+    }, []);
 
     const sensors = useSensors(
         useSensor(PointerSensor, {
@@ -836,8 +1151,10 @@ const SpatialLayerDialogComponent = observer(() => {
             // the group is gone; its layers keep any failures of their own
             chart.clearLayerFailure(groupId);
             if (selectedEntryId === groupId) setSelectedEntryId(null);
+            if (expandedEntryId === groupId) setExpandedEntryId(null);
+            if (solo?.focusId === groupId) exitSolo();
         },
-        [chart, mutateStack, selectedEntryId],
+        [chart, mutateStack, selectedEntryId, expandedEntryId, solo, exitSolo],
     );
 
     const onInsert = useCallback(
@@ -885,7 +1202,10 @@ const SpatialLayerDialogComponent = observer(() => {
                     return next;
                 });
             }
-            if (id) setSelectedEntryId(id);
+            if (id) {
+                setSelectedEntryId(id);
+                setExpandedEntryId(id);
+            }
         },
         [chart, chartManager, config, mutateStack, stack],
     );
@@ -924,8 +1244,57 @@ const SpatialLayerDialogComponent = observer(() => {
             }
             chart.clearLayerFailure(id);
             if (selectedEntryId === id) setSelectedEntryId(null);
+            if (expandedEntryId === id) setExpandedEntryId(null);
+            if (solo?.focusId === id) exitSolo();
         },
-        [chart, chartManager, config, stack, mutateStack, selectedEntryId],
+        [chart, chartManager, config, stack, mutateStack, selectedEntryId, expandedEntryId, solo, exitSolo],
+    );
+
+    const onEnableAvailable = useCallback(
+        (elementType: RenderStackSpatialElementType, elementKey: string) => {
+            if (solo) exitSolo();
+            onInsert({ kind: "spatial", type: elementType, elementKey, label: `${elementType}: ${elementKey}` }, null);
+        },
+        [exitSolo, onInsert, solo],
+    );
+
+    /** Enable an available catalog element and solo it immediately. */
+    const onSoloAvailable = useCallback(
+        (elementType: RenderStackSpatialElementType, elementKey: string) => {
+            if (!stack) return;
+            // Restore prior solo visibility before capturing the new snapshot.
+            if (solo) {
+                const prior = solo.snapshot;
+                mutateStack((s) => {
+                    for (const [id, visible] of Object.entries(prior)) {
+                        patchRenderStackEntry(s, id, { visible });
+                    }
+                });
+                setSolo(null);
+            }
+            let id: string | null = null;
+            mutateStack((current) => {
+                id = insertSpatialRenderStackEntry(
+                    current,
+                    elementType,
+                    elementKey,
+                    defaultPropsForSpatialElement(elementType),
+                    null,
+                );
+            });
+            if (!id) return;
+            const snapshot: Record<string, boolean> = {};
+            for (const entry of walkRenderStackEntries(stack.entries)) {
+                snapshot[entry.id] = entry.visible;
+            }
+            const hideIds = Object.keys(snapshot).filter((entryId) => entryId !== id);
+            setSolo({ focusId: id, snapshot });
+            if (hideIds.length) setEntriesVisible(hideIds, false);
+            setEntriesVisible([id], true);
+            setSelectedEntryId(id);
+            setExpandedEntryId(id);
+        },
+        [mutateStack, setEntriesVisible, solo, stack],
     );
 
     if (!stack?.entries.length) {
@@ -973,13 +1342,42 @@ const SpatialLayerDialogComponent = observer(() => {
         row.kind === "overlay" ? hasEntry(row.deckId) : row.children.some(hasEntry),
     );
 
+    const missingSpatial =
+        spatialData && coordinateSystem ? listSpatialElementsMissingFromStack(spatialData, coordinateSystem, stack) : [];
+    const filteredMissing = missingSpatial.filter(
+        (item) => matchesFilter(item.elementKey) || matchesFilter(`${item.elementType}: ${item.elementKey}`),
+    );
+    const filteredTreeRows = treeRows.filter((row) => {
+        const entry = findRenderStackEntry(stack, row.id);
+        if (!entry) return false;
+        return matchesFilter(renderStackEntryDisplayName(entry, stack));
+    });
+    const shownSpatialCount = Array.from(walkRenderStackEntries(spatialEntries)).filter(
+        (e) => e.kind === "spatial" && e.visible,
+    ).length;
+    const totalSpatialCatalog =
+        Array.from(walkRenderStackEntries(spatialEntries)).filter((e) => e.kind === "spatial").length +
+        missingSpatial.length;
+
     return (
-        <div className="flex flex-col w-full h-full">
-            {/* Layer tree */}
-            <div
-                className="flex-none overflow-y-auto border-b border-gray-200 dark:border-gray-700"
-                style={{ maxHeight: "40%" }}
-            >
+        <div className="flex flex-col w-full h-full min-h-0">
+            <div className="flex flex-wrap items-center gap-1 border-b border-gray-200 px-2 py-1 dark:border-gray-700">
+                <TextField
+                    size="small"
+                    type="search"
+                    value={catalogFilter}
+                    onChange={(e) => setCatalogFilter(e.target.value)}
+                    placeholder="Filter layers…"
+                    aria-label="Filter layers"
+                    sx={{ flex: "1 1 140px", minWidth: 120 }}
+                />
+                {solo && (
+                    <Button size="small" variant="outlined" onClick={exitSolo}>
+                        Exit solo
+                    </Button>
+                )}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
                 <>
                     <div className="flex items-center pr-1">
                         <button
@@ -999,6 +1397,9 @@ const SpatialLayerDialogComponent = observer(() => {
                             >
                                 Spatial elements
                             </Typography>
+                            <Typography variant="caption" color="text.secondary" className="font-mono normal-case">
+                                {shownSpatialCount}/{totalSpatialCatalog} shown
+                            </Typography>
                         </button>
                         <IconButton
                             size="small"
@@ -1010,9 +1411,9 @@ const SpatialLayerDialogComponent = observer(() => {
                         </IconButton>
                     </div>
                     <Collapse in={!spatialCollapsed}>
-                        {spatialEntries.length === 0 && (
+                        {spatialEntries.length === 0 && filteredMissing.length === 0 && (
                             <Typography variant="body2" color="text.secondary" className="px-3 py-1">
-                                No SpatialData layers. Add one with +.
+                                No SpatialData layers for this region.
                             </Typography>
                         )}
                         <DndContext
@@ -1025,10 +1426,10 @@ const SpatialLayerDialogComponent = observer(() => {
                             onDragCancel={onDragCancel}
                         >
                             <SortableContext
-                                items={treeRows.map((row) => row.id)}
+                                items={filteredTreeRows.map((row) => row.id)}
                                 strategy={verticalListSortingStrategy}
                             >
-                                {treeRows.map((row) => (
+                                {filteredTreeRows.map((row) => (
                                     <SortableLayerTreeRow
                                         key={row.id}
                                         entryId={row.id}
@@ -1038,6 +1439,11 @@ const SpatialLayerDialogComponent = observer(() => {
                                         onRemove={onRemove}
                                         onUngroup={onUngroup}
                                         onAddInto={onAddInto}
+                                        propsExpanded={expandedEntryId === row.id}
+                                        onToggleProps={onToggleProps}
+                                        onSolo={onSolo}
+                                        soloFocus={solo?.focusId === row.id}
+                                        soloDimmed={solo !== null}
                                         expander={
                                             row.isGroup
                                                 ? {
@@ -1050,6 +1456,15 @@ const SpatialLayerDialogComponent = observer(() => {
                                 ))}
                             </SortableContext>
                         </DndContext>
+                        {filteredMissing.map((item) => (
+                            <AvailableSpatialRow
+                                key={`${item.elementType}:${item.elementKey}`}
+                                elementType={item.elementType}
+                                elementKey={item.elementKey}
+                                onEnable={() => onEnableAvailable(item.elementType, item.elementKey)}
+                                onSolo={() => onSoloAvailable(item.elementType, item.elementKey)}
+                            />
+                        ))}
                     </Collapse>
                 </>
                 {listedOverlays.length > 0 && (
@@ -1073,16 +1488,30 @@ const SpatialLayerDialogComponent = observer(() => {
                             </Typography>
                         </button>
                         <Collapse in={!deckCollapsed}>
-                            {listedOverlays.map((row) =>
-                                row.kind === "overlay" ? (
-                                    <LayerTreeRow
-                                        key={row.deckId}
-                                        entryId={deckHostLayerId(row.deckId)}
-                                        selected={selectedEntryId === deckHostLayerId(row.deckId)}
-                                        onSelect={setSelectedEntryId}
-                                        onRemove={onRemove}
-                                    />
-                                ) : (
+                            {listedOverlays.map((row) => {
+                                if (row.kind === "overlay") {
+                                    const entryId = deckHostLayerId(row.deckId);
+                                    const entry = findRenderStackEntry(stack, entryId);
+                                    if (!entry || !matchesFilter(renderStackEntryDisplayName(entry, stack))) {
+                                        return null;
+                                    }
+                                    return (
+                                        <LayerTreeRow
+                                            key={row.deckId}
+                                            entryId={entryId}
+                                            selected={selectedEntryId === entryId}
+                                            onSelect={setSelectedEntryId}
+                                            onRemove={onRemove}
+                                            propsExpanded={expandedEntryId === entryId}
+                                            onToggleProps={onToggleProps}
+                                            onSolo={onSolo}
+                                            soloFocus={solo?.focusId === entryId}
+                                            soloDimmed={solo !== null}
+                                        />
+                                    );
+                                }
+                                if (filterQuery && !matchesFilter(row.label)) return null;
+                                return (
                                     <OverlayGroupRow
                                         key={row.label}
                                         label={row.label}
@@ -1090,37 +1519,15 @@ const SpatialLayerDialogComponent = observer(() => {
                                         selectedEntryId={selectedEntryId}
                                         onSelect={setSelectedEntryId}
                                         onRemove={onRemove}
+                                        expandedEntryId={expandedEntryId}
+                                        onToggleProps={onToggleProps}
+                                        onSolo={onSolo}
+                                        solo={solo}
                                     />
-                                ),
-                            )}
+                                );
+                            })}
                         </Collapse>
                     </>
-                )}
-            </div>
-
-            {/* Properties pane */}
-            <div className="flex-1 overflow-y-auto p-2 min-h-0">
-                {selectedEntryId ? (
-                    <ErrorBoundary
-                        key={selectedEntryId}
-                        FallbackComponent={({ error }) => (
-                            <ErrorComponentReactWrapper
-                                error={{ message: error.message, stack: error.stack }}
-                                title={`Error in ${selectedEntryId}`}
-                                extraMetaData={{}}
-                            />
-                        )}
-                    >
-                        <LayerHeader entryId={selectedEntryId} />
-                        <LayerFailureDetails entryId={selectedEntryId} />
-                        <LayerStatusDetails entryId={selectedEntryId} />
-                        <LayerDetails entryId={selectedEntryId} />
-                        <GroupLayerPanel entryId={selectedEntryId} onUngroup={onUngroup} />
-                    </ErrorBoundary>
-                ) : (
-                    <Typography color="text.secondary" variant="body2">
-                        Select a layer to view its properties.
-                    </Typography>
                 )}
             </div>
 

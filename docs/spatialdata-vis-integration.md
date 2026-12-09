@@ -146,6 +146,14 @@ link did nothing at all — silently.
 One place for everything about how layers look. Chart settings hold only chart-wide
 options (name, region, rendering backend) and a button that opens the dialog.
 
+- **Inline properties.** Expanding a row (chevron or name) opens that layer's controls under
+  the row. There is no separate bottom “select a layer” pane.
+- **Full catalog.** Store elements not yet in the stack appear as greyed **available** rows
+  (`listSpatialElementsMissingFromStack`); enabling one inserts a stack entry. Status chips
+  mark `on` / `hidden` / `available` / `error` / `solo`.
+- **Solo.** Dialog-only: hides every other stack entry, with Exit solo restoring visibility.
+- **Filter.** A search box at the top of the dialog filters the catalog by name.
+
 - **SpatialData elements** are sortable rows. **MDV data** lists the host overlays that
   mean something to a user — data points, gates, gate labels — in a section of their own,
   because host layers always draw above SpatialData layers and cannot be reordered among

@@ -1,0 +1,1136 @@
+<!-- Spatial layers UX POC: throwaway mock data, no server. Open in a browser. See README.md. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MDV Spatial Layers UX POC</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #e8ebf0;
+  --chrome: #ffffff;
+  --canvas: #0f1419;
+  --surface: #ffffff;
+  --surface-2: #f3f5f8;
+  --hover: #eef1f6;
+  --border: #d8dde6;
+  --border-strong: #b8c0cc;
+  --fg: #17202b;
+  --muted: #5b6575;
+  --faint: #8a93a2;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+  --ok: #2c7a4b;
+  --warn: #a8670f;
+  --danger: #cc3a3a;
+  --inactive: #9aa3b2;
+  --shadow: 0 10px 28px rgba(16, 24, 40, 0.12);
+  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --r: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0c10;
+    --chrome: #14171d;
+    --canvas: #080a0d;
+    --surface: #171a21;
+    --surface-2: #1e222a;
+    --hover: #232832;
+    --border: #2a303a;
+    --border-strong: #3a4250;
+    --fg: #e6e9ef;
+    --muted: #9ba3b2;
+    --faint: #6c7483;
+    --accent: #6f9dff;
+    --accent-soft: rgba(111, 157, 255, 0.16);
+    --ok: #5ccf8f;
+    --warn: #f0b45a;
+    --danger: #ff7676;
+    --inactive: #6c7483;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  font: 13px/1.4 var(--font);
+  color: var(--fg);
+  background: var(--bg);
+  padding: 16px;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: calc(100dvh - 32px);
+}
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background: var(--chrome);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+}
+.banner h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.banner p {
+  margin: 0;
+  color: var(--muted);
+  flex: 1 1 220px;
+}
+.mode {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.mode button {
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.mode button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  .mode button[aria-pressed="true"] { color: #0a1330; }
+}
+
+.stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) 1fr;
+  gap: 12px;
+  min-height: 560px;
+}
+@media (max-width: 860px) {
+  .stage { grid-template-columns: 1fr; }
+}
+
+.panel, .viewer {
+  background: var(--chrome);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.panel-head, .viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.panel-head h2, .viewer-head h2 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  flex: 1;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: var(--fg);
+}
+.btn:hover { background: var(--hover); }
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.btn.ghost:hover { background: var(--hover); color: var(--fg); }
+
+.panel-body {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.section-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  position: sticky;
+  top: 0;
+  background: var(--chrome);
+  z-index: 1;
+}
+
+/* ---- layer rows ---- */
+.row {
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+.row-main {
+  display: grid;
+  grid-template-columns: 18px 22px 22px 1fr auto;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  min-height: 36px;
+}
+.row.inactive .row-main {
+  opacity: 0.55;
+}
+.row.inactive .name {
+  color: var(--inactive);
+  font-style: italic;
+}
+.row.active-drawn .name { font-weight: 600; }
+.row.selected-current {
+  background: var(--accent-soft);
+}
+.row.dragging {
+  opacity: 0.45;
+}
+.row.drop-before::before,
+.row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  z-index: 2;
+  pointer-events: none;
+}
+.row.drop-before::before { top: 0; }
+.row.drop-after::after { bottom: 0; }
+.handle {
+  width: 18px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  border-radius: 4px;
+  padding: 0;
+  cursor: grab;
+  letter-spacing: -1px;
+  font-size: 12px;
+  line-height: 1;
+  user-select: none;
+}
+.handle:hover { background: var(--hover); color: var(--muted); }
+.handle:active { cursor: grabbing; }
+.handle[disabled] {
+  visibility: hidden;
+  cursor: default;
+}
+.expander, .vis {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 0;
+}
+.expander:hover, .vis:hover { background: var(--hover); color: var(--fg); }
+.expander[disabled] { visibility: hidden; }
+.name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.name-wrap:hover { background: var(--hover); }
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.badge {
+  flex: none;
+  font: 10px/1 var(--mono);
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
+.badge.ok { color: var(--ok); }
+.type-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.type-image { background: #7c3aed; }
+.type-shapes { background: #0891b2; }
+.type-points { background: #ea580c; }
+.type-labels { background: #16a34a; }
+.type-host { background: #64748b; }
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.opacity {
+  width: 64px;
+  accent-color: var(--accent);
+}
+.opacity:disabled { opacity: 0.35; }
+
+.props {
+  padding: 0 10px 10px 48px;
+  background: var(--surface-2);
+  border-top: 1px dashed var(--border);
+}
+.props[hidden] { display: none !important; }
+.props-grid {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+}
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field label {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.field input[type="range"] { width: 100%; accent-color: var(--accent); }
+.field select, .field input[type="text"] {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.channels {
+  display: grid;
+  gap: 6px;
+}
+.channel {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(0,0,0,.2);
+}
+.hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+/* current mode: split list + bottom pane */
+.current-split .list-pane {
+  max-height: 42%;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+}
+.current-split .props-pane {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  min-height: 160px;
+}
+.empty-props {
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+
+.viewer-body {
+  flex: 1;
+  position: relative;
+  background:
+    radial-gradient(ellipse at 35% 40%, #1a2430 0%, transparent 55%),
+    radial-gradient(ellipse at 70% 60%, #152018 0%, transparent 50%),
+    var(--canvas);
+  min-height: 320px;
+}
+.canvas-layers {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.canvas-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.canvas-layer[data-kind="image"] {
+  background:
+    radial-gradient(circle at 42% 48%, rgba(180, 80, 255, 0.35), transparent 42%),
+    radial-gradient(circle at 58% 52%, rgba(40, 180, 255, 0.28), transparent 38%),
+    linear-gradient(135deg, rgba(20, 30, 50, 0.9), rgba(10, 14, 20, 0.2));
+}
+.canvas-layer[data-kind="image"][data-key="morphology_focus"] {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(220, 220, 230, 0.2), transparent 45%),
+    linear-gradient(160deg, rgba(60, 70, 80, 0.5), transparent 60%);
+}
+.canvas-layer[data-kind="shapes"]::before {
+  content: "";
+  position: absolute;
+  left: 28%;
+  top: 30%;
+  width: 34%;
+  height: 38%;
+  border: 2px solid rgba(8, 145, 178, 0.85);
+  border-radius: 40% 45% 38% 42%;
+  background: rgba(8, 145, 178, 0.18);
+}
+.canvas-layer[data-kind="points"] {
+  background-image: radial-gradient(circle, rgba(234, 88, 12, 0.9) 1.2px, transparent 1.4px);
+  background-size: 18px 18px;
+  background-position: 12% 18%;
+  mask-image: radial-gradient(ellipse at 55% 48%, #000 0%, transparent 58%);
+}
+.canvas-layer[data-kind="labels"]::after {
+  content: "";
+  position: absolute;
+  inset: 22% 30% 28% 26%;
+  border: 1.5px dashed rgba(22, 163, 74, 0.75);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 999px rgba(22, 163, 74, 0.08);
+}
+.canvas-layer[data-kind="host"] {
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.85) 1px, transparent 1.2px);
+  background-size: 14px 14px;
+  opacity: 0.55;
+  mask-image: radial-gradient(ellipse at 48% 52%, #000 10%, transparent 55%);
+}
+.fov {
+  position: absolute;
+  left: 18%;
+  top: 16%;
+  width: 42%;
+  height: 48%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+.legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 20, 25, 0.72);
+  color: #e8ecf2;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(6px);
+}
+.chip.off { opacity: 0.4; text-decoration: line-through; }
+.chip.ghost { opacity: 0.55; border-style: dashed; }
+
+.footnote {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 4px 4px;
+}
+.footnote a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="banner">
+    <h1>Spatial layers UX POC</h1>
+    <p>Full catalog in the tree; properties expand under each layer. Inactive elements stay listed and greyed.</p>
+    <div class="mode" role="group" aria-label="Layout mode">
+      <button type="button" id="mode-proposed" aria-pressed="true">Proposed</button>
+      <button type="button" id="mode-current" aria-pressed="false">Current</button>
+    </div>
+  </header>
+
+  <div class="stage">
+    <aside class="panel" id="layers-panel" aria-label="Layers">
+      <div class="panel-head">
+        <h2>Layers</h2>
+        <div class="toolbar">
+          <button type="button" class="btn" id="btn-show-all" title="Enable and show every spatial element">Show all</button>
+          <button type="button" class="btn" id="btn-hide-all" title="Hide drawn layers (keep catalog)">Hide all</button>
+          <button type="button" class="btn ghost" id="btn-reset" title="Reset mock state">Reset</button>
+        </div>
+      </div>
+      <div class="panel-body" id="panel-body"></div>
+    </aside>
+
+    <section class="viewer" aria-label="Canvas stub">
+      <div class="viewer-head">
+        <h2>Canvas stub</h2>
+        <span class="badge" id="mode-badge">Proposed</span>
+      </div>
+      <div class="viewer-body">
+        <div class="canvas-layers" id="canvas-layers"></div>
+        <div class="fov" aria-hidden="true"></div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </section>
+  </div>
+
+  <p class="footnote">
+    Mock only — see <a href="./README.md">README</a> and <a href="./UX-NOTES.md">UX notes</a>.
+    Production dialog: <code>SpatialLayerDialogComponent</code>.
+  </p>
+</div>
+
+<script>
+/** @typedef {"image"|"shapes"|"points"|"labels"|"host"} LayerKind */
+/**
+ * @typedef {object} Layer
+ * @property {string} id
+ * @property {string} name
+ * @property {LayerKind} kind
+ * @property {string} [elementKey]
+ * @property {boolean} inStack  // drawn when visible; false = catalog placeholder
+ * @property {boolean} visible
+ * @property {number} opacity
+ * @property {boolean} expanded
+ * @property {string} [status] // loaded | unloaded | error
+ * @property {object} [props]
+ */
+
+const INITIAL = () => ([
+  {
+    id: "img-focus",
+    name: "morphology_focus",
+    kind: "image",
+    elementKey: "morphology_focus",
+    inStack: true,
+    visible: true,
+    opacity: 1,
+    expanded: true,
+    status: "loaded",
+    props: {
+      channels: [
+        { id: "DAPI", color: "#3b82f6", on: true },
+        { id: "ATP1A1", color: "#22c55e", on: true },
+        { id: "CD45", color: "#f59e0b", on: false },
+      ],
+      alphaFromIntensity: false,
+    },
+  },
+  {
+    id: "img-mip",
+    name: "morphology_mip",
+    kind: "image",
+    elementKey: "morphology_mip",
+    inStack: false,
+    visible: false,
+    opacity: 1,
+    expanded: false,
+    status: "unloaded",
+    props: {
+      channels: [
+        { id: "DAPI", color: "#60a5fa", on: true },
+        { id: "Cellbound1", color: "#f472b6", on: true },
+      ],
+      alphaFromIntensity: false,
+    },
+  },
+  {
+    id: "shapes-cells",
+    name: "cell_boundaries",
+    kind: "shapes",
+    elementKey: "cell_boundaries",
+    inStack: false,
+    visible: false,
+    opacity: 0.85,
+    expanded: false,
+    status: "unloaded",
+    props: { fill: "#0891b2", stroke: 1, colorBy: "cell_type" },
+  },
+  {
+    id: "shapes-nuc",
+    name: "nucleus_boundaries",
+    kind: "shapes",
+    elementKey: "nucleus_boundaries",
+    inStack: false,
+    visible: false,
+    opacity: 0.7,
+    expanded: false,
+    status: "unloaded",
+    props: { fill: "#6366f1", stroke: 1, colorBy: "(none)" },
+  },
+  {
+    id: "points-tx",
+    name: "transcripts",
+    kind: "points",
+    elementKey: "transcripts",
+    inStack: false,
+    visible: false,
+    opacity: 1,
+    expanded: false,
+    status: "unloaded",
+    props: { pointSize: 4, feature: "EPCAM", colorBy: "feature_name" },
+  },
+  {
+    id: "labels-seg",
+    name: "cell_labels",
+    kind: "labels",
+    elementKey: "cell_labels",
+    inStack: false,
+    visible: false,
+    opacity: 0.6,
+    expanded: false,
+    status: "unloaded",
+    props: { filled: true, outline: 1 },
+  },
+  {
+    id: "host-scatter",
+    name: "Data points",
+    kind: "host",
+    inStack: true,
+    visible: true,
+    opacity: 1,
+    expanded: false,
+    status: "loaded",
+    props: { radius: 3, colorBy: "leiden" },
+  },
+  {
+    id: "host-density",
+    name: "Density",
+    kind: "host",
+    inStack: true,
+    visible: false,
+    opacity: 0.8,
+    expanded: false,
+    status: "loaded",
+    props: {},
+  },
+  {
+    id: "host-gates",
+    name: "Gates",
+    kind: "host",
+    inStack: true,
+    visible: false,
+    opacity: 1,
+    expanded: false,
+    status: "loaded",
+    props: {},
+  },
+]);
+
+let layers = INITIAL();
+/** @type {"proposed"|"current"} */
+let mode = "proposed";
+/** @type {string|null} */
+let selectedId = "img-focus";
+
+const panelBody = document.getElementById("panel-body");
+const canvasLayers = document.getElementById("canvas-layers");
+const legend = document.getElementById("legend");
+const modeBadge = document.getElementById("mode-badge");
+const modeProposed = document.getElementById("mode-proposed");
+const modeCurrent = document.getElementById("mode-current");
+
+function isSpatial(layer) {
+  return layer.kind !== "host";
+}
+
+function typeClass(kind) {
+  return `type-${kind}`;
+}
+
+function enableLayer(layer) {
+  if (!layer.inStack) {
+    layer.inStack = true;
+    layer.status = "loaded";
+  }
+  layer.visible = true;
+}
+
+function setMode(next) {
+  mode = next;
+  modeProposed.setAttribute("aria-pressed", String(mode === "proposed"));
+  modeCurrent.setAttribute("aria-pressed", String(mode === "current"));
+  modeBadge.textContent = mode === "proposed" ? "Proposed" : "Current";
+  render();
+}
+
+function findLayer(id) {
+  return layers.find((l) => l.id === id);
+}
+
+/** Reorder a spatial layer among other spatial layers. Host overlays stay put. */
+function reorderSpatial(fromId, toId, place) {
+  if (!fromId || !toId || fromId === toId) return;
+  const spatial = layers.filter(isSpatial);
+  const hosts = layers.filter((l) => !isSpatial(l));
+  const fromIdx = spatial.findIndex((l) => l.id === fromId);
+  const toIdx = spatial.findIndex((l) => l.id === toId);
+  if (fromIdx < 0 || toIdx < 0) return;
+  const [item] = spatial.splice(fromIdx, 1);
+  let insertAt = spatial.findIndex((l) => l.id === toId);
+  if (insertAt < 0) return;
+  if (place === "after") insertAt += 1;
+  spatial.splice(insertAt, 0, item);
+  layers = [...spatial, ...hosts];
+}
+
+let dragId = null;
+
+function propsHtml(layer) {
+  if (layer.kind === "image") {
+    const channels = (layer.props.channels || [])
+      .map(
+        (ch, i) => `
+        <div class="channel">
+          <span class="swatch" style="background:${ch.color}"></span>
+          <label><input type="checkbox" data-act="channel-on" data-id="${layer.id}" data-i="${i}" ${ch.on ? "checked" : ""} ${!layer.inStack ? "disabled" : ""}/> ${ch.id}</label>
+          <input type="color" data-act="channel-color" data-id="${layer.id}" data-i="${i}" value="${ch.color}" ${!layer.inStack ? "disabled" : ""}/>
+        </div>`,
+      )
+      .join("");
+    return `
+      <div class="props-grid">
+        <div class="field">
+          <label>Channels</label>
+          <div class="channels">${channels}</div>
+        </div>
+        <label class="field" style="display:flex;align-items:center;gap:8px">
+          <input type="checkbox" data-act="alpha" data-id="${layer.id}" ${layer.props.alphaFromIntensity ? "checked" : ""} ${!layer.inStack ? "disabled" : ""}/>
+          Opacity from brightness
+        </label>
+        ${!layer.inStack ? `<p class="hint">Enable the layer to load image data and edit channels.</p>` : `<p class="hint">Contrast / tone would bind to MobX props immediately (no debounce).</p>`}
+      </div>`;
+  }
+  if (layer.kind === "shapes") {
+    return `
+      <div class="props-grid">
+        <div class="field">
+          <label>Fill</label>
+          <input type="color" data-act="fill" data-id="${layer.id}" value="${layer.props.fill}" ${!layer.inStack ? "disabled" : ""}/>
+        </div>
+        <div class="field">
+          <label>Stroke width</label>
+          <input type="range" min="0" max="4" step="0.5" data-act="stroke" data-id="${layer.id}" value="${layer.props.stroke}" ${!layer.inStack ? "disabled" : ""}/>
+        </div>
+        <div class="field">
+          <label>Color by</label>
+          <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
+            <option ${layer.props.colorBy === "(none)" ? "selected" : ""}>(none)</option>
+            <option ${layer.props.colorBy === "cell_type" ? "selected" : ""}>cell_type</option>
+            <option ${layer.props.colorBy === "region" ? "selected" : ""}>region</option>
+          </select>
+        </div>
+      </div>`;
+  }
+  if (layer.kind === "points") {
+    return `
+      <div class="props-grid">
+        <div class="field">
+          <label>Feature search</label>
+          <input type="text" data-act="feature" data-id="${layer.id}" value="${layer.props.feature}" placeholder="Gene / feature…" ${!layer.inStack ? "disabled" : ""}/>
+        </div>
+        <div class="field">
+          <label>Point size</label>
+          <input type="range" min="1" max="12" data-act="point-size" data-id="${layer.id}" value="${layer.props.pointSize}" ${!layer.inStack ? "disabled" : ""}/>
+        </div>
+        <div class="field">
+          <label>Color by</label>
+          <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
+            <option ${layer.props.colorBy === "feature_name" ? "selected" : ""}>feature_name</option>
+            <option ${layer.props.colorBy === "qv" ? "selected" : ""}>qv</option>
+          </select>
+        </div>
+        <p class="hint">Xenium-style: feature search first, generic columns second.</p>
+      </div>`;
+  }
+  if (layer.kind === "labels") {
+    return `
+      <div class="props-grid">
+        <label class="field" style="display:flex;align-items:center;gap:8px">
+          <input type="checkbox" data-act="filled" data-id="${layer.id}" ${layer.props.filled ? "checked" : ""} ${!layer.inStack ? "disabled" : ""}/>
+          Filled
+        </label>
+        <div class="field">
+          <label>Outline width</label>
+          <input type="range" min="0" max="4" step="0.5" data-act="outline" data-id="${layer.id}" value="${layer.props.outline}" ${!layer.inStack ? "disabled" : ""}/>
+        </div>
+      </div>`;
+  }
+  // host
+  return `
+    <div class="props-grid">
+      <div class="field">
+        <label>Radius</label>
+        <input type="range" min="1" max="10" data-act="radius" data-id="${layer.id}" value="${layer.props.radius ?? 3}" ${layer.id !== "host-scatter" ? "disabled" : ""}/>
+      </div>
+      <div class="field">
+        <label>Color by</label>
+        <select data-act="host-color" data-id="${layer.id}" ${layer.id !== "host-scatter" ? "disabled" : ""}>
+          <option ${layer.props.colorBy === "leiden" ? "selected" : ""}>leiden</option>
+          <option ${layer.props.colorBy === "sample" ? "selected" : ""}>sample</option>
+        </select>
+      </div>
+      <p class="hint">MDV overlays stay above SpatialData layers (fixed section).</p>
+    </div>`;
+  }
+
+function statusBadge(layer) {
+  if (!layer.inStack) return `<span class="badge">not shown</span>`;
+  if (!layer.visible) return `<span class="badge">hidden</span>`;
+  if (layer.status === "error") return `<span class="badge warn">error</span>`;
+  return `<span class="badge ok">on</span>`;
+}
+
+function rowHtml(layer, { showInlineProps, draggable }) {
+  const inactive = !layer.inStack || !layer.visible;
+  const canExpand = showInlineProps;
+  const drawn = layer.inStack && layer.visible;
+  const selected = mode === "current" && selectedId === layer.id;
+  const canDrag = Boolean(draggable);
+  return `
+    <div class="row ${inactive ? "inactive" : ""} ${drawn ? "active-drawn" : ""} ${selected ? "selected-current" : ""}" data-row="${layer.id}" data-kind="${layer.kind}">
+      <div class="row-main">
+        <button type="button" class="handle" data-act="drag" data-id="${layer.id}" ${canDrag ? 'draggable="true"' : "disabled"} title="${canDrag ? "Drag to reorder" : ""}" aria-label="Drag to reorder">⋮⋮</button>
+        <button type="button" class="expander" data-act="expand" data-id="${layer.id}" ${canExpand ? "" : "disabled"} aria-expanded="${layer.expanded}" title="Expand properties">
+          ${canExpand ? (layer.expanded ? "▾" : "▸") : ""}
+        </button>
+        <button type="button" class="vis" data-act="toggle-vis" data-id="${layer.id}" title="${layer.inStack ? (layer.visible ? "Hide" : "Show") : "Add & show"}" aria-pressed="${layer.inStack && layer.visible}">
+          ${layer.inStack && layer.visible ? "◉" : "〇"}
+        </button>
+        <button type="button" class="name-wrap" data-act="select" data-id="${layer.id}">
+          <span class="type-dot ${typeClass(layer.kind)}" title="${layer.kind}"></span>
+          <span class="name">${layer.name}</span>
+          ${statusBadge(layer)}
+        </button>
+        <div class="row-actions">
+          <input class="opacity" type="range" min="0" max="1" step="0.05" data-act="opacity" data-id="${layer.id}" value="${layer.opacity}" ${!layer.inStack ? "disabled" : ""} title="Opacity"/>
+        </div>
+      </div>
+      ${
+        showInlineProps
+          ? `<div class="props" ${layer.expanded ? "" : "hidden"} data-props="${layer.id}">${propsHtml(layer)}</div>`
+          : ""
+      }
+    </div>`;
+}
+
+function renderProposed() {
+  const spatial = layers.filter(isSpatial);
+  const hosts = layers.filter((l) => !isSpatial(l));
+  panelBody.className = "panel-body";
+  panelBody.innerHTML = `
+    <div class="section-label">Spatial elements <span class="badge">${spatial.filter((l) => l.inStack && l.visible).length}/${spatial.length} shown</span></div>
+    ${spatial.map((l) => rowHtml(l, { showInlineProps: true, draggable: true })).join("")}
+    <div class="section-label">MDV data</div>
+    ${hosts.map((l) => rowHtml(l, { showInlineProps: true, draggable: false })).join("")}
+  `;
+}
+
+function renderCurrent() {
+  const spatial = layers.filter(isSpatial);
+  const hosts = layers.filter((l) => !isSpatial(l));
+  // Current UX: only in-stack layers appear; properties in bottom pane
+  const listedSpatial = spatial.filter((l) => l.inStack);
+  const listedHosts = hosts.filter((l) => l.inStack);
+  const selected = findLayer(selectedId);
+  const showSelected =
+    selected && selected.inStack
+      ? `<div>
+          <strong>${selected.name}</strong>
+          <p class="hint" style="margin:4px 0 8px">Properties pane (requires selection)</p>
+          ${propsHtml(selected)}
+        </div>`
+      : `<p class="empty-props">Select a layer to view its properties.</p>`;
+
+  panelBody.className = "panel-body current-split";
+  panelBody.innerHTML = `
+    <div class="list-pane">
+      <div class="section-label">Spatial elements</div>
+      ${
+        listedSpatial.length
+          ? listedSpatial.map((l) => rowHtml(l, { showInlineProps: false, draggable: true })).join("")
+          : `<p class="hint" style="padding:8px 12px">No SpatialData layers. Add one with +.</p>`
+      }
+      <div class="section-label">MDV data</div>
+      ${listedHosts.map((l) => rowHtml(l, { showInlineProps: false, draggable: false })).join("")}
+    </div>
+    <div class="props-pane">${showSelected}</div>
+  `;
+}
+
+function renderCanvas() {
+  // List order top→bottom = draw order bottom→top (later rows paint above).
+  const drawn = layers.filter((l) => l.inStack && l.visible);
+  canvasLayers.innerHTML = drawn
+    .map((l) => {
+      const keyAttr = l.elementKey ? ` data-key="${l.elementKey}"` : "";
+      return `<div class="canvas-layer" data-kind="${l.kind}"${keyAttr} style="opacity:${l.opacity}" title="${l.name}"></div>`;
+    })
+    .join("");
+
+  legend.innerHTML = layers
+    .filter(isSpatial)
+    .map((l) => {
+      if (l.inStack && l.visible) return `<span class="chip">${l.name}</span>`;
+      if (l.inStack) return `<span class="chip off">${l.name}</span>`;
+      return `<span class="chip ghost">${l.name}</span>`;
+    })
+    .join("");
+}
+
+function clearDropMarks() {
+  for (const el of panelBody.querySelectorAll(".row.drop-before, .row.drop-after, .row.dragging")) {
+    el.classList.remove("drop-before", "drop-after", "dragging");
+  }
+}
+
+function dropPlaceForEvent(row, clientY) {
+  const rect = row.getBoundingClientRect();
+  return clientY < rect.top + rect.height / 2 ? "before" : "after";
+}
+
+function render() {
+  if (mode === "proposed") renderProposed();
+  else renderCurrent();
+  renderCanvas();
+}
+
+panelBody.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-act]");
+  if (!t) return;
+  const act = t.getAttribute("data-act");
+  const id = t.getAttribute("data-id");
+  const layer = findLayer(id);
+  if (!layer) return;
+
+  if (act === "expand") {
+    layer.expanded = !layer.expanded;
+    render();
+    return;
+  }
+  if (act === "toggle-vis") {
+    if (!layer.inStack) {
+      enableLayer(layer);
+      if (mode === "proposed") layer.expanded = true;
+    } else {
+      layer.visible = !layer.visible;
+    }
+    selectedId = layer.id;
+    render();
+    return;
+  }
+  if (act === "select") {
+    selectedId = layer.id;
+    if (mode === "proposed") {
+      layer.expanded = !layer.expanded;
+    }
+    render();
+    return;
+  }
+});
+
+panelBody.addEventListener("input", (e) => {
+  const t = e.target;
+  if (!(t instanceof HTMLElement)) return;
+  const act = t.getAttribute("data-act");
+  const id = t.getAttribute("data-id");
+  const layer = findLayer(id);
+  if (!layer || !act) return;
+
+  if (act === "opacity") {
+    layer.opacity = Number(t.value);
+    renderCanvas();
+    return;
+  }
+  if (act === "channel-on") {
+    const i = Number(t.getAttribute("data-i"));
+    layer.props.channels[i].on = t.checked;
+    return;
+  }
+  if (act === "channel-color") {
+    const i = Number(t.getAttribute("data-i"));
+    layer.props.channels[i].color = t.value;
+    const swatch = t.closest(".channel")?.querySelector(".swatch");
+    if (swatch) swatch.style.background = t.value;
+    return;
+  }
+  if (act === "alpha") {
+    layer.props.alphaFromIntensity = t.checked;
+    return;
+  }
+  if (act === "fill") {
+    layer.props.fill = t.value;
+    return;
+  }
+  if (act === "stroke") {
+    layer.props.stroke = Number(t.value);
+    return;
+  }
+  if (act === "color-by" || act === "host-color") {
+    layer.props.colorBy = t.value;
+    return;
+  }
+  if (act === "feature") {
+    layer.props.feature = t.value;
+    return;
+  }
+  if (act === "point-size") {
+    layer.props.pointSize = Number(t.value);
+    return;
+  }
+  if (act === "filled") {
+    layer.props.filled = t.checked;
+    return;
+  }
+  if (act === "outline") {
+    layer.props.outline = Number(t.value);
+    return;
+  }
+  if (act === "radius") {
+    layer.props.radius = Number(t.value);
+    return;
+  }
+});
+
+document.getElementById("btn-show-all").addEventListener("click", () => {
+  for (const layer of layers) {
+    if (isSpatial(layer) || layer.kind === "host") enableLayer(layer);
+  }
+  render();
+});
+
+document.getElementById("btn-hide-all").addEventListener("click", () => {
+  for (const layer of layers) {
+    if (layer.inStack) layer.visible = false;
+  }
+  render();
+});
+
+document.getElementById("btn-reset").addEventListener("click", () => {
+  layers = INITIAL();
+  selectedId = "img-focus";
+  render();
+});
+
+modeProposed.addEventListener("click", () => setMode("proposed"));
+modeCurrent.addEventListener("click", () => setMode("current"));
+
+panelBody.addEventListener("dragstart", (e) => {
+  const handle = e.target.closest(".handle[draggable='true']");
+  if (!handle) {
+    e.preventDefault();
+    return;
+  }
+  const id = handle.getAttribute("data-id");
+  const layer = findLayer(id);
+  if (!layer || !isSpatial(layer)) {
+    e.preventDefault();
+    return;
+  }
+  dragId = id;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", id);
+  const row = handle.closest(".row");
+  if (row) {
+    requestAnimationFrame(() => row.classList.add("dragging"));
+  }
+});
+
+panelBody.addEventListener("dragend", () => {
+  dragId = null;
+  clearDropMarks();
+});
+
+panelBody.addEventListener("dragover", (e) => {
+  if (!dragId) return;
+  const row = e.target.closest(".row[data-kind]");
+  if (!row || row.getAttribute("data-kind") === "host") return;
+  const overId = row.getAttribute("data-row");
+  if (!overId || overId === dragId) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  clearDropMarks();
+  const dragging = panelBody.querySelector(`.row[data-row="${dragId}"]`);
+  if (dragging) dragging.classList.add("dragging");
+  const place = dropPlaceForEvent(row, e.clientY);
+  row.classList.add(place === "before" ? "drop-before" : "drop-after");
+});
+
+panelBody.addEventListener("drop", (e) => {
+  if (!dragId) return;
+  const row = e.target.closest(".row[data-kind]");
+  if (!row || row.getAttribute("data-kind") === "host") return;
+  const toId = row.getAttribute("data-row");
+  if (!toId || toId === dragId) return;
+  e.preventDefault();
+  const place = dropPlaceForEvent(row, e.clientY);
+  reorderSpatial(dragId, toId, place);
+  dragId = null;
+  clearDropMarks();
+  render();
+});
+
+render();
+</script>
+</body>
+</html>
