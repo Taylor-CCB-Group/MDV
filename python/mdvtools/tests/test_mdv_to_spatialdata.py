@@ -576,9 +576,9 @@ def test_export_converted_project_refuses_a_cell_id_position_field(tmp_path):
 
 
 def test_instance_ids_must_fit_int32():
-    assert _instance_ids(pd.Series([1.0, 2, 2**31 - 1])).dtype == np.int32
+    assert _instance_ids([1.0, 2, 2**31 - 1]).dtype == np.int32
     with pytest.raises(ValueError, match="must fit int32"):
-        _instance_ids(pd.Series([1, 2**31]))
+        _instance_ids([1, 2**31])
 
 
 def test_export_converted_project_refuses_a_nonempty_directory(tmp_path):

@@ -252,7 +252,7 @@ def _write_converted_project(
     # classify_columns refuses a kept column of this name, but not one it consumed (a position field)
     if INSTANCE_KEY in frame.columns:
         raise ValueError(f"Column {INSTANCE_KEY!r} clashes with the join key the converted datasource gains")
-    instance_ids = _instance_ids(frame[OBJECT_ID_FIELD])
+    instance_ids = _instance_ids(frame[OBJECT_ID_FIELD].tolist())
 
     project = MDVProject(str(output_path), delete_existing=False)
     kept = _columns_except_markers(frame, layout)
@@ -812,13 +812,13 @@ def _cell_ids(values: pd.Series, region_name: str) -> np.ndarray:
     return ids
 
 
-def _instance_ids(values: pd.Series) -> np.ndarray:
+def _instance_ids(values: Sequence[object]) -> np.ndarray:
     """``Object Id`` as the datasource's copy of the tables' instance key.
 
     int32, which MDV stores exactly (wider integers become float32), so every value still
     equals its instance id. Ids outside int32 are refused rather than rounded.
     """
-    ids = np.array([_whole_number(value, OBJECT_ID_FIELD) for value in values.tolist()], dtype=np.int64)
+    ids = np.array([_whole_number(value, OBJECT_ID_FIELD) for value in values], dtype=np.int64)
     bounds = np.iinfo(np.int32)
     if ids.size and (ids.min() < bounds.min or ids.max() > bounds.max):
         raise ValueError(f"{OBJECT_ID_FIELD} values must fit int32 to be stored exactly as {INSTANCE_KEY!r}")
