@@ -262,6 +262,21 @@
         "dependencies": {
           "apache-arrow": "^21.2.0"
         }
+      },
+      "@loaders.gl/geoarrow": {
+        "dependencies": {
+          "@loaders.gl/schema-utils": "~4.4.3"
+        }
+      },
+      "@loaders.gl/mvt": {
+        "dependencies": {
+          "@loaders.gl/schema-utils": "~4.4.3"
+        }
+      },
+      "@loaders.gl/terrain": {
+        "dependencies": {
+          "@loaders.gl/schema-utils": "~4.4.3"
+        }
       }
     }
   }
