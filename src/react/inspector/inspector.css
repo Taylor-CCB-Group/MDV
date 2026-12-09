@@ -205,38 +205,16 @@
     border-radius: inherit;
     background: var(--lab-accent);
 }
-/* a chart's settings and its other panels, such as its layers, each folding away */
-.workspace-inspector-section + .workspace-inspector-section {
+/* a chart's other panels, such as its layers, below its settings */
+.workspace-inspector-section {
+    margin-top: 12px;
     border-top: 1px solid var(--lab-border);
 }
 .workspace-inspector-section-head {
-    font-size: 13px;
-    position: sticky;
-    z-index: 1;
-    top: 0;
     margin: 0;
-    background: var(--lab-chrome);
-}
-.workspace-inspector-section-head button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 8px 12px;
-    border: 0;
-    background: transparent;
-    color: var(--lab-fg);
-    cursor: pointer;
-    font: inherit;
+    padding: 10px 12px 4px;
+    font-size: 13px;
     font-weight: 600;
-    text-align: left;
-}
-.workspace-inspector-section-head button:hover {
-    background: var(--lab-accent-soft);
-}
-.workspace-inspector-section-head button:focus-visible {
-    outline: 2px solid var(--lab-accent);
-    outline-offset: -2px;
 }
 /* the docked inspector's left edge, dragged to set its width */
 .workspace-inspector-edge {

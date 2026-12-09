@@ -14,7 +14,7 @@ import {
     useRef,
 } from "react";
 import ChartsTab, { type ChartsTabProps } from "./ChartsTab";
-import ChartTab, { type PanelRequest } from "./ChartTab";
+import ChartTab from "./ChartTab";
 import DataTab from "./DataTab";
 import {
     clampDockWidth,
@@ -52,8 +52,6 @@ type Props = ChartsTabProps & {
     tab: InspectorTab;
     onTab: (tab: InspectorTab) => void;
     onClose: () => void;
-    /** the panel last asked for, which the Chart tab opens and scrolls to */
-    panelRequest?: PanelRequest;
     placement: InspectorPlacement;
     onPlacement: Dispatch<SetStateAction<InspectorPlacement>>;
 };
@@ -70,8 +68,11 @@ function drag(event: PointerEvent<HTMLElement>, onMove: (dx: number, dy: number)
     const handle = event.currentTarget;
     const { clientX, clientY, pointerId } = event;
     handle.setPointerCapture(pointerId);
-    const move = (e: globalThis.PointerEvent) => onMove(e.clientX - clientX, e.clientY - clientY);
-    const end = () => {
+    const move = (e: globalThis.PointerEvent) => {
+        if (e.pointerId === pointerId) onMove(e.clientX - clientX, e.clientY - clientY);
+    };
+    const end = (e: globalThis.PointerEvent) => {
+        if (e.pointerId !== pointerId) return;
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", end);
         handle.removeEventListener("pointercancel", end);
@@ -81,16 +82,7 @@ function drag(event: PointerEvent<HTMLElement>, onMove: (dx: number, dy: number)
     handle.addEventListener("pointercancel", end);
 }
 
-export default function Inspector({
-    runtime,
-    tab,
-    onTab,
-    onClose,
-    panelRequest,
-    placement,
-    onPlacement,
-    ...chartsTab
-}: Props) {
+export default function Inspector({ runtime, tab, onTab, onClose, placement, onPlacement, ...chartsTab }: Props) {
     const id = useId();
     const asideRef = useRef<HTMLElement>(null);
     const { state } = chartsTab;
@@ -131,10 +123,14 @@ export default function Inspector({
         if (!floating || !aside || !parent) return;
         const fit = () => {
             const room = { width: parent.clientWidth, height: parent.clientHeight };
+            const size = { width: aside.offsetWidth, height: aside.offsetHeight };
+            // a corner resize past the limits would leave the element at the size it was dragged to
+            const fitted = clampFloat({ x: 0, y: 0, ...size }, room);
+            if (fitted.width !== size.width) aside.style.width = `${fitted.width}px`;
+            if (fitted.height !== size.height) aside.style.height = `${fitted.height}px`;
             onPlacement((current) => {
                 if (!current.rect) return current;
-                const sized = { ...current.rect, width: aside.offsetWidth, height: aside.offsetHeight };
-                const next = clampFloat(sized, room);
+                const next = clampFloat({ ...current.rect, ...size }, room);
                 return sameRect(next, current.rect) ? current : { ...current, rect: next };
             });
         };
@@ -248,7 +244,7 @@ export default function Inspector({
                 key={tab}
             >
                 {loading && <p className="workspace-inspector-note">Loading view…</p>}
-                {!loading && tab === "chart" && <ChartTab chart={selected} runtime={runtime} request={panelRequest} />}
+                {!loading && tab === "chart" && <ChartTab chart={selected} runtime={runtime} />}
                 {!loading && tab === "charts" && <ChartsTab {...chartsTab} />}
                 {!loading && tab === "data" && (
                     <DataTab dataSources={state.dataSources} charts={state.charts} runtime={runtime} />
