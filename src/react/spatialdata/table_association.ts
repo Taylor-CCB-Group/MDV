@@ -1,6 +1,7 @@
 import type { ShapesRenderData, SpatialData } from "@spatialdata/core";
 import { loadAssociatedTableFeatureRows } from "@spatialdata/core";
 import type { LayerConfig, LayerType, RenderStackLayerInputs, SpatialFeatureTooltipItem } from "@spatialdata/vis";
+import { reaction } from "mobx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type DataStore from "@/datastore/DataStore";
@@ -634,7 +635,7 @@ export function useElementTableAssociation(
             : undefined;
     const resolved = table?.status === "resolved" ? table : undefined;
     // Shapes are counted through the row plan, so load the columns it joins on and render again
-    // when they land (or one is removed, which can change the plan).
+    // when they land (or the instance column comes or goes, which changes the plan).
     const plan = resolved && elementType === "shapes" ? planRowsForTable(resolved, spatialDataName) : undefined;
     const joinColumns = plan && (plan.kind === "value" || plan.kind === "regions") ? plan.columns : [];
     const joinColumnsKey = resolved ? JSON.stringify({ [resolved.dataSourceName]: joinColumns }) : "{}";
@@ -644,8 +645,12 @@ export function useElementTableAssociation(
     }, [joinColumnsKey]);
     useLoadedColumnsVersion(joinColumnsByDataSource);
     const resolvedStore = resolved?.dataStore;
-    const resolvedStores = useMemo(() => (resolvedStore ? [resolvedStore] : []), [resolvedStore]);
-    useColumnsRemovedVersion(resolvedStores);
+    const instanceKey = resolved?.regionLink ? resolved.instanceKey : undefined;
+    const instanceColumns = useMemo(
+        () => (resolvedStore && instanceKey ? [{ dataStore: resolvedStore, column: instanceKey }] : []),
+        [resolvedStore, instanceKey],
+    );
+    useInstanceColumnsVersion(instanceColumns);
 
     if (!elementType || !elementKey || !table) return NO_TABLE_ASSOCIATION;
     if (table.status === "ambiguous") return { status: "ambiguous" };
@@ -881,25 +886,38 @@ function useColumnsChangedVersion(
     return version;
 }
 
-/**
- * A version that advances when a column is removed from any of the datastores: a row plan picks
- * its join columns from those the datasource has (an instance column, when there is one), so it
- * has to be made again.
- */
-function useColumnsRemovedVersion(dataStores: DataStore[]) {
-    const [version, setVersion] = useState(0);
-    const listenerId = useListenerKey("spatial-table-columns-removed");
+type InstanceColumn = { dataStore: DataStore; column: string };
 
-    useEffect(() => {
-        for (const dataStore of dataStores) {
-            dataStore.addListener(listenerId, (type: string) => {
-                if (type === "column_removed") setVersion((current) => current + 1);
-            });
+/**
+ * The instance-key column each region-linked table would join on. Whether the datasource has it
+ * decides the table's row plan (`planRegionTableRows`).
+ */
+function instanceColumnsOf(tables: Iterable<AssociatedElementTable>): InstanceColumn[] {
+    const columns: InstanceColumn[] = [];
+    for (const table of tables) {
+        if (table.status === "resolved" && table.regionLink && table.instanceKey) {
+            columns.push({ dataStore: table.dataStore, column: table.instanceKey });
         }
-        return () => {
-            for (const dataStore of dataStores) dataStore.removeListener(listenerId);
-        };
-    }, [dataStores, listenerId]);
+    }
+    return columns;
+}
+
+/**
+ * A version that advances when one of `columns` is added, restored, edited or removed, so a row
+ * plan that depends on the column being there is made again. Adding a column emits no DataStore
+ * event, but every one of these changes its `columnVersion`.
+ */
+function useInstanceColumnsVersion(columns: InstanceColumn[]) {
+    const [version, setVersion] = useState(0);
+
+    useEffect(
+        () =>
+            reaction(
+                () => columns.map(({ dataStore, column }) => dataStore.columnVersion(column)).join(),
+                () => setVersion((current) => current + 1),
+            ),
+        [columns],
+    );
 
     return version;
 }
@@ -997,8 +1015,12 @@ export function useAssociatedShapesLayerInputs(
         }
         return Array.from(storesByName.values());
     }, [tableByAssociationKey]);
-    const columnsRemovedVersion = useColumnsRemovedVersion(associatedDataStores);
-    // biome-ignore lint/correctness/useExhaustiveDependencies: a removed column changes the plan in place (`columnsRemovedVersion`)
+    const instanceColumns = useMemo(
+        () => instanceColumnsOf(Object.values(tableByAssociationKey)),
+        [tableByAssociationKey],
+    );
+    const instanceColumnsVersion = useInstanceColumnsVersion(instanceColumns);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the instance column coming or going changes the plan in place (`instanceColumnsVersion`)
     const rowPlanByAssociationKey = useMemo(() => {
         const entries: Array<[string, TableRowPlan]> = [];
         for (const [associationKey, table] of Object.entries(tableByAssociationKey)) {
@@ -1010,7 +1032,7 @@ export function useAssociatedShapesLayerInputs(
             entries.push([associationKey, plan]);
         }
         return Object.fromEntries(entries);
-    }, [tableByAssociationKey, spatialDataName, columnsRemovedVersion]);
+    }, [tableByAssociationKey, spatialDataName, instanceColumnsVersion]);
     const rowKeyColumnsByDataSource = useMemo(
         () => getRowKeyColumnsByDataSource(tableByAssociationKey, rowPlanByAssociationKey),
         [tableByAssociationKey, rowPlanByAssociationKey],

@@ -266,6 +266,9 @@ def test_converted_project_uses_marker_link_fields_in_views(tmp_path):
     assert "log2_DAPI" not in fields
     assert "leiden" in fields
     assert "x" in fields
+    # the tables' instance key, so rows join by value whatever order the datasource is in
+    frame = project.get_datasource_as_dataframe("cells")
+    assert frame["cell_id"].tolist() == frame["Object Id"].tolist() == [1, 2, 5]
     group_names = [group["name"] for group in cells["columnGroups"]]
     assert group_names == ["X_pca", "spatial"]
     assert cells["regions"]["all_regions"]["wide"]["spatial"] == {

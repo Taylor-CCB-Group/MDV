@@ -25,6 +25,13 @@ describe("DataStore data versions", () => {
         expect(ds.columnVersion("a")).toBeGreaterThan(a);
     });
 
+    test("adding a column bumps it: adding emits no event, so readers keyed on it see it this way", () => {
+        const ds = store();
+        const c = ds.columnVersion("c");
+        ds.addColumn({ field: "c", name: "c", datatype: "double" }, undefined, false, false);
+        expect(ds.columnVersion("c")).toBeGreaterThan(c);
+    });
+
     test("filtered events bump the filter generation", () => {
         const ds = store();
         const g = ds.filterGeneration;

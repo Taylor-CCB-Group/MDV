@@ -167,7 +167,9 @@ def export_converted_project(
     """Write an MDV project whose marker columns are a ``markers`` datasource.
 
     SpatialData stores are written under ``output_dir/spatial``, one zarr per
-    region. The cell table keeps its other columns. Each marker layer is a
+    region. The cell table keeps its other columns and gains ``cell_id``, the
+    tables' instance key, so its rows join to table rows by value rather than
+    by order (the tables are sorted by cell id). Each marker layer is a
     rows-as-columns subgroup. Other datasources are copied as they are, with
     their links and image sets. ``images`` and ``json`` are symlinked from the
     source project. Segmentation and image files outside those directories are
@@ -250,7 +252,12 @@ def _write_converted_project(
 
     project = MDVProject(str(output_path), delete_existing=False)
     kept = _columns_except_markers(frame, layout)
-    project.add_datasource(datasource, frame.loc[:, kept].copy(), add_to_view=None)
+    cells = frame.loc[:, kept].copy()
+    cells[INSTANCE_KEY] = np.array(
+        [_whole_number(value, OBJECT_ID_FIELD) for value in frame[OBJECT_ID_FIELD].tolist()],
+        dtype=np.int64,
+    )
+    project.add_datasource(datasource, cells, add_to_view=None)
     for name, columns in _groups_among(column_groups, set(kept)):
         project.set_column_group(datasource, name, columns)
     _attach_regions(project, datasource, regions)
