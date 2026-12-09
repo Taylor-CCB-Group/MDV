@@ -3,7 +3,12 @@ import { chunkCounts } from "intraspatial/datasource/multiscale";
 import { describe, expect, test } from "vitest";
 import { loadOmeZarrMultiscalesFromStore } from "zarrextra";
 import { pixelSourceRaster } from "@/computed/raster/pixelSourceRaster";
-import { type RasterElementLike, RasterSources, type ZarrStore } from "@/computed/raster/spatialDataRaster";
+import {
+    declaredLevelScale,
+    type RasterElementLike,
+    RasterSources,
+    type ZarrStore,
+} from "@/computed/raster/spatialDataRaster";
 
 /**
  * The SpatialData image → intraspatial `TiledRaster` adapter, against a small synthetic OME-Zarr
@@ -143,5 +148,41 @@ describe("SpatialData image → TiledRaster", () => {
         await expect(
             sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: 0, level: 2 }),
         ).rejects.toThrow(/no level 2/);
+    });
+
+    test("a pyramid that failed to load is loaded again by the next run", async () => {
+        const store = syntheticStore(1, 4, 4, 4);
+        let loads = 0;
+        const sources = new RasterSources(async (s) => {
+            loads++;
+            if (loads === 1) throw new Error("network");
+            return loadOmeZarrMultiscalesFromStore(s);
+        });
+        const image: RasterElementLike = {
+            getStore: () => store,
+            getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
+            channels: [{ label: "c" }],
+        };
+        const sdata = { images: { img: image } };
+        const ref = { element: "img", channel: 0 };
+        await expect(sources.resolve(sdata, "store.zarr", "global", ref)).rejects.toThrow("network");
+        const r = await sources.resolve(sdata, "store.zarr", "global", ref);
+        expect(r.raster.ms.levelCount).toBe(2);
+        expect(loads).toBe(2);
+    });
+
+    test("a coarse level declares its scale only through its own transformations", () => {
+        const element = (level1: Matrix4): RasterElementLike => ({
+            getStore: () => syntheticStore(1, 4, 4, 4),
+            getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
+            getTransformationForLevel: (level) => ({
+                element: { ok: true, value: { toMatrix: () => new Matrix4() } },
+                dataset: { toMatrix: () => (level === 0 ? new Matrix4() : level1) },
+            }),
+        });
+        expect(declaredLevelScale(element(new Matrix4().scale([2, 2, 1])), 1, "global")).toEqual([2, 2]);
+        // sd.js gives a level without transformations the identity
+        expect(declaredLevelScale(element(new Matrix4()), 1, "global")).toBeUndefined();
+        expect(declaredLevelScale(element(new Matrix4()), 0, "global")).toEqual([1, 1]);
     });
 });

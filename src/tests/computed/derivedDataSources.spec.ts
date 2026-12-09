@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
-import type { DerivedTable } from "@/computed/derivedTable";
+import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
@@ -66,9 +66,10 @@ const extraOp = defineOp({
             if (fail) throw new Error("extra failed");
             const input = inputs.rows;
             if (input?.kind !== "node") throw new Error("no rows");
-            const t = input.value as DerivedTable;
-            const ids = [...(t.columns.id as string[])].reverse();
-            const vs = Array.from(t.columns.v as Float32Array).reverse();
+            const t = input.value;
+            if (!isDerivedTable(t) || !t.columns.id || !t.columns.v) throw new Error("rows are not a table");
+            const ids = Array.from(t.columns.id, String).reverse();
+            const vs = Array.from(t.columns.v, Number).reverse();
             const keep = all ? ids.length : ids.length - 1;
             return {
                 size: keep,
@@ -212,6 +213,25 @@ describe("derived datasources", () => {
         await expect(b.ready).rejects.toThrow(/rows failed/);
         expect(b.status).toBe("error");
         expect(host.stores.has("derived")).toBe(false);
+    });
+
+    test("a failure while a replacement is applied is not cleared when it finishes", async () => {
+        const { runtime, host, project } = setup(node({ n: 2 }));
+        const { binding } = project.acquire("derived");
+        await binding.ready;
+        let release = () => {};
+        host.gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        runtime.setParams("make_derived", { n: 3 });
+        await until(() => host.replaced.length === 1);
+        runtime.setParams("make_derived", { n: 3, fail: true });
+        await until(() => binding.status === "error");
+        release();
+        await until(() => host.stores.get("derived")?.size === 3);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(binding.status).toBe("error");
+        expect(binding.error).toContain("rows failed");
     });
 
     test("a later failure keeps the last good store", async () => {
@@ -372,6 +392,7 @@ describe("derived datasources", () => {
         expect(values(store, "v")).toEqual([0, 2, 4]);
         expect(values(store, "w").map((w) => (Number.isNaN(w) ? "NaN" : w))).toEqual(["NaN", 20, 40]);
         // the base node's own result: what an element's geometry is read from
+        expect(binding.applied?.columns.id).toEqual(["r0", "r1", "r2"]);
         expect(binding.applied?.columns.w).toBeUndefined();
     });
 

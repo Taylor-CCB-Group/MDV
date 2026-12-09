@@ -136,9 +136,12 @@ export async function zonalStatsRun(
     const ports = [...new Set([...params.channels, ...params.channels.flatMap((c) => params.support[c] ?? [])])];
     const rasters = new Map(ports.map((p) => [p, rasterInput(inputs, p)]));
     const first = rasterInput(inputs, params.channels[0]);
+    const stretch = levelStretch(first.raster, first.level, first.levelScale);
     for (const [port, r] of rasters) {
         if (r.level !== first.level) throw new Error(`Raster "${port}" is at level ${r.level}, not ${first.level}`);
-        if (r.unit !== first.unit || !sameMatrix(r.toAnalysis, first.toAnalysis)) {
+        // the same place at the level read, not only at full resolution: pixels pair by index
+        const placed = levelStretch(r.raster, r.level, r.levelScale);
+        if (r.unit !== first.unit || !sameMatrix(r.toAnalysis, first.toAnalysis) || !sameMatrix(placed, stretch)) {
             throw new Error(`Raster "${port}" is not on the same grid as "${params.channels[0]}"`);
         }
     }
@@ -163,11 +166,7 @@ export async function zonalStatsRun(
         level: first.level,
         regions: {
             kind: "polygons",
-            polygons: regionPolygons(
-                quads,
-                first.toAnalysis,
-                levelStretch(first.raster, first.level, first.levelScale),
-            ),
+            polygons: regionPolygons(quads, first.toAnalysis, stretch),
         },
         channels: params.channels.map((port) => ({
             source: rasterInput(inputs, port).raster,

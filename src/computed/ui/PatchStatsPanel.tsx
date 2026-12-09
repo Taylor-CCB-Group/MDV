@@ -38,7 +38,12 @@ import {
 } from "./patchStats";
 
 /** The rasters of a SpatialData store, for the pickers: images with their channels, and labels. */
-type Rasters = { images: { name: string; channels: string[] }[]; labels: string[] };
+type Rasters = {
+    images: { name: string; channels: string[] }[];
+    labels: string[];
+    /** Pyramid levels of each image and labels element. */
+    levels: Record<string, number>;
+};
 
 /**
  * The rasters of the store behind `cells`' region. What it returns is for the current `cells` and
@@ -65,7 +70,18 @@ function useRasters(cells: string, region: string | undefined): { region?: strin
                         name,
                         channels: el.channels.map((c, i) => c.label ?? String(i)),
                     }));
-                    setState({ source, region: key, rasters: { images, labels: Object.keys(sdata.labels ?? {}) } });
+                    const levels: Record<string, number> = {};
+                    for (const [name, el] of [
+                        ...Object.entries(sdata.images ?? {}),
+                        ...Object.entries(sdata.labels ?? {}),
+                    ]) {
+                        levels[name] = Math.max(1, el.scaleLevels.length);
+                    }
+                    setState({
+                        source,
+                        region: key,
+                        rasters: { images, labels: Object.keys(sdata.labels ?? {}), levels },
+                    });
                 },
                 (e) => current && setState({ source, error: `Could not read the SpatialData store: ${e}` }),
             );
@@ -159,6 +175,14 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
             : (rasters?.images.some((i) => i.name === support.element && i.channels.length > 1) ?? false));
     const ready = !!rasterRegion && (isLabels || (!!image && !!picked)) && supportListed;
     const level = zonal?.channels[0]?.raster.level ?? 0;
+    // the levels every raster the node reads has (at most five), and always the one it reads now
+    const levelCount = zonal
+        ? Math.min(
+              5,
+              ...[...zonal.channels, ...zonal.supportRasters].map((c) => rasters?.levels[c.raster.element] ?? 5),
+          )
+        : 1;
+    const levelOptions = Array.from({ length: Math.max(levelCount, level + 1) }, (_, l) => l);
 
     const add = () => {
         // checked against the store as read now, not as it was when the choices were made
@@ -336,7 +360,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                             }
                         }}
                     >
-                        {[0, 1, 2, 3, 4].map((l) => (
+                        {levelOptions.map((l) => (
                             <MenuItem key={l} value={l}>
                                 {l === 0 ? "Full resolution" : `1/${2 ** l} (pyramid level ${l})`}
                             </MenuItem>
@@ -364,6 +388,9 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     );
 });
 
+/** The most shuffles the anchor screen op takes. */
+const MAX_PERMUTATIONS = 100_000;
+
 /** The numeric statistics columns a zonal node adds, for the anchor and feature pickers. */
 function statColumns(computed: ProjectComputed, zonalNode: string): string[] {
     const spec = computed.runtime.spec(zonalNode);
@@ -389,8 +416,11 @@ const ScreenControls = observer(function ScreenControls({
     const [permutations, setPermutations] = useState(saved?.permutations ?? 999);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>();
-    // until chosen, the features are every other median
-    const chosen = features.length ? features : medians.filter((m) => m !== anchor);
+    // choices of columns since removed fall away: until chosen, the anchor is the first median
+    // and the features every other median
+    const anchorNow = columns.includes(anchor) ? anchor : (medians[0] ?? "");
+    const picked = features.filter((f) => f !== anchorNow && columns.includes(f));
+    const chosen = picked.length ? picked : medians.filter((m) => m !== anchorNow);
     const table = existing && outputTable(existing)?.name;
     const run = existing ? runtime.run(existing.id) : undefined;
 
@@ -401,17 +431,23 @@ const ScreenControls = observer(function ScreenControls({
             const { spec, isNew } = screenNodeSpec(
                 runtime,
                 zonalNode,
-                { anchor, features: chosen, filtered, permutations },
+                { anchor: anchorNow, features: chosen, filtered, permutations },
                 (n) => !!cm.dsIndex[n] || computed.isDerived(n),
             );
             const name = outputTable(spec)?.name;
             if (!name) return;
+            const view = cm.viewManager.current_view;
             if (!isNew) {
                 runtime.replaceNode(spec);
                 if (!cm.viewData.dataSources[name]) await cm.viewManager.addDataSourceToView(name, screenCharts(name));
                 return;
             }
             const held = await computed.create(spec);
+            // opened in the view it was asked for in; after a switch the node stays, unshown
+            if (cm.viewManager.current_view !== view) {
+                held.release();
+                return;
+            }
             // the view holds it once it is in the view
             await cm.viewManager.addDataSourceToView(name, screenCharts(name)).finally(held.release);
         } catch (e) {
@@ -439,7 +475,7 @@ const ScreenControls = observer(function ScreenControls({
                 <Select
                     labelId={`${zonalNode}-anchor`}
                     label="Anchor"
-                    value={columns.includes(anchor) ? anchor : ""}
+                    value={anchorNow}
                     onChange={(e) => setAnchor(e.target.value)}
                 >
                     {columns.map((c) => (
@@ -462,7 +498,7 @@ const ScreenControls = observer(function ScreenControls({
                     renderValue={(v) => `${v.length} columns`}
                 >
                     {columns
-                        .filter((c) => c !== anchor)
+                        .filter((c) => c !== anchorNow)
                         .map((c) => (
                             <MenuItem key={c} value={c}>
                                 <Checkbox size="small" checked={chosen.includes(c)} />
@@ -476,10 +512,10 @@ const ScreenControls = observer(function ScreenControls({
                 type="number"
                 size="small"
                 value={permutations}
-                slotProps={{ htmlInput: { min: 0, max: 100000 } }}
+                slotProps={{ htmlInput: { min: 0, max: MAX_PERMUTATIONS } }}
                 onChange={(e) => {
                     const v = Number.parseInt(e.target.value, 10);
-                    if (Number.isFinite(v) && v >= 0) setPermutations(v);
+                    if (Number.isFinite(v) && v >= 0 && v <= MAX_PERMUTATIONS) setPermutations(v);
                 }}
             />
             <FormControlLabel
@@ -491,7 +527,7 @@ const ScreenControls = observer(function ScreenControls({
                     size="small"
                     variant="contained"
                     onClick={show}
-                    disabled={busy || !anchor || chosen.length === 0}
+                    disabled={busy || !anchorNow || chosen.length === 0}
                 >
                     {existing ? "Update screen" : "Show screen"}
                 </Button>
@@ -531,6 +567,7 @@ function screenCharts(name: string) {
             type: "table_chart_react",
             title: name,
             param: ["feature", "sample", "rho", "p", "n_finite", "skip", "abs_rho"],
+            sort: { columnId: "abs_rho", ascending: false },
             position: [10, 10],
             size: [520, 420],
         },

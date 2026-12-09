@@ -98,9 +98,22 @@ export function frameKey(frame: AnalysisFrame) {
     return `frame:${stableJSON({ m: frame.toAnalysis, unit: frame.unit })}`;
 }
 
-/** A loaded column's values: its data, or for text its strings. */
+const decoder = new TextDecoder();
+
+/** A loaded column's values: its data, or for text its strings, one per row. */
 export function columnValues(c: LoadedDataColumn<DataType>): ArrayLike<number> | readonly string[] {
     const { values, data } = c;
+    if (c.datatype === "unique") {
+        // fixed-width UTF-8, NUL-padded: `stringLength` bytes a row
+        const width = Number(c.stringLength);
+        const n = width > 0 ? Math.floor(data.length / width) : 0;
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        const out: string[] = new Array(n);
+        for (let i = 0; i < n; i++) {
+            out[i] = decoder.decode(bytes.subarray(i * width, (i + 1) * width)).replaceAll("\0", "");
+        }
+        return out;
+    }
     if (!values || c.datatype === "multitext") return data;
     const out: string[] = new Array(data.length);
     for (let i = 0; i < data.length; i++) out[i] = String(values[data[i]] ?? "");

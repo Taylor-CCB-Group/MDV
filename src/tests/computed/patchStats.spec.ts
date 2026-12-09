@@ -257,4 +257,40 @@ describe("patch statistics edits", () => {
         expect(() => removeZonalChannel(runtime, zonal, "imc_processed_ki_67")).toThrow(/screen reads/);
         expect(removeZonalChannel(runtime, zonal, "imc_processed_sma")).toBeUndefined();
     });
+
+    test("a raster cannot take the name of the zonal node's own inputs", () => {
+        const runtime = setup();
+        for (const element of ["regions", "Frame"]) {
+            expect(() =>
+                addZonalChannel(runtime, "grid", { ...collagen, support: { kind: "labels", element } }),
+            ).toThrow(/not a name a raster can take/);
+        }
+        expect(zonalNodesFor(runtime, "grid")).toEqual([]);
+    });
+
+    test("updating a screen keeps the settings the panel does not show, and refuses invalid ones", () => {
+        const runtime = setup();
+        for (const name of ["Collagen I", "Ki-67"]) {
+            addZonalChannel(runtime, "grid", {
+                ...collagen,
+                channel: name,
+                channelName: name,
+                support: { kind: "none" },
+            });
+        }
+        const zonal = zonalNodesFor(runtime, "grid")[0].id;
+        const choice = {
+            anchor: "imc_processed_collagen_i_median",
+            features: ["imc_processed_ki_67_median"],
+            filtered: false,
+            permutations: 99,
+        };
+        const { spec } = screenNodeSpec(runtime, zonal, choice, () => false);
+        runtime.addNode({ ...spec, params: { ...spec.params, seed: 17, minFinite: 6 } });
+        const again = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
+        expect(again.spec.params).toEqual({ permutations: 9, seed: 17, minFinite: 6 });
+        expect(() => screenNodeSpec(runtime, zonal, { ...choice, permutations: 100_001 }, () => false)).toThrow(
+            /not valid/,
+        );
+    });
 });

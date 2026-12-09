@@ -80,8 +80,14 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
         cells: x.datasource,
         x: x.field,
         y: y.field,
+        // only a grid whose cells are filtered to a region keeps its region column: with the
+        // fallback region below, the pair would otherwise write a filter the grid never had
         regionField:
-            regionColumn?.kind === "column" && typeof regionColumn.field === "string" ? regionColumn.field : undefined,
+            params.data.region !== undefined &&
+            regionColumn?.kind === "column" &&
+            typeof regionColumn.field === "string"
+                ? regionColumn.field
+                : undefined,
         // the region the grid is over: its param only when a region column filters the cells, so
         // otherwise its frame's (or its element's coordinates')
         region: params.data.region ?? (frame?.kind === "frame" ? frame.region : undefined) ?? elementRegion(spec),

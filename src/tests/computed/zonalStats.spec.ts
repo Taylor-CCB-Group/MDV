@@ -14,6 +14,7 @@ import { describe, expect, test } from "vitest";
 import type { ResolvedInputs } from "@/computed/inputs";
 import {
     levelStretch,
+    regionPolygons,
     type ZonalFn,
     ZonalStatsParamsSchema,
     zonalStatsNodeSpec,
@@ -119,16 +120,19 @@ function rasterIn(r: TiledRaster, unit = "global units (unit unstated)"): Resolv
     return { kind: "raster", key: `raster:${Math.random()}`, ...input };
 }
 
+const quad = (x0: number, y0: number, x1: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
+/** The two patches' quads, in the analysis frame. */
+const patchGeometry = () => Float32Array.from([...quad(10, 0, 18, 8), ...quad(18, 0, 26, 8)]);
+
 /** Two 4 × 4 px patches side by side, as a patch grid's result, in the analysis frame. */
 function patches(): ResolvedInputs[string] {
-    const quad = (x0: number, y0: number, x1: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
     return {
         kind: "node",
         key: "patches",
         node: "patches",
         value: {
             size: 2,
-            geometry: Float32Array.from([...quad(10, 0, 18, 8), ...quad(18, 0, 26, 8)]),
+            geometry: patchGeometry(),
             columns: { patch_id: ["p0", "p1"] },
         },
     };
@@ -287,5 +291,45 @@ describe("zonal statistics op", () => {
         expect(sy).toBeCloseTo(9 / 4 / 2);
         expect(levelStretch(odd, 0, [1, 1])).toEqual([1, 1]);
         expect(levelStretch(odd, 1, undefined)).toEqual([1, 1]);
+    });
+
+    /** A raster input read at level 1 of a 9 × 9 → 4 × 4 pyramid that declares `levelScale`. */
+    function coarse(levelScale: readonly [number, number] | undefined): ResolvedInputs[string] {
+        const r = raster(() => 0);
+        const ms = { ...r.ms, voxelDims0: [9, 9, 1] as const, levelCount: 2 };
+        const pyramid: TiledRaster = {
+            ...r,
+            ms: {
+                ...ms,
+                levelDims: [
+                    [9, 9, 1],
+                    [4, 4, 1],
+                ],
+            },
+        };
+        const input = rasterIn(pyramid);
+        return input.kind === "raster" ? { ...input, level: 1, levelScale } : input;
+    }
+
+    test("a run at a coarse level hands intraspatial polygons stretched to the declared scale", async () => {
+        let seen: ZonalTiledOptions | undefined;
+        const capture: ZonalFn = async (opts) => {
+            seen = opts;
+            throw new Error("captured");
+        };
+        const inputs: ResolvedInputs = { regions: patches(), col: coarse([2, 2]) };
+        const params = ZonalStatsParamsSchema.parse({ channels: ["col"] });
+        await expect(zonalStatsRun(ctx(), inputs, params, capture)).rejects.toThrow("captured");
+        expect(seen?.level).toBe(1);
+        expect(seen?.regions).toEqual({
+            kind: "polygons",
+            polygons: regionPolygons(patchGeometry(), toAnalysis, [9 / 4 / 2, 9 / 4 / 2]),
+        });
+    });
+
+    test("rasters placed differently at the level read are refused, though level 0 agrees", async () => {
+        const inputs: ResolvedInputs = { regions: patches(), col: coarse([2, 2]), acquired: coarse([2.25, 2]) };
+        const params = ZonalStatsParamsSchema.parse({ channels: ["col"], support: { col: ["acquired"] } });
+        await expect(zonalStatsRun(ctx(), inputs, params, cpuZonal)).rejects.toThrow(/not on the same grid/);
     });
 });

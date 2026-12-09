@@ -107,6 +107,8 @@ export function declaredLevelScale(
     const m0 = at(0);
     const m = at(level);
     if (!m0 || !m) return undefined;
+    // sd.js gives a level without transformations the identity: that declares nothing
+    if (m.every((v, i) => v === (i % 5 === 0 ? 1 : 0))) return undefined;
     // column-major: the x and y scales are elements 0 and 5
     const sx = m[0] / m0[0];
     const sy = m[5] / m0[5];
@@ -172,8 +174,13 @@ export class RasterSources {
         let p = this.levels.get(element);
         if (!p) {
             // the element's store is memoised by sd.js, so the viewer's chunk cache is shared
-            p = this.loadLevels(element.getStore());
-            this.levels.set(element, p);
+            const loading = this.loadLevels(element.getStore());
+            // a failed load is not kept: the next run tries again
+            loading.catch(() => {
+                if (this.levels.get(element) === loading) this.levels.delete(element);
+            });
+            this.levels.set(element, loading);
+            p = loading;
         }
         return p;
     }

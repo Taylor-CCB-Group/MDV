@@ -103,6 +103,7 @@ export type AnchorScreenNodeOptions = {
     filtered?: boolean;
     permutations?: number;
     seed?: number;
+    minFinite?: number;
 };
 
 /** An anchor-screen node over a derived table's columns. */
@@ -119,7 +120,7 @@ export function anchorScreenNodeSpec(o: AnchorScreenNodeOptions): ComputedNodeSp
             ...(o.samples ? { samples: { kind: "column", datasource: o.table, field: o.samples } } : {}),
             ...(o.filtered ? { rows: { kind: "rows", datasource: o.table, rows: "filtered" } } : {}),
         },
-        params: { permutations: o.permutations ?? 999, minFinite: 3, seed: o.seed ?? 0 },
+        params: { permutations: o.permutations ?? 999, minFinite: o.minFinite ?? 3, seed: o.seed ?? 0 },
         output: { kind: "datasource", name: o.name, key: "row", columns: SCREEN_COLUMNS },
         ...(o.filtered ? { live: { filters: "follow" } } : {}),
     };

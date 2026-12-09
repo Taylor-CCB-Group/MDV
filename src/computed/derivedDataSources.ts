@@ -1,4 +1,4 @@
-import { action, makeObservable, observable, reaction, runInAction } from "mobx";
+import { action, comparer, makeObservable, observable, reaction, runInAction } from "mobx";
 import type DataStore from "@/datastore/DataStore";
 import { type ComputedGraph, type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
 import {
@@ -68,6 +68,8 @@ export class DerivedDataSourceBinding {
     /** A drain is running; cleared in the same turn its loop ends, so no result waits unapplied. */
     private applying = false;
     private disposed = false;
+    /** Failures reported so far: one during an apply supersedes that apply's result. */
+    private failures = 0;
 
     constructor(
         private readonly runtime: ComputedGraphRuntime,
@@ -101,6 +103,7 @@ export class DerivedDataSourceBinding {
 
     /** Report an error; rejects `ready` if nothing has settled it yet (a no-op once it has). */
     private fail(error: string) {
+        this.failures++;
         this.setStatus("error", error);
         this.readiness.reject(new Error(error));
     }
@@ -113,9 +116,9 @@ export class DerivedDataSourceBinding {
         const writers = observable.box(0);
         this.stops.push(
             reaction(
-                () => (this.runtime.derived.get(this.name)?.nodes ?? []).join("\0"),
-                (key) => {
-                    const ids = new Set(key ? key.split("\0") : []);
+                () => [...(this.runtime.derived.get(this.name)?.nodes ?? [])],
+                (nodes) => {
+                    const ids = new Set(nodes);
                     for (const id of ids) if (!observed.has(id)) observed.set(id, this.runtime.observe(id));
                     for (const [id, release] of observed) {
                         if (ids.has(id)) continue;
@@ -125,7 +128,7 @@ export class DerivedDataSourceBinding {
                     // the runs exist now: let the join below read them
                     runInAction(() => writers.set(writers.get() + 1));
                 },
-                { fireImmediately: true },
+                { fireImmediately: true, equals: comparer.structural },
             ),
             () => {
                 for (const release of observed.values()) release();
@@ -194,8 +197,11 @@ export class DerivedDataSourceBinding {
             while (this.latest && !this.disposed) {
                 const s = this.latest;
                 this.latest = undefined;
+                const failures = this.failures;
                 try {
                     await this.apply(s);
+                    // a writer failed while this was applied: its error stands until a newer result
+                    if (this.failures !== failures) continue;
                     if (s.errors.length) this.setStatus("error", `Some columns failed: ${s.errors.join("; ")}`);
                     else this.setStatus("ready");
                     this.readiness.resolve();

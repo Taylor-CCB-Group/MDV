@@ -20,6 +20,7 @@ import {
     patchGridSources,
     useFrameUnit,
 } from "@/computed/ui/patchGridControls";
+import { zonalNodesFor } from "@/computed/ui/patchStats";
 import { DEFAULT_COMPUTED_COLOR_BY } from "@/react/spatialdata/computed_element_layers";
 import { useRenderStackEntry } from "@/react/spatialdata/render_stack_control";
 import { useChart } from "../../context";
@@ -75,6 +76,9 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
     const columns = store ? store.columns.filter((c) => c.datatype !== "unique") : [];
     const colorBy = typeof entry?.props.colorBy === "string" ? entry.props.colorBy : DEFAULT_COMPUTED_COLOR_BY;
     const draw = entry?.props.draw === "shapes" ? "shapes" : "tiles";
+    // statistics read the images of this cells datasource and region: another would pair them
+    // with patches somewhere else
+    const hasStats = zonalNodesFor(computed.runtime, nodeId).length > 0;
 
     const update = (patch: Partial<PatchGridNodeOptions>) => {
         try {
@@ -107,7 +111,13 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                 <PreviewChip /> Still taking shape: its behaviour and how it is saved may change.
             </Typography>
             <Labeled id={`${entryId}-source`} label="Cells">
-                <Select labelId={`${entryId}-source`} label="Cells" value={options.cells} onChange={setSource}>
+                <Select
+                    labelId={`${entryId}-source`}
+                    label="Cells"
+                    value={options.cells}
+                    onChange={setSource}
+                    disabled={hasStats}
+                >
                     {sources.map((s) => (
                         <MenuItem key={s.name} value={s.name}>
                             {s.name}
@@ -121,7 +131,8 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                         labelId={`${entryId}-region`}
                         label="Region"
                         value={options.region ?? ""}
-                        onChange={(e) => update({ region: e.target.value })}
+                        onChange={(e) => update({ region: e.target.value, regionField: source.regionField })}
+                        disabled={hasStats}
                     >
                         {source.regions.map((r) => (
                             <MenuItem key={r} value={r}>
@@ -130,6 +141,11 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                         ))}
                     </Select>
                 </Labeled>
+            )}
+            {hasStats && (
+                <Typography variant="caption" color="text.secondary">
+                    Remove the patch statistics to change the cells or region: they read this region's images.
+                </Typography>
             )}
             <div>
                 <PatchGridParamFields

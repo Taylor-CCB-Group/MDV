@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod/v4";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
-import type { DerivedTable } from "@/computed/derivedTable";
+import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
-import type { InputEnv } from "@/computed/inputs";
+import { columnValues, type InputEnv, type ResolvedInputs } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
 import { AnchorScreenParamsSchema, anchorScreenNodeSpec, anchorScreenRequest } from "@/computed/ops/anchorScreen";
 import { anchorScreenCompute } from "@/computed/ops/anchorScreenCompute";
@@ -43,8 +43,9 @@ const featuresOp = defineOp({
         main: async (_ctx, inputs): Promise<DerivedTable> => {
             const v = inputs.regions;
             if (v?.kind !== "node") throw new Error("no regions");
-            const t = v.value as DerivedTable;
-            const a = Array.from(t.columns.a as Float64Array);
+            const t = v.value;
+            if (!isDerivedTable(t) || !t.columns.a || !t.columns.id) throw new Error("regions are not a table");
+            const a = Array.from(t.columns.a, Number);
             return {
                 size: t.size,
                 columns: {
@@ -263,5 +264,41 @@ describe("anchor screen node", () => {
         });
         expect(spec.live).toEqual({ filters: "follow" });
         expect(spec.inputs.rows).toEqual({ kind: "rows", datasource: "tbl", rows: "filtered" });
+    });
+
+    test("filtered rows are matched to the values by key, whatever order the table is in", () => {
+        const keys = ["r3", "r1", "r0", "r2"];
+        const inputs: ResolvedInputs = {
+            anchor: {
+                kind: "columns",
+                key: "a",
+                size: 4,
+                columns: [{ field: "a", values: Float64Array.from([30, 10, 0, 20]) }],
+                rowKeys: keys,
+            },
+            features: {
+                kind: "columns",
+                key: "f",
+                size: 4,
+                columns: [{ field: "up", values: Float64Array.from([3, 1, 0, 2]) }],
+                rowKeys: keys,
+            },
+            rows: { kind: "rows", key: "r", all: false, keys: new Set(["r2", "r1"]) },
+        };
+        const request = anchorScreenRequest(inputs, AnchorScreenParamsSchema.parse({}));
+        expect(Array.from(request.anchor)).toEqual([10, 20]);
+        expect(Array.from(request.features[0].values)).toEqual([1, 2]);
+    });
+
+    test("a stored text column of one string per row is read one value per row", async () => {
+        const { host, project } = setup();
+        await project.acquire("screen").binding.ready;
+        const store = host.stores.get("screen");
+        const column = store?.columnIndex.row;
+        if (!store || !column?.data) throw new Error("no row column");
+        expect(column.datatype).toBe("unique");
+        const rows = Array.from({ length: store.size }, (_, i) => String(column.getValue(i)));
+        expect(columnValues({ ...column, data: column.data })).toEqual(rows);
+        expect(rows).toContain("A|up");
     });
 });

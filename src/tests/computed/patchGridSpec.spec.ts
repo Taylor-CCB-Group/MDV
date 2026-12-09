@@ -36,4 +36,29 @@ describe("a patch-grid node rebuilt from its spec", () => {
         expect(spec.params).not.toHaveProperty("resolution");
         expect(spec).not.toHaveProperty("live");
     });
+
+    test("a grid whose cells are not filtered to a region gains no filter from an edit", () => {
+        const computed = createProjectComputed(host);
+        const filtered = patchGridNodeSpec({
+            id: "g",
+            name: "patches",
+            cells: "cells",
+            x: "x",
+            y: "y",
+            regionField: "sample",
+            region: "R",
+            size: 200,
+        });
+        // a region column without the region param: every cell, in R's frame
+        const { region: _, ...params } = filtered.params;
+        computed.runtime.addNode({ ...filtered, params });
+        const read = patchGridOptions(computed, "g");
+        expect(read?.region).toBe("R");
+        expect(read && patchGridNodeSpec({ ...read, size: 300 }).params.region).toBeUndefined();
+
+        computed.runtime.replaceNode(filtered);
+        const again = patchGridOptions(computed, "g");
+        expect(again && patchGridNodeSpec({ ...again, size: 300 }).params.region).toBe("R");
+        computed.dispose();
+    });
 });

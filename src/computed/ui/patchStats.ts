@@ -1,7 +1,7 @@
 import type { ComputedNodeSpec, InputRef } from "../computedSpec";
 import { outputTable } from "../computedSpec";
 import type { ComputedGraphRuntime } from "../graphRuntime";
-import { anchorScreenNodeSpec, anchorScreenOp } from "../ops/anchorScreen";
+import { AnchorScreenParamsSchema, anchorScreenNodeSpec, anchorScreenOp } from "../ops/anchorScreen";
 import {
     type ZonalChannelRef,
     type ZonalStat,
@@ -107,7 +107,15 @@ const sameRaster = (a: RasterRef, b: RasterRef) =>
     a.region === b.region && a.element === b.element && a.channel === b.channel && (a.level ?? 0) === (b.level ?? 0);
 
 /** Throws if `port` already names a different raster in `e`: two names can make one port (`ROI-A`, `ROI_A`). */
+/** The zonal node's own inputs: a raster port of the same name would replace them. */
+const RESERVED_PORTS = new Set(["regions", "frame"]);
+
 function checkPort(e: ZonalEdit, port: string, raster: RasterRef) {
+    if (!port || RESERVED_PORTS.has(port)) {
+        throw new Error(
+            `"${port}" is not a name a raster can take here; rename the element or channel to add this one`,
+        );
+    }
     const taken = [...e.channels, ...e.supportRasters].find((c) => c.port === port);
     if (taken && !sameRaster(taken.raster, raster)) {
         throw new Error(
@@ -309,6 +317,8 @@ export function screenNodeSpec(
     const existing = screenNodeFor(runtime, zonalNode);
     const name = existing ? outputTable(existing)?.name : uniqueName(`${table.name}_screen`, taken);
     if (!name) throw new Error("The screen has no table");
+    // what the panel does not show is kept as the screen was made
+    const kept = existing ? AnchorScreenParamsSchema.safeParse(existing.params) : undefined;
     const spec = anchorScreenNodeSpec({
         id: existing?.id ?? uniqueName(`${name}_node`, (n) => runtime.spec(n) !== undefined),
         table: table.name,
@@ -319,6 +329,9 @@ export function screenNodeSpec(
         samples: "sample",
         filtered: choice.filtered,
         permutations: choice.permutations,
+        ...(kept?.success ? { seed: kept.data.seed, minFinite: kept.data.minFinite } : {}),
     });
+    const params = AnchorScreenParamsSchema.safeParse(spec.params);
+    if (!params.success) throw new Error(`The screen's settings are not valid: ${params.error.issues[0]?.message}`);
     return { spec, isNew: !existing };
 }
