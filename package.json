@@ -62,12 +62,12 @@
     "@babel/plugin-proposal-decorators": "^7.25.9",
     "@deck.gl-community/editable-layers": "9.4.1",
     "@deck.gl-community/layers": "9.4.1",
-    "@deck.gl/core": "9.4.0",
-    "@deck.gl/extensions": "9.4.0",
-    "@deck.gl/geo-layers": "9.4.0",
-    "@deck.gl/layers": "9.4.0",
-    "@deck.gl/mesh-layers": "9.4.0",
-    "@deck.gl/react": "9.4.0",
+    "@deck.gl/core": "9.4.2",
+    "@deck.gl/extensions": "9.4.2",
+    "@deck.gl/geo-layers": "9.4.2",
+    "@deck.gl/layers": "9.4.2",
+    "@deck.gl/mesh-layers": "9.4.2",
+    "@deck.gl/react": "9.4.2",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/modifiers": "^9.0.0",
     "@dnd-kit/sortable": "^10.0.0",
@@ -79,7 +79,7 @@
     "@grafana/faro-web-sdk": "2.13.0",
     "@grafana/faro-web-tracing": "2.13.0",
     "@hms-dbmi/viv": "0.23.0",
-    "@intraspatial/deck": "^0.2.0",
+    "@intraspatial/deck": "^0.2.1",
     "@luma.gl/constants": "9.4.2",
     "@luma.gl/core": "9.4.2",
     "@luma.gl/engine": "9.4.2",
@@ -93,11 +93,11 @@
     "@radix-ui/react-accordion": "^1.1.2",
     "@react-spring/web": "^10.0.3",
     "@slickgrid-universal/common": "10.6.0",
-    "@spatialdata/avivatorish": "^0.17.1",
-    "@spatialdata/core": "^0.17.1",
-    "@spatialdata/layers": "^0.17.1",
-    "@spatialdata/react": "^0.17.1",
-    "@spatialdata/vis": "^0.17.1",
+    "@spatialdata/avivatorish": "^0.18.0",
+    "@spatialdata/core": "^0.18.0",
+    "@spatialdata/layers": "^0.18.0",
+    "@spatialdata/react": "^0.18.0",
+    "@spatialdata/vis": "^0.18.0",
     "@tanstack/react-query": "^5.80.0",
     "@tanstack/react-virtual": "^3.11.1",
     "@turf/clone": "6.5.0",
@@ -126,7 +126,7 @@
     "d3-selection": "^3.0.0",
     "d3-shape": "^3.2.0",
     "d3-transition": "^3.0.1",
-    "deck.gl": "9.4.0",
+    "deck.gl": "9.4.2",
     "docdash": "^2.0.0",
     "dockview-react": "8.9.1",
     "dompurify": "^3.4.1",
@@ -138,7 +138,7 @@
     "h5wasm": "^0.7.2",
     "html-to-image": "^1.11.11",
     "igv": "^3.7.3",
-    "intraspatial": "^0.4.0",
+    "intraspatial": "^0.5.0",
     "jquery": "^3.6.1",
     "jszip": "^3.10.1",
     "lil-gui": "^0.18.1",
@@ -177,7 +177,7 @@
     "use-debounce": "^10.0.2",
     "uuid": "^11.1.1",
     "wordcloud": "^1.2.2",
-    "zarrextra": "0.7.1",
+    "zarrextra": "0.8.0",
     "zod": "^3.25.49",
     "zustand": "^5.0.6"
   },
@@ -238,7 +238,7 @@
   },
   "pnpm": {
     "overrides": {
-      "@deck.gl/mesh-layers": "9.4.0",
+      "@deck.gl/mesh-layers": "9.4.2",
       "@luma.gl/gltf": "9.4.2",
       "lodash": "4.18.1",
       "mdast-util-to-hast": "13.2.1",
@@ -261,6 +261,21 @@
       "@loaders.gl/gis": {
         "dependencies": {
           "apache-arrow": "^21.2.0"
+        }
+      },
+      "@loaders.gl/geoarrow": {
+        "dependencies": {
+          "@loaders.gl/schema-utils": "~4.4.3"
+        }
+      },
+      "@loaders.gl/mvt": {
+        "dependencies": {
+          "@loaders.gl/schema-utils": "~4.4.3"
+        }
+      },
+      "@loaders.gl/terrain": {
+        "dependencies": {
+          "@loaders.gl/schema-utils": "~4.4.3"
         }
       }
     }
