@@ -211,17 +211,12 @@ export class ChartManager {
         if (listener) {
             this.addListener("_default", listener);
         }
-        /** Bumped as derived datasources are registered or removed, so lookups by name can observe it. */
-        this.derivedRevision = 0;
         makeObservable(this, {
             // making these observable caused bugs - in particular, when we got to 'state_saved', ds.contentDiv was undefined
             // dataSources: observable,
             // dsIndex: observable,
             theme: observable,
             setTheme: action,
-            derivedRevision: observable,
-            addDerivedDataSource: action,
-            removeDerivedDataSource: action,
         });
         this.transactions = {};
 
@@ -709,7 +704,6 @@ export class ChartManager {
         this.dsIndex[name] = ds;
         this.columnsLoading[name] = {};
         this._attachDataStore(ds);
-        this.derivedRevision++;
     }
 
     /**
@@ -725,7 +719,6 @@ export class ChartManager {
         if (i >= 0) this.dataSources.splice(i, 1);
         delete this.dsIndex[name];
         delete this.columnsLoading[name];
-        this.derivedRevision++;
     }
 
     /** @param {string} name */

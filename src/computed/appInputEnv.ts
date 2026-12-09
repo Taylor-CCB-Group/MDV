@@ -3,6 +3,7 @@ import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
 import { domainSourceEnv } from "@/spatial_stats/domainSourceEnv";
+import { observeDerivedRegistrations } from "./derivedDataSources";
 import { stableJSON } from "./digest";
 import type { InputEnv, RasterRef } from "./inputs";
 import { RasterSources } from "./raster/spatialDataRaster";
@@ -40,10 +41,9 @@ function raster(ref: RasterRef) {
 /** Inputs as the running app has them: datastores from the chart manager. */
 export const appInputEnv: InputEnv = {
     dataStore: (name) => {
-        const cm = window.mdv.chartManager;
         // observed, so a binding that found a derived datasource unregistered re-binds once it is
-        void cm.derivedRevision;
-        return cm.getDataSource(name);
+        observeDerivedRegistrations();
+        return window.mdv.chartManager.getDataSource(name);
     },
     domainEnv: domainSourceEnv,
     loadColumn: (dataStore, field) => loadColumn(dataStore.name, field),

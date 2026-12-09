@@ -1,8 +1,13 @@
+import { autorun } from "mobx";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod/v4";
 import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
-import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
+import {
+    type DerivedDataSourceHost,
+    observeDerivedRegistrations,
+    ProjectComputed,
+} from "@/computed/derivedDataSources";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
@@ -360,6 +365,21 @@ describe("derived datasources", () => {
         expect(project.binding("derived")).toBeUndefined();
         expect(host.stores.has("derived")).toBe(false);
         held.release(); // the layer's late release is harmless
+    });
+
+    test("registering and removing a derived datasource can be observed by lookups", async () => {
+        const seen: number[] = [];
+        const stop = autorun(() => {
+            seen.push(observeDerivedRegistrations());
+        });
+        const { project } = setup(node({ n: 2 }));
+        const held = project.acquire("derived");
+        await held.binding.ready;
+        expect(seen).toHaveLength(2);
+        project.removeNodes(["make_derived"]);
+        expect(seen).toHaveLength(3);
+        held.release();
+        stop();
     });
 
     test("pruning keeps everything when a view cannot be read", async () => {

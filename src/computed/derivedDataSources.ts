@@ -26,6 +26,20 @@ export type DerivedDataSourceHost = {
 export type DerivedStatus = "computing" | "ready" | "error";
 
 /**
+ * Bumped each time this runtime registers or removes a derived datasource, so a lookup by name can
+ * observe registration without the host's datasource list being observable. A stand-in until the
+ * project-level datasource model (`ProjectData`, docs/design/workspace/datasource-model.md) makes
+ * the datasources themselves observable.
+ */
+const registrations = observable.box(0);
+const registered = action(() => registrations.set(registrations.get() + 1));
+
+/** Read inside a reaction to re-run it when a derived datasource is registered or removed. */
+export function observeDerivedRegistrations(): number {
+    return registrations.get();
+}
+
+/**
  * Every writer of the table settled: their results by node, and the key of the combination.
  * `errors` are other nodes than the base that failed; their columns are left empty.
  */
@@ -222,6 +236,7 @@ export class DerivedDataSourceBinding {
         const store = this.host.derivedDataStore(this.name);
         if (!store) {
             this.host.addDerivedDataSource(derivedDataStore(ds, table));
+            registered();
         } else if (!updateDerivedDataStore(store, ds, table)) {
             await this.host.replaceDataStore(this.name, derivedDataStore(ds, table));
         }
@@ -369,6 +384,7 @@ export class ProjectComputed {
                 runInAction(() => this.bindings.delete(name));
             }
             this.host.removeDerivedDataSource(name);
+            registered();
         }
         return removed;
     }
