@@ -10,13 +10,14 @@
     color: var(--lab-fg);
 }
 .workspace-appbar {
-    min-height: 46px;
-    padding: 6px 10px;
+    gap: 12px;
+    min-height: 58px;
+    padding: 6px 14px 6px 10px;
     border-bottom: 1px solid var(--lab-border);
 }
 .workspace-statusbar {
-    height: 40px;
-    padding: 0 8px 0 6px;
+    height: 44px;
+    padding: 0 8px 0 8px;
     border-top: 1px solid var(--lab-border);
     font-size: 12px;
 }
@@ -25,40 +26,50 @@
     display: flex;
     align-items: center;
     align-self: stretch;
+    /* the view tabs give way and scroll, not the data sources */
     flex: none;
-    gap: 8px;
+    gap: 12px;
     margin-right: -8px;
-    padding: 0 10px 0 12px;
+    padding: 0 14px 0 16px;
     border-left: 1px solid var(--lab-border);
     background: var(--lab-canvas);
 }
+/* the project's name, its editing rights and save state, above the menus */
 .workspace-brand {
     display: flex;
-    align-items: center;
-    gap: 9px;
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: 4px;
     min-width: 0;
-    overflow: hidden;
 }
-.workspace-brand strong {
+.workspace-brand-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     min-width: 0;
+    padding-left: 2px;
+}
+/* the name gives way to the window, down to a few letters, before anything beside it does */
+.workspace-brand strong {
+    flex: 0 1 auto;
+    min-width: 4em;
     overflow: hidden;
-    max-width: 280px;
+    font-size: 15px;
+    line-height: 1.3;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.workspace-prototype-mark {
-    padding: 3px 8px;
-    border-radius: 999px;
-    background: var(--lab-accent-soft);
-    color: var(--lab-accent);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    white-space: nowrap;
+.workspace-brand-row > :not(strong) {
+    flex: none;
 }
+.workspace-appbar-sep {
+    flex: none;
+    width: 1px;
+    height: 22px;
+    background: var(--lab-border);
+}
+/* the MDV mark, back to the projects */
 .workspace-save-state,
-.workspace-count,
 .workspace-layout-status,
 .workspace-measurement {
     color: var(--lab-muted);
@@ -73,11 +84,18 @@
     border-radius: 50%;
     background: #16a34a;
 }
-.workspace-save-state.is-dirty::before {
+.workspace-save-state {
+    font-size: 12px;
+}
+.workspace-save-state::before {
     background: #d97706;
+}
+.workspace-save-state.is-note::before {
+    background: var(--lab-accent);
 }
 .workspace-spacer {
     flex: 1;
+    min-width: 16px;
 }
 .workspace-button,
 .workspace-icon-button,
@@ -97,10 +115,23 @@
     border-radius: 7px;
 }
 .workspace-icon-button {
-    width: 30px;
-    height: 30px;
-    border-radius: 7px;
-    font-size: 16px;
+    display: grid;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    place-items: center;
+    border-color: transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--lab-muted);
+}
+.workspace-icon-button:hover {
+    background: var(--lab-accent-soft);
+    color: var(--lab-fg);
+}
+.workspace-icon-button svg {
+    width: 17px;
+    height: 17px;
 }
 .workspace-toolrail {
     display: flex;
@@ -150,7 +181,7 @@
     display: flex;
     align-items: stretch;
     align-self: stretch;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     gap: 5px;
 }
@@ -203,7 +234,7 @@
     flex: 0 0 auto;
     overflow: hidden;
     width: max-content;
-    max-width: min(280px, 35vw);
+    max-width: min(240px, 20vw);
     padding: 0 16px;
     border: 0;
     border-top: 2px solid transparent;
@@ -263,40 +294,64 @@
     background: var(--lab-accent-soft);
     color: var(--lab-accent);
 }
-.workspace-data-menu > summary::before {
-    content: "◆";
-    margin-right: 5px;
-    color: var(--lab-accent);
-    font-size: 8px;
-}
-.workspace-data-list {
-    width: min(320px, 85vw);
-}
-.workspace-data-row {
-    display: grid;
-    gap: 5px;
-    padding: 7px 8px;
-}
-.workspace-data-row + .workspace-data-row {
-    border-top: 1px solid var(--lab-border);
-}
-.workspace-data-row > div {
+/* each data source and how many of its rows pass the filters */
+.workspace-data-chips {
     display: flex;
-    justify-content: space-between;
-    gap: 12px;
+    align-items: center;
+    gap: 8px;
 }
-.workspace-data-row strong {
-    overflow: hidden;
-    color: var(--lab-fg);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.workspace-data-row span {
+.workspace-data-chip,
+.workspace-status-link {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 8px;
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--lab-border);
+    border-radius: 999px;
+    background: var(--lab-surface);
     color: var(--lab-muted);
+    cursor: pointer;
+    font: inherit;
     white-space: nowrap;
 }
-.workspace-count strong {
+.workspace-status-link {
+    border-color: transparent;
+    background: transparent;
+}
+.workspace-data-chip:hover,
+.workspace-status-link:hover {
+    border-color: var(--lab-accent);
     color: var(--lab-fg);
+}
+.workspace-status-link svg {
+    width: 14px;
+    height: 14px;
+}
+.workspace-data-chip-name {
+    overflow: hidden;
+    max-width: 140px;
+    color: var(--lab-fg);
+    font-weight: 500;
+    text-overflow: ellipsis;
+}
+.workspace-data-chip-count {
+    font-variant-numeric: tabular-nums;
+}
+.workspace-data-bar {
+    display: block;
+    overflow: hidden;
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--lab-fg) 12%, transparent);
+}
+.workspace-data-bar > i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--lab-accent);
 }
 @media (max-width: 900px) {
     .workspace-viewtab-strip button:not([aria-selected="true"]) {
@@ -308,7 +363,8 @@
     .workspace-measurement,
     .workspace-save-state,
     .workspace-layout-status,
-    .workspace-count {
+    .workspace-data-chip-count,
+    .workspace-data-bar {
         display: none;
     }
     .workspace-brand strong {
@@ -319,9 +375,11 @@
 .workspace-menus {
     display: flex;
     flex: none;
+    gap: 2px;
+    margin-left: -8px;
 }
 .workspace-menus button {
-    padding: 3px 8px;
+    padding: 3px 9px;
     border: 0;
     border-radius: 6px;
     background: transparent;
@@ -337,12 +395,102 @@
 .workspace-menus button.is-all {
     display: none;
 }
+/* the open menu, with an icon, label, note and shortcut on each item */
+.workspace-menu-paper.MuiPaper-root {
+    min-width: 240px;
+    margin-top: 4px;
+    border: 1px solid var(--lab-border);
+    border-radius: 12px;
+    background: var(--lab-surface);
+    background-image: none;
+    box-shadow: var(--lab-shadow-2);
+    color: var(--lab-fg);
+}
+.workspace-menu-paper .MuiList-root {
+    padding: 5px;
+}
+.workspace-menu-paper .workspace-menu-item {
+    gap: 10px;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    font-family: inherit;
+    font-size: 13.5px;
+}
+.workspace-menu-paper .workspace-menu-item:hover,
+.workspace-menu-paper .workspace-menu-item.Mui-focusVisible {
+    background: var(--lab-accent-soft);
+}
+.workspace-menu-paper .workspace-menu-item.is-danger {
+    color: #dc2626;
+}
+html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
+    color: #f87171;
+}
+.workspace-menu-icon {
+    display: grid;
+    flex: none;
+    width: 16px;
+    place-items: center;
+    color: var(--lab-muted);
+}
+.workspace-menu-item.is-danger .workspace-menu-icon {
+    color: inherit;
+}
+.workspace-menu-icon svg {
+    width: 16px;
+    height: 16px;
+}
+.workspace-menu-label {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+.workspace-menu-label small {
+    color: var(--lab-faint);
+    font-size: 11.5px;
+    line-height: 1.3;
+}
+.workspace-menu-shortcut {
+    flex: none;
+    margin-left: 16px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--lab-fg) 8%, transparent);
+    color: var(--lab-muted);
+    font-family: inherit;
+    font-size: 11.5px;
+}
+.workspace-menu-paper .workspace-menu-sep {
+    margin: 5px 6px;
+    border-color: var(--lab-border);
+}
+.workspace-menu-paper .workspace-menu-heading {
+    padding: 6px 10px 2px;
+    background: transparent;
+    line-height: 1.4;
+    color: var(--lab-faint);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    list-style: none;
+    text-transform: uppercase;
+}
 @media (max-width: 900px) {
     .workspace-menus button:not(.is-all) {
         display: none;
     }
     .workspace-menus button.is-all {
-        display: block;
+        display: grid;
+        width: 28px;
+        height: 24px;
+        padding: 0;
+        place-items: center;
+    }
+    .workspace-menus button.is-all svg {
+        width: 18px;
+        height: 18px;
     }
 }
 
@@ -409,6 +557,16 @@
     background: var(--lab-accent-soft);
     color: var(--lab-accent);
 }
+.workspace-toolbar button.workspace-inspector-toggle {
+    width: 32px;
+    justify-content: center;
+    padding: 0;
+    border-radius: 8px;
+}
+.workspace-toolbar .workspace-inspector-toggle svg {
+    width: 17px;
+    height: 17px;
+}
 .workspace-toolbar button.is-danger {
     color: #dc2626;
 }
@@ -417,34 +575,50 @@
         display: none;
     }
 }
-/* ---------- layout mode switch ---------- */
+/* ---------- layout mode switch, as the inspector's tabs ---------- */
 .workspace-mode-switch {
     display: inline-flex;
-    margin: 0;
-    padding: 0;
-    min-width: 0;
     flex: none;
-    border: 1px solid var(--lab-border);
-    border-radius: 6px;
-    overflow: hidden;
+    gap: 2px;
+    min-width: 0;
+    margin: 0;
+    padding: 3px;
+    border: 0;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--lab-fg) 6%, var(--lab-chrome));
 }
 .workspace-mode-switch button {
-    padding: 1px 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 12px;
     border: 0;
+    border-radius: 6px;
     background: transparent;
     color: var(--lab-muted);
-    font: inherit;
     cursor: pointer;
+    font: inherit;
+    font-weight: 500;
 }
-.workspace-mode-switch button + button {
-    border-left: 1px solid var(--lab-border);
+.workspace-mode-switch button:hover {
+    color: var(--lab-fg);
 }
 .workspace-mode-switch button[aria-pressed="true"] {
-    background: var(--lab-accent-soft);
-    color: var(--lab-accent);
+    background: var(--lab-chrome);
+    box-shadow: var(--lab-shadow-1);
+    color: var(--lab-fg);
+}
+.workspace-mode-switch button:focus-visible {
+    outline: 2px solid var(--lab-accent);
+    outline-offset: 1px;
 }
 .workspace-mode-switch button:disabled {
     cursor: default;
+}
+.workspace-appbar .workspace-mode-switch svg {
+    width: 14px;
+    height: 14px;
 }
 /* ---------- the host app's actions ---------- */
 .workspace-app-actions {
@@ -456,8 +630,12 @@
 }
 .workspace-permission {
     display: inline-flex;
-    margin: 0 6px;
+    flex: none;
     color: var(--lab-muted);
+}
+.workspace-brand-row .workspace-permission svg {
+    width: 14px;
+    height: 14px;
 }
 /* the toolbar's one primary action, as in the prototype */
 .workspace-toolbar button.workspace-primary-button {
@@ -473,4 +651,34 @@
 }
 .workspace-toolbar button.workspace-primary-button:disabled {
     cursor: default;
+}
+/* as the window narrows: the data sources' counts, then their bars, then the layout's labels */
+@media (max-width: 1400px) {
+    .workspace-data-chip-count {
+        display: none;
+    }
+}
+@media (max-width: 1100px) {
+    .workspace-data-bar,
+    .workspace-mode-switch button span {
+        display: none;
+    }
+    .workspace-mode-switch button {
+        padding: 0 8px;
+    }
+}
+/* narrow: the menus fold into one button, which sits before the project's name on a single row */
+@media (max-width: 900px) {
+    .workspace-appbar {
+        min-height: 48px;
+    }
+    .workspace-brand {
+        flex-direction: row;
+        align-items: center;
+        gap: 6px;
+    }
+    .workspace-brand > .workspace-menus {
+        order: -1;
+        margin-left: 0;
+    }
 }

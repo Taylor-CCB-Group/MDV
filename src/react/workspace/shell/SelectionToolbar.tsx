@@ -1,5 +1,5 @@
 /** PROTOTYPE — actions on the selected chart. Per-type quick fields wait. */
-import { CopyIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
+import { CopyIcon, FilterXIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { chartIcon } from "@/react/chartCard/chartIcon";
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
@@ -10,7 +10,7 @@ import "./shell.css";
 type Props = {
     chart?: ChartSummary;
     runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart"> &
-        Pick<WorkspaceRuntime, "chartSources" | "openAddChart">;
+        Pick<WorkspaceRuntime, "chartSources" | "openAddChart" | "resetFilters">;
     loading: boolean;
     inspectorOpen: boolean;
     onOpenSettings: () => void;
@@ -79,6 +79,17 @@ export default function SelectionToolbar({
             <span className="workspace-spacer" />
             <button
                 type="button"
+                title="Reset the filters on every data source"
+                disabled={loading}
+                onClick={() => runtime.resetFilters()}
+            >
+                <FilterXIcon aria-hidden="true" />
+                <span>Reset filters</span>
+            </button>
+            <span className="workspace-toolbar-sep" />
+            <button
+                type="button"
+                className="workspace-inspector-toggle"
                 aria-label="Inspector"
                 aria-pressed={inspectorOpen}
                 title={inspectorOpen ? "Close inspector" : "Open inspector"}

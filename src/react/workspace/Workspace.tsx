@@ -6,6 +6,28 @@
 import "./theme.css";
 import "@/react/layout/layout.css";
 import {
+    BracesIcon,
+    ChartColumnIcon,
+    CopyIcon,
+    DatabaseIcon,
+    EyeOffIcon,
+    FilePlusIcon,
+    FilterXIcon,
+    ListIcon,
+    LockIcon,
+    LockOpenIcon,
+    LogOutIcon,
+    MaximizeIcon,
+    MoonIcon,
+    RefreshCwIcon,
+    SaveAllIcon,
+    SaveIcon,
+    SlidersHorizontalIcon,
+    SunIcon,
+    Trash2Icon,
+    UploadIcon,
+} from "lucide-react";
+import {
     lazy,
     type ReactNode,
     Suspense,
@@ -26,6 +48,7 @@ import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
+import LayoutModeSwitch from "./shell/LayoutModeSwitch";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
 import ToolRail from "./shell/ToolRail";
@@ -54,10 +77,11 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const [measurement, setMeasurement] = useState<Measurement>();
     const [copied, setCopied] = useState(false);
     const [theme, setTheme] = useState(runtime.getTheme());
-    const [columns, setColumns] = useState(12);
     const canvasRef = useRef<HTMLElement>(null);
     const [canvasWidth, setCanvasWidth] = useState(0);
     const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia(INSPECTOR_DOCKS).matches);
+    // on a smaller window the inspector lies over the canvas and does not pop out; a popped-out one shows docked there
+    const [wide, setWide] = useState(() => window.matchMedia(INSPECTOR_DOCKS).matches);
     const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chart");
     const [inspectorPlacement, setInspectorPlacement] = useState(loadPlacement);
     useEffect(() => savePlacement(inspectorPlacement), [inspectorPlacement]);
@@ -68,7 +92,10 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
 
     useEffect(() => {
         const docks = window.matchMedia(INSPECTOR_DOCKS);
-        const onChange = () => setInspectorOpen(docks.matches);
+        const onChange = () => {
+            setInspectorOpen(docks.matches);
+            setWide(docks.matches);
+        };
         docks.addEventListener("change", onChange);
         return () => docks.removeEventListener("change", onChange);
     }, []);
@@ -218,101 +245,171 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     // no view is shown while one loads, or after one failed to
     const loading = snapshot.status !== "ready";
     const noChart = loading || !selectedChart;
+    const save = () => void runtime.saveView();
+    const canSave = runtime.editable && !loading;
+    // ⌘S or Ctrl+S saves the view, as the File menu's Save view does
+    const saveRef = useRef<(() => void) | undefined>(save);
+    saveRef.current = canSave ? save : undefined;
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "s") return;
+            if (!saveRef.current) return;
+            e.preventDefault();
+            saveRef.current();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+    // saving writes the charts and their settings in the old layout: the workspace's arrangement has no saved form yet
+    const OLD_LAYOUT = "Saves the old layout, not this workspace";
     const menus: AppMenu[] = [
         {
             name: "File",
-            items: [
-                ...(runtime.editable
+            groups: [
+                runtime.editable
                     ? [
-                          // saving keeps the charts and their settings, in the old layout: the workspace's arrangement has no saved form yet
-                          { label: "Save view (old layout)", disabled: loading, run: () => void runtime.saveView() },
-                          { label: "Save view as… (old layout)", disabled: loading, run: () => runtime.saveViewAs() },
+                          {
+                              label: "Save view",
+                              icon: SaveIcon,
+                              shortcut: isMac ? "⌘S" : "Ctrl+S",
+                              note: OLD_LAYOUT,
+                              disabled: loading,
+                              run: save,
+                          },
+                          {
+                              label: "Save view as…",
+                              icon: SaveAllIcon,
+                              note: OLD_LAYOUT,
+                              disabled: loading,
+                              run: () => runtime.saveViewAs(),
+                          },
                           ...(runtime.hasViews
                               ? [
                                     {
                                         label: "Delete view…",
+                                        icon: Trash2Icon,
                                         disabled: loading,
                                         danger: true,
                                         run: () => runtime.deleteView(),
                                     },
                                 ]
                               : []),
-                          { label: "Upload data…", disabled: loading, run: () => void runtime.openUpload() },
                       ]
-                    : []),
-                { label: "Copy view as JSON", disabled: loading, run: copyJson },
-                { label: "Leave preview", run: leavePreview },
+                    : [],
+                runtime.editable
+                    ? [
+                          {
+                              label: "Upload data…",
+                              icon: UploadIcon,
+                              disabled: loading,
+                              run: () => void runtime.openUpload(),
+                          },
+                      ]
+                    : [],
+                [
+                    { label: "Copy view as JSON", icon: BracesIcon, disabled: loading, run: copyJson },
+                    { label: "Leave preview", icon: LogOutIcon, run: leavePreview },
+                ],
             ],
         },
         {
             name: "Edit",
-            items: [
-                { label: "Chart settings", disabled: noChart, run: () => openInspector("chart") },
-                {
-                    label: "Duplicate chart",
-                    disabled: noChart,
-                    run: () => void runtime.duplicateChart(selectedId),
-                },
-                {
-                    label: "Delete chart",
-                    disabled: noChart,
-                    danger: true,
-                    run: () => runtime.deleteChart(selectedId),
-                },
+            groups: [
+                [
+                    {
+                        label: "Chart settings",
+                        icon: SlidersHorizontalIcon,
+                        disabled: noChart,
+                        run: () => openInspector("chart"),
+                    },
+                    {
+                        label: "Duplicate chart",
+                        icon: CopyIcon,
+                        disabled: noChart,
+                        run: () => void runtime.duplicateChart(selectedId),
+                    },
+                ],
+                [
+                    {
+                        label: "Delete chart",
+                        icon: Trash2Icon,
+                        disabled: noChart,
+                        danger: true,
+                        run: () => runtime.deleteChart(selectedId),
+                    },
+                ],
             ],
         },
         {
             name: "View",
-            items: [
-                {
-                    label: "Full screen chart",
-                    disabled: noChart,
-                    run: () => toggleFullscreen(selectedId),
-                },
-                { label: "Grid layout", checked: !tiled, disabled: loading, run: () => setMode("grid") },
-                { label: "Tiling layout", checked: tiled, disabled: loading, run: () => setMode("tiling") },
-                ...(tiled
-                    ? [
-                          {
-                              label: "Re-tile from the original view",
-                              disabled: loading || stacked,
-                              run: () => session.setTiling(undefined),
-                          },
-                      ]
-                    : [
-                          {
-                              label: "Lock chart position",
-                              checked: snapshot.lockedChartIds.has(selectedId),
-                              disabled: noChart,
-                              run: () => session.toggleLock(selectedId),
-                          },
-                      ]),
-                {
-                    label: "Hide chart",
-                    disabled: noChart,
-                    run: () => toggleHidden(selectedId),
-                },
-                { label: "Inspector", checked: inspectorOpen, run: () => setInspectorOpen(!inspectorOpen) },
-                { label: "Charts", run: () => openInspector("charts") },
-                { label: "Dark theme", checked: theme === "dark", run: toggleTheme },
+            groups: [
+                [
+                    { label: "Grid layout", checked: !tiled, disabled: loading, run: () => setMode("grid") },
+                    { label: "Tiling layout", checked: tiled, disabled: loading, run: () => setMode("tiling") },
+                    ...(tiled
+                        ? [
+                              {
+                                  label: "Re-tile from the original view",
+                                  icon: RefreshCwIcon,
+                                  disabled: loading || stacked,
+                                  run: () => session.setTiling(undefined),
+                              },
+                          ]
+                        : []),
+                ],
+                [
+                    {
+                        label: "Full screen chart",
+                        icon: MaximizeIcon,
+                        disabled: noChart,
+                        run: () => toggleFullscreen(selectedId),
+                    },
+                    ...(tiled
+                        ? []
+                        : [
+                              {
+                                  label: "Lock chart position",
+                                  checked: snapshot.lockedChartIds.has(selectedId),
+                                  disabled: noChart,
+                                  run: () => session.toggleLock(selectedId),
+                              },
+                          ]),
+                    { label: "Hide chart", icon: EyeOffIcon, disabled: noChart, run: () => toggleHidden(selectedId) },
+                ],
+                [
+                    { label: "Inspector", checked: inspectorOpen, run: () => setInspectorOpen(!inspectorOpen) },
+                    { label: "Charts", icon: ListIcon, run: () => openInspector("charts") },
+                    { label: "Dark theme", checked: theme === "dark", run: toggleTheme },
+                ],
             ],
         },
         {
             name: "Insert",
-            items: [
-                ...runtime.chartSources().map(({ name, label }, _, sources) => ({
+            groups: [
+                runtime.chartSources().map(({ name, label }, _, sources) => ({
                     label: sources.length > 1 ? `Chart from ${label}…` : "Chart…",
+                    icon: ChartColumnIcon,
                     disabled: loading,
                     run: () => runtime.openAddChart(name),
                 })),
-                ...(runtime.editable ? [{ label: "New view…", disabled: loading, run: () => runtime.addView() }] : []),
+                runtime.editable
+                    ? [{ label: "New view…", icon: FilePlusIcon, disabled: loading, run: () => runtime.addView() }]
+                    : [],
             ],
         },
         {
             name: "Data",
-            items: [
-                { label: "Reset all filters", disabled: loading, run: () => runtime.resetFilters() },
-                { label: "Data sources", run: () => openInspector("data") },
+            groups: [
+                [
+                    {
+                        label: "Reset all filters",
+                        icon: FilterXIcon,
+                        disabled: loading,
+                        run: () => runtime.resetFilters(),
+                    },
+                    { label: "Data sources", icon: DatabaseIcon, run: () => openInspector("data") },
+                ],
             ],
         },
     ];
@@ -325,22 +422,41 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             <header className="workspace-appbar">
                 {appStart}
                 <div className="workspace-brand">
-                    <span className="workspace-prototype-mark">Workspace preview</span>
-                    <strong>{projectTitle}</strong>
+                    <div className="workspace-brand-row">
+                        <strong title={projectTitle}>{projectTitle}</strong>
+                        <span
+                            className="workspace-permission"
+                            role="img"
+                            aria-label={runtime.editable ? "Can edit" : "View only"}
+                            title={
+                                runtime.editable
+                                    ? "Can edit: you can edit views and add data"
+                                    : "View only: editing is turned off"
+                            }
+                        >
+                            {runtime.editable ? <LockOpenIcon aria-hidden="true" /> : <LockIcon aria-hidden="true" />}
+                        </span>
+                        {snapshot.dirty && (
+                            <span className="workspace-save-state" role="status">
+                                Unsaved changes
+                            </span>
+                        )}
+                        {copied && (
+                            <span className="workspace-save-state is-note" role="status">
+                                Copied view as JSON
+                            </span>
+                        )}
+                    </div>
+                    <AppMenus menus={menus} />
                 </div>
-                <AppMenus menus={menus} />
-                <span className={`workspace-save-state${snapshot.dirty ? " is-dirty" : ""}`}>
-                    {snapshot.dirty ? "Unsaved layout" : "Converted view"}
-                </span>
                 <span className="workspace-spacer" />
+                <LayoutModeSwitch mode={snapshot.mode} disabled={loading} onChange={setMode} />
+                <span className="workspace-appbar-sep" />
                 {measurement && (
                     <span className="lab-results workspace-measurement">
                         {measurement.avgFps} fps · worst {measurement.worstFrameMs} ms
                     </span>
                 )}
-                <button type="button" className="workspace-button" onClick={copyJson}>
-                    {copied ? "Copied" : "Copy JSON"}
-                </button>
                 <button
                     type="button"
                     className="workspace-icon-button"
@@ -348,7 +464,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                     title={`Use ${theme === "dark" ? "light" : "dark"} theme`}
                     onClick={toggleTheme}
                 >
-                    {theme === "dark" ? "☀" : "☾"}
+                    {theme === "dark" ? <SunIcon aria-hidden="true" /> : <MoonIcon aria-hidden="true" />}
                 </button>
                 <button type="button" className="workspace-button" onClick={leavePreview}>
                     Leave preview
@@ -421,7 +537,6 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                             fullId={fullId}
                             selectedChartId={snapshot.selectedChartIds[0]}
                             onSelectChart={(chartId) => session.selectChart(chartId)}
-                            onColumnsChange={setColumns}
                             onLayoutChange={(layout) => !stackLayout && session.setLayout(layout)}
                             onMeasured={setMeasurement}
                             renderChart={renderChart}
@@ -437,8 +552,9 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         tab={inspectorTab}
                         onTab={setInspectorTab}
                         onClose={() => setInspectorOpen(false)}
-                        placement={inspectorPlacement}
+                        placement={wide ? inspectorPlacement : { ...inspectorPlacement, floating: false }}
                         onPlacement={setInspectorPlacement}
+                        canFloat={wide}
                         onPick={pickChart}
                         onToggleHidden={toggleHidden}
                         onToggleLock={tiled ? undefined : (chartId) => session.toggleLock(chartId)}
@@ -446,13 +562,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                 )}
             </div>
 
-            <StatusBar
-                runtime={runtime}
-                snapshot={snapshot}
-                columns={columns}
-                stacked={stacked}
-                onModeChange={setMode}
-            />
+            <StatusBar runtime={runtime} snapshot={snapshot} stacked={stacked} onOpenInspector={openInspector} />
         </div>
     );
 }
