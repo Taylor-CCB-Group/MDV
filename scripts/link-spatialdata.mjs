@@ -35,7 +35,12 @@ const PACKAGE_DIRS = {
  * separate copy of them, so it goes stale silently and unlink then writes a pin
  * nobody chose.
  *
- * 0.17.1 is what these pins ask for: shapes and labels layers compare their feature state
+ * 0.18.0 is what these pins ask for. It bounds a points-zarr element's per-feature tile
+ * index at ~64 MB (LRU over genes), so browsing many genes no longer grows memory without
+ * limit (SpatialData.js#340), and widens the codec worker pool to all but two cores, 2-8
+ * workers (SpatialData.js#342). It brings zarrextra 0.8.0, exactly, and deck.gl ~9.4.2.
+ *
+ * 0.17.1: shapes and labels layers compare their feature state
  * by identity rather than sorting and serialising it every render, which made a grid of one
  * layer's categories take ~70 ms per render to pan (SpatialData.js#323).
  *
@@ -81,12 +86,12 @@ const PACKAGE_DIRS = {
  * the layer at runtime.
  */
 const PUBLISHED_RANGES = {
-    "@spatialdata/avivatorish": "^0.17.1",
-    "@spatialdata/core": "^0.17.1",
-    "@spatialdata/layers": "^0.17.1",
-    "@spatialdata/react": "^0.17.1",
-    "@spatialdata/vis": "^0.17.1",
-    zarrextra: "0.7.1",
+    "@spatialdata/avivatorish": "^0.18.0",
+    "@spatialdata/core": "^0.18.0",
+    "@spatialdata/layers": "^0.18.0",
+    "@spatialdata/react": "^0.18.0",
+    "@spatialdata/vis": "^0.18.0",
+    zarrextra: "0.8.0",
 };
 
 function expandHome(p) {

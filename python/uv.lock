@@ -2307,7 +2307,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.11.3,<2" },
     { name = "spatialdata", specifier = ">=0.8.0,<0.9" },
     { name = "spatialdata-io", specifier = ">=0.7.1,<0.8" },
-    { name = "spatialdata-js-util", extras = ["write"], specifier = ">=0.4.0,<0.5" },
+    { name = "spatialdata-js-util", extras = ["write"], specifier = ">=0.5.0,<0.6" },
     { name = "tabulate", marker = "extra == 'app'", specifier = ">=0.9.0,<0.10" },
     { name = "werkzeug", specifier = ">=3.0.2,<4" },
 ]
@@ -4347,11 +4347,11 @@ wheels = [
 
 [[package]]
 name = "sdjs"
-version = "0.1.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ac/1c/7d97ae324e9c004a94d18e565d14f14b587e9f093a31a248deef7c463266/sdjs-0.1.0.tar.gz", hash = "sha256:58ac2ff44b9fe41b0a000fe9c3d235a568d03a4a069f2bda488bec54427ee6e5", size = 3499369, upload-time = "2026-11-17T14:27:50.494Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/54/0b1f61cc44f8f8cf103a9738b66b8c759845e8318af0041c811f2747607e/sdjs-0.3.0.tar.gz", hash = "sha256:0f008a39d9d2d69e6c5437c0477e6212d3c75307f3d034e87262ebefa484c146", size = 3506614, upload-time = "2026-12-08T18:26:44.31Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cc/3b/92300794a28882b757418abfd0ebb95b68f06198ba0f95f5f3fea74ecd2c/sdjs-0.1.0-py3-none-any.whl", hash = "sha256:790edea04e940599a3cc548e5e20eeec23311aff08ef4a00b7653019aa590483", size = 3525433, upload-time = "2026-11-17T14:27:48.422Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/46/fa897bc87375c1f19a680e61587c7975faefc1e8d4331b174bfffc2b950f/sdjs-0.3.0-py3-none-any.whl", hash = "sha256:6ce670e1913ce1cbf3d0b09af17dc3b44b15227cb90c6c175eb7b9b8cb601dc9", size = 3531490, upload-time = "2026-12-08T18:26:42.621Z" },
 ]
 
 [[package]]
@@ -4598,7 +4598,7 @@ wheels = [
 
 [[package]]
 name = "spatialdata-js-util"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "imagecodecs" },
@@ -4609,9 +4609,9 @@ dependencies = [
     { name = "sdjs" },
     { name = "zarr" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c8/d4/20417554d4f9733f279670a39ec8d6165d6705cab0fed096eb4e74977e58/spatialdata_js_util-0.4.0.tar.gz", hash = "sha256:2d388055fa95b9bc6e791043a5ea147f988078d3885b51fcb005512550dcebc0", size = 335804, upload-time = "2026-11-17T14:29:37.31Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/75/0a/3c70193f76e4f1ee76edab78b9d4110c7b4eb829e14960d72c22ba394e7b/spatialdata_js_util-0.5.0.tar.gz", hash = "sha256:2e1a21c6bee5238dd1ff83c05fb035852ad4adfbda969154b4b970d2f756357e", size = 337711, upload-time = "2026-12-08T18:27:01.308Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/59/0d/a3e9bb71345b154377afbbe112f63d4360af08a39e74d8f8e341939ca239/spatialdata_js_util-0.4.0-py3-none-any.whl", hash = "sha256:28b84c71ffefc8b38ca76389bcfc39f8d18ab936612d7e1c42d8abc56de37e8f", size = 299179, upload-time = "2026-11-17T14:29:35.967Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/7e/7cc5d981fd93a3aed014e87cc513c114e8f36a042ee2e582bee871127828/spatialdata_js_util-0.5.0-py3-none-any.whl", hash = "sha256:09f4e36766cb88d1107756f06b0a23feaaf7e3723dd2f6e307f05016b216e790", size = 300243, upload-time = "2026-12-08T18:26:59.941Z" },
 ]
 
 [package.optional-dependencies]
