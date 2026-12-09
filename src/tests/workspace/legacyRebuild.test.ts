@@ -19,13 +19,18 @@ const store = (rows: number): DataStore =>
 function fakeChart(id: string, dsName: string) {
     const div = document.createElement("div");
     document.body.append(div);
+    // what the adapter sets on a chart while it is hosted
+    const hosted: {
+        paneGeometry?: { position: [number, number]; size?: [number, number] };
+        onFullscreenExit?: () => void;
+    } = {};
+    const observable: { toolHost?: HTMLElement } = {};
     return {
+        ...hosted,
         div,
         config: { id, type: "table", title: id, size: [200, 100] },
-        observable: { toolHost: undefined as HTMLElement | undefined },
-        paneGeometry: undefined as { position: [number, number]; size?: [number, number] } | undefined,
+        observable,
         resetButton: document.createElement("span"),
-        onFullscreenExit: undefined as (() => void) | undefined,
         dsName,
         getConfig() {
             return JSON.parse(JSON.stringify(this.config));
@@ -48,10 +53,11 @@ function setup(failing = new Set<string>()) {
     };
     const failedCharts = new FailedCharts();
     const built: { id: string; store: DataStore; position: unknown }[] = [];
+    const dsIndex: Record<string, ReplaceableDataSource> = { patches, cells };
     const cm = {
         config: {},
         dataSources: [patches, cells],
-        dsIndex: { patches, cells } as Record<string, ReplaceableDataSource>,
+        dsIndex,
         charts,
         failedCharts,
         viewData: { dataSources: { patches: {}, cells: {} }, links: [] },

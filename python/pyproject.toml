@@ -8,7 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12,<3.14"
 # Standalone PyPI long description (rendered on the package page, no repo context).
-# Dev-facing setup lives in README.md; release process in ../docs/RELEASING.md.
+# Dev-facing setup lives in README.md; release process in ../docs/releasing.md.
 readme = "PYPI_README.md"
 license = "GPL-3.0-only"
 classifiers = [
@@ -20,7 +20,7 @@ classifiers = [
 # Slim core: project manipulation, viewing, MDVProject.serve(), and spatial.
 # This is what a bare `pip install mdvtools` gets. The heavy server/chat/auth
 # stack lives in the `app` optional-dependency extra below (guarded at import
-# via mdvtools/_optional.py). See docs/MDVTOOLS_PACKAGING_PROPOSAL.md + ADR-0001.
+# via mdvtools/_optional.py). See docs/adr/0001-single-package-extras-over-module-separation.md.
 dependencies = [
     "anndata==0.12.2",
     "fasteners>=0.18,<0.19",
@@ -43,7 +43,7 @@ dependencies = [
     "spatialdata>=0.8.0,<0.9",
     "spatialdata-io>=0.7.1,<0.8",
     "generate-tiff-offsets>=0.1.7,<0.2",
-    "spatialdata-js-util[write]>=0.4.0,<0.5",
+    "spatialdata-js-util[write]>=0.5.0,<0.6",
 ]
 
 [project.optional-dependencies]
@@ -115,8 +115,8 @@ required-version = ">=0.11.14"
 
 [tool.uv.build-backend]
 module-root = ""
-wheel-exclude = ["test_projects", "tests", "stress_tests", "*.ipynb", "*.map"]
-source-exclude = ["test_projects", "tests", "stress_tests", "*.ipynb", "*.map"]
+wheel-exclude = ["test_projects", "tests", "*.ipynb", "*.map"]
+source-exclude = ["test_projects", "tests", "*.ipynb", "*.map"]
 
 [build-system]
 requires = ["uv_build>=0.11.1,<0.12.0"]

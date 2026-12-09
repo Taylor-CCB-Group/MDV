@@ -13,12 +13,14 @@ import { domainSourceEnv } from "./domainSourceEnv";
 import { defaultDomainSourceRef, resolveDomainSourceRef } from "./domainSourceRef";
 import { labelGutter, panelLayout } from "./layout";
 import { continuePaint, type PaintMode, removePair, resolvePairs, startPaint } from "./pairSelection";
-import { addBin, clampBins, moveBin, type RBin, rColour, removeBin, toSelection } from "./rBins";
+import { addRAt, binGrid, binRangeText, moveRAt, type RBin, rColour, removeRAt, shownBins, toSelection } from "./rBins";
+import { useFollowLegacyInteractions } from "./useFollowLegacyInteractions";
 
 export const CrossPcfChartComponent = observer(() => {
     const config = useConfig<CrossPcfConfig>();
     const dataStore = useDataStore();
     const [width, height] = useChartSize();
+    useFollowLegacyInteractions(config);
 
     // Reading the source here (inside `observer`) tracks the other chart's selection and the gate map.
     const env = domainSourceEnv(dataStore);
@@ -31,6 +33,7 @@ export const CrossPcfChartComponent = observer(() => {
         const domain = config.domain_source ?? defaultDomainSourceRef(env);
         const typeColumn = config.type_column || defaultTypeColumn(dataStore);
         if (!typeColumn) throw new Error("No categorical cell-type column found: pick one in settings");
+        const grid = binGrid(config);
         return crossPcfNodeSpec({
             id: config.id,
             datasource: dataStore.name,
@@ -38,8 +41,8 @@ export const CrossPcfChartComponent = observer(() => {
             source: resolveDomainSourceRef(domain, env),
             typeColumn,
             regionField: dataStore.regions?.region_field,
-            rMax: config.r_max,
-            nBins: config.n_bins,
+            rMax: grid.rMax,
+            nBins: grid.nBins,
             edgeCorrected: config.edge_corrected,
             micrometresPerUnit: config.um_per_unit,
         });
@@ -112,23 +115,43 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
         setFocus(null);
     });
 
-    // r's: one band on the curves and one matrix each
-    const bins = clampBins(config.r_bins, res.nBins);
+    // r's: one band on the curves and one matrix each, in the bins of the result shown
+    const dr = res.r[0] * 2; // bin width: r holds the bin centres
+    const shown = shownBins(config.r_at, dr, res.nBins);
+    const bins = shown.bins;
     const rs = bins.map((bin, i) => ({ bin, colour: rColour(i) }));
     const moveR = action((index: number, k: number) => {
-        config.r_bins = moveBin(config.r_bins, index, k);
+        config.r_at = moveRAt(config.r_at, shown, index, k, dr);
     });
     const addR = action((b: RBin) => {
-        config.r_bins = addBin(config.r_bins, b);
+        config.r_at = addRAt(config.r_at, shown, b, dr);
     });
     const removeR = action((index: number) => {
-        config.r_bins = removeBin(config.r_bins, index);
+        config.r_at = removeRAt(config.r_at, shown, index);
         setRFocus(null); // indices shift
     });
+    const binText = (k: number) => `r ${binRangeText(k, dr, res.frame.unit)}`;
     const rText = (b: RBin) =>
-        b === "mean"
-            ? `mean, r < ${(res.r[res.nBins - 1] + res.r[0]).toFixed(0)} ${res.frame.unit}`
-            : `r = ${res.r[b].toFixed(1)} ${res.frame.unit}`;
+        b === "mean" ? `mean, r < ${(res.r[res.nBins - 1] + res.r[0]).toFixed(0)} ${res.frame.unit}` : binText(b);
+    // every bin by its range, to pick an r exactly rather than by dragging a band
+    const binIndices = Array.from({ length: res.nBins }, (_, k) => k);
+    const binOptions = (current?: number) =>
+        binIndices.map((k) => (
+            <option key={k} value={k} disabled={k !== current && bins.includes(k)}>
+                {binText(k)}
+            </option>
+        ));
+    // While a new r max or bin width computes, the result shown still has the old bins: an r picked
+    // from them would be stored at an old bin's centre, so r's can't change until it's in.
+    const wanted = binGrid(config);
+    const stale = res.nBins !== wanted.nBins || Math.abs(dr * res.nBins - wanted.rMax) > 1e-9 * wanted.rMax;
+    const binSelect = {
+        background: "transparent",
+        color: "inherit",
+        border: "none",
+        font: "inherit",
+        cursor: "pointer",
+    } as const;
 
     const barH = 26; // r chips
     const readoutH = 22;
@@ -151,7 +174,7 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
             const j = v.types.indexOf(focus.b);
             if (i < 0 || j < 0) return "—";
             const k = i * v.types.length + j;
-            return `g ${v.value[k].toFixed(2)} (${v.pairs[k]} pairs) at ${b === "mean" ? "mean" : `${res.r[b].toFixed(1)} ${res.frame.unit}`}`;
+            return `g ${v.value[k].toFixed(2)} (${v.pairs[k]} pairs) at ${b === "mean" ? "mean" : binText(b)}`;
         };
         return `${label(focus.a)} → ${label(focus.b)}: ${bins.map(at).join(" · ")}`;
     })();
@@ -174,13 +197,27 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                         onPointerLeave={() => setRFocus(null)}
                     >
                         <span aria-hidden style={{ width: 9, height: 9, background: colour, borderRadius: 2 }} />
-                        {rText(bin)}
+                        {bin === "mean" ? (
+                            rText(bin)
+                        ) : (
+                            <select
+                                aria-label={`Move ${rText(bin)}`}
+                                value={bin}
+                                disabled={stale}
+                                style={binSelect}
+                                onChange={(e) => moveR(i, Number(e.target.value))}
+                            >
+                                {binOptions(bin)}
+                            </select>
+                        )}
                         {m > 1 && (
                             <button
                                 type="button"
                                 aria-label={`Remove ${rText(bin)}`}
                                 className="opacity-60 hover:opacity-100"
                                 style={chipButton}
+                                // while the grid is stale, chips index the old result's bins, not the config's
+                                disabled={stale}
                                 onClick={() => removeR(i)}
                             >
                                 ×
@@ -188,6 +225,21 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                         )}
                     </span>
                 ))}
+                {bins.filter((b) => b !== "mean").length < res.nBins && (
+                    <select
+                        aria-label="Add an r"
+                        value=""
+                        disabled={stale}
+                        className="opacity-70 hover:opacity-100 px-1 rounded"
+                        style={{ ...binSelect, border: "1px dashed currentColor" }}
+                        onChange={(e) => addR(Number(e.target.value))}
+                    >
+                        <option value="" disabled>
+                            + r
+                        </option>
+                        {binOptions()}
+                    </select>
+                )}
                 {!bins.includes("mean") && (
                     <button
                         type="button"
@@ -199,7 +251,7 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                     </button>
                 )}
                 <span className="opacity-60 truncate text-xs">
-                    drag a band on the curves to move it, Shift-press to add one
+                    or drag a band on the curves, Shift-press to add one
                 </span>
             </div>
             <div className="px-2 truncate opacity-90" style={{ height: readoutH }} title={readout}>
@@ -218,8 +270,8 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                         focus={focus}
                         onFocus={setFocus}
                         rs={rs}
-                        onMoveR={moveR}
-                        onAddR={addR}
+                        onMoveR={stale ? undefined : moveR}
+                        onAddR={stale ? undefined : addR}
                         rFocus={rFocus}
                         onRFocus={setRFocus}
                         unit={res.frame.unit}
@@ -280,6 +332,8 @@ const Panels = observer(({ res, width, height }: { res: CrossPcfResult; width: n
                                             aria-label={`Remove matrix at ${rText(bin)}`}
                                             className="opacity-60 hover:opacity-100"
                                             style={chipButton}
+                                            // as for the chips: a stale grid's index is not the config's
+                                            disabled={stale}
                                             onClick={() => removeR(i)}
                                         >
                                             ×

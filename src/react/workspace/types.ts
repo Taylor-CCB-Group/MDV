@@ -23,6 +23,8 @@ export type RuntimeEvent =
     | { type: "data-source-rebuilding"; dataSource: string }
     /** a data source's charts were rebuilt: `chartIds` are those on it now; any other it had failed */
     | { type: "data-source-rebuilt"; dataSource: string; chartIds: readonly string[] }
+    /** the chart asked to show one of its panels (see `chartPanels`), which it would otherwise open as a dialog */
+    | { type: "panel-requested"; chartId: string; panel: string }
     /** a view asked for with `openView` did not load; the view it replaced is already gone */
     | { type: "view-failed"; viewId: string }
     /** the project's views, or the current one's name, changed without a view loading: a rename, say */

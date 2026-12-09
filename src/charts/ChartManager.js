@@ -457,13 +457,26 @@ export class ChartManager {
                 { link_to: pc, col: pc },
             ],
         });
+        // every highlight, a clear included, supersedes one still waiting for its columns
+        let highlightGeneration = 0;
         ds.addListener(`${ds.name}-${ods.name}_interaction`, async (type, data) => {
             if (type === "data_highlighted") {
+                // with a row data loader, an event can arrive after a newer highlight (a clear
+                // included) has replaced it: only the store's current highlight counts
+                if (data.indexes !== ds.getHighlightedData()) return;
+                const generation = ++highlightGeneration;
+                // a cleared highlight has no row: filtering on its (undefined) pair would hide every cell
+                if (data.indexes[0] === undefined) {
+                    interactionFilter.removeFilter();
+                    return;
+                }
                 //get the two interacting items plus pivot
                 await this._getColumnsAsync(ds.name, [c1, c2, pc]);
+                if (generation !== highlightGeneration) return;
                 const info = ds.getRowAsObject(data.indexes[0], [c1, c2, pc]);
                 //get pivot from the other datasource
                 await this._getColumnsAsync(ods.name, [icols[2]]);
+                if (generation !== highlightGeneration) return;
                 //filter the two interacting items
                 //would be nice if this could be maybe async / lazy / different ways of composing filters?
 
@@ -472,14 +485,23 @@ export class ChartManager {
                 args.operand = "and"; //force multitext to use "and"
 
                 interactionFilter.filter("filterCategories", [icols[2]], args);
+                const charts = this.getAllCharts(ods.name);
                 //show the region if not already displayed
                 if (links.is_single_region && ods.regions && this.dsPanes[ods.name]) {
-                    if (!this.getAllCharts(ods.name).find((x) => x.config.region === info[pc])) {
-                        const conf = {
-                            type: "image_scatter_plot",
-                        };
+                    // region keys are strings; a numeric pivot names one all the same
+                    const region = String(info[pc]);
+                    // a SpatialData grid by region shows every region with SpatialData
+                    // (as `spatialRegionCells` has it: a store and a coordinate system)
+                    const spatial = ods.regions.all_regions?.[region]?.spatial;
+                    const isSpatial = !!(spatial?.file && spatial?.coordinate_system);
+                    const shown = charts.some(
+                        (x) => x.config.region === region || (isSpatial && x.config.grid?.by === "region"),
+                    );
+                    if (!shown) {
+                        const type = isSpatial ? "SpatialDataMdvRegionReact" : "image_scatter_plot";
+                        const conf = { type };
                         //add the default parameters
-                        BaseChart.types["image_scatter_plot"].init(conf, ods, { region: info[pc] });
+                        BaseChart.types[type].init(conf, ods, { region });
                         //add the chart
                         this.addChart(ods.name, conf);
                     }

@@ -354,8 +354,37 @@ def convert_spatial(spatialdata_path, output_folder, batch, preserve_existing, l
     "--as-project",
     is_flag=True,
     help="Write OUTPUT_DIR as an MDV project. Stores go in OUTPUT_DIR/spatial. "
-    "Marker columns become a markers datasource. Charts on that cell datasource are copied "
-    "with marker fields rewritten. Other datasources are not exported, and Viv charts are not converted.",
+    "Marker columns become a markers datasource, and other datasources are copied. "
+    "A Spatial view with one SpatialData chart is added.",
+)
+@click.option(
+    "--region",
+    "regions",
+    multiple=True,
+    metavar="NAME",
+    help="Export only this region's store. Repeat for more than one.",
+)
+@click.option(
+    "--resume",
+    is_flag=True,
+    help="Write only the stores that do not exist yet. With --as-project, OUTPUT_DIR must be "
+    "a project an earlier --as-project run wrote.",
+)
+@click.option(
+    "--missing-image",
+    type=click.Choice(["error", "omit"]),
+    default="error",
+    show_default=True,
+    help="What to do when a region's image file is missing: stop before writing anything, "
+    "or write that region's store with shapes and a table only.",
+)
+@click.option(
+    "--views",
+    type=click.Choice(["copy", "none"]),
+    default="copy",
+    show_default=True,
+    help="With --as-project, copy the source views (marker fields rewritten, Viv charts "
+    "unchanged) or start with the Spatial view only.",
 )
 @click.option(
     "--markers-datasource",
@@ -376,6 +405,10 @@ def export_spatial_cmd(
     as_project,
     markers_datasource,
     segmentation_parts,
+    regions,
+    resume,
+    missing_image,
+    views,
 ):
     """Write one SpatialData store per image region, or a converted MDV project with --as-project."""
     from .spatial.mdv_to_spatialdata import (
@@ -396,6 +429,10 @@ def export_spatial_cmd(
             markers_datasource=markers_datasource,
             channel_renames=renames,
             segmentation_parts=segmentation_parts,
+            regions=list(regions) or None,
+            resume=resume,
+            copy_views=views == "copy",
+            omit_missing_images=missing_image == "omit",
         )
         click.echo(project)
         return
@@ -405,6 +442,9 @@ def export_spatial_cmd(
         datasource=datasource,
         channel_renames=renames,
         segmentation_parts=segmentation_parts,
+        regions=list(regions) or None,
+        skip_existing=resume,
+        omit_missing_images=missing_image == "omit",
     ):
         click.echo(path)
 

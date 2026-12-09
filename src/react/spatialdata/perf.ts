@@ -36,6 +36,16 @@
 import { recordBrowserTiming } from "@/utils/browserTelemetry";
 
 type Stat = { count: number; total: number; max: number };
+type SpatialPerfTable = Record<string, { count: number; avgMs: number; maxMs: number; totalMs: number }>;
+
+declare global {
+    interface Window {
+        __spatialPerf?: SpatialPerfTable;
+        __resetSpatialPerf?: () => void;
+        __disableSpatialPerf?: () => void;
+        __benchSpatialDeck?: typeof benchSpatialDeck;
+    }
+}
 
 const ENABLED =
     typeof window !== "undefined" &&
@@ -75,17 +85,17 @@ function scheduleFlush() {
                 totalMs: +s.total.toFixed(2),
             };
         }
-        (window as unknown as { __spatialPerf?: unknown }).__spatialPerf = table;
+        window.__spatialPerf = table;
         console.table(table);
     }, 500);
 }
 
 if (ENABLED && typeof window !== "undefined") {
-    (window as unknown as { __resetSpatialPerf?: () => void }).__resetSpatialPerf = () => {
+    window.__resetSpatialPerf = () => {
         stats.clear();
-        (window as unknown as { __spatialPerf?: unknown }).__spatialPerf = {};
+        window.__spatialPerf = {};
     };
-    (window as unknown as { __disableSpatialPerf?: () => void }).__disableSpatialPerf = () => {
+    window.__disableSpatialPerf = () => {
         window.localStorage?.removeItem("MDV_SPATIAL_PERF");
         console.info("[MDV spatial perf] disabled — reload to take effect.");
     };
@@ -221,7 +231,7 @@ export function registerSpatialPerfDeck(label: string, deck: PerfDeck, pan: (ste
         onAfterRender: () => bump(`${label}.draw`, performance.now() - frameStart),
     });
     perfDecks.set(label, { deck, pan });
-    (window as unknown as { __benchSpatialDeck?: typeof benchSpatialDeck }).__benchSpatialDeck = benchSpatialDeck;
+    window.__benchSpatialDeck = benchSpatialDeck;
     return () => {
         if (perfDecks.get(label)?.deck === deck) perfDecks.delete(label);
     };

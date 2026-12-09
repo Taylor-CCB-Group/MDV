@@ -160,7 +160,7 @@ describe("getColumnQuantile logic", () => {
 });
 
 describe("Safe quantile access pattern (with guards)", () => {
-    // This is the safe pattern used in the fixed HeatMap.js and MultiBoxPlot.js
+    // This is the safe pattern used in the fixed HeatMap.js
     function safeGetQuantile(
         col: { quantiles?: any; minMax?: [number, number] },
         per?: string,

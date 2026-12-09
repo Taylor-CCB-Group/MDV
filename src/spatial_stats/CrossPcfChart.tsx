@@ -6,7 +6,7 @@ import { CrossPcfChartComponent } from "./CrossPcfChartComponent";
 import { domainSourceEnv } from "./domainSourceEnv";
 import { type DomainSourceRef, listDomainSources, refKey } from "./domainSourceRef";
 import { type LabelPair, togglePair } from "./pairSelection";
-import { clampBins, type RBin, rBinsFrom } from "./rBins";
+import { type RAt, type RBin, rAtFrom } from "./rBins";
 
 export type CrossPcfConfig = BaseConfig & {
     /** Categorical column whose categories are the cell types. */
@@ -16,24 +16,40 @@ export type CrossPcfConfig = BaseConfig & {
     pairs: LabelPair[];
     /** What the observation window is; unset → a drawn selection, else the whole region. */
     domain_source: DomainSourceRef | null;
-    /** In the analysis frame's unit. */
+    /** In the analysis frame's unit, as set: the bins are as many of `r_bin_width` as reach nearest it
+     *  (`binGrid`). */
     r_max: number;
-    n_bins: number;
+    /** Bin width, as set, in the analysis frame's unit. */
+    r_bin_width: number;
     edge_corrected: boolean;
-    /** The r's shown: one matrix and one band on the curves each — a bin index, or the mean over r. */
-    r_bins: RBin[];
+    /** The r's shown: one matrix and one band on the curves each — a distance, shown in the bin that
+     *  holds it, or the mean over r. */
+    r_at: RAt[];
     /** µm per unit, applied only when the store leaves its unit unstated (0 = none). */
     um_per_unit: number;
+    /** Highlighting a row of a linked legacy interactions table sets `pairs` (and, for a per-region
+     *  table, `domain_source`). See `legacyInteractions.ts`. */
+    follow_interactions: boolean;
 };
 
+/** How earlier versions saved the bins and r's (see the constructor). */
+type EarlierBins = { n_bins?: number; r_bins?: RBin[]; r_bin?: RBin };
+
 class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
-    constructor(dataStore: DataStore, div: string | HTMLDivElement, config: CrossPcfConfig & { r_bin?: RBin }) {
+    constructor(dataStore: DataStore, div: string | HTMLDivElement, config: CrossPcfConfig & EarlierBins) {
         config.r_max ??= 100;
-        config.n_bins ??= 20;
+        // Earlier versions saved a bin count and bin indices (`n_bins`, `r_bins`; before that one
+        // `r_bin`): they become a width and the distances those bins' centres were at.
+        const savedWidth = config.n_bins ? config.r_max / config.n_bins : undefined;
+        config.r_bin_width ??= savedWidth ?? 5;
+        config.r_at = rAtFrom(config, savedWidth ?? config.r_bin_width);
+        // and the JSON copy the base class makes drops them
+        config.r_bin = undefined;
+        config.r_bins = undefined;
+        config.n_bins = undefined;
         config.edge_corrected ??= true;
-        config.r_bins = rBinsFrom(config); // migrates the single `r_bin` of earlier versions
-        config.r_bin = undefined; // and the JSON copy the base class makes drops it
         config.um_per_unit ??= 0;
+        config.follow_interactions ??= true;
         // Unset is `null`, not absent: the config is JSON-copied then made observable key by key, so a key
         // that isn't there (or is `undefined`) when that happens is never tracked.
         config.domain_source ??= null;
@@ -112,6 +128,8 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
                     c.pairs = [];
                 },
             }),
+            // Bins are set by their width, as precomputed tables name them (`gr20`: the 20–30 µm bin of
+            // 10 µm bins). Both stay as set; the r's are distances, so neither edit moves them.
             g({
                 type: "spinner",
                 label: "r max",
@@ -125,14 +143,13 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
             }),
             g({
                 type: "spinner",
-                label: "Bins",
-                current_value: c.n_bins,
-                min: 1,
-                max: 200,
+                label: "r bin width",
+                current_value: c.r_bin_width,
+                min: 0.1,
+                max: 100_000,
                 step: 1,
                 func: (v) => {
-                    c.n_bins = v;
-                    c.r_bins = clampBins(c.r_bins, v);
+                    c.r_bin_width = v;
                 },
             }),
             g({
@@ -141,6 +158,14 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
                 current_value: c.edge_corrected,
                 func: (x) => {
                     c.edge_corrected = x;
+                },
+            }),
+            g({
+                type: "check",
+                label: "Follow highlighted rows of linked interaction tables",
+                current_value: c.follow_interactions,
+                func: (x) => {
+                    c.follow_interactions = x;
                 },
             }),
             g({

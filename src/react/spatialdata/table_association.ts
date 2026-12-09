@@ -440,12 +440,12 @@ type FeatureStateCacheEntry = {
  * to reason about — a ref read during render is the same pattern, but the compiler
  * cannot see through it. `\0` cannot occur in a zarr element name.
  */
-function useElementKeys(keys: string[]): string[] {
+export function useElementKeys(keys: string[]): string[] {
     const joined = keys.join("\0");
     return useMemo(() => (joined === "" ? [] : joined.split("\0")), [joined]);
 }
 
-function shapeElementKeys(layers: RenderStackLayerInputs["layers"], layerOrder: string[]) {
+export function shapeElementKeys(layers: RenderStackLayerInputs["layers"], layerOrder: string[]) {
     const keys = new Set<string>();
     for (const layerId of layerOrder) {
         const layer = layers[layerId];

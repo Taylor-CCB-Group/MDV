@@ -364,7 +364,6 @@ type OME_METADATA = OME_ZARR["metadata"] & {
     };
 };
 export type Metadata = OME_TIFF["metadata"] | OME_METADATA;
-//export type Metadata = TiffPreviewProps["metadata"];
 export const useMetadata = (): Metadata | undefined | null => {
     // we now sometimes call this hook outside of a Viv context, where both of these are undefined.
     const image = useOptionalChannelsStore((store) => store.image);

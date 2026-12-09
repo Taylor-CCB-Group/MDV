@@ -22,6 +22,7 @@ import CardHeader from "@/react/chartCard/CardHeader";
 import ChartHost from "@/react/chartCard/ChartHost";
 import RebuildPlaceholder from "@/react/chartCard/RebuildPlaceholder";
 import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
+import { loadPlacement, savePlacement } from "@/react/inspector/placement";
 import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
@@ -59,6 +60,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const [canvasWidth, setCanvasWidth] = useState(0);
     const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia(INSPECTOR_DOCKS).matches);
     const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chart");
+    const [inspectorPlacement, setInspectorPlacement] = useState(loadPlacement);
+    useEffect(() => savePlacement(inspectorPlacement), [inspectorPlacement]);
     const openInspector = (tab: InspectorTab) => {
         setInspectorTab(tab);
         setInspectorOpen(true);
@@ -108,6 +111,11 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         return session.beginRebuild(event.dataSource);
                     case "data-source-rebuilt":
                         return session.endRebuild(event.dataSource, event.chartIds);
+                    case "panel-requested":
+                        session.selectChart(event.chartId);
+                        // the chart's panels are shown below its settings
+                        setInspectorTab("chart");
+                        return setInspectorOpen(true);
                     case "chart-added":
                         session.addChart(event.chart, event.copyOf);
                         // once the card has rendered
@@ -444,6 +452,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         tab={inspectorTab}
                         onTab={setInspectorTab}
                         onClose={() => setInspectorOpen(false)}
+                        placement={inspectorPlacement}
+                        onPlacement={setInspectorPlacement}
                         onPick={pickChart}
                         onToggleHidden={toggleHidden}
                         onToggleLock={tiled ? undefined : (chartId) => session.toggleLock(chartId)}

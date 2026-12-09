@@ -1,0 +1,29 @@
+name: Telemetry dashboard names
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'docs/telemetry.md'
+    # edited reruns the check when the description gains its Dashboards line
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard-names:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: node scripts/telemetry_names_check.mjs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}

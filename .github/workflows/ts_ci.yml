@@ -18,8 +18,8 @@ jobs:
       - uses: actions/checkout@v5
       # installs the biome version pinned in the lockfile
       - uses: biomejs/setup-biome@v2
-      # lint, format and import order for src; info-level diagnostics are not shown or enforced
-      - run: biome ci --reporter=github --diagnostic-level=warn --error-on-warnings ./src
+      # lint, format and import order for src, Playwright tests and runner scripts; info-level diagnostics are not shown or enforced
+      - run: biome ci --reporter=github --diagnostic-level=warn --error-on-warnings ./src ./tests_playwright ./scripts/playwright
 
   tsc:
     runs-on: ubuntu-latest

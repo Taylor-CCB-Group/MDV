@@ -5,7 +5,7 @@
 import { isObservableProp, reaction, runInAction } from "mobx";
 import { createElement, type ReactNode } from "react";
 import type BaseChart from "@/charts/BaseChart";
-import type { BaseConfig } from "@/charts/BaseChart";
+import type { BaseConfig, ChartPanel } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
 import type { ReplaceableDataSource } from "@/charts/dataStoreReplacement";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
@@ -14,7 +14,7 @@ import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
-import type { DataSourceSummary } from "@/react/inspector/types";
+import type { ChartPanelView, DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
@@ -200,6 +200,11 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     settingsPanel(chartId: string): ReactNode {
         const chart = this.cm.charts[chartId]?.chart;
         return chart ? createElement(SettingsDialogComponent, { chart, docked: true }) : null;
+    }
+
+    chartPanels(chartId: string): ChartPanelView[] {
+        const panels: ChartPanel[] = this.cm.charts[chartId]?.chart.panels() ?? [];
+        return panels.map(({ id, label, render }) => ({ id, label, content: render() }));
     }
 
     columns(dataSource: string): { field: string; name: string; datatype: string }[] {
@@ -432,6 +437,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         runInAction(() => {
             chart.observable.toolHost = toolHost;
         });
+        // the chart's panels open in the inspector, not in dialogs of their own
+        chart.panelHost = { open: (panel: string) => this.emit({ type: "panel-requested", chartId, panel }) };
         // every chart hears of the page leaving full screen. Its card sizes it, so it must not go back
         // to its pane's old size and layout, even while hidden: this outlives the hosting
         chart.onFullscreenExit = () => {};
@@ -447,6 +454,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
                 runInAction(() => {
                     chart.observable.toolHost = undefined;
                 });
+                chart.panelHost = undefined;
                 const pane = chart.paneGeometry;
                 chart.paneGeometry = undefined;
                 // the card resized the chart, which recorded the card's size as its own

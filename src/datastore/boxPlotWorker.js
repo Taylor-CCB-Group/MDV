@@ -1,9 +1,5 @@
 // biome-ignore lint/suspicious/noGlobalAssign: relatively innocuous in simple web worker
-onmessage = function (e) {
-    if (e.data[4].analysis === "multi") {
-        this.postMessage(multiBoxPlot(e));
-        return;
-    }
+onmessage = (e) => {
     const lFilter = new Uint8Array(e.data[0]);
     const gFilter = new Uint8Array(e.data[1]);
     const categories = new Uint8Array(e.data[2]);
@@ -153,75 +149,4 @@ function kernelDensityEstimator(V, X, k = 2) {
         }
         return sum / count;
     });
-}
-
-function multiBoxPlot(e) {
-    const data = [];
-    for (const item of e.data[2]) {
-        data.push(item[1] === "int32" ? new Int32Array(item[0]) : new Float32Array(item[0]));
-    }
-    const dLen = data.length;
-    const config = e.data[4];
-
-    const scaleVals = config.scaleVals;
-    for (const sv of scaleVals) {
-        sv.push(sv[1] - sv[0]);
-    }
-
-    const gFilter = new Uint8Array(e.data[1]);
-    const tLen = gFilter.length;
-    const results = new Array(dLen);
-    const cats = new Uint8Array(e.data[3]);
-    const cat = config.cat;
-    let total = 0;
-    for (let i = 0; i < tLen; i++) {
-        if (cats[i] === cat && gFilter[i] === 0) {
-            total++;
-        }
-    }
-
-    for (let n = 0; n < dLen; n++) {
-        //should cope with int32 and float32
-        results[n] = new Float64Array(total);
-    }
-    count = 0;
-    for (let i = 0; i < tLen; i++) {
-        if (cats[i] === cat && gFilter[i] === 0) {
-            for (let n = 0; n < dLen; n++) {
-                const v = (data[n][i] - scaleVals[n][0]) / scaleVals[n][2];
-                results[n][count] = v < 0 ? 0 : v > 1 ? 1 : v;
-            }
-            count++;
-        }
-    }
-    const boxStats = [];
-    let tmin = Number.MAX_VALUE;
-    let tmax = Number.MIN_VALUE;
-    for (let n = 0; n < dLen; n++) {
-        const arr = results[n];
-        const l = arr.length;
-        arr.sort();
-        const midIndex = median(0, l);
-        const med = arr[midIndex];
-        const Q1 = arr[median(0, midIndex)];
-        const Q3 = arr[median(midIndex + 1, l)];
-        const IQR = Q3 - Q1;
-        let min = Q1 - 1.5 * IQR;
-        let max = Q3 + 1.5 * IQR;
-        min = min < arr[0] ? arr[0] : min;
-        max = max > arr[l - 1] ? arr[l - 1] : max;
-        tmin = Math.min(tmin, min);
-        tmax = Math.max(tmax, max);
-        boxStats.push({
-            max: max,
-            min: min,
-            Q1: Q1,
-            Q3: Q3,
-            med: med,
-            id: n,
-        });
-    }
-    boxStats.max = tmax;
-    boxStats.min = tmin;
-    return boxStats;
 }
