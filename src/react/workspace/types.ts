@@ -19,6 +19,10 @@ export type RuntimeEvent =
     | { type: "chart-added"; chart: ChartSummary; copyOf?: string }
     | { type: "chart-changed"; chart: ChartSummary }
     | { type: "chart-removed"; chartId: string }
+    /** a data source's store was replaced, and its charts are being built again on the new one */
+    | { type: "data-source-rebuilding"; dataSource: string }
+    /** a data source's charts were rebuilt: `chartIds` are those on it now; any other it had failed */
+    | { type: "data-source-rebuilt"; dataSource: string; chartIds: readonly string[] }
     /** the chart asked to show one of its panels (see `chartPanels`), which it would otherwise open as a dialog */
     | { type: "panel-requested"; chartId: string; panel: string }
     /** a view asked for with `openView` did not load; the view it replaced is already gone */
@@ -42,6 +46,8 @@ export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
     /** The element a hosted chart puts its selection tools in; empty if it has none. */
     toolHost(chartId: string): HTMLElement;
     canHide(chartId: string): boolean;
+    /** Builds a chart that failed to rebuild again; announced by a "data-source-rebuilt" event. */
+    retryChart(chartId: string): Promise<void>;
     canFullscreen(chartId: string): boolean;
     /** The data sources a chart can be added from. */
     chartSources(): { name: string; label: string }[];

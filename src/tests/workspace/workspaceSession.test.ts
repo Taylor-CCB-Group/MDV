@@ -192,3 +192,54 @@ describe("a drop made after the layout changed during the drag", () => {
         expect(rebaseDrop(now, dropped, COLS, new Set(["d"]))).toBeNull();
     });
 });
+
+describe("WorkspaceSession rebuilding", () => {
+    const sessionWith = () =>
+        new WorkspaceSession({
+            viewId: "v",
+            availableViews: ["v"],
+            dataSources: [],
+            charts: [chart("a"), chart("b"), { ...chart("c"), dataSource: "patches" }],
+            layout,
+            panes: [],
+        });
+
+    test("only the replaced data source's charts rebuild, and those not back have failed", () => {
+        const session = sessionWith();
+        session.beginRebuild("cells");
+        expect([...session.getSnapshot().rebuilding]).toEqual([
+            ["a", "rebuilding"],
+            ["b", "rebuilding"],
+        ]);
+        session.endRebuild("cells", ["a"]);
+        const { rebuilding, layout: after, dirty } = session.getSnapshot();
+        expect([...rebuilding]).toEqual([["b", "failed"]]);
+        // a rebuild is not an edit: every card keeps its place
+        expect(after).toEqual(layout);
+        expect(dirty).toBe(false);
+    });
+
+    test("a failed chart that is removed is forgotten, and one that is retried comes back", () => {
+        const session = sessionWith();
+        session.beginRebuild("cells");
+        session.endRebuild("cells", []);
+        session.removeChart("a");
+        expect([...session.getSnapshot().rebuilding]).toEqual([["b", "failed"]]);
+        session.endRebuild("cells", ["b"]);
+        expect(session.getSnapshot().rebuilding.size).toBe(0);
+    });
+
+    test("opening another view forgets it", () => {
+        const session = sessionWith();
+        session.beginRebuild("cells");
+        session.replaceView({
+            viewId: "w",
+            availableViews: ["v", "w"],
+            dataSources: [],
+            charts: [],
+            layout: {},
+            panes: [],
+        });
+        expect(session.getSnapshot().rebuilding.size).toBe(0);
+    });
+});

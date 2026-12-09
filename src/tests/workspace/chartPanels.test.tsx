@@ -18,10 +18,11 @@ afterEach(cleanup);
 function fakeChartManager(panels: ChartPanel[]) {
     const div = document.createElement("div");
     document.body.appendChild(div);
+    const host: { panelHost?: { open(panelId: string): void } } = {};
     const chart = {
+        ...host,
         config: { id: "c1", type: "spatial", title: "Tissue", size: [300, 200] },
         observable: {},
-        panelHost: undefined as { open(panelId: string): void } | undefined,
         paneGeometry: undefined,
         getDiv: () => div,
         setSize: () => {},

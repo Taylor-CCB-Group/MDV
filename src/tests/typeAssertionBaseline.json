@@ -151,6 +151,8 @@
     "src/tests/tagmodel.spec.ts": 43,
     "src/tests/viewChartConfigs.test.ts": 1,
     "src/tests/withLoadedColumns.spec.ts": 7,
+    "src/tests/workspace/chartPanels.test.tsx": 2,
+    "src/tests/workspace/legacyRebuild.test.ts": 2,
     "src/utilities/InterProcessCommunication.ts": 1,
     "src/utilities/Popout.ts": 1,
     "src/webgl/ImageArray.ts": 1,

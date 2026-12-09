@@ -138,13 +138,21 @@ interface ProjectData {
   them (the card keeps its place), but they become the rebuilt chart's `config.position`, which a
   legacy save would write. The workspace records each hosted chart's real pane position as
   `paneGeometry`, but only the save path (`viewChartConfigs.ts`) reads it, and the rebuilt chart is
-  a new object without it. The fix should carry `paneGeometry` over to the rebuilt chart in the
-  adapter, rather than add a second mechanism.
+  a new object without it. ~~The fix should carry `paneGeometry` over to the rebuilt chart in the
+  adapter.~~ Done instead in `replaceDataStore`: it reads `paneGeometry` when a chart has one, as the
+  save path does, so the rebuilt chart is created at its pane's place and size, and a chart that fails
+  keeps a config with them too. With the preview off no chart has one, so nothing changes.
 - **Lost filters and selections** on the old rows are expected, as in #736. The card should not
   imply otherwise. Once filtering runs on workers
   ([spatial-tables/05](../spatial-tables/05-dimension-async-filtering.md)), replacing a store must
   also cancel filter work still running on the old one.
 - **Everything stays in `workspace/legacy/`**, except the rebuild signal itself.
+- **Status:** the rebuild signal, the rebuilding and failed placeholders with Retry and Remove, and
+  positions are done, without `ProjectData`: the adapter watches each datasource whose store is
+  observable (derived ones) directly, which `ProjectData` replaces later. Overlapping replacements
+  are not serialised in `replaceDataStore`; `DerivedDataSourceBinding` already applies a newer
+  result only after a rebuild finishes, which covers the one caller today. If two did overlap, the
+  cards would report once, when the last settles.
 
 ### 3. Workspace views have no `dataSources` section
 
