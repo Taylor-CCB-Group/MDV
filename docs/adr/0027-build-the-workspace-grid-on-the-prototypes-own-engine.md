@@ -33,7 +33,7 @@ prototype's `flow` for narrower layouts. Then each was checked automatically at 
 By hand, the in-house engine and gridstack 14 felt almost the same. The one difference was
 the bottom edge.
 
-Findings: `docs/design/workspace/LAYOUT-EVALUATION.md`.
+Findings: `docs/design/workspace/layout-evaluation.md`.
 
 The worry with an in-house engine is owning it. The layout logic is small and testable. What we
 would own is the gesture code, and gridstack 14 already needed its gestures worked around in

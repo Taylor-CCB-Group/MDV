@@ -8,7 +8,7 @@ The **Spatial Connectivity Map** (CellNetworkChart) creates interactive force-di
 **Status**: ✅ Available in MDV GUI **only after Python setup**  
 **Location**: `/app/src/charts/CellNetworkChart.js`
 
-> **⚠️ Important**: This chart **will not appear** in the Add Chart dialog unless you configure the `interactions` metadata using Python (see setup below). For quick exploration without Python setup, use the [Network Graph](/app/docs/NETWORK_GRAPH_GUIDE.md) instead!
+> **⚠️ Important**: This chart **will not appear** in the Add Chart dialog unless you configure the `interactions` metadata using Python (see setup below). For quick exploration without Python setup, use the [Network Graph](network-graph.md) instead!
 
 ---
 
@@ -16,7 +16,7 @@ The **Spatial Connectivity Map** (CellNetworkChart) creates interactive force-di
 
 **The "Spatial Connectivity Map" chart requires Python configuration first.** It will **not appear** in the Add Chart dialog until you run `setup_ligand_network()` in Python.
 
-This is by design - the chart requires specific metadata that must be configured programmatically. If you want a chart that works immediately without setup, use [Network Graph](NETWORK_GRAPH_GUIDE.md) instead.
+This is by design - the chart requires specific metadata that must be configured programmatically. If you want a chart that works immediately without setup, use [Network Graph](network-graph.md) instead.
 
 ---
 

@@ -5,9 +5,9 @@ PRs and design discussions.
 
 Current docs for day-to-day work:
 
-- `PLAYWRIGHT_GUIDE.md` — human setup and run
-- `PLAYWRIGHT_ARCHITECTURE.md` — fixtures and execution policy
-- `PLAYWRIGHT_WRITING_TESTS.md` — how to add tests
+- `guide.md` — human setup and run
+- `architecture.md` — fixtures and execution policy
+- `writing-tests.md` — how to add tests
 
 ---
 
@@ -46,7 +46,7 @@ and artifacts on failure.
 - One spec per feature area under `tests_playwright/project/<area>/`, starting from
   `_template.spec.ts`.
 - Use `createTemporaryProjectViaSyntheticAnndata` by default; shared-project suites only for
-  serial read-mostly cases (see `PLAYWRIGHT_ARCHITECTURE.md`).
+  serial read-mostly cases (see `architecture.md`).
 
 **Open questions:**
 
@@ -84,8 +84,8 @@ and artifacts on failure.
 **Directions to explore:**
 
 - Standard workflow: explore → snapshot/locators → fresh spec from `_template.spec.ts` →
-  validate with `pnpm run playwright-test-project` (documented in `PLAYWRIGHT_GUIDE.md`).
-- Use `--debug=cli` + `playwright-cli attach` for failing tests (see `PLAYWRIGHT_GUIDE.md`).
+  validate with `pnpm run playwright-test-project` (documented in `guide.md`).
+- Use `--debug=cli` + `playwright-cli attach` for failing tests (see `guide.md`).
 - Optional seed specs or tagged flows for common setups (e.g. scatter + legend) once patterns
   stabilize.
 - Do not commit scratch `run-code` scripts; gitignore `artifacts/playwright-cli/` remains scratch
@@ -100,5 +100,5 @@ and artifacts on failure.
 
 ## How to update this doc
 
-When a roadmap item ships, move the outcome into `PLAYWRIGHT_GUIDE.md`
-or `PLAYWRIGHT_ARCHITECTURE.md` and trim or close the section here.
+When a roadmap item ships, move the outcome into `guide.md`
+or `architecture.md` and trim or close the section here.

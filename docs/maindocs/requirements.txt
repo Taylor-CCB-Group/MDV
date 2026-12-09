@@ -1,5 +1,0 @@
-myst_parser
-sphinx
-sphinx-autoapi
-sphinx-rtd-theme
-sphinx-js

@@ -24,7 +24,7 @@
 > **Theme 4 has been overtaken by the workspace** (#719, behind the Workspace preview setting) and
 > by derived datasources (#736). One shared canvas replaces per-datasource panes, Add chart picks
 > its datasource, and the remaining views/datasources work continues in
-> [workspace/DATASOURCE-MODEL.md](../workspace/DATASOURCE-MODEL.md). See
+> [workspace/datasource-model.md](../workspace/datasource-model.md). See
 > [04](04-views-datasources-chartmanager.md#since-this-was-written). The *Suggested sequencing*
 > below put the invasive view changes last; the layout half has since been done first.
 

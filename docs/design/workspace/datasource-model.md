@@ -1,6 +1,6 @@
 # Workspace and derived datasources
 
-Status: proposal for review (2026-12-03). Builds on [PLAN.md](PLAN.md) ("Integration boundary"),
+Status: proposal for review (2026-12-03). Builds on [plan.md](plan.md) ("Integration boundary"),
 [computed-columns.md](../computed-columns.md) (step 4, #736) and
 [spatial-tables/04](../spatial-tables/04-views-datasources-chartmanager.md), whose views,
 datasources and ChartManager options this note picks up.
@@ -63,7 +63,7 @@ the interface now, so later work changes what's behind it rather than the code t
 ### 1. A small observable datasource model (`ProjectData`)
 
 "The model" in this note means one object holding the project's datasources, which the workspace
-watches instead of asking `ChartManager`. `PLAN.md` calls it `ProjectDataAdapter` and places it
+watches instead of asking `ChartManager`. `plan.md` calls it `ProjectDataAdapter` and places it
 "before runtime construction", later. Bring forward its read side:
 
 ```ts
@@ -188,14 +188,14 @@ answer once the section is gone. Doc 04 audits the pane-related readers; beyond 
 - highlights (change 4);
 - `computed.prepareView`, which decides which derived tables to compute when a view opens;
 - `removeDerivedDataSource`'s "still in the view" guard;
-- ADR 0019, which sends filter events only for datasources the view shows.
+- ADR 0030, which sends filter events only for datasources the view shows.
 
 Layer-only use of a derived table must still keep it computed and registered; the computed graph's
 own references may be the right source for that, rather than the view.
 
 ### 4. Saving: the computed graph and highlights join the persistence checkpoint
 
-The persistence checkpoint in `PLAN.md` gains these requirements:
+The persistence checkpoint in `plan.md` gains these requirements:
 
 - **The workspace's save must write the computed graph** as `getState` does today, and refuse to
   overwrite a graph this runtime couldn't read (`computed.savedGraph()` returns nothing then).

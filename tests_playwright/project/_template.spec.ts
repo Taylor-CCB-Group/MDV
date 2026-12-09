@@ -8,7 +8,7 @@
  *   4. Run:
  *        TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-project tests_playwright/project/<area>/<name>.spec.ts --project=chromium --reporter=list
  *
- * Prerequisites (see docs/playwright/PLAYWRIGHT_GUIDE.md):
+ * Prerequisites (see docs/playwright/guide.md):
  *   - Docker backend running on localhost:5055
  *   - `pnpm run playwright-setup` (browser binaries)
  *   - `pnpm run playwright-preflight-project` (Python env)

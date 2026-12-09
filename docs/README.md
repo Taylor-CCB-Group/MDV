@@ -1,11 +1,6 @@
 # About the Documentation
 
-The main documentation is  written in reStructuredText and created with Sphinx, which requires the following python packages (pip install).
-
-* sphinx
-* sphinx-autoapi
-* sphinx-rtd-theme
-* spinx-js
+The main documentation is written in reStructuredText and created with Sphinx. The Python packages it needs are listed in `docs/requirements.txt`, which Read the Docs also installs.
 
 As of this writing, `sphinx-js` has a dependency on a conflicting version of `MarkupSafe` so cannot be installed in the same environment as `mdvtools` itself.
 

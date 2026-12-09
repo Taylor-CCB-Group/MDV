@@ -4,7 +4,7 @@
         "tutorials":"docs/extradocs",
         "recurse":true,
         "template":"node_modules/docdash",
-        "readme":"docs/jsdocs/readme.md"
+        "readme":"docs/jsdocs/README.md"
     },
     "plugins": ["plugins/markdown"],
     "source":{

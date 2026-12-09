@@ -468,5 +468,5 @@ PyPI, the docs and the website.
 - **Docs.** `docs/extradocs/views.md` and `datasource.md` rewritten; the Sphinx docs checked for
   panes and title-bar icons; `mdvtools` docs and examples for building views in code.
 - **Release.** A `Changed` entry in `CHANGELOG.md` explaining the switch, and whether the old
-  layout can still be chosen; an off-schedule 2.0.0 of `mdvtools` (see `docs/RELEASING.md`).
+  layout can still be chosen; an off-schedule 2.0.0 of `mdvtools` (see `docs/releasing.md`).
 - **Website.** Updated with the release. It is not in this repository, so it needs an owner.

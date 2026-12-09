@@ -5,7 +5,7 @@ MDV database/catalog deployments select server extensions through the existing
 extensions share the same lifecycle and the same three-method interface.
 
 The design rationale, alternatives and consequences are recorded in
-[ADR-0003](adr/0003-discover-installed-server-extensions.md). This document is
+[ADR 0029](adr/0029-discover-installed-server-extensions.md). This document is
 the operational reference for configuring and implementing an extension.
 
 ## Design summary

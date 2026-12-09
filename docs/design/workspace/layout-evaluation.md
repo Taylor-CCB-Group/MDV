@@ -85,7 +85,7 @@ The chart-internal and workspace layout systems stay independently implementable
 them holistically: spacing, minimum sizes, resize handles, breakpoints, movement and keyboard
 behaviour should share a recognisable interaction language rather than feel alien to each other.
 
-Read `docs/playwright/PLAYWRIGHT_GUIDE.md` before modifying or running the checks. Run the same
+Read `docs/playwright/guide.md` before modifying or running the checks. Run the same
 scenarios against each candidate using roles and `data-chart-id`, not implementation classes:
 
 1. Resize an adjustable 2/3 arrangement.

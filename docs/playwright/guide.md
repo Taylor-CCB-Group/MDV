@@ -3,10 +3,10 @@
 Developer reference for setting up, running, writing, and debugging Playwright tests.
 
 Reference docs:
-- `PLAYWRIGHT_ARCHITECTURE.md` — fixtures, project lifecycle, execution policy
-- `PLAYWRIGHT_WRITING_TESTS.md` — how to add and extend tests
-- `PLAYWRIGHT_HISTORY.md` — background and prior failure modes
-- `PLAYWRIGHT_ROADMAP.md` — planned work (CI, coverage, speed, playwright-cli)
+- `architecture.md` — fixtures, project lifecycle, execution policy
+- `writing-tests.md` — how to add and extend tests
+- `history.md` — background and prior failure modes
+- `roadmap.md` — planned work (CI, coverage, speed, playwright-cli)
 
 ---
 
@@ -111,7 +111,7 @@ PLAYWRIGHT_HTML_OPEN=never TEST_BASE_URL=http://localhost:5055 pnpm run playwrig
 For multiple related read-mostly tests sharing one project, see `chart_creation.spec.ts`
 (`createSharedSyntheticAnndataSuite` + `beforeAll` / `afterAll`).
 
-See `PLAYWRIGHT_WRITING_TESTS.md` for full guidance on catalog vs project tests, lifecycle
+See `writing-tests.md` for full guidance on catalog vs project tests, lifecycle
 models, and anti-patterns.
 
 ---
