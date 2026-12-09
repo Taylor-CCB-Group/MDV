@@ -1,17 +1,23 @@
 import type { ShapesRenderData, SpatialData } from "@spatialdata/core";
 import { loadAssociatedTableFeatureRows } from "@spatialdata/core";
 import type { LayerConfig, LayerType, RenderStackLayerInputs, SpatialFeatureTooltipItem } from "@spatialdata/vis";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { reaction } from "mobx";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type DataStore from "@/datastore/DataStore";
 import { useChartManager, useDataSources } from "@/react/hooks";
+import { useListenerKey } from "@/react/hooks/useListenerKey";
 import { fillColorSchemeFromDataStore } from "@/react/spatialdata/fill_color_scheme";
 import { measureSpatial, recordSpatialPerf } from "@/react/spatialdata/perf";
 import {
     datasourceRowsByFeatureId,
     getTableRowResolver,
+    planRegionTableRows,
     planTableRows,
+    type RegionTableLink,
+    regionTableLink,
     type TableRowPlan,
+    type TableRowResolver,
 } from "@/react/spatialdata/table_rows";
 
 type ShapesLayerConfig = Extract<LayerConfig, { type: "shapes" }>;
@@ -33,11 +39,17 @@ type DataSourceColumnMetadata = {
 type DataSourceAssociationConfig = {
     columns?: DataSourceColumnMetadata[];
     spatialdata_tables?: SpatialDataTablesMetadata;
+    /** MDV regions: which store each region's rows are drawn from (`all_regions[r].spatial.file`). */
+    regions?: unknown;
 };
 type SpatialDataAssociationKind = "images" | "points" | "labels" | "shapes";
 export type AssociableSpatialElementType = Extract<LayerType, "image" | "points" | "labels" | "shapes">;
 type FillColorAssociableLayerType = Extract<AssociableSpatialElementType, "shapes" | "labels">;
-type AssociatedTableElement = { getObsColumnNames?: () => string[] };
+type AssociatedTableElement = {
+    getObsColumnNames?: () => string[];
+    /** The table's SpatialData annotation attrs (`region`, `region_key`, `instance_key`). */
+    getTableKeys?: () => { instanceKey: string };
+};
 type SpatialDataAssociationSource = {
     getAssociatedTables: (kind: SpatialDataAssociationKind, key: string) => Array<[string, AssociatedTableElement]>;
 };
@@ -57,6 +69,12 @@ type AssociatedElementTable<TDataStore = SpatialDataAwareDataStore> =
           tableName: string;
           dataSourceName: string;
           dataStore: TDataStore;
+          /**
+           * Set when the datasource was found through its regions rather than converter
+           * provenance, with the table's own instance key.
+           */
+          regionLink?: RegionTableLink;
+          instanceKey?: string;
       };
 
 export type TableAssociation =
@@ -78,17 +96,32 @@ function validAssociatedRow(rowIndex: number | undefined, rowCount: number): num
     return rowIndex;
 }
 
+/**
+ * How many of an element's shapes have a datasource row. With `rows` (the element's row plan,
+ * once the columns it joins on have loaded), shapes are mapped through it, so a table row is not
+ * mistaken for a datasource row; without, a table row counts when the datasource has that row.
+ */
 export function getShapesTableAssociation(
     renderData: ShapesRenderData | undefined,
     rowCount: number,
     tableName: string,
     dataSourceName: string,
+    rows?: { resolver: TableRowResolver; elementKey: string },
 ): TableAssociation {
     if (!renderData) return NO_TABLE_ASSOCIATION;
 
     let matchedFeatureCount = 0;
-    for (const rowIndex of renderData.rowIndexByFeatureIndex) {
-        if (validAssociatedRow(rowIndex, rowCount) !== null) matchedFeatureCount++;
+    if (rows) {
+        const resolved = rows.resolver.resolveRows(
+            rows.elementKey,
+            renderData.featureIds,
+            renderData.rowIndexByFeatureIndex,
+        );
+        for (const row of resolved) if (row >= 0) matchedFeatureCount++;
+    } else {
+        for (const rowIndex of renderData.rowIndexByFeatureIndex) {
+            if (validAssociatedRow(rowIndex, rowCount) !== null) matchedFeatureCount++;
+        }
     }
 
     if (matchedFeatureCount === 0) return NO_TABLE_ASSOCIATION;
@@ -101,15 +134,13 @@ export function getShapesTableAssociation(
     };
 }
 
-function associatedSpatialDataTableNames(
+function associatedSpatialDataTables(
     spatialData: SpatialDataAssociationSource | undefined,
     elementType: AssociableSpatialElementType,
     elementKey: string | undefined,
-): string[] {
+): Array<[string, AssociatedTableElement]> {
     if (!spatialData || !elementKey) return [];
-    return spatialData
-        .getAssociatedTables(spatialDataAssociationKind(elementType), elementKey)
-        .map(([tableName]) => tableName);
+    return spatialData.getAssociatedTables(spatialDataAssociationKind(elementType), elementKey);
 }
 
 function spatialDataAssociationKind(elementType: AssociableSpatialElementType): SpatialDataAssociationKind {
@@ -161,28 +192,68 @@ function tableNamesForDataSource<TDataStore>(dataSource: DataSourceAssociationCa
     return Array.from(names);
 }
 
+/** How a resolved table's rows map to its datasource's rows (see `table_rows.ts`). */
+function planRowsForTable(
+    table: Extract<AssociatedElementTable, { status: "resolved" }>,
+    spatialDataName: string | undefined,
+): TableRowPlan {
+    return table.regionLink
+        ? planRegionTableRows(table.regionLink, table.instanceKey, Object.keys(table.dataStore.columnIndex))
+        : planTableRows(table.dataStore.config.spatialdata_tables, table.tableName, spatialDataName);
+}
+
+/**
+ * The table annotating an element (by the store's SpatialData attrs) and the datasource holding
+ * its rows: one named after it or carrying the converter's provenance for it, else one whose
+ * regions are drawn from this store (`spatialDataName`, `region.spatial.file`).
+ */
 export function resolveAssociatedElementTable<TDataStore>({
     spatialData,
     elementType,
     elementKey,
     dataSources,
+    spatialDataName,
 }: {
     spatialData: SpatialDataAssociationSource | undefined;
     elementType: AssociableSpatialElementType;
     elementKey: string | undefined;
     dataSources: DataSourceAssociationCandidate<TDataStore>[];
+    spatialDataName?: string;
 }): AssociatedElementTable<TDataStore> {
-    const tableNames = associatedSpatialDataTableNames(spatialData, elementType, elementKey);
-    if (tableNames.length === 0) return { status: "none" };
-    if (tableNames.length > 1) return { status: "ambiguous", tableNames };
+    const tables = associatedSpatialDataTables(spatialData, elementType, elementKey);
+    const tableNames = tables.map(([tableName]) => tableName);
+    if (tables.length === 0) return { status: "none" };
+    if (tables.length > 1) return { status: "ambiguous", tableNames };
 
-    const tableName = tableNames[0];
+    const [tableName, tableElement] = tables[0];
     const matchingDataSources = dataSources.filter((dataSource) => {
         if (dataSource.name === tableName) return true;
         return tableNamesForDataSource(dataSource).includes(tableName);
     });
 
-    if (matchingDataSources.length === 0) return { status: "none" };
+    if (matchingDataSources.length === 0) {
+        const linked = dataSources.flatMap((dataSource) => {
+            const regionLink = regionTableLink(dataSource.dataStore.config?.regions, spatialDataName);
+            return regionLink ? [{ dataSource, regionLink }] : [];
+        });
+        if (linked.length > 1) {
+            return {
+                status: "ambiguous",
+                tableNames,
+                dataSourceNames: linked.map(({ dataSource }) => dataSource.name),
+            };
+        }
+        const [match] = linked;
+        if (!match) return { status: "none" };
+        return {
+            status: "resolved",
+            tableName,
+            dataSourceName: match.dataSource.name,
+            dataStore: match.dataSource.dataStore,
+            regionLink: match.regionLink,
+            instanceKey: tableElement.getTableKeys?.().instanceKey || undefined,
+        };
+    }
     if (matchingDataSources.length > 1) {
         return {
             status: "ambiguous",
@@ -550,22 +621,41 @@ export function useElementTableAssociation(
     elementType: AssociableSpatialElementType | undefined,
     elementKey: string | undefined,
     dataSources: AssociatedDataSource[],
+    /** The store on the canvas, as `region.spatial.file` names it. */
+    spatialDataName?: string,
 ): TableAssociation {
     const elementKeys = useMemo(
         () => (elementType === "shapes" && elementKey ? [elementKey] : []),
         [elementType, elementKey],
     );
     const renderDataByElementKey = useShapesRenderDataByElementKey(spatialData, elementKeys);
-    if (!elementType || !elementKey || !spatialData) return NO_TABLE_ASSOCIATION;
-    const table = resolveAssociatedElementTable({
-        spatialData,
-        elementType,
-        elementKey,
-        dataSources,
-    });
+    const table =
+        elementType && elementKey && spatialData
+            ? resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources, spatialDataName })
+            : undefined;
+    const resolved = table?.status === "resolved" ? table : undefined;
+    // Shapes are counted through the row plan, so load the columns it joins on and render again
+    // when they land (or the instance column comes or goes, which changes the plan).
+    const plan = resolved && elementType === "shapes" ? planRowsForTable(resolved, spatialDataName) : undefined;
+    const joinColumns = plan && (plan.kind === "value" || plan.kind === "regions") ? plan.columns : [];
+    const joinColumnsKey = resolved ? JSON.stringify({ [resolved.dataSourceName]: joinColumns }) : "{}";
+    const joinColumnsByDataSource = useMemo(() => {
+        const parsed: Record<string, string[]> = JSON.parse(joinColumnsKey);
+        return parsed;
+    }, [joinColumnsKey]);
+    useLoadedColumnsVersion(joinColumnsByDataSource);
+    const resolvedStore = resolved?.dataStore;
+    const instanceKey = resolved?.regionLink ? resolved.instanceKey : undefined;
+    const instanceColumns = useMemo(
+        () => (resolvedStore && instanceKey ? [{ dataStore: resolvedStore, column: instanceKey }] : []),
+        [resolvedStore, instanceKey],
+    );
+    useInstanceColumnsVersion(instanceColumns);
+
+    if (!elementType || !elementKey || !table) return NO_TABLE_ASSOCIATION;
     if (table.status === "ambiguous") return { status: "ambiguous" };
     if (table.status !== "resolved") return NO_TABLE_ASSOCIATION;
-    if (elementType !== "shapes") {
+    if (elementType !== "shapes" || !plan) {
         return {
             status: "resolved",
             tableName: table.tableName,
@@ -574,7 +664,14 @@ export function useElementTableAssociation(
     }
     const renderData = renderDataByElementKey[elementKey];
     if (!renderData) return { status: "loading" };
-    return getShapesTableAssociation(renderData, table.dataStore.size, table.tableName, table.dataSourceName);
+    const resolver = getTableRowResolver(table.dataStore, plan);
+    return getShapesTableAssociation(
+        renderData,
+        table.dataStore.size,
+        table.tableName,
+        table.dataSourceName,
+        resolver ? { resolver, elementKey } : undefined,
+    );
 }
 
 export function useShapesTableAssociation(
@@ -672,14 +769,9 @@ function categoryVisibleRows(
  */
 export function useDataStoreFilterVersion(dataStores: DataStore[]) {
     const [version, setVersion] = useState(0);
-    // `DataStore.addListener` is keyed, and a duplicate key silently REPLACES the
-    // existing listener while cleanup deletes by that key. `useId` gives each hook
-    // instance a key React guarantees is distinct; a random suffix only made a
-    // collision unlikely.
-    const instanceId = useId();
+    const listenerId = useListenerKey("spatial-table-association");
 
     useEffect(() => {
-        const listenerId = `spatial-table-association-${instanceId}`;
         const listener = (type: string) => {
             if (type === "filtered" || type === "data_added" || type === "data_changed") {
                 setVersion((current) => current + 1);
@@ -694,7 +786,7 @@ export function useDataStoreFilterVersion(dataStores: DataStore[]) {
                 dataStore.removeListener(listenerId);
             }
         };
-    }, [dataStores, instanceId]);
+    }, [dataStores, listenerId]);
 
     return version;
 }
@@ -760,6 +852,86 @@ function useLoadedColumnsVersion(columnsByDataSource: Record<string, string[]>) 
     return version;
 }
 
+/**
+ * A version that advances when rows are added to a datasource, or values change in one of the
+ * given columns: for the join columns, so an edit to a region or instance id re-joins rows.
+ * Edits to other columns (a fill colour, say) leave it alone.
+ */
+function useColumnsChangedVersion(
+    tableByAssociationKey: Record<string, AssociatedElementTable>,
+    columnsByDataSource: Record<string, string[]>,
+) {
+    const [version, setVersion] = useState(0);
+    const listenerId = useListenerKey("spatial-table-join-columns");
+
+    useEffect(() => {
+        const stores = new Map<DataStore, Set<string>>();
+        for (const table of Object.values(tableByAssociationKey)) {
+            const columns = table.status === "resolved" ? columnsByDataSource[table.dataSourceName] : undefined;
+            if (columns && table.status === "resolved") stores.set(table.dataStore, new Set(columns));
+        }
+        for (const [dataStore, columns] of stores) {
+            dataStore.addListener(listenerId, (type: string, data?: { columns?: string[] }) => {
+                const changed =
+                    type === "data_added" ||
+                    (type === "data_changed" && (data?.columns ?? []).some((column) => columns.has(column)));
+                if (changed) setVersion((current) => current + 1);
+            });
+        }
+        return () => {
+            for (const dataStore of stores.keys()) dataStore.removeListener(listenerId);
+        };
+    }, [tableByAssociationKey, columnsByDataSource, listenerId]);
+
+    return version;
+}
+
+type InstanceColumn = { dataStore: DataStore; column: string };
+
+/**
+ * The instance-key column each region-linked table would join on. Whether the datasource has it
+ * decides the table's row plan (`planRegionTableRows`).
+ */
+function instanceColumnsOf(tables: Iterable<AssociatedElementTable>): InstanceColumn[] {
+    const columns: InstanceColumn[] = [];
+    for (const table of tables) {
+        if (table.status === "resolved" && table.regionLink && table.instanceKey) {
+            columns.push({ dataStore: table.dataStore, column: table.instanceKey });
+        }
+    }
+    return columns;
+}
+
+function instanceColumnsKey(columns: InstanceColumn[]) {
+    return columns.map(({ dataStore, column }) => dataStore.columnVersion(column)).join();
+}
+
+/**
+ * A version that advances when one of `columns` is added, restored, edited or removed, so a row
+ * plan that depends on the column being there is made again. Adding a column emits no DataStore
+ * event, but every one of these changes its `columnVersion`.
+ */
+function useInstanceColumnsVersion(columns: InstanceColumn[]) {
+    const [version, setVersion] = useState(0);
+    // What this render planned from: a change between render and subscribing still counts.
+    const renderedKey = useRef("");
+    renderedKey.current = instanceColumnsKey(columns);
+
+    useEffect(
+        () =>
+            reaction(
+                () => instanceColumnsKey(columns),
+                (key) => {
+                    if (key !== renderedKey.current) setVersion((current) => current + 1);
+                },
+                { fireImmediately: true },
+            ),
+        [columns],
+    );
+
+    return version;
+}
+
 function layerFillAlpha(layer: LayerConfig): number {
     if (layer.type === "shapes") return layer.fillColor?.[3] ?? 180;
     return 255;
@@ -773,7 +945,7 @@ function getRowKeyColumnsByDataSource(
     const columnsByDataSource: Record<string, Set<string>> = {};
     for (const [associationKey, plan] of Object.entries(rowPlanByAssociationKey)) {
         const table = tableByAssociationKey[associationKey];
-        if (plan.kind !== "value" || table?.status !== "resolved") continue;
+        if ((plan.kind !== "value" && plan.kind !== "regions") || table?.status !== "resolved") continue;
         columnsByDataSource[table.dataSourceName] ??= new Set();
         for (const column of plan.columns) columnsByDataSource[table.dataSourceName]?.add(column);
     }
@@ -828,6 +1000,7 @@ export function useAssociatedShapesLayerInputs(
                     elementType: "shapes",
                     elementKey,
                     dataSources,
+                    spatialDataName,
                 }),
             ]);
         }
@@ -839,34 +1012,50 @@ export function useAssociatedShapesLayerInputs(
                     elementType: "labels",
                     elementKey,
                     dataSources,
+                    spatialDataName,
                 }),
             ]);
         }
         return Object.fromEntries(entries);
-    }, [spatialData, shapeKeys, labelKeys, dataSources]);
+    }, [spatialData, shapeKeys, labelKeys, dataSources, spatialDataName]);
+    const associatedDataStores = useMemo(() => {
+        const storesByName = new Map<string, DataStore>();
+        for (const table of Object.values(tableByAssociationKey)) {
+            if (table.status === "resolved") storesByName.set(table.dataSourceName, table.dataStore);
+        }
+        return Array.from(storesByName.values());
+    }, [tableByAssociationKey]);
+    const instanceColumns = useMemo(
+        () => instanceColumnsOf(Object.values(tableByAssociationKey)),
+        [tableByAssociationKey],
+    );
+    const instanceColumnsVersion = useInstanceColumnsVersion(instanceColumns);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the instance column coming or going changes the plan in place (`instanceColumnsVersion`)
     const rowPlanByAssociationKey = useMemo(() => {
         const entries: Array<[string, TableRowPlan]> = [];
         for (const [associationKey, table] of Object.entries(tableByAssociationKey)) {
             if (table.status !== "resolved") continue;
-            const plan = planTableRows(table.dataStore.config.spatialdata_tables, table.tableName, spatialDataName);
+            const plan = planRowsForTable(table, spatialDataName);
             if (plan.kind === "unresolved") {
                 console.warn(`No DataStore rows for ${associationKey} in '${table.dataSourceName}': ${plan.reason}`);
             }
             entries.push([associationKey, plan]);
         }
         return Object.fromEntries(entries);
-    }, [tableByAssociationKey, spatialDataName]);
+    }, [tableByAssociationKey, spatialDataName, instanceColumnsVersion]);
     const rowKeyColumnsByDataSource = useMemo(
         () => getRowKeyColumnsByDataSource(tableByAssociationKey, rowPlanByAssociationKey),
         [tableByAssociationKey, rowPlanByAssociationKey],
     );
     const loadedRowKeyColumnsVersion = useLoadedColumnsVersion(rowKeyColumnsByDataSource);
+    const rowKeyColumnsChangedVersion = useColumnsChangedVersion(tableByAssociationKey, rowKeyColumnsByDataSource);
     // Feature id → DataStore row, per element. Rows reported by `@spatialdata/core`
     // index ONE zarr table; the datasource may hold several (see `table_rows.ts`).
     // Depends on geometry, association and key columns only — never on layer props —
     // so a cosmetic edit reuses these maps and the per-feature cache below holds.
     const rowIndexByFeatureIdByAssociationKey = useMemo(() => {
         loadedRowKeyColumnsVersion;
+        rowKeyColumnsChangedVersion;
         return measureSpatial("association.rows", () => {
             const entries: Array<[string, Map<string, number>]> = [];
             const add = (
@@ -901,6 +1090,7 @@ export function useAssociatedShapesLayerInputs(
         });
     }, [
         loadedRowKeyColumnsVersion,
+        rowKeyColumnsChangedVersion,
         shapeKeys,
         labelKeys,
         renderDataByElementKey,
@@ -964,13 +1154,6 @@ export function useAssociatedShapesLayerInputs(
         return parsed;
     }, [tooltipColumnsKey]);
     useLoadedColumnsVersion(stableTooltipColumnsByDataSource);
-    const associatedDataStores = useMemo(() => {
-        const storesByName = new Map<string, DataStore>();
-        for (const table of Object.values(tableByAssociationKey)) {
-            if (table.status === "resolved") storesByName.set(table.dataSourceName, table.dataStore);
-        }
-        return Array.from(storesByName.values());
-    }, [tableByAssociationKey]);
     const filterVersion = useDataStoreFilterVersion(associatedDataStores);
     const visibleRowsByDataSource = useMemo(() => {
         filterVersion;

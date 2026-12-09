@@ -14,6 +14,7 @@ import mdvtools.cli as cli_module
 from mdvtools.mdvproject import MDVProject
 from mdvtools.spatial.mdv_to_spatialdata import (
     ColumnLayout,
+    _instance_ids,
     _read_segmentation,
     _region_table,
     _relocate_asset,
@@ -104,10 +105,16 @@ def _cells() -> pd.DataFrame:
     )
 
 
-def _build_project(root: Path, *, geojson_ids: dict[str, list[int]] | None = None, marker_mismatch: bool = False) -> Path:
+def _build_project(
+    root: Path,
+    *,
+    geojson_ids: dict[str, list[int]] | None = None,
+    marker_mismatch: bool = False,
+    x_field: str = "x",
+) -> Path:
     project_dir = root / "project"
     project = MDVProject(str(project_dir), delete_existing=True)
-    frame = _cells()
+    frame = _cells().rename(columns={"x": x_field})
     if marker_mismatch:
         frame = frame.rename(columns={"zscore_CD3": "zscore_CD4"})
     project.add_datasource("cells", frame, add_to_view=None)
@@ -129,7 +136,7 @@ def _build_project(root: Path, *, geojson_ids: dict[str, list[int]] | None = Non
 
     metadata = project.get_datasource_metadata("cells")
     metadata["regions"] = {
-        "position_fields": ["x", "y"],
+        "position_fields": [x_field, "y"],
         "region_field": "sample_id",
         "default_color": "leiden",
         "scale_unit": "µm",
@@ -266,6 +273,11 @@ def test_converted_project_uses_marker_link_fields_in_views(tmp_path):
     assert "log2_DAPI" not in fields
     assert "leiden" in fields
     assert "x" in fields
+    # the tables' instance key, so rows join by value whatever order the datasource is in
+    frame = project.get_datasource_as_dataframe("cells")
+    assert frame["cell_id"].tolist() == frame["Object Id"].tolist() == [1, 2, 5]
+    # stored exactly: a wider integer would be float32
+    assert next(c for c in cells["columns"] if c["field"] == "cell_id")["datatype"] == "int32"
     group_names = [group["name"] for group in cells["columnGroups"]]
     assert group_names == ["X_pca", "spatial"]
     assert cells["regions"]["all_regions"]["wide"]["spatial"] == {
@@ -553,6 +565,20 @@ def test_resume_needs_an_existing_project(tmp_path):
     project_dir = _build_project(tmp_path)
     with pytest.raises(FileNotFoundError, match="Nothing to resume"):
         export_converted_project(project_dir, tmp_path / "missing", resume=True)
+
+
+def test_export_converted_project_refuses_a_cell_id_position_field(tmp_path):
+    project_dir = _build_project(tmp_path, x_field="cell_id")
+    output = tmp_path / "converted"
+    with pytest.raises(ValueError, match="clashes with the join key"):
+        export_converted_project(project_dir, output)
+    assert not (output / "datasources.json").exists()
+
+
+def test_instance_ids_must_fit_int32():
+    assert _instance_ids([1.0, 2, 2**31 - 1]).dtype == np.int32
+    with pytest.raises(ValueError, match="must fit int32"):
+        _instance_ids([1, 2**31])
 
 
 def test_export_converted_project_refuses_a_nonempty_directory(tmp_path):
