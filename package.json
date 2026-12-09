@@ -107,6 +107,7 @@
     "@visx/scale": "4.0.0-alpha.11",
     "@visx/visx": "4.0.0-alpha.11",
     "@vivjs/constants": "0.23.0",
+    "@xyflow/react": "^12.12.1",
     "@zip.js/zip.js": "^2.8.23",
     "axios": "^1.16.0",
     "canvas-to-svg": "^1.0.3",

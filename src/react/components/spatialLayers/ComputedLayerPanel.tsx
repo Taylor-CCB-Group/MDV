@@ -1,5 +1,6 @@
 import {
     Alert,
+    Button,
     FormControl,
     InputLabel,
     MenuItem,
@@ -12,6 +13,8 @@ import {
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useState } from "react";
 import { type PatchGridNodeOptions, patchGridNodeSpec } from "@/computed/ops/patchGrid";
+import { GraphEditorDialog } from "@/computed/ui/graph/GraphEditorDialog";
+import { itemId } from "@/computed/ui/graph/graphModel";
 import { PatchStatsPanel } from "@/computed/ui/PatchStatsPanel";
 import {
     matchingRegion,
@@ -110,6 +113,11 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
             <Typography variant="caption" color="text.secondary">
                 <PreviewChip /> Still taking shape: its behaviour and how it is saved may change.
             </Typography>
+            <div>
+                <Button size="small" variant="outlined" onClick={() => new GraphEditorDialog(itemId.node(nodeId))}>
+                    Open in the graph editor
+                </Button>
+            </div>
             <Labeled id={`${entryId}-source`} label="Cells">
                 <Select
                     labelId={`${entryId}-source`}

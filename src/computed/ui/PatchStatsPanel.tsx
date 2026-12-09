@@ -136,13 +136,16 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     cells,
     region,
     onColorBy,
+    screen = true,
 }: {
     computed: ProjectComputed;
     patchNode: string;
     cells: string;
     region?: string;
     /** Colour the layer by a column, as a channel is added. */
-    onColorBy(field: string): void;
+    onColorBy?(field: string): void;
+    /** Show the anchor screen's controls below (the graph editor shows them on the screen's own node). */
+    screen?: boolean;
 }) {
     const cm = useChartManager();
     const runtime = computed.runtime;
@@ -200,7 +203,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                         : undefined,
             });
             // the first channel colours the layer; later ones leave the choice alone
-            if (!zonal) onColorBy(`${port}_median`);
+            if (!zonal) onColorBy?.(`${port}_median`);
             setChannel("");
             setError(undefined);
         } catch (e) {
@@ -383,7 +386,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
             )}
             {run?.status === "error" && <Alert severity="error">{run.error}</Alert>}
             {error && <Alert severity="error">{error}</Alert>}
-            {zonal && <ScreenControls computed={computed} zonalNode={zonal.id} />}
+            {zonal && screen && <ScreenControls computed={computed} zonalNode={zonal.id} />}
         </div>
     );
 });
@@ -397,7 +400,8 @@ function statColumns(computed: ProjectComputed, zonalNode: string): string[] {
     return (spec && outputTable(spec)?.columns.map((c) => c.field)) ?? [];
 }
 
-const ScreenControls = observer(function ScreenControls({
+/** Anchor-screen controls over a zonal node's table: make the screen, or change it. */
+export const ScreenControls = observer(function ScreenControls({
     computed,
     zonalNode,
 }: {

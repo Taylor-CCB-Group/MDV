@@ -5,10 +5,13 @@ import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import { AnnotationDialogReact } from "@/charts/dialogs/AnnotationDialogReact";
 import ColorPaletteWrapper from "@/charts/dialogs/ColorPaletteWrapper";
 import RenameDatasourceDialog from "@/charts/dialogs/RenameDatasourceDialog";
+import { GraphEditorDialog } from "@/computed/ui/graph/GraphEditorDialog";
+import { itemId } from "@/computed/ui/graph/graphModel";
 import { isPatchGridDataSource, PatchGridDialog } from "@/computed/ui/PatchGridDialog";
 import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import type DataStore from "@/datastore/DataStore";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
+import { showFeaturePreviews } from "@/lib/browserSettings";
 import { useChartManager } from "../hooks";
 import "./DataSourceMenuBar.css";
 
@@ -95,6 +98,9 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
     const isPatchTable = !!dataSource.derived && !!computed && isPatchGridDataSource(computed, name);
     // a new patch table is a feature preview; an existing one can be edited either way
     const canMakePatches = !dataSource.derived && canMakePatchGrid(computed, [dataStore]);
+    // the graph editor is a feature preview, offered where the graph has nodes or could start one
+    const hasGraph = !!computed && computed.runtime.graph.nodes.length > 0;
+    const canOpenGraph = !!computed && showFeaturePreviews() && (hasGraph || canMakePatches);
 
     const size = dataStore.size;
     const filterSize = useFilterSize(dataStore);
@@ -146,6 +152,16 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
                     tooltip={isPatchTable ? "Edit patch grid" : "New patch table"}
                     tooltipPosition="bottom"
                     onClick={() => new PatchGridDialog(dataStore)}
+                />
+            )}
+            {canOpenGraph && (
+                <MenuIcon
+                    icon="fas fa-project-diagram"
+                    tooltip="Computed graph"
+                    tooltipPosition="bottom"
+                    onClick={() =>
+                        new GraphEditorDialog(dataSource.derived ? itemId.table(name) : itemId.datasource(name))
+                    }
                 />
             )}
             <div className="mdv-ds-menu-info">
