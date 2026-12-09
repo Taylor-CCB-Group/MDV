@@ -28,7 +28,7 @@ Runner layer:
 Optional browser exploration/debugging tool:
 
 - local `playwright-cli` via `pnpm exec playwright-cli`
-- installed skill in `.agents/skills/playwright-cli/`
+- `@playwright/cli` dev dependency for interactive exploration (`pnpm exec playwright-cli`)
 - useful for authoring and debugging
 - not part of the canonical suite execution contract
 
@@ -43,11 +43,6 @@ Fixture layer:
 UI helper layer:
 
 - `tests_playwright/utils/helpers.ts`
-
-Legacy seam:
-
-- `tests_playwright/utils/testUtils.ts`
-- `tests_playwright/utils/tempProject.ts`
 
 ## Fixture Hierarchy
 
@@ -64,12 +59,6 @@ Use `tests_playwright/utils/projectFixtures`.
 - `importZip`
   - import-workflow fixture only
   - not the default for general project tests
-
-Legacy:
-
-- `tests_playwright/utils/testUtils.ts` is not the canonical setup path for new
-backend-backed project specs
-- `tests_playwright/utils/tempProject.ts` is compatibility re-export only
 
 ## Synthetic Project Lifecycle
 

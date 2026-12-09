@@ -6,7 +6,6 @@ PRs and design discussions.
 Current docs for day-to-day work:
 
 - `PLAYWRIGHT_GUIDE.md` — human setup and run
-- `PLAYWRIGHT_AGENT.md` — agent rules and prompt templates
 - `PLAYWRIGHT_ARCHITECTURE.md` — fixtures and execution policy
 - `PLAYWRIGHT_WRITING_TESTS.md` — how to add tests
 
@@ -85,12 +84,10 @@ and artifacts on failure.
 **Directions to explore:**
 
 - Standard workflow: explore → snapshot/locators → fresh spec from `_template.spec.ts` →
-  validate with `pnpm run playwright-test-project` (documented in `PLAYWRIGHT_AGENT.md`).
+  validate with `pnpm run playwright-test-project` (documented in `PLAYWRIGHT_GUIDE.md`).
 - Use `--debug=cli` + `playwright-cli attach` for failing tests (see `PLAYWRIGHT_GUIDE.md`).
 - Optional seed specs or tagged flows for common setups (e.g. scatter + legend) once patterns
   stabilize.
-- Skill at `.agents/skills/playwright-cli/` for command reference; keep repo rules in
-  `PLAYWRIGHT_AGENT.md`.
 - Do not commit scratch `run-code` scripts; gitignore `artifacts/playwright-cli/` remains scratch
   only.
 
@@ -103,5 +100,5 @@ and artifacts on failure.
 
 ## How to update this doc
 
-When a roadmap item ships, move the outcome into `PLAYWRIGHT_GUIDE.md`, `PLAYWRIGHT_AGENT.md`,
+When a roadmap item ships, move the outcome into `PLAYWRIGHT_GUIDE.md`
 or `PLAYWRIGHT_ARCHITECTURE.md` and trim or close the section here.

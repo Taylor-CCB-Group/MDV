@@ -32,4 +32,4 @@ it that way is worth keeping in mind for two things that do not exist yet: colum
 expression graph (the same problem — a column identity that resolves late and can change while a
 chart is open), and fetching a var for an annotated element that covers **far fewer rows than the
 datasource**, where materialising the whole column is mostly waste. See
-[docs/design/spatial-tables/00-table-element-association.md](../design/spatial-tables/00-table-element-association.md#columns-that-come-from-elsewhere-links-vars-computed).
+[docs/design/spatial-tables/00-table-element-association.md](https://github.com/Taylor-CCB-Group/MDV/blob/main/docs/design/spatial-tables/00-table-element-association.md#columns-that-come-from-elsewhere-links-vars-computed).

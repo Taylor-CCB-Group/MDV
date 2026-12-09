@@ -2,7 +2,7 @@
 
 `mdvtools` is one package with one version, set in `python/pyproject.toml`.
 `pip install mdvtools` installs the slim core, and `pip install "mdvtools[app]"` adds the full
-application. See `MDVTOOLS_PACKAGING_PROPOSAL.md`, `docs/adr/0001` and `docs/adr/0002`.
+application. See `docs/adr/0001` and `docs/adr/0002`.
 
 GitHub Actions releases `mdvtools` every 4 months. A person reviews the changelog and approves
 the PyPI upload, and the workflows do the rest. Every release goes to TestPyPI first, and the

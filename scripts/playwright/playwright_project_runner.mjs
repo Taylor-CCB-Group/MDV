@@ -1,43 +1,11 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasFlag, hasPositionalArgs, normalizeRunnerArgs } from "./arg_utils.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../..");
-const args = process.argv.slice(2);
-const FLAGS_WITH_VALUES = new Set([
-    "--project",
-    "-p",
-    "--workers",
-    "-j",
-    "--grep",
-    "-g",
-    "--grep-invert",
-    "--reporter",
-    "--config",
-]);
-
-function hasFlag(prefix) {
-    return args.some(
-        (arg, index) => arg === prefix || arg.startsWith(`${prefix}=`) || (arg === prefix && index < args.length - 1),
-    );
-}
-
-function hasPositionalArgs() {
-    for (let index = 0; index < args.length; index += 1) {
-        const arg = args[index];
-        if (arg === "--") {
-            return index < args.length - 1;
-        }
-        if (!arg.startsWith("-")) {
-            return true;
-        }
-        if (FLAGS_WITH_VALUES.has(arg)) {
-            index += 1;
-        }
-    }
-    return false;
-}
+const args = normalizeRunnerArgs(process.argv.slice(2));
 
 async function run(command, commandArgs) {
     await new Promise((resolve, reject) => {
@@ -58,13 +26,13 @@ async function run(command, commandArgs) {
 }
 
 const forwardedArgs = [...args];
-if (!hasPositionalArgs()) {
+if (!hasPositionalArgs(args)) {
     forwardedArgs.unshift("tests_playwright/project/");
 }
-if (!hasFlag("--project")) {
+if (!hasFlag(args, "--project")) {
     forwardedArgs.push("--project=chromium");
 }
-if (!hasFlag("--workers")) {
+if (!hasFlag(args, "--workers")) {
     forwardedArgs.push("--workers=1");
 }
 

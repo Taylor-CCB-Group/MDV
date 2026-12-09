@@ -375,5 +375,5 @@ More than the legacy chart, beyond the split itself: a way to fit long Y labels
 (e.g. `annotation_caf`'s cell states) such as an auto-fit Y axis width, and a
 threshold setting (`threshold_value` exists in both, with no UI).
 
-Before merging: Playwright smoke test (read `docs/playwright/PLAYWRIGHT_AGENT.md`
+Before merging: Playwright smoke test (read `docs/playwright/PLAYWRIGHT_GUIDE.md`
 first), synthetic demo project generator.

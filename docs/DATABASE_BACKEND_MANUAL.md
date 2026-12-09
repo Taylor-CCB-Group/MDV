@@ -1274,7 +1274,6 @@ genomes
 
 ### Related Documentation
 
-- Authentication: See `docs/changes/PERFORMANCE_OPTIMIZATION_AUTH.md`
 - Project Router: See `docs/extradocs/views.md`
 - Server Extensions: See extension-specific documentation
 

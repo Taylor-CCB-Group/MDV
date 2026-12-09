@@ -20,7 +20,7 @@ classifiers = [
 # Slim core: project manipulation, viewing, MDVProject.serve(), and spatial.
 # This is what a bare `pip install mdvtools` gets. The heavy server/chat/auth
 # stack lives in the `app` optional-dependency extra below (guarded at import
-# via mdvtools/_optional.py). See docs/MDVTOOLS_PACKAGING_PROPOSAL.md + ADR-0001.
+# via mdvtools/_optional.py). See docs/adr/0001-single-package-extras-over-module-separation.md.
 dependencies = [
     "anndata==0.12.2",
     "fasteners>=0.18,<0.19",

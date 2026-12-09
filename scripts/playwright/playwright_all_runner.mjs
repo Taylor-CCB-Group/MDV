@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizeRunnerArgs } from "./arg_utils.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../..");
-const args = process.argv.slice(2);
+const args = normalizeRunnerArgs(process.argv.slice(2));
 
 async function run(command, commandArgs) {
     await new Promise((resolve, reject) => {

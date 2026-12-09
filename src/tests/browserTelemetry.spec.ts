@@ -170,4 +170,42 @@ describe("startBrowserTelemetry", () => {
         expect(fetchMock).not.toHaveBeenCalled();
         expect(initializeFaro).not.toHaveBeenCalled();
     });
+
+    it("recordSpatialLoaded emits documented browser measurement names matching docs/telemetry.md", async () => {
+        const fs = await import("node:fs");
+        const path = await import("node:path");
+        const telemetryDoc = fs.readFileSync(path.resolve(process.cwd(), "docs/telemetry.md"), "utf8");
+        const namesSection = telemetryDoc.split("## Names the dashboards read")[1] ?? "";
+
+        serverSays({ enabled: true, app_name: "mdv-test-browser", sample_rate: 1 });
+        const pushMeasurement = vi.fn();
+        initializeFaro.mockReturnValueOnce({ api: { pushMeasurement } });
+
+        const { startBrowserTelemetry } = await import("@/utils/browserTelemetry");
+        const { recordSpatialLoaded } = await import("@/react/spatialdata/perf");
+        await startBrowserTelemetry();
+
+        recordSpatialLoaded("first", 321, { chart: "c1" });
+        recordSpatialLoaded("settle", 88, { chart: "c1" });
+
+        expect(pushMeasurement).toHaveBeenNthCalledWith(
+            1,
+            { type: "mdv_spatial_first_load", values: { duration_ms: 321 } },
+            { context: { chart: "c1" } },
+        );
+        expect(pushMeasurement).toHaveBeenNthCalledWith(
+            2,
+            { type: "mdv_spatial_settle_load", values: { duration_ms: 88 } },
+            { context: { chart: "c1" } },
+        );
+
+        for (const contractName of [
+            "`app_name`",
+            "`mdv_spatial_first_load`",
+            "`mdv_spatial_settle_load`",
+            "`duration_ms`",
+        ]) {
+            expect(namesSection).toContain(contractName);
+        }
+    });
 });

@@ -2,9 +2,7 @@
 
 Playwright tests live in this directory.
 
-**Humans:** `docs/playwright/PLAYWRIGHT_GUIDE.md` — quickstart, running tests, writing tests, debugging, troubleshooting.
-
-**Agents/LLMs:** `docs/playwright/PLAYWRIGHT_AGENT.md` — rules, commands, prompt templates.
+**Guide:** `docs/playwright/PLAYWRIGHT_GUIDE.md` — quickstart, running tests, writing tests, debugging, troubleshooting.
 
 Reference docs:
 
