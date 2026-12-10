@@ -270,7 +270,28 @@ const LayerDetails = observer(function LayerDetails({ entryId }: { entryId: stri
 
     if (entry.kind === "host") {
         const nodeId = nodeIdFromComputedHostLayerId(entry.source.hostLayerId);
-        if (nodeId) return <ComputedLayerPanel entryId={entryId} nodeId={nodeId} />;
+        if (nodeId)
+            return (
+                <>
+                    {/* PROTOTYPE (graph view, #784): remove with src/react/prototypes/graphView */}
+                    {(window as any).__mdvGraphViewPrototype && (
+                        <button
+                            type="button"
+                            style={{ justifySelf: "start", marginBottom: 8 }}
+                            onClick={() =>
+                                window.dispatchEvent(
+                                    new CustomEvent("mdv-prototype:show-in-graph", {
+                                        detail: { itemId: `node:${nodeId}` },
+                                    }),
+                                )
+                            }
+                        >
+                            Show in graph
+                        </button>
+                    )}
+                    <ComputedLayerPanel entryId={entryId} nodeId={nodeId} />
+                </>
+            );
         const deckId = deckIdFromHostLayerId(entry.source.hostLayerId);
         if (!deckId) return null;
         return <DeckOverlayLayerPanel deckId={deckId} />;

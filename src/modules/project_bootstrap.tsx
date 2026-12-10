@@ -315,6 +315,13 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                         startLayoutLab(chartManager, labMode),
                     );
                 }
+                // PROTOTYPE (graph view, #784): dev builds only, remove with src/react/prototypes/graphView
+                const graphViewVariant = new URLSearchParams(window.location.search).get("graphView");
+                if (!import.meta.env.PROD && graphViewVariant) {
+                    void import("@/react/prototypes/graphView").then(({ startGraphView, isGraphViewVariant }) => {
+                        if (isGraphViewVariant(graphViewVariant)) startGraphView(chartManager, graphViewVariant);
+                    });
+                }
                 setInitialised(true);
             })
             .catch((error) => {

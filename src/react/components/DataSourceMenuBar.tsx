@@ -148,6 +148,19 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
                     onClick={() => new PatchGridDialog(dataStore)}
                 />
             )}
+            {/* PROTOTYPE (graph view, #784): remove with src/react/prototypes/graphView */}
+            {(window as any).__mdvGraphViewPrototype && cm.computed?.isDerived(name) && (
+                <MenuIcon
+                    icon="fas fa-project-diagram"
+                    tooltip="Show in graph"
+                    tooltipPosition="bottom"
+                    onClick={() =>
+                        window.dispatchEvent(
+                            new CustomEvent("mdv-prototype:show-in-graph", { detail: { itemId: `table:${name}` } }),
+                        )
+                    }
+                />
+            )}
             <div className="mdv-ds-menu-info">
                 <span className={isEditable ? "mdv-ds-name mdv-ds-name--editable" : "mdv-ds-name"}>
                     {/* the tooltip carries the full name, which is truncated when space is short */}
