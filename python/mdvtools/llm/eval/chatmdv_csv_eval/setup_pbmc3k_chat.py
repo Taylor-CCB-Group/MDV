@@ -15,14 +15,14 @@ present. Conversion uses ``convert_scanpy_to_mdv``, which exports:
 
 Example (from repository ``python/`` directory):
 
-  python mdvtools/test_projects/chatmdv_csv_eval/setup_pbmc3k_chat.py
+  python mdvtools/llm/eval/chatmdv_csv_eval/setup_pbmc3k_chat.py
 
-  python mdvtools/test_projects/chatmdv_csv_eval/setup_pbmc3k_chat.py --force
+  python mdvtools/llm/eval/chatmdv_csv_eval/setup_pbmc3k_chat.py --force
 
 Then run benchmarks:
 
-  python mdvtools/test_projects/chatmdv_csv_eval/run_prompt_csv.py \\
-    --csv mdvtools/test_projects/chatmdv_csv_eval/prompts_pbmc3k.csv --limit 1
+  python mdvtools/llm/eval/chatmdv_csv_eval/run_prompt_csv.py \\
+    --csv mdvtools/llm/eval/chatmdv_csv_eval/prompts_pbmc3k.csv --limit 1
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from pathlib import Path
 import pandas as pd
 import scanpy as sc
 
-_PY_ROOT = Path(__file__).resolve().parents[3]
+_PY_ROOT = Path(__file__).resolve().parents[4]
 if str(_PY_ROOT) not in sys.path:
     sys.path.insert(0, str(_PY_ROOT))
 

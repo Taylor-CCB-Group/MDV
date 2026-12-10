@@ -45,7 +45,7 @@ matplotlib.use('Agg')  # Prevent GUI issues
 mypath = os.path.dirname(__file__)
 
 # Define the relative path
-DIRECTORY_PATH = os.path.join(mypath, "../test_projects/RAG_examples/ANNDATA_examples/")
+DIRECTORY_PATH = os.path.join(mypath, "../rag_examples/ANNDATA_examples/")
 
 def crawl_local_repo(
     directory_path: str = DIRECTORY_PATH
@@ -95,7 +95,7 @@ def setup_logging(log_file="mdv_llm.log"):
 
 def main(project_path, dataset_path, question_list_path, output_csv):
     logger = setup_logging()
-    load_dotenv(os.path.join(os.path.dirname(__file__), "../llm/.env"))
+    load_dotenv(os.path.join(os.path.dirname(__file__), "../.env"))
 
     
     logger.info("Crawling the local repository...")

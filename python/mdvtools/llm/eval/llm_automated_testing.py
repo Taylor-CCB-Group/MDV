@@ -36,7 +36,7 @@ import matplotlib
 ### VARIABLE SETTINGS:
 PROJECT_PATH = "mdv/automation/"
 DATASET_PATH = "mdv/automation/ilc_viz_ready_revised.h5ad"
-QUESTION_LIST_PATH = "python/mdvtools/test_projects/automation_queries_results.xlsx"
+QUESTION_LIST_PATH = "python/mdvtools/llm/eval/automation_queries_results.xlsx"
 
 
 # create logger

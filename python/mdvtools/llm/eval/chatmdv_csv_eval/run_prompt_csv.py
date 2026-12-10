@@ -11,14 +11,14 @@ Setup
 From the ``python`` directory where package ``mdvtools`` resolves (repository
 ``python/``):
 
-  python mdvtools/test_projects/chatmdv_csv_eval/run_prompt_csv.py \
-    --csv mdvtools/test_projects/chatmdv_csv_eval/prompts_pbmc3k.csv
+  python mdvtools/llm/eval/chatmdv_csv_eval/run_prompt_csv.py \
+    --csv mdvtools/llm/eval/chatmdv_csv_eval/prompts_pbmc3k.csv
 
 Each row ``Path`` must be an existing MDV project folder (with ``datasources``, etc.).
 Example in this workspace: ``/app/mdv/pbmc3k_chat`` (used in ``prompts_pbmc3k.csv``).
 Create it reproducibly with::
 
-  python mdvtools/test_projects/chatmdv_csv_eval/setup_pbmc3k_chat.py
+  python mdvtools/llm/eval/chatmdv_csv_eval/setup_pbmc3k_chat.py
 
 Environment: same as Chat MDV (e.g. ``OPENAI_API_KEY`` in ``.env`` if used).
 Use ``--model`` (or env ``CHATMDV_DEFAULT_MODEL``) to select the chat model for the run.
@@ -102,7 +102,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-_PY_ROOT = Path(__file__).resolve().parents[3]
+_PY_ROOT = Path(__file__).resolve().parents[4]
 _SCRIPT_PATH = Path(__file__).resolve()
 if str(_PY_ROOT) not in sys.path:
     sys.path.insert(0, str(_PY_ROOT))
