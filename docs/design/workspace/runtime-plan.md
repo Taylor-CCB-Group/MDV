@@ -83,8 +83,8 @@ way, nothing converts back.
 ### Replacing `ChartManager`, concern by concern
 
 The workspace runtime takes over each concern for workspace views. Where it hasn't yet, it calls
-the old code directly, as a temporary dependency. The order comes from the audit (next steps); this
-is a first guess.
+the old code directly, as a temporary dependency. This table was a first guess; the order now comes
+from [chartmanager-audit.md](chartmanager-audit.md), which also adds a host-context step (2b).
 
 | Concern | Today in `ChartManager` | Workspace runtime |
 |---|---|---|
@@ -201,7 +201,7 @@ In order. Each step is its own PR or doc and leaves the preview usable.
    charts their links, column loading, filter listeners and menus. The audit sorts these by concern
    and fixes the order in the table above. For each dependency it also asks: is this something a
    chart needs from whatever hosts it (so it goes in the host context), or is it app-level (views,
-   saving, the menu bar)? A doc in `docs/design/workspace/`.
+   saving, the menu bar)? **Done:** [chartmanager-audit.md](chartmanager-audit.md).
 2. **Agree the persistence checkpoint:** the workspace view format, migration rules, highlights by
    key, the computed graph, view operations and what Python reads. A superseding ADR.
 3. **`ProjectData` and the workspace runtime's first slice:** open a workspace view and construct
