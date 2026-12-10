@@ -89,8 +89,9 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
                 ? regionColumn.field
                 : undefined,
         // the region the grid is over: its param only when a region column filters the cells, so
-        // otherwise its frame's (or its element's coordinates')
-        region: params.data.region ?? (frame?.kind === "frame" ? frame.region : undefined) ?? elementRegion(spec),
+        // otherwise its frame's, even when that names none (its datasource's own scale); its
+        // element's coordinates' only for a grid with no frame
+        region: params.data.region ?? (frame?.kind === "frame" ? frame.region : elementRegion(spec)),
         size: params.data.size,
         stride: params.data.stride,
         minCells: params.data.minCells,

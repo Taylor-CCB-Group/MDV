@@ -86,8 +86,8 @@ importers:
         specifier: 0.23.0
         version: 0.23.0(60ffcb7b94eddbefb2e79686bed25197)
       '@intraspatial/deck':
-        specifier: ^0.2.1
-        version: 0.2.1(@deck.gl/core@9.4.2(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))))(@luma.gl/core@9.4.2)(@luma.gl/engine@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(typegpu@0.11.9)
+        specifier: ^0.2.2
+        version: 0.2.2(@deck.gl/core@9.4.2(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))))(@luma.gl/core@9.4.2)(@luma.gl/engine@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(typegpu@0.11.9)
       '@luma.gl/constants':
         specifier: 9.4.2
         version: 9.4.2
@@ -263,8 +263,8 @@ importers:
         specifier: ^3.7.3
         version: 3.7.3
       intraspatial:
-        specifier: ^0.5.0
-        version: 0.5.0(typegpu@0.11.9)
+        specifier: ^0.6.0
+        version: 0.6.0(typegpu@0.11.9)
       jquery:
         specifier: ^3.6.1
         version: 3.7.1
@@ -1357,8 +1357,8 @@ packages:
   '@interactjs/types@1.10.27':
     resolution: {integrity: sha512-BUdv0cvs4H5ODuwft2Xp4eL8Vmi3LcihK42z0Ft/FbVJZoRioBsxH+LlsBdK4tAie7PqlKGy+1oyOncu1nQ6eA==}
 
-  '@intraspatial/deck@0.2.1':
-    resolution: {integrity: sha512-TBng632hNhYqnS6BSnPBWqIJLOu/XFNi0g1TJSY8Wz8jla39yzmeyVyuQE0b2mUjPo9lTSt276r5URL0toPqhQ==}
+  '@intraspatial/deck@0.2.2':
+    resolution: {integrity: sha512-5NmS5jh0Wwg4VmS7djtvcl2E7CbqS0iaaIUjA0mTnRbD8ykqerHxSfK5lpNMfNS/u7n0umG1GzD1B/CdoD/wqw==}
     peerDependencies:
       '@deck.gl/core': ~9.4.0
       '@luma.gl/core': ~9.4.2
@@ -4728,8 +4728,8 @@ packages:
     resolution: {integrity: sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg==}
     engines: {node: '>=12'}
 
-  intraspatial@0.5.0:
-    resolution: {integrity: sha512-CUVCMk07ccpF8fQPlRSIGa36u8B+FMZcTTxBI9k7tOpXcaP+kfJsy5LsAb0L8cB+SzI8jdqLU4onhYBjQNGE8A==}
+  intraspatial@0.6.0:
+    resolution: {integrity: sha512-qPfcVA7o9nmJAFyeik/2QdFXwqWTAdG90ZmbEeKvowTTnDEetZV0lHTJ0rOJjZrQUU6OTAz9IAS0hLaYDY0DJA==}
     engines: {node: '>=20.11'}
     peerDependencies:
       typegpu: ^0.11.9
@@ -7606,14 +7606,14 @@ snapshots:
 
   '@interactjs/types@1.10.27': {}
 
-  '@intraspatial/deck@0.2.1(@deck.gl/core@9.4.2(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))))(@luma.gl/core@9.4.2)(@luma.gl/engine@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(typegpu@0.11.9)':
+  '@intraspatial/deck@0.2.2(@deck.gl/core@9.4.2(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))))(@luma.gl/core@9.4.2)(@luma.gl/engine@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))(typegpu@0.11.9)':
     dependencies:
       '@deck.gl/core': 9.4.2(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))
       '@luma.gl/core': 9.4.2
       '@luma.gl/engine': 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))
       '@luma.gl/shadertools': 9.4.2(@luma.gl/core@9.4.2)
       '@luma.gl/webgpu': 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))
-      intraspatial: 0.5.0(typegpu@0.11.9)
+      intraspatial: 0.6.0(typegpu@0.11.9)
       typegpu: 0.11.9
     transitivePeerDependencies:
       - webgpu
@@ -11540,7 +11540,7 @@ snapshots:
 
   internmap@2.0.3: {}
 
-  intraspatial@0.5.0(typegpu@0.11.9):
+  intraspatial@0.6.0(typegpu@0.11.9):
     dependencies:
       '@zarrita/storage': 0.2.0
       geotiff: 3.0.5

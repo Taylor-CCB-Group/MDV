@@ -1,4 +1,5 @@
 import { Matrix4 } from "@math.gl/core";
+import { levelTransformsFromNgff } from "intraspatial/datasource";
 import type { TiledRaster } from "intraspatial/gpu/spatial/zonalTiled";
 import { micrometresPer } from "intraspatial/spatial/ngffTransform";
 import type { loadOmeZarrMultiscalesFromStore } from "zarrextra";
@@ -24,6 +25,8 @@ export type RasterElementLike = {
     ): { element: TransformResult; dataset: { toMatrix(): Matrix4 } } | undefined;
     /** omero channels, for an image. */
     readonly channels?: readonly { label?: string }[];
+    /** The element's zarr attributes: its OME-NGFF multiscales declare where each level sits. */
+    readonly attrs?: unknown;
 };
 
 export type SpatialDataRasters = {
@@ -42,12 +45,6 @@ export type RasterInput = {
     toAnalysis: readonly number[];
     /** Unit of the analysis frame, as `AnalysisFrame.unit` gives it. */
     unit: string;
-    /**
-     * Level-0 pixels per pixel of `level`, in x and y, as the multiscales declare it (the level's
-     * dataset scale over level 0's), or undefined where they do not say. A pyramid of odd sizes
-     * declares 2 where the levels' dimensions give, say, 9 / 4.
-     */
-    levelScale?: readonly [number, number];
 };
 
 /** The element `name`, among the store's images, then its labels. */
@@ -96,25 +93,6 @@ export function rasterFrame(element: RasterElementLike, cs: string): { toAnalysi
     return { toAnalysis: Array.from(new Matrix4().scale([um, um, um]).multiplyRight(m)), unit: "µm" };
 }
 
-/** Level-0 pixels per pixel of `level`, from the multiscales' dataset transformations. */
-export function declaredLevelScale(
-    element: RasterElementLike,
-    level: number,
-    cs: string,
-): [number, number] | undefined {
-    if (level === 0) return [1, 1];
-    const at = (l: number) => element.getTransformationForLevel?.(l, cs)?.dataset.toMatrix();
-    const m0 = at(0);
-    const m = at(level);
-    if (!m0 || !m) return undefined;
-    // sd.js gives a level without transformations the identity: that declares nothing
-    if (m.every((v, i) => v === (i % 5 === 0 ? 1 : 0))) return undefined;
-    // column-major: the x and y scales are elements 0 and 5
-    const sx = m[0] / m0[0];
-    const sy = m[5] / m0[5];
-    return Number.isFinite(sx) && Number.isFinite(sy) && sx > 0 && sy > 0 ? [sx, sy] : undefined;
-}
-
 /** Loads an element's pyramid: zarrextra's `loadOmeZarrMultiscalesFromStore` in the app. */
 export type LoadLevels = (store: ZarrStore) => Promise<readonly PixelSourceLike[]>;
 
@@ -147,7 +125,13 @@ export class RasterSources {
         if (raster) {
             this.rasters.delete(id);
         } else {
-            raster = this.levelsOf(element).then((levels) => pixelSourceRaster(levels, { channel: channel.index }));
+            raster = this.levelsOf(element).then((levels) =>
+                // intraspatial places a coarse level by what its multiscales declare, when they do
+                pixelSourceRaster(levels, {
+                    channel: channel.index,
+                    levelTransforms: levelTransformsFromNgff(element.attrs),
+                }),
+            );
             raster.catch(() => this.rasters.delete(id));
         }
         this.rasters.set(id, raster);
@@ -165,7 +149,6 @@ export class RasterSources {
             elementKind: kind,
             channel,
             level,
-            levelScale: declaredLevelScale(element, level, cs),
             ...rasterFrame(element, cs),
         };
     }

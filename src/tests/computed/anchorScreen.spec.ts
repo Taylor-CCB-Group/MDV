@@ -7,7 +7,7 @@ import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import { columnValues, type InputEnv, type ResolvedInputs } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
 import { AnchorScreenParamsSchema, anchorScreenNodeSpec, anchorScreenRequest } from "@/computed/ops/anchorScreen";
-import { anchorScreenCompute } from "@/computed/ops/anchorScreenCompute";
+import { anchorScreenCompute, screenRowKey } from "@/computed/ops/anchorScreenCompute";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { stubWorker } from "../datastore/dimensionHarness";
@@ -288,6 +288,22 @@ describe("anchor screen node", () => {
         const request = anchorScreenRequest(inputs, AnchorScreenParamsSchema.parse({}));
         expect(Array.from(request.anchor)).toEqual([10, 20]);
         expect(Array.from(request.features[0].values)).toEqual([1, 2]);
+    });
+
+    test("a blank text value is missing, not a measured zero", () => {
+        const inputs: ResolvedInputs = {
+            anchor: { kind: "columns", key: "a", size: 3, columns: [{ field: "a", values: ["1", " ", "3"] }] },
+            features: { kind: "columns", key: "f", size: 3, columns: [{ field: "f", values: ["0", "", "2.5"] }] },
+        };
+        const request = anchorScreenRequest(inputs, AnchorScreenParamsSchema.parse({}));
+        expect(Array.from(request.anchor)).toEqual([1, Number.NaN, 3]);
+        expect(Array.from(request.features[0].values)).toEqual([0, Number.NaN, 2.5]);
+    });
+
+    test("row keys tell apart pairs whose names hold the separator", () => {
+        expect(screenRowKey("A", "up")).toBe("A|up");
+        expect(screenRowKey("A|B", "C")).not.toBe(screenRowKey("A", "B|C"));
+        expect(screenRowKey("A\\", "B")).not.toBe(screenRowKey("A", "\\|B"));
     });
 
     test("a stored text column of one string per row is read one value per row", async () => {

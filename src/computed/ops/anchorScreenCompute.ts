@@ -28,6 +28,10 @@ export type AnchorScreenResponse = {
 
 const SKIP_NAMES = new Map<number, string>(Object.entries(ANCHOR_SKIP).map(([name, code]) => [code, name]));
 
+const escapeKeyPart = (s: string) => s.replace(/[\\|]/g, "\\$&");
+/** A screen row's key, `<sample>|<feature>`, each with `|` and `\` escaped so no two pairs share one. */
+export const screenRowKey = (sample: string, feature: string) => `${escapeKeyPart(sample)}|${escapeKeyPart(feature)}`;
+
 /**
  * SIMBA's continuous-anchor screen (intraspatial `anchorScreen`, CPU, f64): per sample, Spearman ρ
  * of the anchor against each feature over the regions where both are finite, with p from shuffling
@@ -48,7 +52,7 @@ export function anchorScreenCompute(req: AnchorScreenRequest): AnchorScreenRespo
     return {
         size: n,
         columns: {
-            row: sample.map((s, i) => `${s}|${r.feature[i]}`),
+            row: sample.map((s, i) => screenRowKey(s, r.feature[i])),
             sample,
             feature: r.feature,
             rho: r.rho,

@@ -215,6 +215,21 @@ describe("patch statistics edits", () => {
         ).not.toThrow();
     });
 
+    test("two channels of one support image that make one port are refused, not merged", () => {
+        const runtime = setup();
+        expect(() =>
+            addZonalChannel(runtime, "grid", {
+                ...collagen,
+                support: { kind: "image", element: "roi" },
+                supportChannels: [
+                    { ref: "ROI-A", name: "ROI-A" },
+                    { ref: "ROI_A", name: "ROI_A" },
+                ],
+            }),
+        ).toThrow(/already stands for/);
+        expect(zonalNodesFor(runtime, "grid")).toEqual([]);
+    });
+
     test("a channel another one counts over stays as its support when removed", () => {
         const runtime = setup();
         const la = { region: "R", element: "la", support: { kind: "image", element: "la" } } as const;
@@ -292,5 +307,35 @@ describe("patch statistics edits", () => {
         expect(() => screenNodeSpec(runtime, zonal, { ...choice, permutations: 100_001 }, () => false)).toThrow(
             /not valid/,
         );
+    });
+
+    test("updating a screen keeps the samples it groups by, or that it has none", () => {
+        const runtime = setup();
+        for (const name of ["Collagen I", "Ki-67"]) {
+            addZonalChannel(runtime, "grid", {
+                ...collagen,
+                channel: name,
+                channelName: name,
+                support: { kind: "none" },
+            });
+        }
+        const zonal = zonalNodesFor(runtime, "grid")[0].id;
+        const choice = {
+            anchor: "imc_processed_collagen_i_median",
+            features: ["imc_processed_ki_67_median"],
+            filtered: false,
+            permutations: 99,
+        };
+        const { spec } = screenNodeSpec(runtime, zonal, choice, () => false);
+        expect(spec.inputs.samples).toMatchObject({ kind: "column", field: "sample" });
+        const byCells = { kind: "column" as const, datasource: "cells_patches", field: "n_cells" };
+        runtime.addNode({ ...spec, inputs: { ...spec.inputs, samples: byCells } });
+        const again = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
+        expect(again.spec.inputs.samples).toEqual(byCells);
+
+        const { samples: _, ...ungrouped } = spec.inputs;
+        runtime.replaceNode({ ...spec, inputs: ungrouped });
+        const still = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
+        expect(still.spec.inputs).not.toHaveProperty("samples");
     });
 });

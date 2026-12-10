@@ -1,4 +1,5 @@
 import { Matrix4 } from "@math.gl/core";
+import { levelToLevel0 } from "intraspatial/datasource";
 import type { ZonalTiledOptions, ZonalTiledResult } from "intraspatial/gpu/spatial/zonalTiled";
 import { type PolygonDomain, polygonDomain } from "intraspatial/spatial/domain";
 import { z } from "zod/v4";
@@ -68,7 +69,7 @@ const gpuZonal: ZonalFn = async (opts) => {
 };
 
 /** Each region's quad (`[x, y] × 4` per region, as `PatchGridResponse.geometry`) and its key. */
-function regionsOf(value: unknown, key: string): { quads: Float32Array; keys: ArrayLike<string | number> } {
+function regionsOf(value: unknown, key: string): { quads: Float32Array; keys: DerivedTable["columns"][string] } {
     if (!isDerivedTable(value) || !("geometry" in value) || !(value.geometry instanceof Float32Array)) {
         throw new Error("Zonal statistics: the regions input has no quads");
     }
@@ -81,42 +82,20 @@ function regionsOf(value: unknown, key: string): { quads: Float32Array; keys: Ar
 
 /**
  * Quads in the analysis frame → polygons in the rasters' level-0 array coordinates, through the
- * inverse of the rasters' array → frame transform. `stretch` multiplies the result per axis: see
- * `levelStretch`.
+ * inverse of the rasters' array → frame transform. intraspatial places the level read under them.
  */
-export function regionPolygons(
-    quads: Float32Array,
-    toAnalysis: readonly number[],
-    stretch: readonly [number, number] = [1, 1],
-): PolygonDomain[] {
+export function regionPolygons(quads: Float32Array, toAnalysis: readonly number[]): PolygonDomain[] {
     const toArray = new Matrix4(toAnalysis).invert();
     const out: PolygonDomain[] = [];
     for (let o = 0; o < quads.length; o += 8) {
         const ring: [number, number][] = [];
         for (let k = 0; k < 4; k++) {
             const [x, y] = toArray.transformAsPoint([quads[o + 2 * k], quads[o + 2 * k + 1], 0]);
-            ring.push([x * stretch[0], y * stretch[1]]);
+            ring.push([x, y]);
         }
         out.push(polygonDomain(ring));
     }
     return out;
-}
-
-/**
- * intraspatial places a coarse level by the ratio of the levels' dimensions (9 / 4 = 2.25 for an
- * odd-sized level 0), where the multiscales declare the scale (2). Polygons given in level-0
- * coordinates are stretched by ratio / declared, so its division by the ratio lands them where
- * the declared scale puts them. Level 0, or a pyramid that declares nothing, needs none.
- */
-export function levelStretch(
-    raster: { ms: { voxelDims0: readonly number[]; levelDims?: readonly (readonly number[])[] } },
-    level: number,
-    declared: readonly [number, number] | undefined,
-): [number, number] {
-    const dims = raster.ms.levelDims?.[level];
-    if (level === 0 || !declared || !dims) return [1, 1];
-    const [d0x, d0y] = raster.ms.voxelDims0;
-    return [d0x / dims[0] / declared[0], d0y / dims[1] / declared[1]];
 }
 
 const sameMatrix = (a: readonly number[], b: readonly number[]) =>
@@ -136,12 +115,13 @@ export async function zonalStatsRun(
     const ports = [...new Set([...params.channels, ...params.channels.flatMap((c) => params.support[c] ?? [])])];
     const rasters = new Map(ports.map((p) => [p, rasterInput(inputs, p)]));
     const first = rasterInput(inputs, params.channels[0]);
-    const stretch = levelStretch(first.raster, first.level, first.levelScale);
+    const placed = levelToLevel0(first.raster.ms, first.level);
     for (const [port, r] of rasters) {
         if (r.level !== first.level) throw new Error(`Raster "${port}" is at level ${r.level}, not ${first.level}`);
         // the same place at the level read, not only at full resolution: pixels pair by index
-        const placed = levelStretch(r.raster, r.level, r.levelScale);
-        if (r.unit !== first.unit || !sameMatrix(r.toAnalysis, first.toAnalysis) || !sameMatrix(placed, stretch)) {
+        const at = levelToLevel0(r.raster.ms, r.level);
+        const samePlace = sameMatrix(at.scale, placed.scale) && sameMatrix(at.translation, placed.translation);
+        if (r.unit !== first.unit || !sameMatrix(r.toAnalysis, first.toAnalysis) || !samePlace) {
             throw new Error(`Raster "${port}" is not on the same grid as "${params.channels[0]}"`);
         }
     }
@@ -152,7 +132,8 @@ export async function zonalStatsRun(
         }
     }
 
-    const columns: DerivedTable["columns"] = { [params.regionKey]: Array.from(keys, String) };
+    // the key as the regions have it: the join compares keys strictly, so 1 is not "1"
+    const columns: DerivedTable["columns"] = { [params.regionKey]: keys };
     const n = keys.length;
     const wanted = params.channels.flatMap((c) => params.stats.map((s) => `${c}_${s}`));
     if (n === 0) {
@@ -162,30 +143,35 @@ export async function zonalStatsRun(
     ctx.signal.throwIfAborted();
     const endRun = beginSpatialPerf("zonal.run");
     let lap = performance.now();
-    const result = await zonal({
-        level: first.level,
-        regions: {
-            kind: "polygons",
-            polygons: regionPolygons(quads, first.toAnalysis, stretch),
-        },
-        channels: params.channels.map((port) => ({
-            source: rasterInput(inputs, port).raster,
-            support: (params.support[port] ?? []).map((s) => rasterInput(inputs, s).raster),
-            valid: params.valid[port],
-            name: port,
-        })),
-        bins: params.bins,
-        quantiles: QUANTILES,
-        exact: params.exact,
-        onTile: (pass, done, total) => {
-            // intraspatial's driver has no signal: stopping between tiles is as soon as it can stop
-            ctx.signal.throwIfAborted();
-            const t = performance.now();
-            recordSpatialPerf(`zonal.block.${pass}`, t - lap);
-            lap = t;
-            ctx.progress?.(done, total, pass);
-        },
-    }).finally(endRun);
+    let result: ZonalTiledResult;
+    try {
+        result = await zonal({
+            level: first.level,
+            regions: {
+                kind: "polygons",
+                polygons: regionPolygons(quads, first.toAnalysis),
+            },
+            channels: params.channels.map((port) => ({
+                source: rasterInput(inputs, port).raster,
+                support: (params.support[port] ?? []).map((s) => rasterInput(inputs, s).raster),
+                valid: params.valid[port],
+                name: port,
+            })),
+            bins: params.bins,
+            quantiles: QUANTILES,
+            exact: params.exact,
+            signal: ctx.signal,
+            onTile: (pass, done, total) => {
+                ctx.signal.throwIfAborted();
+                const t = performance.now();
+                recordSpatialPerf(`zonal.block.${pass}`, t - lap);
+                lap = t;
+                ctx.progress?.(done, total, pass);
+            },
+        });
+    } finally {
+        endRun();
+    }
     const { labels } = result.table;
     if (labels.length !== n || labels.some((l, i) => l !== i + 1)) {
         throw new Error("Zonal statistics: the table's rows are not the regions in order");
@@ -210,9 +196,9 @@ export async function zonalStatsRun(
  * Zonal statistics (intraspatial R3) of SpatialData raster channels over the regions of another
  * node, one row per region joined to that node's table on its key: the worked example's
  * `patch_stats`. GPU (`zonalStatsTiled`, tile by tile, exact quantiles by default); abort stops it
- * between tiles. Inputs: `regions` (a node with quads, e.g. a patch grid), a raster per channel
- * and support port, and optionally `frame`, the regions' analysis frame, whose unit must match
- * the rasters'.
+ * before its next block and cancels its loads. Inputs: `regions` (a node with quads, e.g. a patch
+ * grid), a raster per channel and support port, and optionally `frame`, the regions' analysis
+ * frame, whose unit must match the rasters'.
  */
 export const zonalStatsOp = defineOp<ZonalStatsParams, DerivedTable>({
     id: "zonalStats",

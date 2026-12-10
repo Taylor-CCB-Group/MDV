@@ -15,7 +15,7 @@ export const AnchorScreenParamsSchema = z.object({
 });
 export type AnchorScreenParams = z.infer<typeof AnchorScreenParamsSchema>;
 
-/** The screen table's columns, in order. `row` (`<sample>|<feature>`) is its key. */
+/** The screen table's columns, in order. `row` (`<sample>|<feature>`, see `screenRowKey`) is its key. */
 export const SCREEN_COLUMNS: ColumnSpec[] = [
     { field: "row", datatype: "unique" },
     { field: "sample", datatype: "text" },
@@ -27,7 +27,9 @@ export const SCREEN_COLUMNS: ColumnSpec[] = [
     { field: "skip", datatype: "text" },
 ];
 
-const numbers = (v: ArrayLike<number> | readonly string[]) => Float64Array.from(v, Number);
+/** A text value as a number: a blank (a missing value) is NaN, not 0. */
+const toNumber = (x: number | string) => (typeof x === "string" && x.trim() === "" ? Number.NaN : Number(x));
+const numbers = (v: ArrayLike<number> | readonly string[]) => Float64Array.from(v, toNumber);
 
 /**
  * The regions to screen: those `rows` selects (by key on a derived table, by index on a stored

@@ -61,4 +61,18 @@ describe("a patch-grid node rebuilt from its spec", () => {
         expect(again && patchGridNodeSpec({ ...again, size: 300 }).params.region).toBe("R");
         computed.dispose();
     });
+
+    test("a size edit keeps a frame that names no region, whatever its element's coordinates say", () => {
+        const computed = createProjectComputed(host);
+        const spec = patchGridNodeSpec({ id: "g", name: "patches", cells: "cells", x: "x", y: "y", size: 200 });
+        if (spec.output.kind !== "element") throw new Error("not an element");
+        computed.runtime.addNode({
+            ...spec,
+            output: { ...spec.output, coordinates: { ...spec.output.coordinates, region: "B" } },
+        });
+        const read = patchGridOptions(computed, "g");
+        const edited = read && patchGridNodeSpec({ ...read, size: 300 });
+        expect(edited?.inputs.frame).toEqual({ kind: "frame", datasource: "cells", region: undefined });
+        computed.dispose();
+    });
 });

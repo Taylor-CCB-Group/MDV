@@ -106,17 +106,20 @@ function rebuild(e: ZonalEdit): ComputedNodeSpec {
 const sameRaster = (a: RasterRef, b: RasterRef) =>
     a.region === b.region && a.element === b.element && a.channel === b.channel && (a.level ?? 0) === (b.level ?? 0);
 
-/** Throws if `port` already names a different raster in `e`: two names can make one port (`ROI-A`, `ROI_A`). */
 /** The zonal node's own inputs: a raster port of the same name would replace them. */
 const RESERVED_PORTS = new Set(["regions", "frame"]);
 
-function checkPort(e: ZonalEdit, port: string, raster: RasterRef) {
+/**
+ * Throws if `port` already names a different raster in `e` or among `adding`: two names can make
+ * one port (`ROI-A`, `ROI_A`).
+ */
+function checkPort(e: ZonalEdit, port: string, raster: RasterRef, adding: readonly ZonalChannelRef[] = []) {
     if (!port || RESERVED_PORTS.has(port)) {
         throw new Error(
             `"${port}" is not a name a raster can take here; rename the element or channel to add this one`,
         );
     }
-    const taken = [...e.channels, ...e.supportRasters].find((c) => c.port === port);
+    const taken = [...e.channels, ...e.supportRasters, ...adding].find((c) => c.port === port);
     if (taken && !sameRaster(taken.raster, raster)) {
         throw new Error(
             `"${port}" already stands for ${taken.raster.element} · ${taken.raster.channel}; rename the element or channel to add this one`,
@@ -202,10 +205,11 @@ export function addZonalChannel(
         minSupportFraction: 0.5,
     };
     if (e.channels.some((c) => c.port === port)) throw new Error(`"${port}" is already summarised`);
-    checkPort(e, port, raster);
-    for (const s of support) checkPort(e, s.port, s.raster);
-    if (support.some((s) => s.port === port && !sameRaster(s.raster, raster))) {
-        throw new Error(`"${port}" would stand for two rasters; rename the element or channel to add this one`);
+    // against the node and against each other: an image's channels can make one port between them
+    const adding: ZonalChannelRef[] = [];
+    for (const c of [{ port, raster }, ...support]) {
+        checkPort(e, c.port, c.raster, adding);
+        adding.push(c);
     }
     const known = new Set([...e.channels, ...e.supportRasters].map((c) => c.port));
     const next: ZonalEdit = {
@@ -319,6 +323,12 @@ export function screenNodeSpec(
     if (!name) throw new Error("The screen has no table");
     // what the panel does not show is kept as the screen was made
     const kept = existing ? AnchorScreenParamsSchema.safeParse(existing.params) : undefined;
+    const keptSamples = existing?.inputs.samples;
+    const samples = !existing
+        ? "sample"
+        : keptSamples?.kind === "column" && typeof keptSamples.field === "string"
+          ? keptSamples.field
+          : undefined;
     const spec = anchorScreenNodeSpec({
         id: existing?.id ?? uniqueName(`${name}_node`, (n) => runtime.spec(n) !== undefined),
         table: table.name,
@@ -326,7 +336,7 @@ export function screenNodeSpec(
         name,
         anchor: choice.anchor,
         features: choice.features.filter((f) => f !== choice.anchor),
-        samples: "sample",
+        samples,
         filtered: choice.filtered,
         permutations: choice.permutations,
         ...(kept?.success ? { seed: kept.data.seed, minFinite: kept.data.minFinite } : {}),

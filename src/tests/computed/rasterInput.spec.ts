@@ -1,14 +1,9 @@
 import { Matrix4 } from "@math.gl/core";
-import { chunkCounts } from "intraspatial/datasource/multiscale";
+import { chunkCounts, levelToLevel0 } from "intraspatial/datasource/multiscale";
 import { describe, expect, test } from "vitest";
 import { loadOmeZarrMultiscalesFromStore } from "zarrextra";
 import { pixelSourceRaster } from "@/computed/raster/pixelSourceRaster";
-import {
-    declaredLevelScale,
-    type RasterElementLike,
-    RasterSources,
-    type ZarrStore,
-} from "@/computed/raster/spatialDataRaster";
+import { type RasterElementLike, RasterSources, type ZarrStore } from "@/computed/raster/spatialDataRaster";
 
 /**
  * The SpatialData image → intraspatial `TiledRaster` adapter, against a small synthetic OME-Zarr
@@ -171,18 +166,36 @@ describe("SpatialData image → TiledRaster", () => {
         expect(loads).toBe(2);
     });
 
-    test("a coarse level declares its scale only through its own transformations", () => {
-        const element = (level1: Matrix4): RasterElementLike => ({
+    test("a pyramid's levels are placed where its multiscales declare them, if they do", async () => {
+        const sources = new RasterSources(loadOmeZarrMultiscalesFromStore);
+        const multiscales = (level1: object[] | undefined) => [
+            {
+                axes: [
+                    { name: "c", type: "channel" },
+                    { name: "y", type: "space" },
+                    { name: "x", type: "space" },
+                ],
+                datasets: [
+                    { path: "0", coordinateTransformations: [{ type: "scale", scale: [1, 1, 1] }] },
+                    { path: "1", ...(level1 && { coordinateTransformations: level1 }) },
+                ],
+            },
+        ];
+        const image = (name: string, level1: object[] | undefined): RasterElementLike => ({
             getStore: () => syntheticStore(1, 4, 4, 4),
             getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
-            getTransformationForLevel: (level) => ({
-                element: { ok: true, value: { toMatrix: () => new Matrix4() } },
-                dataset: { toMatrix: () => (level === 0 ? new Matrix4() : level1) },
-            }),
+            channels: [{ label: "c" }],
+            attrs: { multiscales: multiscales(level1), name },
         });
-        expect(declaredLevelScale(element(new Matrix4().scale([2, 2, 1])), 1, "global")).toEqual([2, 2]);
-        // sd.js gives a level without transformations the identity
-        expect(declaredLevelScale(element(new Matrix4()), 1, "global")).toBeUndefined();
-        expect(declaredLevelScale(element(new Matrix4()), 0, "global")).toEqual([1, 1]);
+        const declared = [
+            { type: "scale", scale: [1, 2, 2] },
+            { type: "translation", translation: [0, 0.5, 0.5] },
+        ];
+        const sdata = { images: { placed: image("placed", declared), silent: image("silent", undefined) } };
+        const placed = await sources.resolve(sdata, "a.zarr", "global", { element: "placed", channel: 0, level: 1 });
+        expect(levelToLevel0(placed.raster.ms, 1)).toEqual({ scale: [2, 2, 1], translation: [0.5, 0.5, 0] });
+        // a level that declares nothing keeps the ratio of the levels' sizes
+        const silent = await sources.resolve(sdata, "b.zarr", "global", { element: "silent", channel: 0, level: 1 });
+        expect(silent.raster.ms.levelTransforms?.[1]).toBeUndefined();
     });
 });

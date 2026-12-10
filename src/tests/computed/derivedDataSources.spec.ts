@@ -12,7 +12,7 @@ import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
-import { pruneComputedNodes } from "@/computed/pruneNodes";
+import { pruneComputedNodes, usedByOtherViews } from "@/computed/pruneNodes";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore, stubWorker } from "../datastore/dimensionHarness";
@@ -400,6 +400,26 @@ describe("derived datasources", () => {
         });
         expect(removed).toEqual(["make_derived"]);
         expect(runtime.spec("make_derived")).toBeUndefined();
+    });
+
+    test("another view as saved uses a node whose table is its pane, and an unreadable one may", async () => {
+        const { project } = setup(node({ n: 2 }));
+        const views = (...others: ({ dataSources: Record<string, unknown> } | undefined)[]) => ({
+            currentView: () => ({}),
+            otherViews: async () => others,
+        });
+        expect(await usedByOtherViews(project, ["make_derived"], views({ dataSources: { derived: {} } }))).toEqual({
+            used: ["make_derived"],
+            unreadable: false,
+        });
+        expect(await usedByOtherViews(project, ["make_derived"], views({ dataSources: {} }))).toEqual({
+            used: [],
+            unreadable: false,
+        });
+        expect(await usedByOtherViews(project, ["make_derived"], views(undefined))).toEqual({
+            used: [],
+            unreadable: true,
+        });
     });
 
     test("two nodes writing one table are joined on its key", async () => {

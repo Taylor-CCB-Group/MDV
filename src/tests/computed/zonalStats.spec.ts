@@ -1,6 +1,6 @@
 import { Matrix4 } from "@math.gl/core";
 import { chunkArrayBox, chunkCounts, levelVoxelDims } from "intraspatial/datasource/multiscale";
-import type { Tile } from "intraspatial/datasource/types";
+import type { LevelTransform, Tile } from "intraspatial/datasource/types";
 import type { TiledRaster, ZonalTiledOptions } from "intraspatial/gpu/spatial/zonalTiled";
 import {
     rasterisePolygonsCpu,
@@ -13,7 +13,6 @@ import {
 import { describe, expect, test } from "vitest";
 import type { ResolvedInputs } from "@/computed/inputs";
 import {
-    levelStretch,
     regionPolygons,
     type ZonalFn,
     ZonalStatsParamsSchema,
@@ -231,6 +230,34 @@ describe("zonal statistics op", () => {
         expect(progress).toEqual([1]);
     });
 
+    test("the run hands intraspatial its signal, so an abort also cancels the driver's loads", async () => {
+        const controller = new AbortController();
+        let signal: AbortSignal | undefined;
+        await zonalStatsRun(
+            { signal: controller.signal },
+            { regions: patches(), col: rasterIn(raster((x) => x)) },
+            ZonalStatsParamsSchema.parse({ channels: ["col"] }),
+            (opts) => {
+                signal = opts.signal;
+                return cpuZonal(opts);
+            },
+        );
+        expect(signal).toBe(controller.signal);
+    });
+
+    test("the regions' key is copied as they have it: numbers stay numbers, to join", async () => {
+        const regions = patches();
+        if (regions.kind !== "node") throw new Error("not a node");
+        const numbered = { ...regions, value: { size: 2, geometry: patchGeometry(), columns: { patch_id: [1, 2] } } };
+        const t = await zonalStatsRun(
+            ctx(),
+            { regions: numbered, col: rasterIn(raster((x) => x)) },
+            ZonalStatsParamsSchema.parse({ channels: ["col"] }),
+            cpuZonal,
+        );
+        expect(t.columns.patch_id).toEqual([1, 2]);
+    });
+
     test("no patches is an empty table, not an error", async () => {
         const empty: ResolvedInputs[string] = {
             kind: "node",
@@ -275,60 +302,45 @@ describe("zonal statistics op", () => {
         expect(Object.keys(spec.inputs).sort()).toEqual(["acquired", "collagen", "regions"]);
     });
 
-    test("a coarse level is placed by the scale the pyramid declares, not its dimensions' ratio", () => {
-        const odd = {
-            ms: {
-                voxelDims0: [9, 9, 1],
-                levelDims: [
-                    [9, 9, 1],
-                    [4, 4, 1],
-                ],
-            },
-        };
-        // intraspatial divides by 9 / 4; the pyramid says 2
-        const [sx, sy] = levelStretch(odd, 1, [2, 2]);
-        expect((3.2 * sx) / (9 / 4)).toBeCloseTo(3.2 / 2);
-        expect(sy).toBeCloseTo(9 / 4 / 2);
-        expect(levelStretch(odd, 0, [1, 1])).toEqual([1, 1]);
-        expect(levelStretch(odd, 1, undefined)).toEqual([1, 1]);
-    });
-
-    /** A raster input read at level 1 of a 9 × 9 → 4 × 4 pyramid that declares `levelScale`. */
-    function coarse(levelScale: readonly [number, number] | undefined): ResolvedInputs[string] {
+    /** A raster input read at level 1 of a 9 × 9 → 4 × 4 pyramid, its level 1 declared or not. */
+    function coarse(level1?: LevelTransform): ResolvedInputs[string] {
         const r = raster(() => 0);
-        const ms = { ...r.ms, voxelDims0: [9, 9, 1] as const, levelCount: 2 };
         const pyramid: TiledRaster = {
             ...r,
             ms: {
-                ...ms,
+                ...r.ms,
+                voxelDims0: [9, 9, 1],
+                levelCount: 2,
                 levelDims: [
                     [9, 9, 1],
                     [4, 4, 1],
                 ],
+                levelTransforms: [undefined, level1],
             },
         };
         const input = rasterIn(pyramid);
-        return input.kind === "raster" ? { ...input, level: 1, levelScale } : input;
+        return input.kind === "raster" ? { ...input, level: 1 } : input;
     }
 
-    test("a run at a coarse level hands intraspatial polygons stretched to the declared scale", async () => {
+    const twice: LevelTransform = { scale: [2, 2, 1], translation: [0, 0, 0] };
+
+    test("a run at a coarse level hands intraspatial the regions in level-0 array coordinates", async () => {
         let seen: ZonalTiledOptions | undefined;
         const capture: ZonalFn = async (opts) => {
             seen = opts;
             throw new Error("captured");
         };
-        const inputs: ResolvedInputs = { regions: patches(), col: coarse([2, 2]) };
+        const inputs: ResolvedInputs = { regions: patches(), col: coarse(twice) };
         const params = ZonalStatsParamsSchema.parse({ channels: ["col"] });
         await expect(zonalStatsRun(ctx(), inputs, params, capture)).rejects.toThrow("captured");
         expect(seen?.level).toBe(1);
-        expect(seen?.regions).toEqual({
-            kind: "polygons",
-            polygons: regionPolygons(patchGeometry(), toAnalysis, [9 / 4 / 2, 9 / 4 / 2]),
-        });
+        // intraspatial places level 1 by its declared transform: the polygons are not adjusted for it
+        expect(seen?.regions).toEqual({ kind: "polygons", polygons: regionPolygons(patchGeometry(), toAnalysis) });
     });
 
     test("rasters placed differently at the level read are refused, though level 0 agrees", async () => {
-        const inputs: ResolvedInputs = { regions: patches(), col: coarse([2, 2]), acquired: coarse([2.25, 2]) };
+        // the support declares nothing, so intraspatial would place it by the sizes' ratio, 9 / 4
+        const inputs: ResolvedInputs = { regions: patches(), col: coarse(twice), acquired: coarse() };
         const params = ZonalStatsParamsSchema.parse({ channels: ["col"], support: { col: ["acquired"] } });
         await expect(zonalStatsRun(ctx(), inputs, params, cpuZonal)).rejects.toThrow(/not on the same grid/);
     });

@@ -42,7 +42,7 @@
  * |---|---|---|
  * | `zonal.run` | one per recompute | More than one per edit: something re-keyed the node. |
  * | `zonal.fetch` | `count` ≈ chunks visited × rasters, once | Each count is a tile decoded (a cache miss). A multiple of the visited chunks means passes after the first decode again: the level does not fit the tile cache. |
- * | `zonal.fetch.busy` | `totalMs` well under `zonal.run` | Wall time with any fetch in flight. `zonal.fetch.totalMs / zonal.fetch.busy.totalMs` is the mean chunks in flight; near the block size (4) means fetches are not overlapping each other or the GPU. `zonal.run − busy` is join + GPU + readback. |
+ * | `zonal.fetch.busy` | `totalMs` well under `zonal.run` | Wall time with any fetch in flight. `zonal.fetch.totalMs / zonal.fetch.busy.totalMs` is the mean fetches in flight while any is: near 1, fetches run one at a time; near the chunks a block fetches, they overlap each other. It says nothing of overlap with the GPU. `zonal.run − busy` is join + GPU + readback, if nothing overlaps it. |
  * | `zonal.block.<pass>` | — | Fetch + join + GPU of one block, per pass (`range`, `bin`, `collect`). |
  */
 import { recordBrowserTiming } from "@/utils/browserTelemetry";
@@ -70,6 +70,10 @@ const ENABLED =
     })();
 
 const stats = new Map<string, Stat>();
+/** Steps of each `beginSpatialPerf` label in flight, and since when any has been. */
+const inFlight = new Map<string, { n: number; since: number }>();
+/** Bumped by a reset: a step begun before it records nothing in the capture after. */
+let capture = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function bump(label: string, ms: number) {
@@ -105,6 +109,8 @@ function scheduleFlush() {
 if (ENABLED && typeof window !== "undefined") {
     window.__resetSpatialPerf = () => {
         stats.clear();
+        inFlight.clear();
+        capture++;
         window.__spatialPerf = {};
     };
     window.__disableSpatialPerf = () => {
@@ -158,12 +164,10 @@ export function recordSpatialLoaded(kind: "first" | "settle", ms: number, contex
     recordBrowserTiming(`mdv_spatial_${kind}_load`, { duration_ms: ms }, context);
 }
 
-const inFlight = new Map<string, { n: number; since: number }>();
-
 /**
  * Start an async step timed under `label`; call the returned function when it settles. The wall
  * time any `label` step is in flight is recorded under `<label>.busy`, so overlapping steps can be
- * told from serial ones. No-op when disabled.
+ * told from serial ones. A step that spans a reset records nothing. No-op when disabled.
  */
 export function beginSpatialPerf(label: string): () => void {
     if (!ENABLED) return () => {};
@@ -175,7 +179,9 @@ export function beginSpatialPerf(label: string): () => void {
     }
     if (f.n++ === 0) f.since = t0;
     const busy = f;
+    const begun = capture;
     return () => {
+        if (begun !== capture) return;
         const t = performance.now();
         bump(label, t - t0);
         if (--busy.n === 0) bump(`${label}.busy`, t - busy.since);

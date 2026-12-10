@@ -57,7 +57,12 @@ function samples(data: unknown): ArrayLike<number> {
  */
 export function pixelSourceRaster(
     levels: readonly PixelSourceLike[],
-    opts: { channel?: number; cache?: TileCache<Tile> } = {},
+    opts: {
+        channel?: number;
+        cache?: TileCache<Tile>;
+        /** Each level's declared placement in level 0 (`levelTransformsFromNgff`); else the dims' ratio. */
+        levelTransforms?: Multiscale["levelTransforms"];
+    } = {},
 ): TiledRaster {
     const base = levels[0];
     if (!base) throw new Error("Raster has no levels");
@@ -76,6 +81,7 @@ export function pixelSourceRaster(
         chunkShape: [tile, tile, 1],
         levelCount: levels.length,
         levelDims,
+        levelTransforms: opts.levelTransforms,
         // the analysis frame is applied by the op (to the regions), not through a placement
         placements: [
             {

@@ -23,6 +23,7 @@ import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader
 import { spatialRegionKeys } from "@/spatial_stats/regionSpatialData";
 import { outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
+import { appViewSource, usedByOtherViews } from "../pruneNodes";
 import {
     addZonalChannel,
     portName,
@@ -117,6 +118,22 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Support choices as select values: `none`, `labels:<element>`, `image:<element>`. */
 const supportValue = (s: SupportChoice) => (s.kind === "none" ? "none" : `${s.kind}:${s.element}`);
+/**
+ * Whether another view, as saved, may still use the screen node `id` (its table as a pane, or
+ * charts on it): if so, says why on `setError`, and it stays.
+ */
+async function screenKeptByOtherViews(
+    computed: ProjectComputed,
+    cm: ReturnType<typeof useChartManager>,
+    id: string,
+    setError: (e: string) => void,
+): Promise<boolean> {
+    const { used, unreadable } = await usedByOtherViews(computed, [id], appViewSource(cm));
+    if (used.length) setError("Another view, as saved, still shows the screen: remove it there first");
+    else if (unreadable) setError("Could not read every saved view to check none shows the screen, so it stays");
+    return used.length > 0 || unreadable;
+}
+
 function parseSupport(v: string): SupportChoice {
     const [kind, ...rest] = v.split(":");
     const element = rest.join(":");
@@ -187,6 +204,17 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     const add = () => {
         // checked against the store as read now, not as it was when the choices were made
         if (!rasterRegion || !ready) return;
+        // a new raster is read at the node's level: one that has no such level would fail the node
+        const short = [element, support.kind === "none" ? undefined : support.element].find(
+            (el) => el !== undefined && (rasters?.levels[el] ?? 1) <= level,
+        );
+        if (short) {
+            const n = rasters?.levels[short] ?? 1;
+            setError(
+                `${short} has ${n === 1 ? "only full resolution" : `${n} pyramid levels`}: set Resolution to ${n === 1 ? "full resolution" : `1/${2 ** (n - 1)} or finer`} before adding it`,
+            );
+            return;
+        }
         try {
             const port = addZonalChannel(runtime, patchNode, {
                 region: rasterRegion,
@@ -238,18 +266,20 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                             size="small"
                             label={`${c.port}${describeSupport(c.port)}`}
                             title={`${c.raster.element} · ${c.raster.channel}`}
-                            onDelete={() => {
+                            onDelete={async () => {
                                 try {
                                     const last = removeZonalChannel(runtime, zonal.id, c.port);
                                     if (!last) return;
                                     // the last channel takes the screen with it: as with its own remove button,
-                                    // not while the view shows the screen's table
+                                    // not while this view shows the screen's table, nor another as saved
                                     const screen = screenNodeFor(runtime, zonal.id);
                                     const screenTable = screen && outputTable(screen)?.name;
                                     if (screenTable && cm.viewData.dataSources[screenTable]) {
                                         setError(`Close the ${screenTable} pane first: the view still shows it`);
                                         return;
                                     }
+                                    if (screen && (await screenKeptByOtherViews(computed, cm, screen.id, setError)))
+                                        return;
                                     computed.removeNodes([screen?.id, zonal.id].filter((id) => id !== undefined));
                                 } catch (e) {
                                     setError(message(e));
@@ -332,7 +362,8 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                     label="Leave a patch empty when less of it is supported (%)"
                     type="number"
                     size="small"
-                    value={Math.round(zonal.minSupportFraction * 100)}
+                    // as saved, not rounded: the op compares against this exact fraction
+                    value={Number((zonal.minSupportFraction * 100).toPrecision(12))}
                     slotProps={{ htmlInput: { min: 0, max: 100 } }}
                     helperText="For channels counted only where something is non-zero: SIMBA uses 50"
                     onChange={(e) => {
@@ -542,11 +573,12 @@ const ScreenControls = observer(function ScreenControls({
                         size="small"
                         aria-label="Remove the screen"
                         title="Remove the screen and its table"
-                        onClick={() => {
+                        onClick={async () => {
                             if (table && cm.viewData.dataSources[table]) {
                                 setError(`Close the ${table} pane first: the view still shows it`);
                                 return;
                             }
+                            if (await screenKeptByOtherViews(computed, cm, existing.id, setError)) return;
                             computed.removeNodes([existing.id]);
                         }}
                     >
