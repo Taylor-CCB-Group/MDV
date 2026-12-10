@@ -24,7 +24,7 @@ function makeStore() {
 }
 
 async function run(gpu: boolean) {
-    gpuFiltering.enabled = gpu;
+    gpuFiltering.override = gpu;
     const ds = makeStore();
     const range = ds.getDimension("range_dimension");
     const poly = ds.getDimension("range_dimension");

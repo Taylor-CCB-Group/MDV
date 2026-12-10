@@ -1,5 +1,5 @@
 import Dimension from "./Dimension.js";
-import { GpuRangeFilterClient, gpuCanEvaluate, gpuFiltering } from "./gpuRangeFilter";
+import { GpuRangeFilterClient, gpuCanEvaluate, gpuFilteringEnabled } from "./gpuRangeFilter";
 import { RangeFilterClient } from "./rangeFilterClient";
 import { evaluateFilterSpec } from "./rangeFilterEval";
 
@@ -102,7 +102,7 @@ class RangeDimension extends Dimension {
             evaluateFilterSpec(spec, size, mask);
             return this.commitFilter(mask);
         }
-        if (gpuFiltering.enabled && gpuCanEvaluate(spec)) {
+        if (gpuFilteringEnabled() && gpuCanEvaluate(spec)) {
             return this.commitFilter(this._evaluateOnGpu(spec, size));
         }
         return this.commitFilter(this._evaluateOnWorker(spec, size));
@@ -115,7 +115,7 @@ class RangeDimension extends Dimension {
         return this._filterClient.evaluate(spec, size);
     }
 
-    /** Prototype GPU path (see `gpuFiltering` in gpuRangeFilter.ts); falls back to the worker. */
+    /** The GPU path (see `gpuFilteringEnabled` in gpuRangeFilter.ts); falls back to the worker. */
     async _evaluateOnGpu(spec, size) {
         this._gpuClient ??= GpuRangeFilterClient.create().catch(() => null);
         const gpu = await this._gpuClient;

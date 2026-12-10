@@ -27,7 +27,7 @@ import {
 } from "./columnMetadataUtils";
 import { getColumnByteLength, viewColumnStorage } from "./columnTypes";
 import { writeFilteredIndices } from "./filteredIndexEval";
-import { gpuFilteredIndices, gpuFiltering } from "./gpuRangeFilter";
+import { gpuFilteredIndices, gpuFiltering, gpuFilteringEnabled } from "./gpuRangeFilter";
 
 /** The code that fills a multitext row's unused slots. */
 const MULTITEXT_ABSENT = 65535;
@@ -976,7 +976,7 @@ class DataStore {
      * @returns {Promise<Uint32Array>} the indices for the filter as it is when this resolves
      */
     _requestFilteredIndices() {
-        if (gpuFiltering.enabled && this.size >= gpuFiltering.minRows) {
+        if (gpuFilteringEnabled() && this.size >= gpuFiltering.minRows) {
             const request = gpuFilteredIndices(this.filterArray)
                 .catch((e) => {
                     console.warn("GPU filtered indices failed; using the worker instead", e);

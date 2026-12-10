@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { f32AtLeast, f32AtMost, gpuCanEvaluate, gpuFiltering } from "@/datastore/gpuRangeFilter";
+import { f32AtLeast, f32AtMost, gpuCanEvaluate, gpuFiltering, gpuFilteringEnabled } from "@/datastore/gpuRangeFilter";
 import RangeDimension from "@/datastore/RangeDimension";
+import { gpuFilteringSetting } from "@/lib/browserSettings";
 import { assertConsistent, createStore, passingRows, rng, settleFilters, stubWorker } from "./dimensionHarness";
 
 describe("f32 bounds", () => {
@@ -65,11 +66,11 @@ describe("gpuFiltering without WebGPU", () => {
         workers = stubWorker({ rangeFilter: true, filteredIndex: true });
         vi.spyOn(console, "log").mockImplementation(() => {});
         RangeDimension.asyncFilterMinRows = 0;
-        Object.assign(gpuFiltering, { enabled: true, minRows: 0 });
+        Object.assign(gpuFiltering, { override: true, minRows: 0 });
     });
     afterEach(() => {
         RangeDimension.asyncFilterMinRows = restore.asyncMinRows;
-        Object.assign(gpuFiltering, { enabled: restore.enabled, minRows: restore.minRows });
+        Object.assign(gpuFiltering, { override: restore.override, minRows: restore.minRows });
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
@@ -87,5 +88,33 @@ describe("gpuFiltering without WebGPU", () => {
         await vi.waitFor(() => expect(worker.queue.length).toBe(1));
         worker.runNext();
         expect(Array.from(await indices)).toEqual([2, 3, 4]);
+    });
+});
+
+describe("gpuFilteringEnabled", () => {
+    // fresh modules: an earlier test may have found no device, which is remembered per module
+    const load = async () => {
+        vi.resetModules();
+        const { gpuFilteringEnabled } = await import("@/datastore/gpuRangeFilter");
+        const { gpuFilteringSetting } = await import("@/lib/browserSettings");
+        return { gpuFilteringEnabled, gpuFilteringSetting };
+    };
+    afterEach(() => {
+        Reflect.deleteProperty(navigator, "gpu");
+    });
+
+    test("is on by default where WebGPU exists, and follows the setting", async () => {
+        const { gpuFilteringEnabled, gpuFilteringSetting } = await load();
+        expect(gpuFilteringSetting.defaultValue).toBe("gpu");
+        Object.defineProperty(navigator, "gpu", { value: {}, configurable: true });
+        expect(gpuFilteringEnabled()).toBe(true);
+        gpuFilteringSetting.set("workers");
+        expect(gpuFilteringEnabled()).toBe(false);
+    });
+
+    test("is off without WebGPU, whatever the setting", async () => {
+        const { gpuFilteringEnabled, gpuFilteringSetting } = await load();
+        gpuFilteringSetting.set("gpu");
+        expect(gpuFilteringEnabled()).toBe(false);
     });
 });

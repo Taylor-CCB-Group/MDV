@@ -1,11 +1,11 @@
 import { streamCompactGpu } from "intraspatial/gpu/scan/streamCompact";
+import { gpuFilteringSetting } from "@/lib/browserSettings";
 import type { FilterSpec, NumericArray, PolyFilterSpec, ScreenPolyFilterSpec } from "./rangeFilterEval";
 
 /**
- * PROTOTYPE: evaluates RangeDimension filter specs with WebGPU compute, as a sibling of
- * `RangeFilterClient` (same `evaluate(spec, size)` contract, latest-wins). It exists to measure
- * whether GPU evaluation is worth wiring in; see `bench/gpu-filter/`. Not used by the app unless
- * `RangeDimension.gpuFilter` is set.
+ * Evaluates RangeDimension filter specs with WebGPU compute, as a sibling of `RangeFilterClient`
+ * (same `evaluate(spec, size)` contract, latest-wins). Used when {@link gpuFilteringEnabled};
+ * timings are in `bench/gpu-filter/`.
  *
  * Phase-1 shape: columns are uploaded once and stay resident (keyed by the typed array), each
  * request runs one kernel that writes a byte-per-row mask (four rows per u32 word, so the
@@ -25,12 +25,25 @@ import type { FilterSpec, NumericArray, PolyFilterSpec, ScreenPolyFilterSpec } f
  */
 
 /**
- * PROTOTYPE switch, off by default. When on, `RangeDimension` evaluates filters at or above its
- * async thresholds with {@link GpuRangeFilterClient}, and `DataStore.getFilteredIndices` lists
- * passing rows with intraspatial's GPU stream compaction from `minRows` rows. Both fall back to
- * their workers without WebGPU.
+ * GPU filtering, chosen by the "Filtering" browser setting (on by default). When on,
+ * `RangeDimension` evaluates filters at or above its async thresholds with
+ * {@link GpuRangeFilterClient}, and `DataStore.getFilteredIndices` lists passing rows with
+ * intraspatial's GPU stream compaction from `minRows` rows. Both fall back to their workers.
+ *
+ * `override` (tests, benchmarks) forces it on or off regardless of the setting and of WebGPU
+ * being present.
  */
-export const gpuFiltering = { enabled: false, minRows: 100_000 };
+export const gpuFiltering = { minRows: 100_000, override: null as boolean | null };
+
+/** Set once no WebGPU device could be had, so later requests go straight to the workers. */
+let deviceUnavailable = false;
+
+/** Whether filters should try the GPU path; false without WebGPU, so there is no extra async hop. */
+export function gpuFilteringEnabled(): boolean {
+    if (gpuFiltering.override !== null) return gpuFiltering.override;
+    if (deviceUnavailable || typeof navigator === "undefined" || !navigator.gpu) return false;
+    return gpuFilteringSetting.get() === "gpu";
+}
 
 /**
  * The ascending indices of rows whose `filterArray` byte is 0 (DataStore's "passes every filter"),
@@ -188,7 +201,16 @@ export function getFilterDevice(): Promise<GPUDevice | null> {
                 maxBufferSize: adapter.limits.maxBufferSize,
             },
         });
-    })().catch(() => null);
+    })()
+        .catch(() => null)
+        .then((device) => {
+            if (!device) deviceUnavailable = true;
+            // a lost device (driver reset, sleep) is not recovered: later requests use the workers
+            device?.lost.then(() => {
+                deviceUnavailable = true;
+            });
+            return device;
+        });
     return devicePromise;
 }
 

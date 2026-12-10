@@ -2,8 +2,9 @@
 
 The kernels live in MDV (`src/datastore/gpuRangeFilter.ts`): they encode MDV's filter specs and
 mask layout. intraspatial supplies only the general GPU primitive, stream compaction
-(`intraspatial/gpu/scan/streamCompact`), run on MDV's device. Everything is behind
-`gpuFiltering.enabled` (off by default).
+(`intraspatial/gpu/scan/streamCompact`), run on MDV's device. The app uses it when the
+"Filtering" browser setting (Debug and diagnostics › Technical settings) is "GPU", the default, and
+WebGPU is available; the benchmark pages force it with `gpuFiltering.override`.
 
 Compares `RangeDimension`'s filter specs (`range`, `square`, `poly`, `screenPoly`) evaluated:
 
@@ -95,4 +96,3 @@ pipelines compile then.
   can't be handed to deck without a readback. luma 10's device attach is the likely route.
 - Keeping the store filter state on the GPU, so the commit and the filterArray copy for
   compaction go away. Only worth it at 10M+ rows, judging by the step-commit numbers.
-- The flag has not been tried with real charts in the app.
