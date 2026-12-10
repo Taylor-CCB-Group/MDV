@@ -9,13 +9,13 @@ from pathlib import Path
 
 # Add mdvtools to the path when running from a repository checkout
 import sys
-sys.path.insert(0, str(Path(__file__).parents[2]))
+sys.path.insert(0, str(Path(__file__).parents[1] / "python"))
 
 from mdvtools import MDVProject
 
-# The script expects the 3 CSV files listed below in the repository-level examples/data
-# folder. They are not in the repository; add them there first, or the script skips them.
-data_dir = Path(__file__).parents[3] / "examples" / "data"
+# The script expects the 3 CSV files listed below in the examples/data folder next to it.
+# They are not in the repository; add them there first, or the script skips them.
+data_dir = Path(__file__).parent / "data"
 
 print("="*70)
 print("LOADING NETWORK EXAMPLE DATA")

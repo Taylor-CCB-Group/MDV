@@ -424,7 +424,7 @@ setup_ligand_network(
 
 ## Need More Help?
 
-- **Full Example**: See `/app/python/mdvtools/examples/ligand_network_example.py`
+- **Full Example**: See `/app/examples/ligand_network_example.py`
 - **Source Code**: `/app/src/charts/CellNetworkChart.js`
 - **Python API**: `/app/python/mdvtools/network_helpers.py`
 - **MDV Docs**: See main MDV documentation

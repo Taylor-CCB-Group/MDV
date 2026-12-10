@@ -319,7 +319,7 @@ See `/app/examples/data/` for ready-to-use examples:
 
 Load with:
 ```bash
-python /app/python/mdvtools/examples/load_network_examples.py
+python /app/examples/load_network_examples.py
 ```
 
 ---
@@ -362,7 +362,7 @@ python /app/python/mdvtools/examples/load_network_examples.py
 ## Files
 
 - **Chart**: `/app/src/charts/FlexibleNetworkChart.js`
-- **Example Script**: `/app/python/mdvtools/examples/load_network_examples.py`
+- **Example Script**: `/app/examples/load_network_examples.py`
 - **Example Data**: `/app/examples/data/*network*.csv`
 - **This Guide**: `docs/network-graph.md`
 
