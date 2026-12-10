@@ -8,6 +8,14 @@
     flex: 1;
     min-height: 0;
 }
+/* PROTOTYPE (graph view, #784): holds the canvas and the graph panel laid over its bottom */
+.workspace-canvas-stack {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+}
 .workspace-canvas {
     position: relative;
     flex: 1;

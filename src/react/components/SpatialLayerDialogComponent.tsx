@@ -11,6 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import AddIcon from "@mui/icons-material/Add";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
@@ -26,6 +27,7 @@ import {
     Checkbox,
     Collapse,
     Divider,
+    Button,
     IconButton,
     ListSubheader,
     Menu,
@@ -275,9 +277,11 @@ const LayerDetails = observer(function LayerDetails({ entryId }: { entryId: stri
                 <>
                     {/* PROTOTYPE (graph view, #784): remove with src/react/prototypes/graphView */}
                     {(window as any).__mdvGraphViewPrototype && (
-                        <button
-                            type="button"
-                            style={{ justifySelf: "start", marginBottom: 8 }}
+                        <Button
+                            variant="outlined"
+                            size="small"
+                            startIcon={<AccountTreeIcon />}
+                            sx={{ justifySelf: "start", mb: 1 }}
                             onClick={() =>
                                 window.dispatchEvent(
                                     new CustomEvent("mdv-prototype:show-in-graph", {
@@ -286,8 +290,8 @@ const LayerDetails = observer(function LayerDetails({ entryId }: { entryId: stri
                                 )
                             }
                         >
-                            Show in graph
-                        </button>
+                            Show in computed graph
+                        </Button>
                     )}
                     <ComputedLayerPanel entryId={entryId} nodeId={nodeId} />
                 </>
@@ -602,6 +606,26 @@ const LayerTreeRow = observer(function LayerTreeRow({
                 </Typography>
             )}
             {table && <ElementTableIcon summary={table} />}
+            {/* PROTOTYPE (graph view, #784): remove with src/react/prototypes/graphView */}
+            {(window as any).__mdvGraphViewPrototype && table?.status === "computed" && (
+                <IconButton
+                    size="small"
+                    color="primary"
+                    sx={{ flexShrink: 0 }}
+                    aria-label={`Show ${name} in the computed graph`}
+                    title="Show in the computed graph"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        window.dispatchEvent(
+                            new CustomEvent("mdv-prototype:show-in-graph", {
+                                detail: { itemId: `node:${table.nodeId}` },
+                            }),
+                        );
+                    }}
+                >
+                    <AccountTreeIcon fontSize="small" />
+                </IconButton>
+            )}
             {gridded?.entryId === entryId && <GridByIcon gridded={gridded} />}
             {gridded && hiddenGridLayer && (
                 <GridByIcon

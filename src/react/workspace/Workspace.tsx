@@ -26,6 +26,7 @@ import {
     SunIcon,
     Trash2Icon,
     UploadIcon,
+    WorkflowIcon,
 } from "lucide-react";
 import {
     lazy,
@@ -57,6 +58,10 @@ import type { WorkspaceRuntime } from "./types";
 import { useFullscreen } from "./useFullscreen";
 import { type LayoutMode, WorkspaceSession } from "./WorkspaceSession";
 import "./workspace.css";
+
+// PROTOTYPE (graph view, #784): dev builds only, remove with src/react/prototypes/graphView
+const WorkspaceGraphPanel = lazy(() => import("@/react/prototypes/graphView/WorkspaceGraphPanel"));
+const graphViewPrototype = () => !import.meta.env.PROD && !!(window as any).__mdvGraphViewPrototype;
 
 /** At least this wide, the grid keeps its 12 columns beside the inspector; below, the inspector lies over it. */
 const INSPECTOR_DOCKS = "(min-width: 1360px)";
@@ -426,6 +431,16 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         run: () => runtime.resetFilters(),
                     },
                     { label: "Data sources", icon: DatabaseIcon, run: () => openInspector("data") },
+                    // PROTOTYPE (graph view, #784)
+                    ...(graphViewPrototype()
+                        ? [
+                              {
+                                  label: "Computed graph",
+                                  icon: WorkflowIcon,
+                                  run: () => window.dispatchEvent(new CustomEvent("mdv-prototype:open-graph")),
+                              },
+                          ]
+                        : []),
                 ],
             ],
         },
@@ -507,6 +522,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             />
             <div className="workspace-main">
                 <ToolRail chart={selectedChart} runtime={runtime} />
+                {/* PROTOTYPE (graph view, #784): the canvas and the graph panel over its bottom */}
+                <div className="workspace-canvas-stack">
                 <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
                     {snapshot.status === "failed" ? (
                         <div className="workspace-loading" role="alert">
@@ -568,6 +585,12 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         />
                     )}
                 </main>
+                {graphViewPrototype() && (
+                    <Suspense fallback={null}>
+                        <WorkspaceGraphPanel />
+                    </Suspense>
+                )}
+                </div>
                 {inspectorOpen && (
                     <Inspector
                         runtime={runtime}

@@ -52,38 +52,57 @@
 .gv-card-table { border-left-color: var(--gv-table) !important; }
 .gv-card-chart { border-left-color: var(--gv-chart) !important; }
 
-/* ---------- A: pane ---------- */
+/* ---------- A: bottom panel ---------- */
 .gv-a-tab {
-    position: absolute; top: 6px; right: 12px; z-index: 2;
-    border: 1px solid var(--gv-line); background: var(--gv-bg); border-radius: 6px; padding: 6px 12px;
-    font-weight: 600; cursor: pointer; box-shadow: 0 1px 3px #0002;
+    position: absolute; left: 12px; bottom: 0; z-index: 2; display: inline-flex; gap: 6px; align-items: center;
+    border: 1px solid var(--gv-line); border-bottom: 0; background: var(--gv-bg); color: var(--gv-text);
+    border-radius: 8px 8px 0 0; padding: 6px 12px; font: inherit; font-weight: 600; cursor: pointer; box-shadow: 0 -1px 4px #0002;
 }
-.gv-a { position: absolute; inset: 0; background: var(--gv-panel); display: flex; flex-direction: column; }
-.gv-a-head { display: flex; align-items: center; gap: 16px; padding: 6px 12px; border-bottom: 1px solid var(--gv-line); background: var(--gv-bg); flex-wrap: wrap; }
-.gv-a-tabs { display: flex; gap: 2px; }
-.gv-a-viewtab { border: 1px solid var(--gv-line); background: #f4f4f5; padding: 5px 12px; border-radius: 6px 6px 0 0; cursor: pointer; font: inherit; }
-.gv-a-viewtab.gv-on { background: var(--gv-bg); font-weight: 600; border-bottom-color: var(--gv-bg); }
+.gv-a-tab:hover { color: var(--gv-accent); }
+.gv-a {
+    position: absolute; left: 0; right: 0; bottom: 0; background: var(--gv-panel); display: flex; flex-direction: column;
+    border-top: 1px solid var(--gv-line); box-shadow: 0 -6px 20px #0002;
+}
+.gv-a.gv-max { top: 0; }
+.gv-a-grip { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; z-index: 3; }
+.gv-a-grip::after { content: ""; position: absolute; left: 50%; top: 6px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--gv-line); }
+.gv-a-head { display: flex; align-items: center; gap: 14px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--gv-line); background: var(--gv-bg); flex-wrap: wrap; }
+.gv-a-title { display: inline-flex; align-items: center; gap: 6px; }
 .gv-legend { margin-left: auto; font-size: 11.5px; color: var(--gv-muted); display: flex; gap: 6px; align-items: center; }
 .gv-legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid; }
 .gv-l-edge { color: #71717a; } .gv-l-writes { color: var(--gv-table); }
 .gv-l-byName { color: #a1a1aa; border-top-style: dashed !important; } .gv-l-draws { color: var(--gv-chart); }
 .gv-a-body { flex: 1; display: flex; min-height: 0; }
-.gv-a-board { position: relative; flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 56px; padding: 16px 24px 80px; align-items: start; }
+.gv-a-board { position: relative; flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 48px; padding: 10px 20px 24px; align-items: start; }
 .gv-a-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .gv-e path { fill: none; stroke: #71717a; stroke-width: 1.5; }
 .gv-e text { font-size: 10px; fill: var(--gv-muted); text-anchor: middle; paint-order: stroke; stroke: var(--gv-panel); stroke-width: 3px; }
 .gv-e-writes path { stroke: var(--gv-table); stroke-width: 2; }
 .gv-e-byName path { stroke: #a1a1aa; stroke-dasharray: 4 3; }
 .gv-e-draws path { stroke: var(--gv-chart); }
-.gv-a-col { display: grid; gap: 14px; position: relative; z-index: 1; }
+.gv-a-col { display: grid; gap: 10px; position: relative; z-index: 1; }
 .gv-card {
     text-align: left; font: inherit; color: inherit; cursor: pointer;
-    background: var(--gv-bg); border: 1px solid var(--gv-line); border-left: 4px solid; border-radius: 8px; padding: 8px 10px;
+    background: var(--gv-bg); border: 1px solid var(--gv-line); border-left: 4px solid; border-radius: 8px; padding: 6px 9px;
     display: grid; gap: 1px; box-shadow: 0 1px 2px #0001;
 }
 .gv-card:hover { border-color: #a1a1aa; }
 .gv-card.gv-sel { outline: 2px solid var(--gv-accent); outline-offset: 1px; }
-.gv-a-insp { width: 380px; flex: none; border-left: 1px solid var(--gv-line); background: var(--gv-bg); overflow: auto; padding: 12px 14px 80px; }
+.gv-a-insp { width: 380px; flex: none; border-left: 1px solid var(--gv-line); background: var(--gv-bg); overflow: auto; padding: 10px 14px 24px; }
+
+/* in the v2 workspace: its tokens, light and dark */
+.lab-root .gv-root {
+    --gv-bg: var(--lab-surface);
+    --gv-panel: var(--lab-canvas);
+    --gv-line: var(--lab-border-strong);
+    --gv-text: var(--lab-fg);
+    --gv-muted: var(--lab-muted);
+    --gv-accent: var(--lab-accent);
+    font-family: inherit;
+}
+.lab-root .gv-port { background: var(--lab-accent-soft); }
+.lab-root .gv-inspector section { border-top-color: var(--lab-border); }
+.lab-root .gv-explain { color: var(--lab-fg); }
 
 /* ---------- B: side panel ---------- */
 .gv-b-tab {

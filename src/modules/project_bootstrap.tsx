@@ -318,9 +318,13 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                 // PROTOTYPE (graph view, #784): dev builds only, remove with src/react/prototypes/graphView
                 const graphViewVariant = new URLSearchParams(window.location.search).get("graphView");
                 if (!import.meta.env.PROD && graphViewVariant) {
-                    void import("@/react/prototypes/graphView").then(({ startGraphView, isGraphViewVariant }) => {
-                        if (isGraphViewVariant(graphViewVariant)) startGraphView(chartManager, graphViewVariant);
-                    });
+                    // the v2 workspace mounts the bottom panel itself; the legacy UI gets the overlay
+                    (window as any).__mdvGraphViewPrototype = true;
+                    if (!workspaceModule) {
+                        void import("@/react/prototypes/graphView").then(({ startGraphView, isGraphViewVariant }) => {
+                            if (isGraphViewVariant(graphViewVariant)) startGraphView(chartManager, graphViewVariant);
+                        });
+                    }
                 }
                 setInitialised(true);
             })

@@ -17,12 +17,13 @@ export function startGraphView(cm: ChartManager, variant: Variant) {
         // a sibling over the content area: the content area itself is cleared on view changes
         const host = document.createElement("div");
         cm.containerDiv.style.position = "relative";
+        // fixed to the window: the content area can be taller than it, which would put the panel off screen
         Object.assign(host.style, {
-            position: "absolute",
+            position: "fixed",
             left: "0",
             right: "0",
             bottom: "0",
-            top: `${cm.contentDiv.offsetTop}px`,
+            top: `${Math.max(0, cm.contentDiv.getBoundingClientRect().top)}px`,
             pointerEvents: "none",
             zIndex: "20",
         });
