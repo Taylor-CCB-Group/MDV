@@ -4,21 +4,20 @@ import { playwrightSpawnEnv } from "../../scripts/playwright/playwright-env.mjs"
 
 describe("Playwright runner argument and environment helpers", () => {
     test("normalizeRunnerArgs strips leading literal `--` forwarded by pnpm run", () => {
-        expect(
-            normalizeRunnerArgs(["--", "tests_playwright/project/views/view_management.spec.ts", "--reporter=list"]),
-        ).toEqual(["tests_playwright/project/views/view_management.spec.ts", "--reporter=list"]);
+        expect(normalizeRunnerArgs(["--", "e2e/project/views/view_management.spec.ts", "--reporter=list"])).toEqual([
+            "e2e/project/views/view_management.spec.ts",
+            "--reporter=list",
+        ]);
         expect(normalizeRunnerArgs(["--", "--", "--ui"])).toEqual(["--ui"]);
-        expect(normalizeRunnerArgs(["tests_playwright/project/", "--project=chromium"])).toEqual([
-            "tests_playwright/project/",
+        expect(normalizeRunnerArgs(["e2e/project/", "--project=chromium"])).toEqual([
+            "e2e/project/",
             "--project=chromium",
         ]);
     });
 
     test("hasPositionalArgs ignores flag values and detects spec paths", () => {
         expect(hasPositionalArgs(["--project", "chromium", "--reporter", "list"])).toBe(false);
-        expect(
-            hasPositionalArgs(["--project=chromium", "tests_playwright/project/views/view_management.spec.ts"]),
-        ).toBe(true);
+        expect(hasPositionalArgs(["--project=chromium", "e2e/project/views/view_management.spec.ts"])).toBe(true);
     });
 
     test("hasFlag detects exact flags and --flag=value syntax", () => {

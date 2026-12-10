@@ -5,13 +5,13 @@ main fixtures work.
 
 ## Test Areas
 
-- `tests_playwright/catalog/`
+- `e2e/catalog/`
   - browser-only tests
   - route mocks
   - no real backend project lifecycle
-- `tests_playwright/project/`
+- `e2e/project/`
   - real backend-backed tests
-  - use `tests_playwright/utils/projectFixtures`
+  - use `e2e/utils/projectFixtures`
   - create and clean up real temporary projects
 
 ## Main Modules
@@ -34,19 +34,19 @@ Optional browser exploration/debugging tool:
 
 Fixture layer:
 
-- `tests_playwright/utils/projectFixtures/core.ts`
-- `tests_playwright/utils/projectFixtures/syntheticAnndata.ts`
-- `tests_playwright/utils/projectFixtures/syntheticSpatial.ts`
-- `tests_playwright/utils/projectFixtures/importZip.ts`
-- `tests_playwright/utils/projectFixtures/index.ts`
+- `e2e/utils/projectFixtures/core.ts`
+- `e2e/utils/projectFixtures/syntheticAnndata.ts`
+- `e2e/utils/projectFixtures/syntheticSpatial.ts`
+- `e2e/utils/projectFixtures/importZip.ts`
+- `e2e/utils/projectFixtures/index.ts`
 
 UI helper layer:
 
-- `tests_playwright/utils/helpers.ts`
+- `e2e/utils/helpers.ts`
 
 ## Fixture Hierarchy
 
-Use `tests_playwright/utils/projectFixtures`.
+Use `e2e/utils/projectFixtures`.
 
 - `syntheticAnndata`
   - default backend-backed project fixture
@@ -102,5 +102,5 @@ Use it only when all of these are true:
 
 Current shared-project example:
 
-- `tests_playwright/project/charts/chart_creation.spec.ts`
+- `e2e/project/charts/chart_creation.spec.ts`
 

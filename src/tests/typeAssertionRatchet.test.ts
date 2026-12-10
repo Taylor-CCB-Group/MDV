@@ -4,7 +4,7 @@ import * as ts from "typescript";
 import { expect, test } from "vitest";
 
 const REPO_ROOT = process.cwd();
-const ROOTS = ["src", "tests_playwright"];
+const ROOTS = ["src", "e2e"];
 const BASELINE_PATH = path.join(REPO_ROOT, "src/tests/typeAssertionBaseline.json");
 const UPDATE_COMMAND = "UPDATE_CAST_BASELINE=1 pnpm exec vitest run src/tests/typeAssertionRatchet.test.ts";
 

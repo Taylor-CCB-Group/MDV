@@ -977,7 +977,7 @@ export const GeneInfoSchema = BaseConfigSchema.extend({
 );
 
 // Register all chart-specific schemas with the registry, under the chart type (a key of
-// `BaseChart.types`) whose configs they describe; `chartConfigSchema.spec.ts` checks they agree.
+// `BaseChart.types`) whose configs they describe; `chartConfigSchema.test.ts` checks they agree.
 // This establishes the pattern for future co-location of schemas with chart implementations
 registerChartConfigSchema("wgl_scatter_plot", ScatterPlotConfigSchema, { version: "1" });
 registerChartConfigSchema("bar_chart", BarChartConfigSchema, { version: "1" });

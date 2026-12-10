@@ -43,7 +43,7 @@ and artifacts on failure.
 - Prioritize high-value project flows: chart creation, views, column/table actions, persistence
   after reload.
 - Keep catalog tests for route-mocked UI that does not need a real project lifecycle.
-- One spec per feature area under `tests_playwright/project/<area>/`, starting from
+- One spec per feature area under `e2e/project/<area>/`, starting from
   `_template.spec.ts`.
 - Use `createTemporaryProjectViaSyntheticAnndata` by default; shared-project suites only for
   serial read-mostly cases (see `architecture.md`).

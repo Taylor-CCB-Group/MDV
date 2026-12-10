@@ -82,7 +82,7 @@ CLAUDE.md
 
 
 # Generated test data
-tests_playwright/test-data/temp/
+e2e/test-data/temp/
 
 # Generated schema outputs (JSON & Python)
 /schemas/chart-config-schema.json

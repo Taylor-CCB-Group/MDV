@@ -83,8 +83,8 @@ human workflow: generate under `~/mdv`, hit `GET /rescan_projects`, then select 
 new project id from `GET /projects`.
 
 Use `createTemporaryProjectViaSyntheticSpatial` from
-`tests_playwright/utils/projectFixtures/syntheticSpatial.ts` (also re-exported from
-`tests_playwright/utils/projectFixtures`) instead of duplicating that orchestration in each spec. Default folder names include
+`e2e/utils/projectFixtures/syntheticSpatial.ts` (also re-exported from
+`e2e/utils/projectFixtures`) instead of duplicating that orchestration in each spec. Default folder names include
 the `synth-spatial--playwright-rescan--...` prefix so they are easy to match in SQL
 filters.
 

@@ -1,5 +1,5 @@
 {
-    "_generated_from": "src/datastore/columnTypes.ts; regenerate with `pnpm vitest -u src/tests/datastore/columnTypes.spec.ts`",
+    "_generated_from": "src/datastore/columnTypes.ts; regenerate with `pnpm vitest -u src/tests/datastore/columnTypes.test.ts`",
     "storedTypes": [
         "bool",
         "int8",

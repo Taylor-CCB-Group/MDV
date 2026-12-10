@@ -164,6 +164,8 @@ exclude = [
     "manual_tests",
     "mdvtools/auth",
     "mdvtools/dbutils",
+    "mdvtools/tests/auth",
+    "mdvtools/tests/dbutils",
     "mdvtools/test_projects",
 ]
 typeCheckingMode = "standard"
@@ -175,7 +177,7 @@ markers = [
     "integration: marks tests as integration tests"
 ]
 
-testpaths = ["mdvtools/tests", "mdvtools/dbutils/tests", "mdvtools/auth/tests"]
+testpaths = ["mdvtools/tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]

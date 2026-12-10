@@ -113,7 +113,7 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
     });
 
     test("Playwright specs never import removed legacy testUtils/tempProject and clean up temp projects in finally", () => {
-        const pwFiles = walkFiles(path.join(REPO_ROOT, "tests_playwright"), (f) => f.endsWith(".ts"));
+        const pwFiles = walkFiles(path.join(REPO_ROOT, "e2e"), (f) => f.endsWith(".ts"));
         expect(pwFiles.length).toBeGreaterThan(0);
 
         for (const file of pwFiles) {
@@ -122,7 +122,7 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
             expect(code, `${rel} must not import legacy testUtils`).not.toMatch(/from\s+["'][^"']*testUtils/);
             expect(code, `${rel} must not import deprecated tempProject`).not.toMatch(/from\s+["'][^"']*tempProject/);
 
-            if (rel.startsWith(`tests_playwright${path.sep}project${path.sep}`) && rel.endsWith(".spec.ts")) {
+            if (rel.startsWith(`e2e${path.sep}project${path.sep}`) && rel.endsWith(".spec.ts")) {
                 const created = code.match(/\bcreateTemporaryProject\w*\s*\(/g)?.length ?? 0;
                 const cleaned = [...code.matchAll(/\bfinally\s*\{/g)].filter((m) => {
                     let depth = 0;
@@ -146,20 +146,20 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
         // Legacy ratchet caps (discovered during ablation eval: 8/9 replicates copied `as any` and
         // 2/9 copied `setAttribute` from existing specs). New specs must stay at 0; legacy caps only shrink.
         const legacyAsAnyCap: Record<string, number> = {
-            "tests_playwright/project/charts/chart_creation_single.spec.ts": 1,
-            "tests_playwright/project/charts/color_legend_categorical.spec.ts": 1,
-            "tests_playwright/project/charts/color_legend_continuous.spec.ts": 1,
-            "tests_playwright/project/charts/density_grid_selection.spec.ts": 6,
-            "tests_playwright/project/charts/scatter_selection_tools.spec.ts": 12,
-            "tests_playwright/project/table_react/rename_table_column.spec.ts": 6,
-            "tests_playwright/project/table_react/soft_delete_column.spec.ts": 14,
+            "e2e/project/charts/chart_creation_single.spec.ts": 1,
+            "e2e/project/charts/color_legend_categorical.spec.ts": 1,
+            "e2e/project/charts/color_legend_continuous.spec.ts": 1,
+            "e2e/project/charts/density_grid_selection.spec.ts": 6,
+            "e2e/project/charts/scatter_selection_tools.spec.ts": 12,
+            "e2e/project/table_react/rename_table_column.spec.ts": 6,
+            "e2e/project/table_react/soft_delete_column.spec.ts": 14,
         };
         const legacySetAttributeAllowlist = new Set([
-            "tests_playwright/project/charts/density_grid_selection.spec.ts",
-            "tests_playwright/project/charts/scatter_selection_tools.spec.ts",
+            "e2e/project/charts/density_grid_selection.spec.ts",
+            "e2e/project/charts/scatter_selection_tools.spec.ts",
         ]);
 
-        const specFiles = walkFiles(path.join(REPO_ROOT, "tests_playwright/project"), (f) => f.endsWith(".spec.ts"));
+        const specFiles = walkFiles(path.join(REPO_ROOT, "e2e/project"), (f) => f.endsWith(".spec.ts"));
         expect(specFiles.length).toBeGreaterThan(0);
 
         for (const file of specFiles) {

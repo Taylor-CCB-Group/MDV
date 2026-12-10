@@ -6,10 +6,7 @@ import { hasFlag, hasPositionalArgs, normalizeRunnerArgs } from "./arg-utils.mjs
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../..");
 const args = normalizeRunnerArgs(process.argv.slice(2));
-const DEFAULT_DEV_CATALOG_SPECS = [
-    "tests_playwright/catalog/create_project.spec.ts",
-    "tests_playwright/catalog/import_project.spec.ts",
-];
+const DEFAULT_DEV_CATALOG_SPECS = ["e2e/catalog/create_project.spec.ts", "e2e/catalog/import_project.spec.ts"];
 
 async function run(command, commandArgs) {
     await new Promise((resolve, reject) => {

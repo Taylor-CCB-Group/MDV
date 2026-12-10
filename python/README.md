@@ -230,10 +230,10 @@ To run the auth-only test suite:
 make test-auth
 ```
 
-To run all core tests including performance tests:
+To run every test, including performance tests (an empty `-m` overrides the `-m "not performance"` in `addopts`):
 
 ```bash
-uv run -- pytest mdvtools/tests
+uv run -- pytest mdvtools/tests -m ""
 ```
 
 Auth, backend and genomics tests depend on optional extras that are not installed by `pnpm run python:setup`; without them those tests are skipped or fail to import.

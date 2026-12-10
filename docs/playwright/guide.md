@@ -58,7 +58,7 @@ TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project
 Single spec:
 
 ```bash
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project tests_playwright/project/charts/chart_creation.spec.ts --project=chromium --reporter=list
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project e2e/project/charts/chart_creation.spec.ts --project=chromium --reporter=list
 ```
 
 ### Catalog tests (browser-only, no backend lifecycle)
@@ -102,10 +102,10 @@ PLAYWRIGHT_HTML_OPEN=never TEST_BASE_URL=http://localhost:5055 pnpm run playwrig
 
 ## Writing a new test
 
-1. Copy `tests_playwright/project/_template.spec.ts` to `tests_playwright/project/<area>/<name>.spec.ts`.
+1. Copy `e2e/project/_template.spec.ts` to `e2e/project/<area>/<name>.spec.ts`.
 2. Use `createTemporaryProjectViaSyntheticAnndata`.
 3. Wrap the test body in `try / finally { await handle.cleanup() }`.
-4. Use helpers from `tests_playwright/utils/helpers.ts` for common UI actions.
+4. Use helpers from `e2e/utils/helpers.ts` for common UI actions.
 5. Run with `pnpm run playwright:test-project <file> --project=chromium --reporter=list`.
 
 For multiple related read-mostly tests sharing one project, see `chart_creation.spec.ts`
@@ -147,7 +147,7 @@ directly into tests — different syntax, no fixture system.
 Run with `--debug=cli` to pause the test and get a session name:
 
 ```bash
-PLAYWRIGHT_HTML_OPEN=never pnpm run playwright:test-project tests_playwright/project/charts/chart_creation.spec.ts --project=chromium --reporter=list -- --debug=cli
+PLAYWRIGHT_HTML_OPEN=never pnpm run playwright:test-project e2e/project/charts/chart_creation.spec.ts --project=chromium --reporter=list -- --debug=cli
 ```
 
 Wait for `Debugging Instructions` and a session name (e.g. `tw-abcdef`), then attach in a

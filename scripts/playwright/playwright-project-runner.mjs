@@ -27,7 +27,7 @@ async function run(command, commandArgs) {
 
 const forwardedArgs = [...args];
 if (!hasPositionalArgs(args)) {
-    forwardedArgs.unshift("tests_playwright/project/");
+    forwardedArgs.unshift("e2e/project/");
 }
 if (!hasFlag(args, "--project")) {
     forwardedArgs.push("--project=chromium");
