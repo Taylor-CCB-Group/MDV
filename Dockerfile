@@ -1,10 +1,4 @@
-# Build the frontend with pnpm
-# warning - we had an obscure package-manager error with cross-env not found, and it seems like using an earlier nodejs version fixed it
-# for some reason node_modules/.bin wasn't populated after initial install - but manually running it in the container worked
-# not sure if there's a way of pinning a more specific build of the base image. May want to see if we can reproduce this issue outside of docker.
-# revisiting in 2026: node20 is reaching EOL, and we had an "EBADENGINE Unsupported engine" warning related to "vite-plugin-glsl" during install
-# changing to node22 again.
-FROM nikolaik/python-nodejs:python3.12-nodejs22 AS frontend-builder
+FROM nikolaik/python-nodejs:python3.12-nodejs22 AS app
 
 # ARG and ENV for build information, to be passed in from the CI pipeline
 ARG GIT_COMMIT_DATE="unknown"
@@ -14,15 +8,6 @@ ARG GIT_LAST_COMMIT_MESSAGE="unknown"
 ARG BUILD_DATE="unknown"
 ARG GIT_DIRTY="false"
 
-# Debug output to verify build args
-RUN echo "Build args received:" && \
-    echo "GIT_COMMIT_DATE: $GIT_COMMIT_DATE" && \
-    echo "GIT_BRANCH_NAME: $GIT_BRANCH_NAME" && \
-    echo "GIT_COMMIT_HASH: $GIT_COMMIT_HASH" && \
-    echo "GIT_LAST_COMMIT_MESSAGE: $GIT_LAST_COMMIT_MESSAGE" && \
-    echo "BUILD_DATE: $BUILD_DATE" && \
-    echo "GIT_DIRTY: $GIT_DIRTY"
-
 ENV VITE_GIT_COMMIT_DATE=$GIT_COMMIT_DATE
 ENV VITE_GIT_BRANCH_NAME="$GIT_BRANCH_NAME"
 ENV VITE_GIT_COMMIT_HASH=$GIT_COMMIT_HASH
@@ -30,21 +15,12 @@ ENV VITE_GIT_LAST_COMMIT_MESSAGE="$GIT_LAST_COMMIT_MESSAGE"
 ENV VITE_BUILD_DATE=$BUILD_DATE
 ENV VITE_GIT_DIRTY=$GIT_DIRTY
 
-# Debug output to verify environment variables
-RUN echo "Environment variables set:" && \
-    echo "VITE_GIT_COMMIT_DATE: $VITE_GIT_COMMIT_DATE" && \
-    echo "VITE_GIT_BRANCH_NAME: $VITE_GIT_BRANCH_NAME" && \
-    echo "VITE_GIT_COMMIT_HASH: $VITE_GIT_COMMIT_HASH" && \
-    echo "VITE_GIT_LAST_COMMIT_MESSAGE: $VITE_GIT_LAST_COMMIT_MESSAGE" && \
-    echo "VITE_BUILD_DATE: $VITE_BUILD_DATE" && \
-    echo "VITE_GIT_DIRTY: $VITE_GIT_DIRTY"
-
 # Install system packages as root (these require root privileges)
 # this layer will change less frequently than the others, so it's good to have it first
 # Install HDF5 library, for some reason Python dependency tools can't install it in this context as of now
 # see https://github.com/h5py/h5py/issues/2146 for similar-ish issue
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libhdf5-dev netcat-openbsd telnet iputils-ping \
+        libhdf5-dev \
     && apt-get clean && rm -rf /var/lib/apt/lists/* \
     || (cat /var/log/apt/term.log && exit 1)
 
@@ -57,36 +33,8 @@ RUN pip install --no-cache-dir --upgrade "uv>=0.11.14"
 USER pn
 WORKDIR /app
 
-# Configure uv for the pn user - uv manages a project venv under `python/.venv`
-#
-# VIRTUAL ENVIRONMENTS IN DOCKER CONSIDERATIONS:
-#
-# PROS of using virtual environments (current approach):
-# - Security: uv sync runs in isolated environment, can't affect system packages
-# - Permission isolation: avoids conflicts with system-installed packages like certifi
-# - Standard practice: how uv is intended to be used
-# - Safer with untrusted code: LLM-generated code runs in more isolated environment
-#
-# CONS of using virtual environments:
-# - Less convenient for terminal use: need to run `uv run` for commands
-# - Seems redundant: container already provides isolation from host system
-# - Extra layer: adds complexity when debugging dependency issues
-# - Performance: slight overhead from virtual environment activation
-#
-# PROS of disabling virtual environments (previous approach):
-# - Convenience: can run python/pip commands directly in terminal without activation
-# - Simpler: no need to remember to use `uv run` for commands
-# - Direct access: easier to inspect installed packages and run ad-hoc scripts
-#
-# CONS of disabling virtual environments:
-# - Permission conflicts: user can't modify system packages (the current issue)
-# - Security risk: uv sync can affect system Python environment
-# - Mixing concerns: system packages and project packages in same namespace
-#
-# DECISION: Using virtual environments for security and permission isolation,
-# `.bashrc` is used to activate the virtual environment automatically.
-# uv sync uses `.venv` in the project directory by default.
-# uv is installed as root (see pip install above).
+# uv installs into a venv in python/.venv, as the pn user cannot write to the system packages.
+# .bashrc activates the venv for terminal use.
 
 # Prefer binary wheels to avoid slow/fragile source builds (e.g., numcodecs on arm64)
 ENV PIP_PREFER_BINARY=1
@@ -121,7 +69,7 @@ COPY --chown=pn:pn biome.jsonc ./
 RUN mkdir -p dist
 ## Run the JS build script for Flask and Vite
 # This step will be cached unless frontend-related files change
-RUN pnpm run build-flask-dockerjs
+RUN pnpm run build:flask-docker
 
 # Copy the complete project again to ensure all directories exist in final container
 COPY --chown=pn:pn . .
@@ -135,21 +83,16 @@ RUN uv sync --frozen --group dev --extra app --extra genomics
 # Expose the port that Flask will run on
 EXPOSE 5055
 
-# something changed requiring this for `source` to work in package scripts
+# pnpm runs package scripts with bash rather than sh
 RUN pnpm config set script-shell "/bin/bash"
 
 # Add automatic uv venv activation for terminal use
 RUN echo 'cd /app/python && source .venv/bin/activate' >> ~/.bashrc && \
     echo 'cd /app' >> ~/.bashrc
 
-#USER root
-#RUN mkdir -p /app/logs && chown -R pn:pn /app/logs
-#USER pn
-
 USER root
 RUN mkdir -p /app/mdv /app/dev-db && chown -R pn:pn /app/mdv /app/dev-db
 USER pn
-
 
 # Command to run Gunicorn
 # Keep -w 1. MDV does not support more than one worker:
@@ -158,4 +101,3 @@ USER pn
 # - Each worker keeps its own registry of served projects (ProjectBlueprint.blueprints),
 #   so a project created through one worker is missing from the others.
 CMD ["uv", "run", "--", "gunicorn", "-k", "gevent", "-t", "0", "-w", "1", "-b", "0.0.0.0:5055", "--reload", "--capture-output", "--log-level", "info", "mdvtools.dbutils.safe_mdv_app:app"]
-#CMD ["uv", "run", "--", "python", "-m", "mdvtools.dbutils.mdv_server_app"]

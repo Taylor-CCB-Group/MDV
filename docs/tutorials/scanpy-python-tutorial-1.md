@@ -3,7 +3,7 @@
 
 This step-by-step guide will walk you through creating an MDV (Multi-Dimensional Viewer) project, adding a table view, and then a scatterplot view. This tutorial will take you through the various steps and the full code is shown at the end. It is also available to run from the GitHub repo:
 ```
-python python/mdvtools/test_projects/scanpy_pbmc3k_tutorial.py
+python python/tutorials/scanpy_pbmc3k_tutorial.py
 ```
 
 ---

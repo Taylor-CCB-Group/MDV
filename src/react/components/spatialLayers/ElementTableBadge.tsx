@@ -7,7 +7,7 @@ import { outputTable } from "@/computed/computedSpec";
 import type { ProjectComputed } from "@/computed/derivedDataSources";
 import type DataStore from "@/datastore/DataStore";
 import { useChartManager, useDataSources } from "@/react/hooks";
-import { useChartSpatialData } from "@/react/spatialdata/shared_spatial_data";
+import { useChartSpatialData, useChartSpatialDataName } from "@/react/spatialdata/shared_spatial_data";
 import {
     type DataSourceAssociationCandidate,
     resolveAssociatedElementTable,
@@ -65,10 +65,11 @@ export function summarizeElementTable<TDataStore>(
     dataSources: DataSourceAssociationCandidate<TDataStore>[],
     elementType: RenderStackSpatialElementType,
     elementKey: string,
+    spatialDataName?: string,
 ): ElementTableSummary | null {
     if (elementType !== "shapes" && elementType !== "labels") return null;
     if (!spatialData) return null;
-    const table = resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources });
+    const table = resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources, spatialDataName });
     switch (table.status) {
         case "none":
             return { status: "none" };
@@ -88,8 +89,9 @@ export function summarizeElementTable<TDataStore>(
 export function useElementTableSummary() {
     const { spatialData } = useChartSpatialData();
     const dataSources = useDataSources();
+    const spatialDataName = useChartSpatialDataName();
     return (elementType: RenderStackSpatialElementType, elementKey: string) =>
-        summarizeElementTable(spatialData ?? undefined, dataSources, elementType, elementKey);
+        summarizeElementTable(spatialData ?? undefined, dataSources, elementType, elementKey, spatialDataName);
 }
 
 /** What a summary means, for a tooltip. */

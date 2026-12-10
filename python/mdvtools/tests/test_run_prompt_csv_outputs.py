@@ -11,7 +11,7 @@ _PY_ROOT = Path(__file__).resolve().parents[2]
 if str(_PY_ROOT) not in sys.path:
     sys.path.insert(0, str(_PY_ROOT))
 
-from mdvtools.test_projects.chatmdv_csv_eval import run_prompt_csv
+from mdvtools.llm.eval.chatmdv_csv_eval import run_prompt_csv
 
 
 def _write_input_csv(path: Path) -> None:

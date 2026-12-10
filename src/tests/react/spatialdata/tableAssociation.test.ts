@@ -8,8 +8,12 @@ import {
     resolveAssociatedElementTable,
     withPreservedFillColorsWhileLoading,
 } from "@/react/spatialdata/table_association";
+import { getTableRowResolver, planRegionTableRows, type TableRowSource } from "@/react/spatialdata/table_rows";
 
-type AssociatedTableElementMock = { getObsColumnNames?: () => string[] };
+type AssociatedTableElementMock = {
+    getObsColumnNames?: () => string[];
+    getTableKeys?: () => { instanceKey: string };
+};
 
 function shapesRenderData(featureIds: string[], rowIndexByFeatureIndex: number[]): ShapesRenderData {
     return {
@@ -38,6 +42,37 @@ describe("SpatialData table association", () => {
             matchedFeatureCount: 2,
             featureCount: 3,
         });
+    });
+
+    test("counts shapes through the row plan, not by table row, once its columns load", () => {
+        // the store's table puts these ten shapes at rows 90–99; the datasource holds only them,
+        // in another order, with the table's instance ids
+        const ids = Array.from({ length: 10 }, (_, i) => String(100 + i));
+        const instances = [...ids].reverse();
+        const source: TableRowSource = {
+            size: 10,
+            columnsWithData: ["roi", "instance_id"],
+            columnIndex: {
+                roi: { getValue: () => "a" },
+                instance_id: { getValue: (i) => instances[i] ?? "" },
+            },
+        };
+        const plan = planRegionTableRows({ regionColumn: "roi", regions: ["a"] }, "instance_id", [
+            "roi",
+            "instance_id",
+        ]);
+        const resolver = getTableRowResolver(source, plan);
+        if (!resolver) throw new Error("no resolver");
+        const renderData = shapesRenderData(
+            ids,
+            ids.map((_, i) => 90 + i),
+        );
+
+        // by table row, none of 90–99 is a datasource row
+        expect(getShapesTableAssociation(renderData, 10, "table", "cells")).toEqual({ status: "none" });
+        expect(
+            getShapesTableAssociation(renderData, 10, "table", "cells", { resolver, elementKey: "cells" }),
+        ).toMatchObject({ status: "resolved", matchedFeatureCount: 10, featureCount: 10 });
     });
 
     test("leaves unmatched shapes unassociated", () => {
@@ -116,6 +151,44 @@ describe("SpatialData table association", () => {
             tableName: "segmentation_table",
             dataSourceName: "segmentation",
         });
+    });
+
+    test("finds a datasource with no provenance through the regions drawn from the store", () => {
+        // a project MDV did not convert: one store per region, each table annotating `cells`
+        const spatialData = {
+            getAssociatedTables: (kind: string): Array<[string, AssociatedTableElementMock]> =>
+                kind === "labels" ? [["table", { getTableKeys: () => ({ instanceKey: "instance_id" }) }]] : [],
+        };
+        const regions = {
+            region_field: "sample_id",
+            all_regions: {
+                roi_a: { spatial: { file: "roi_a.zarr", coordinate_system: "global" } },
+                roi_b: { spatial: { file: "roi_b.zarr", coordinate_system: "global" } },
+            },
+        };
+        const dataSources: DataSourceAssociationCandidate[] = [
+            { name: "stats", dataStore: { config: { columns: [] } } },
+            { name: "cells", dataStore: { config: { columns: [], regions } } },
+        ];
+        const resolve = (spatialDataName?: string) =>
+            resolveAssociatedElementTable({
+                spatialData,
+                elementType: "labels",
+                elementKey: "cells",
+                dataSources,
+                spatialDataName,
+            });
+
+        expect(resolve("roi_b.zarr")).toMatchObject({
+            status: "resolved",
+            tableName: "table",
+            dataSourceName: "cells",
+            regionLink: { regionColumn: "sample_id", regions: ["roi_b"] },
+            instanceKey: "instance_id",
+        });
+        // without knowing which store is on the canvas there is nothing to go on
+        expect(resolve(undefined)).toEqual({ status: "none" });
+        expect(resolve("elsewhere.zarr")).toEqual({ status: "none" });
     });
 
     test("ignores the genes datasource the converter also stamps with table provenance", () => {

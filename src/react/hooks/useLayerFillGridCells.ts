@@ -21,6 +21,7 @@ import type { SpatialDataMdvReactConfig } from "../components/SpatialDataMDVReac
 import { getFieldColor } from "../fieldColorManager";
 import { useChartID, useConfig, useDataSources } from "../hooks";
 import { mdvFieldSpecsOf } from "../spatialdata/field_spec_projection";
+import { useChartSpatialDataName } from "../spatialdata/shared_spatial_data";
 import { resolveAssociatedElementTable, useDataStoreFilterVersion } from "../spatialdata/table_association";
 
 /** The cells of a grid by a layer's fill colour, and the copy of the layer each draws. */
@@ -63,12 +64,13 @@ export function useLayerFillGridCells(spatialData: SpatialData | undefined): Lay
     const names = spec ? flattenFields(spec) : fallbackColumn ? [fallbackColumn] : [];
     const namesKey = names.join("\u0000");
 
+    const spatialDataName = useChartSpatialDataName();
     const table = useMemo(
         () =>
             elementType
-                ? resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources })
+                ? resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources, spatialDataName })
                 : undefined,
-        [spatialData, elementType, elementKey, dataSources],
+        [spatialData, elementType, elementKey, dataSources, spatialDataName],
     );
     const dataStore = table?.status === "resolved" ? table.dataStore : undefined;
 
@@ -104,11 +106,13 @@ export function useLayerFillGridCells(spatialData: SpatialData | undefined): Lay
     const hideEmpty = !!categorical && hidesEmptyCells(config.grid);
     const filteredStores = useMemo(() => (hideEmpty && dataStore ? [dataStore] : []), [hideEmpty, dataStore]);
     const filterVersion = useDataStoreFilterVersion(filteredStores);
+    // The column's data arrives in place when it loads (the canvas's table association loads fill
+    // columns and re-renders this component); until then every category counts as present.
+    const loadedData = categorical?.data;
     // biome-ignore lint/correctness/useExhaustiveDependencies: the filter changes in place (`filterVersion`)
     const presentKey = useMemo(
-        () =>
-            hideEmpty && dataStore && categorical ? categoriesWithRows(dataStore, categorical.data, values.length) : "",
-        [hideEmpty, dataStore, categorical, valuesKey, filterVersion],
+        () => (hideEmpty && dataStore && categorical ? categoriesWithRows(dataStore, loadedData, values.length) : ""),
+        [hideEmpty, dataStore, categorical, loadedData, valuesKey, filterVersion],
     );
 
     const layerId = gridLayer;

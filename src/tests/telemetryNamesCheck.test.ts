@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { checkTelemetryNames, dashboardNames } from "../../scripts/telemetry_names_check.mjs";
+import { checkTelemetryNames, dashboardNames } from "../../scripts/telemetry-names-check.mjs";
 
 const doc = (names: string) => `# Telemetry from MDV
 

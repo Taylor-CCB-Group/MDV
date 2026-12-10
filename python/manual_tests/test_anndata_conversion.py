@@ -8,14 +8,14 @@ from pathlib import Path
 
 
 def get_h5ad_files():
-    """Helper function to get all h5ad files from test_datasets folder."""
-    test_folder = Path("test_datasets")
+    """Helper function to get all h5ad files from the data folder."""
+    test_folder = Path(__file__).parent / "data"
     if not test_folder.exists():
         raise FileNotFoundError(f"Test datasets folder not found at: {test_folder}")
 
     h5ad_files = list(test_folder.glob("*.h5ad"))
     if not h5ad_files:
-        raise FileNotFoundError("No .h5ad files found in test_datasets folder")
+        raise FileNotFoundError("No .h5ad files found in the data folder")
 
     return h5ad_files
 
@@ -23,7 +23,7 @@ def get_h5ad_files():
 @pytest.fixture(params=get_h5ad_files())
 def h5ad_file(request):
     """
-    Parametrized fixture that yields each .h5ad file from the test_datasets folder.
+    Parametrized fixture that yields each .h5ad file from the data folder.
     """
     file_path = request.param
 

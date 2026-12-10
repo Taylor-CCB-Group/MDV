@@ -44,7 +44,7 @@ ADR 0026 left a persistence checkpoint open before the workspace could save. Sin
 
 1. **zod is canonical.** The workspace view schema is a zod schema, built from the per-chart
    config schemas registered with each chart type (#732).
-2. **JSON Schema is the contract with Python.** `pnpm build-schemas` writes it into the
+2. **JSON Schema is the contract with Python.** `pnpm build:schemas` writes it into the
    repository. CI regenerates it and fails if the checked-in copy differs.
 3. **Python validates against that JSON Schema** wherever it writes or serves a workspace view:
    `mdvtools`' builders, the save route and `/get_view`. A reader refuses a newer version instead

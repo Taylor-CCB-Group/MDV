@@ -59,8 +59,8 @@ autoapi_ignore = [
     "**/llm/langchain_mdv.py",
     "**/langchain_mdv.py",
     "*langchain_mdv*",
-    "**/test_projects/**",
-    "**/RAG_examples/**",
+    "**/llm/eval/**",
+    "**/rag_examples/**",
     "**/tests/test_*",
     "*test_*",
 ]

@@ -24,7 +24,7 @@ curl -f http://localhost:5055
 ### 2. Browser binaries
 
 ```bash
-pnpm run playwright-setup
+pnpm run playwright:setup
 ```
 
 Runs `pnpm install` and `pnpm exec playwright install --with-deps`. Run once after cloning
@@ -36,11 +36,11 @@ and again after any `pnpm install` that may have updated Playwright.
 ### 3. Python environment (project tests only)
 
 ```bash
-pnpm run playwright-preflight-project
+pnpm run playwright:preflight-project
 ```
 
 Verifies Python interpreter, `h5py`/`scanpy` imports, `~/mdv` directory, and backend
-reachability. If it fails, run `pnpm run python-setup` first.
+reachability. If it fails, run `pnpm run python:setup` first.
 
 ---
 
@@ -52,33 +52,33 @@ backend running first.
 ### Project tests (backend-backed)
 
 ```bash
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-project
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project
 ```
 
 Single spec:
 
 ```bash
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-project tests_playwright/project/charts/chart_creation.spec.ts --project=chromium --reporter=list
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project e2e/project/charts/chart_creation.spec.ts --project=chromium --reporter=list
 ```
 
 ### Catalog tests (browser-only, no backend lifecycle)
 
 ```bash
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-catalog
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-catalog
 ```
 
 ### All tests
 
 ```bash
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-all
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-all
 ```
 
 ### Playwright UI mode
 
 ```bash
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-project-ui
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-catalog-ui
-TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-ui
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project-ui
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-catalog-ui
+TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-ui
 ```
 
 Single spec in UI mode: append `--ui` to the base runner.
@@ -89,24 +89,24 @@ Use only when testing UI changes not yet in the Docker image:
 
 ```bash
 pnpm run dev    # separate terminal — Vite proxies API to localhost:5055
-TEST_BASE_URL=http://127.0.0.1:5170 pnpm run playwright-test-project <spec> --project=chromium --reporter=list
+TEST_BASE_URL=http://127.0.0.1:5170 pnpm run playwright:test-project <spec> --project=chromium --reporter=list
 ```
 
 ### Suppress the HTML report
 
 ```bash
-PLAYWRIGHT_HTML_OPEN=never TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-project ...
+PLAYWRIGHT_HTML_OPEN=never TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project ...
 ```
 
 ---
 
 ## Writing a new test
 
-1. Copy `tests_playwright/project/_template.spec.ts` to `tests_playwright/project/<area>/<name>.spec.ts`.
+1. Copy `e2e/project/_template.spec.ts` to `e2e/project/<area>/<name>.spec.ts`.
 2. Use `createTemporaryProjectViaSyntheticAnndata`.
 3. Wrap the test body in `try / finally { await handle.cleanup() }`.
-4. Use helpers from `tests_playwright/utils/helpers.ts` for common UI actions.
-5. Run with `pnpm run playwright-test-project <file> --project=chromium --reporter=list`.
+4. Use helpers from `e2e/utils/helpers.ts` for common UI actions.
+5. Run with `pnpm run playwright:test-project <file> --project=chromium --reporter=list`.
 
 For multiple related read-mostly tests sharing one project, see `chart_creation.spec.ts`
 (`createSharedSyntheticAnndataSuite` + `beforeAll` / `afterAll`).
@@ -147,7 +147,7 @@ directly into tests — different syntax, no fixture system.
 Run with `--debug=cli` to pause the test and get a session name:
 
 ```bash
-PLAYWRIGHT_HTML_OPEN=never pnpm run playwright-test-project tests_playwright/project/charts/chart_creation.spec.ts --project=chromium --reporter=list -- --debug=cli
+PLAYWRIGHT_HTML_OPEN=never pnpm run playwright:test-project e2e/project/charts/chart_creation.spec.ts --project=chromium --reporter=list -- --debug=cli
 ```
 
 Wait for `Debugging Instructions` and a session name (e.g. `tw-abcdef`), then attach in a
@@ -177,7 +177,7 @@ PLAYWRIGHT_KEEP_PROJECTS=1          # env var to keep fixture projects while deb
 
 **Missing browser binaries**
 
-Run `pnpm run playwright-setup` from a normal terminal (not sandboxed). Do not install
+Run `pnpm run playwright:setup` from a normal terminal (not sandboxed). Do not install
 browsers to a custom path — use Playwright's default browser location.
 
 **Backend unreachable**
@@ -190,8 +190,8 @@ docker compose -f docker-compose.dev.yml up -d
 **Python env missing or broken**
 
 ```bash
-pnpm run python-setup
-pnpm run playwright-preflight-project --diagnostic
+pnpm run python:setup
+pnpm run playwright:preflight-project --diagnostic
 ```
 
 **`uv` / `.venv` blocked by macOS ACL metadata**

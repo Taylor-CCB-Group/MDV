@@ -7,13 +7,14 @@ Run this to create a project with all 3 example networks ready to visualize!
 import pandas as pd
 from pathlib import Path
 
-# Add mdvtools to path if running from examples directory
+# Add mdvtools to the path when running from a repository checkout
 import sys
-sys.path.insert(0, str(Path(__file__).parent.parent / "python"))
+sys.path.insert(0, str(Path(__file__).parents[1] / "python"))
 
 from mdvtools import MDVProject
 
-# Get the data directory
+# The script expects the 3 CSV files listed below in the examples/data folder next to it.
+# They are not in the repository; add them there first, or the script skips them.
 data_dir = Path(__file__).parent / "data"
 
 print("="*70)

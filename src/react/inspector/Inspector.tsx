@@ -54,6 +54,8 @@ type Props = ChartsTabProps & {
     onClose: () => void;
     placement: InspectorPlacement;
     onPlacement: Dispatch<SetStateAction<InspectorPlacement>>;
+    /** whether the inspector can be popped out: not on a smaller window */
+    canFloat: boolean;
 };
 
 /** How far an arrow key moves the inspector, or its edge. */
@@ -82,7 +84,16 @@ function drag(event: PointerEvent<HTMLElement>, onMove: (dx: number, dy: number)
     handle.addEventListener("pointercancel", end);
 }
 
-export default function Inspector({ runtime, tab, onTab, onClose, placement, onPlacement, ...chartsTab }: Props) {
+export default function Inspector({
+    runtime,
+    tab,
+    onTab,
+    onClose,
+    placement,
+    onPlacement,
+    canFloat,
+    ...chartsTab
+}: Props) {
     const id = useId();
     const asideRef = useRef<HTMLElement>(null);
     const { state } = chartsTab;
@@ -228,9 +239,11 @@ export default function Inspector({ runtime, tab, onTab, onClose, placement, onP
                         <SquareArrowRightEnterIcon aria-hidden="true" />
                     </button>
                 ) : (
-                    <button type="button" aria-label="Pop out inspector" title="Pop out inspector" onClick={popOut}>
-                        <SquareArrowOutUpRightIcon aria-hidden="true" />
-                    </button>
+                    canFloat && (
+                        <button type="button" aria-label="Pop out inspector" title="Pop out inspector" onClick={popOut}>
+                            <SquareArrowOutUpRightIcon aria-hidden="true" />
+                        </button>
+                    )
                 )}
                 <button type="button" aria-label="Close inspector" title="Close inspector" onClick={onClose}>
                     <XIcon aria-hidden="true" />
