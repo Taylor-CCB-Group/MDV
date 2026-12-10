@@ -455,14 +455,14 @@ if /I "%DEPLOY_MODE%"=="replace" (
 )
 
 if /I "%DB_BACKEND%"=="sqlite" (
-    if not exist docker-sqlite.override.yml (
-        echo Error: Missing docker-sqlite.override.yml in project root.
+    if not exist docker-compose.sqlite.yml (
+        echo Error: Missing docker-compose.sqlite.yml in project root.
         exit /b 1
     )
 
     if "!USE_LOCAL_MDV_IMAGE!"=="0" (
         echo Pulling mdv_app image...
-        docker compose -p %DEPLOYMENT_NAME% --env-file %ENV_FILE% -f docker-compose.yml -f .docker-deploy.%DEPLOYMENT_NAME%.override.yml -f docker-sqlite.override.yml pull mdv_app
+        docker compose -p %DEPLOYMENT_NAME% --env-file %ENV_FILE% -f docker-compose.yml -f .docker-deploy.%DEPLOYMENT_NAME%.override.yml -f docker-compose.sqlite.yml pull mdv_app
         if errorlevel 1 (
             echo Error: Failed to pull mdv_app image.
             exit /b 1
@@ -470,7 +470,7 @@ if /I "%DB_BACKEND%"=="sqlite" (
     )
 
     echo Running docker-compose ^(sqlite backend^)...
-    docker compose -p %DEPLOYMENT_NAME% --env-file %ENV_FILE% -f docker-compose.yml -f .docker-deploy.%DEPLOYMENT_NAME%.override.yml -f docker-sqlite.override.yml up -d --no-deps mdv_app
+    docker compose -p %DEPLOYMENT_NAME% --env-file %ENV_FILE% -f docker-compose.yml -f .docker-deploy.%DEPLOYMENT_NAME%.override.yml -f docker-compose.sqlite.yml up -d --no-deps mdv_app
     if errorlevel 1 (
         echo Error: Failed to run docker-compose for sqlite backend.
         exit /b 1

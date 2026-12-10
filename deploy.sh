@@ -496,7 +496,7 @@ create_or_validate_env_file() {
 run_docker_compose() {
   local compose_url=$1
   local compose_file=$(basename "$compose_url")
-  local sqlite_override_file="docker-sqlite.override.yml"
+  local sqlite_override_file="docker-compose.sqlite.yml"
   local deploy_override_file=".docker-deploy.${DEPLOYMENT_NAME}.override.yml"
   local use_local_mdv_image="0"
   local mdv_mount="mdv-data:/app/mdv"
