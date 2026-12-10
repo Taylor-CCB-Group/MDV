@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).parents[2]))
 
 from mdvtools import MDVProject
 
-# The data lives in the repository-level examples/data folder
+# The script expects the 3 CSV files listed below in the repository-level examples/data
+# folder. They are not in the repository; add them there first, or the script skips them.
 data_dir = Path(__file__).parents[3] / "examples" / "data"
 
 print("="*70)

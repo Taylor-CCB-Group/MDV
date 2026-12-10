@@ -33,7 +33,7 @@ python ligand_network_example.py
 
 ### `load_network_examples.py`
 
-Loads the network CSV files from the repository's `examples/data/` folder into one project, with a view of instructions for each network. See `NETWORK_EXAMPLES_QUICKSTART.md` for the file formats and steps.
+Loads 3 network CSV files into one project, with a view of instructions for each network. It expects `ligand_receptor_network_example.csv`, `simple_network_example.csv` and `gene_regulatory_network_example.csv` in the repository's `examples/data/` folder. Those files are not in the repository, so add your own copies there before you run the script; it skips any file it cannot find. See `NETWORK_EXAMPLES_QUICKSTART.md` for the column layout each file needs.
 
 ## Column Curation
 
