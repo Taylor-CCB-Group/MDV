@@ -449,4 +449,19 @@ describe("removing the screen", () => {
         expect(runtime.spec(screen.id)).toBeDefined();
         computed.dispose();
     });
+
+    test("says so when another node reading the screen keeps it", async () => {
+        const { computed, runtime, screen, views, release } = project();
+        const reader = {
+            ...screen,
+            id: "reader",
+            inputs: { ...screen.inputs, table: { kind: "node" as const, node: screen.id } },
+        };
+        if (reader.output.kind !== "datasource") throw new Error("not a datasource");
+        runtime.addNode({ ...reader, output: { ...reader.output, name: "reader_table" } });
+        release();
+        expect(await removeScreen(computed, screen, { paneShown: () => false, views })).toMatch(/Not removed/);
+        expect(runtime.spec(screen.id)).toBeDefined();
+        computed.dispose();
+    });
 });

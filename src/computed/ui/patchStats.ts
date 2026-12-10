@@ -350,7 +350,7 @@ export function screenNodeSpec(
  * Remove the screen node `screen`, and `alsoRemove` with it, unless a view shows its table: this
  * one, by `paneShown` (asked again once the saved views are read, since a click meanwhile may
  * reopen it), or another as saved. Nothing goes if the screen or a node in `unchangedNodes`
- * changed while they were read. Returns why it refused, or undefined once removed.
+ * changed while they were read. Returns why it refused, or undefined once everything is removed.
  */
 export async function removeScreen(
     computed: ProjectComputed,
@@ -372,6 +372,9 @@ export async function removeScreen(
     const after = shown();
     if (after) return after;
     if (snapshot() !== before) return "The statistics changed while the saved views were read; nothing was removed";
-    computed.removeNodes([screen.id, ...(o.alsoRemove ?? [])]);
-    return undefined;
+    const wanted = [screen.id, ...(o.alsoRemove ?? [])];
+    const removed = new Set(computed.removeNodes(wanted));
+    const kept = wanted.filter((id) => !removed.has(id));
+    // another node reading one refuses its removal: say so rather than report it gone
+    return kept.length ? `Not removed: ${kept.join(", ")} (another node reads it)` : undefined;
 }

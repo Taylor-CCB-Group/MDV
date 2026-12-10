@@ -865,14 +865,17 @@ Each step is useful alone:
      quantiles by default, reporting tile progress (`RunContext.progress`, shown in the layer
      panel). Support is by channel port, as in the worked example, and `minSupportFraction` leaves
      a patch's statistics empty under SIMBA's 50 % rule. Its table is joined to the patch table.
-     `zonalStatsTiled` takes no signal, so abort stops it between tiles (from `onTile`). There is
-     no CPU fallback: the CPU golden needs the whole level in memory.
+     Abort passes `RunContext.signal` to `zonalStatsTiled` (since intraspatial 0.5.0), which checks
+     it before each block and hands it to the loader, which passes it to the pixel source's
+     `getTile`. Coarse levels are placed by their OME-NGFF transforms (intraspatial 0.6.0). There
+     is no CPU fallback: the CPU golden needs the whole level in memory.
    - **`anchorScreen`** (`ops/anchorScreen.ts`): intraspatial's CPU screen in the compute worker,
-     one row per sample and feature (`row` = `<sample>|<feature>`). `column` and `columns` inputs
-     that name a derived datasource read the joined results of the nodes that write it (the graph
-     runtime's `derived` env), not its store, which is written only after they settle; `rows`
-     selects every row or, for a node that follows filters, those the table's filter passes (by
-     key on a derived table). Snapshot selections are not supported yet.
+     one row per sample and feature (`row` = `<sample>|<feature>`, with `|` and `\` escaped in
+     each). `column` and `columns` inputs that name a derived datasource read the joined results
+     of the nodes that write it (the graph runtime's `derived` env), not its store, which is
+     written only after they settle; `rows` selects every row or, for a node that follows
+     filters, those the table's filter passes (by key on a derived table). Snapshot selections
+     are not supported yet.
    - **UI** (`ui/PatchStatsPanel.tsx` in the patch layer's details): add an image or labels
      channel with "count pixels" everywhere, where a labels element is non-zero, or where any
      channel of an image is; the first colours the layer by its median. Choose the pyramid level
@@ -891,8 +894,8 @@ Each step is useful alone:
 
    Still to do in step 5: the patch grid's footprint as a raster input (`imc_roi_label_map`), with
    the acquired-fraction rule, for SIMBA's exact patches; the ST branch (`regions` inputs from
-   shapes, aggregate by region); and, upstream, a signal for `zonalStatsTiled` and decoding a
-   multi-channel chunk once for all its channels (today each channel decodes the whole chunk).
+   shapes, aggregate by region); and, upstream, decoding a multi-channel chunk once for all its
+   channels (today each channel decodes the whole chunk).
 6. **The provenance panel.**
 7. **Materialising to Icechunk**, once ADR-0023's write path exists.
 
