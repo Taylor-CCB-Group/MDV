@@ -1,5 +1,7 @@
 import type { ComputedNodeSpec, InputRef } from "../computedSpec";
 import { outputTable } from "../computedSpec";
+import type { ProjectComputed } from "../derivedDataSources";
+import { stableJSON } from "../digest";
 import type { ComputedGraphRuntime } from "../graphRuntime";
 import { AnchorScreenParamsSchema, anchorScreenNodeSpec, anchorScreenOp } from "../ops/anchorScreen";
 import {
@@ -11,6 +13,7 @@ import {
     zonalStatsNodeSpec,
     zonalStatsOp,
 } from "../ops/zonalStats";
+import { usedByOtherViews, type ViewSource } from "../pruneNodes";
 import { uniqueName } from "./patchGridControls";
 
 type RasterRef = Extract<InputRef, { kind: "raster" }>;
@@ -323,25 +326,52 @@ export function screenNodeSpec(
     if (!name) throw new Error("The screen has no table");
     // what the panel does not show is kept as the screen was made
     const kept = existing ? AnchorScreenParamsSchema.safeParse(existing.params) : undefined;
+    // its grouping as it was, whatever datasource it reads; "sample" only for a new screen
     const keptSamples = existing?.inputs.samples;
-    const samples = !existing
-        ? "sample"
-        : keptSamples?.kind === "column" && typeof keptSamples.field === "string"
-          ? keptSamples.field
-          : undefined;
-    const spec = anchorScreenNodeSpec({
+    const built = anchorScreenNodeSpec({
         id: existing?.id ?? uniqueName(`${name}_node`, (n) => runtime.spec(n) !== undefined),
         table: table.name,
         tableNode: zonalNode,
         name,
         anchor: choice.anchor,
         features: choice.features.filter((f) => f !== choice.anchor),
-        samples,
+        samples: existing ? undefined : "sample",
         filtered: choice.filtered,
         permutations: choice.permutations,
         ...(kept?.success ? { seed: kept.data.seed, minFinite: kept.data.minFinite } : {}),
     });
+    const spec = keptSamples ? { ...built, inputs: { ...built.inputs, samples: keptSamples } } : built;
     const params = AnchorScreenParamsSchema.safeParse(spec.params);
     if (!params.success) throw new Error(`The screen's settings are not valid: ${params.error.issues[0]?.message}`);
     return { spec, isNew: !existing };
+}
+
+/**
+ * Remove the screen node `screen`, and `alsoRemove` with it, unless a view shows its table: this
+ * one, by `paneShown` (asked again once the saved views are read, since a click meanwhile may
+ * reopen it), or another as saved. Nothing goes if the screen or a node in `unchangedNodes`
+ * changed while they were read. Returns why it refused, or undefined once removed.
+ */
+export async function removeScreen(
+    computed: ProjectComputed,
+    screen: ComputedNodeSpec,
+    o: { paneShown(table: string): boolean; views: ViewSource; alsoRemove?: string[]; unchangedNodes?: string[] },
+): Promise<string | undefined> {
+    const runtime = computed.runtime;
+    const table = outputTable(screen)?.name;
+    const shown = () =>
+        table && o.paneShown(table) ? `Close the ${table} pane first: the view still shows it` : undefined;
+    const watched = [screen.id, ...(o.unchangedNodes ?? [])];
+    const snapshot = () => watched.map((id) => stableJSON(runtime.spec(id) ?? null)).join("\0");
+    const before = snapshot();
+    const now = shown();
+    if (now) return now;
+    const { used, unreadable } = await usedByOtherViews(computed, [screen.id], o.views);
+    if (used.length) return "Another view, as saved, still shows the screen: remove it there first";
+    if (unreadable) return "Could not read every saved view to check none shows the screen, so it stays";
+    const after = shown();
+    if (after) return after;
+    if (snapshot() !== before) return "The statistics changed while the saved views were read; nothing was removed";
+    computed.removeNodes([screen.id, ...(o.alsoRemove ?? [])]);
+    return undefined;
 }

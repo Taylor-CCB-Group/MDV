@@ -1,12 +1,15 @@
 import { describe, expect, test } from "vitest";
 import { COMPUTED_GRAPH_SCHEMA_VERSION } from "@/computed/computedSpec";
+import type { DerivedDataSourceHost } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
 import { zonalStatsNodeSpec } from "@/computed/ops/zonalStats";
+import { createProjectComputed } from "@/computed/projectComputedApp";
 import {
     addZonalChannel,
     portName,
+    removeScreen,
     removeZonalChannel,
     screenNodeSpec,
     setMinSupportFraction,
@@ -333,9 +336,117 @@ describe("patch statistics edits", () => {
         const again = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
         expect(again.spec.inputs.samples).toEqual(byCells);
 
+        // a grouping read from another datasource is kept whole, not re-pointed at the zonal table
+        const elsewhere = { kind: "column" as const, datasource: "cells", field: "sample" };
+        runtime.replaceNode({ ...spec, inputs: { ...spec.inputs, samples: elsewhere } });
+        const other = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
+        expect(other.spec.inputs.samples).toEqual(elsewhere);
+
         const { samples: _, ...ungrouped } = spec.inputs;
         runtime.replaceNode({ ...spec, inputs: ungrouped });
         const still = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
         expect(still.spec.inputs).not.toHaveProperty("samples");
+    });
+});
+
+describe("removing the screen", () => {
+    const host: DerivedDataSourceHost = {
+        derivedDataStore: () => undefined,
+        addDerivedDataSource: () => {},
+        replaceDataStore: async () => {},
+        removeDerivedDataSource: () => {},
+    };
+
+    /** A project with two channels and a screen, and saved views that load when released. */
+    function project() {
+        const computed = createProjectComputed(host);
+        const runtime = computed.runtime;
+        runtime.addNode(
+            patchGridNodeSpec({
+                id: "grid",
+                name: "cells_patches",
+                cells: "cells",
+                x: "x",
+                y: "y",
+                region: "R",
+                size: 300,
+            }),
+        );
+        for (const name of ["Collagen I", "Ki-67"]) {
+            addZonalChannel(runtime, "grid", {
+                ...collagen,
+                channel: name,
+                channelName: name,
+                support: { kind: "none" },
+            });
+        }
+        const zonal = zonalNodesFor(runtime, "grid")[0].id;
+        const choice = {
+            anchor: "imc_processed_collagen_i_median",
+            features: ["imc_processed_ki_67_median"],
+            filtered: false,
+            permutations: 9,
+        };
+        const { spec: screen } = screenNodeSpec(runtime, zonal, choice, () => false);
+        runtime.addNode(screen);
+        let release = () => {};
+        const loaded = new Promise<void>((r) => {
+            release = r;
+        });
+        const views = {
+            currentView: () => ({}),
+            otherViews: async () => {
+                await loaded;
+                return [{}];
+            },
+        };
+        return { computed, runtime, zonal, screen, views, release: () => release() };
+    }
+
+    test("goes, with what it takes along, when no view shows it", async () => {
+        const { computed, runtime, zonal, screen, views, release } = project();
+        release();
+        const refused = await removeScreen(computed, screen, {
+            paneShown: () => false,
+            views,
+            alsoRemove: [zonal],
+            unchangedNodes: [zonal],
+        });
+        expect(refused).toBeUndefined();
+        expect(runtime.spec(screen.id)).toBeUndefined();
+        expect(runtime.spec(zonal)).toBeUndefined();
+        computed.dispose();
+    });
+
+    test("stays if its pane is reopened while the saved views are read", async () => {
+        const { computed, runtime, screen, views, release } = project();
+        let open = false;
+        const removing = removeScreen(computed, screen, { paneShown: () => open, views });
+        open = true; // "Update screen" reopens the pane meanwhile
+        release();
+        expect(await removing).toMatch(/Close the .* pane first/);
+        expect(runtime.spec(screen.id)).toBeDefined();
+        computed.dispose();
+    });
+
+    test("stays, with the statistics, if a channel is added while the saved views are read", async () => {
+        const { computed, runtime, zonal, screen, views, release } = project();
+        const removing = removeScreen(computed, screen, {
+            paneShown: () => false,
+            views,
+            alsoRemove: [zonal],
+            unchangedNodes: [zonal],
+        });
+        addZonalChannel(runtime, "grid", {
+            ...collagen,
+            channel: "SMA",
+            channelName: "SMA",
+            support: { kind: "none" },
+        });
+        release();
+        expect(await removing).toMatch(/changed while the saved views were read/);
+        expect(runtime.spec(zonal)?.params.channels).toHaveLength(3);
+        expect(runtime.spec(screen.id)).toBeDefined();
+        computed.dispose();
     });
 });

@@ -102,6 +102,22 @@ describe("SpatialData image → TiledRaster", () => {
         expect(coarse.data?.[0]).toBe(1200);
     });
 
+    test("a chunk read passes the driver's signal to the pixel source", async () => {
+        const signals: (AbortSignal | undefined)[] = [];
+        const level = {
+            labels: ["y", "x"],
+            tileSize: 2,
+            shape: [2, 2],
+            getTile: async (props: { signal?: AbortSignal }) => {
+                signals.push(props.signal);
+                return { data: new Float32Array(4), width: 2, height: 2 };
+            },
+        };
+        const controller = new AbortController();
+        await pixelSourceRaster([level]).loader.getChunk({ level: 0, x: 0, y: 0, z: 0 }, { signal: controller.signal });
+        expect(signals).toEqual([controller.signal]);
+    });
+
     test("a channel the image does not have is an error", async () => {
         const levels = await loadOmeZarrMultiscalesFromStore(syntheticStore(2, 4, 4, 4));
         expect(() => pixelSourceRaster(levels, { channel: 2 })).toThrow(/2 channel/);

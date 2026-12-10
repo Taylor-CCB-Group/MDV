@@ -73,6 +73,10 @@ describe("a patch-grid node rebuilt from its spec", () => {
         const read = patchGridOptions(computed, "g");
         const edited = read && patchGridNodeSpec({ ...read, size: 300 });
         expect(edited?.inputs.frame).toEqual({ kind: "frame", datasource: "cells", region: undefined });
+        expect(edited?.output).toMatchObject({ coordinates: { datasource: "cells", region: "B" } });
+        // moved to another region, the grid is drawn in that region's coordinates
+        const moved = read && patchGridNodeSpec({ ...read, region: "C" });
+        expect(moved?.output).toMatchObject({ coordinates: { datasource: "cells", region: "C" } });
         computed.dispose();
     });
 });

@@ -74,6 +74,11 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
     const params = PatchGridParamsSchema.safeParse(spec.params);
     if (x?.kind !== "column" || y?.kind !== "column" || !params.success) return undefined;
     if (typeof x.field !== "string" || typeof y.field !== "string") return undefined;
+    // the region the grid is over: its param only when a region column filters the cells, so
+    // otherwise its frame's, even when that names none (its datasource's own scale); its
+    // element's coordinates' only for a grid with no frame
+    const region = params.data.region ?? (frame?.kind === "frame" ? frame.region : elementRegion(spec));
+    const coordinatesRegion = elementRegion(spec);
     return {
         id: spec.id,
         name: table.name,
@@ -88,15 +93,15 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
             typeof regionColumn.field === "string"
                 ? regionColumn.field
                 : undefined,
-        // the region the grid is over: its param only when a region column filters the cells, so
-        // otherwise its frame's, even when that names none (its datasource's own scale); its
-        // element's coordinates' only for a grid with no frame
-        region: params.data.region ?? (frame?.kind === "frame" ? frame.region : elementRegion(spec)),
+        region,
         size: params.data.size,
         stride: params.data.stride,
         minCells: params.data.minCells,
         resolution: params.data.resolution,
         live: spec.live,
+        ...(coordinatesRegion !== region
+            ? { savedCoordinates: { cells: x.datasource, region: coordinatesRegion, withRegion: region } }
+            : {}),
     };
 }
 

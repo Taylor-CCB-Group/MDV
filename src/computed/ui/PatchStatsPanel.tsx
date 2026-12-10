@@ -21,12 +21,13 @@ import { useChartManager } from "@/react/hooks";
 import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
 import { spatialRegionKeys } from "@/spatial_stats/regionSpatialData";
-import { outputTable } from "../computedSpec";
+import { type ComputedNodeSpec, outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
-import { appViewSource, usedByOtherViews } from "../pruneNodes";
+import { appViewSource } from "../pruneNodes";
 import {
     addZonalChannel,
     portName,
+    removeScreen,
     removeZonalChannel,
     type SupportChoice,
     screenChoice,
@@ -118,20 +119,20 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Support choices as select values: `none`, `labels:<element>`, `image:<element>`. */
 const supportValue = (s: SupportChoice) => (s.kind === "none" ? "none" : `${s.kind}:${s.element}`);
-/**
- * Whether another view, as saved, may still use the screen node `id` (its table as a pane, or
- * charts on it): if so, says why on `setError`, and it stays.
- */
-async function screenKeptByOtherViews(
+/** `removeScreen` in the running app: its view's panes and saved views; a refusal shows. */
+async function removeScreenHere(
     computed: ProjectComputed,
     cm: ReturnType<typeof useChartManager>,
-    id: string,
+    screen: ComputedNodeSpec,
     setError: (e: string) => void,
-): Promise<boolean> {
-    const { used, unreadable } = await usedByOtherViews(computed, [id], appViewSource(cm));
-    if (used.length) setError("Another view, as saved, still shows the screen: remove it there first");
-    else if (unreadable) setError("Could not read every saved view to check none shows the screen, so it stays");
-    return used.length > 0 || unreadable;
+    opts?: { alsoRemove?: string[]; unchangedNodes?: string[] },
+) {
+    const refused = await removeScreen(computed, screen, {
+        ...opts,
+        paneShown: (table) => !!cm.viewData.dataSources[table],
+        views: appViewSource(cm),
+    });
+    if (refused) setError(refused);
 }
 
 function parseSupport(v: string): SupportChoice {
@@ -270,17 +271,14 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                                 try {
                                     const last = removeZonalChannel(runtime, zonal.id, c.port);
                                     if (!last) return;
-                                    // the last channel takes the screen with it: as with its own remove button,
-                                    // not while this view shows the screen's table, nor another as saved
+                                    // the last channel takes the screen with it, as with its own remove button;
+                                    // and not if a channel was added while the saved views were read
                                     const screen = screenNodeFor(runtime, zonal.id);
-                                    const screenTable = screen && outputTable(screen)?.name;
-                                    if (screenTable && cm.viewData.dataSources[screenTable]) {
-                                        setError(`Close the ${screenTable} pane first: the view still shows it`);
-                                        return;
-                                    }
-                                    if (screen && (await screenKeptByOtherViews(computed, cm, screen.id, setError)))
-                                        return;
-                                    computed.removeNodes([screen?.id, zonal.id].filter((id) => id !== undefined));
+                                    if (!screen) return void computed.removeNodes([zonal.id]);
+                                    await removeScreenHere(computed, cm, screen, setError, {
+                                        alsoRemove: [zonal.id],
+                                        unchangedNodes: [zonal.id],
+                                    });
                                 } catch (e) {
                                     setError(message(e));
                                 }
@@ -573,14 +571,9 @@ const ScreenControls = observer(function ScreenControls({
                         size="small"
                         aria-label="Remove the screen"
                         title="Remove the screen and its table"
-                        onClick={async () => {
-                            if (table && cm.viewData.dataSources[table]) {
-                                setError(`Close the ${table} pane first: the view still shows it`);
-                                return;
-                            }
-                            if (await screenKeptByOtherViews(computed, cm, existing.id, setError)) return;
-                            computed.removeNodes([existing.id]);
-                        }}
+                        onClick={() =>
+                            removeScreenHere(computed, cm, existing, setError).catch((e) => setError(message(e)))
+                        }
                     >
                         <DeleteIcon fontSize="small" />
                     </IconButton>

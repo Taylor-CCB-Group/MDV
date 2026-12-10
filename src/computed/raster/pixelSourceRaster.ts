@@ -105,11 +105,13 @@ export function pixelSourceRaster(
         ms,
         cache: opts.cache ?? new TileCache<Tile>({ maxBytes: RASTER_CACHE_BYTES }),
         loader: {
-            async getChunk(id: ChunkId): Promise<Tile> {
+            async getChunk(id: ChunkId, read?: { readonly signal?: AbortSignal }): Promise<Tile> {
                 const level = levels[id.level];
                 if (!level) throw new Error(`Raster has no level ${id.level}`);
                 const done = beginSpatialPerf("zonal.fetch");
-                const t = await level.getTile({ x: id.x, y: id.y, selection: [...selection] }).finally(done);
+                const t = await level
+                    .getTile({ x: id.x, y: id.y, selection: [...selection], signal: read?.signal })
+                    .finally(done);
                 const values = samples(t.data);
                 if (values.length !== t.width * t.height) {
                     throw new Error(
