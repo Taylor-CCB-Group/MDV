@@ -41,7 +41,7 @@ async function resolvePythonVenv() {
     }
 
     fail(
-        `Python venv is missing. Looked for ${candidates.join(" and ")}. Recreate it with \`pnpm run python-setup\` or your documented local Python setup.`,
+        `Python venv is missing. Looked for ${candidates.join(" and ")}. Recreate it with \`pnpm run python:setup\` or your documented local Python setup.`,
     );
 }
 

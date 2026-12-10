@@ -16,7 +16,7 @@ const FLAGS_WITH_VALUES = new Set([
 ]);
 
 /**
- * Strip a leading literal `--` (injected when callers run `pnpm run playwright-* -- ...`)
+ * Strip a leading literal `--` (injected when callers run `pnpm run playwright:* -- ...`)
  * so Playwright receives flags and spec paths directly instead of treating them as `--` passthrough.
  */
 export function normalizeRunnerArgs(args) {

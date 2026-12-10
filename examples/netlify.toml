@@ -1,5 +1,5 @@
 [build]
-    command = "corepack enable && pnpm install --frozen-lockfile && pnpm run vite-build"
+    command = "corepack enable && pnpm install --frozen-lockfile && pnpm run build:vite"
     publish = "vite-dist/"
 
 [build.environment]

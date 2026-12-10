@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { hasFlag, hasPositionalArgs, normalizeRunnerArgs } from "../../scripts/playwright/arg_utils.mjs";
-import { playwrightSpawnEnv } from "../../scripts/playwright/playwright_env.mjs";
+import { hasFlag, hasPositionalArgs, normalizeRunnerArgs } from "../../scripts/playwright/arg-utils.mjs";
+import { playwrightSpawnEnv } from "../../scripts/playwright/playwright-env.mjs";
 
 describe("Playwright runner argument and environment helpers", () => {
     test("normalizeRunnerArgs strips leading literal `--` forwarded by pnpm run", () => {

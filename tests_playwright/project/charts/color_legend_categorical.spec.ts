@@ -1,6 +1,6 @@
 /**
  * Targets the Vite dev frontend (React color legend). Run with:
- *   TEST_BASE_URL=http://127.0.0.1:5170 pnpm run playwright-test-project tests_playwright/project/charts/color_legend_categorical.spec.ts --project=chromium --reporter=list
+ *   TEST_BASE_URL=http://127.0.0.1:5170 pnpm run playwright:test-project tests_playwright/project/charts/color_legend_categorical.spec.ts --project=chromium --reporter=list
  */
 import test, { expect, type Page } from "@playwright/test";
 import {

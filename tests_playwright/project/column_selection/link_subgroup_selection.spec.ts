@@ -3,7 +3,7 @@
  *
  * Persistence and metadata checks run against the default backend (localhost:5055).
  * Subgroup tab UI checks need the worktree Vite frontend, e.g.:
- *   TEST_BASE_URL=http://127.0.0.1:5173 pnpm run playwright-test-project tests_playwright/project/column_selection/link_subgroup_selection.spec.ts --project=chromium
+ *   TEST_BASE_URL=http://127.0.0.1:5173 pnpm run playwright:test-project tests_playwright/project/column_selection/link_subgroup_selection.spec.ts --project=chromium
  */
 import test, { expect } from "@playwright/test";
 import {

@@ -18,12 +18,12 @@ main fixtures work.
 
 Runner layer:
 
-- `scripts/playwright/run_playwright_cli.mjs`
-- `scripts/playwright/playwright_catalog_runner.mjs`
-- `scripts/playwright/playwright_catalog_dev_runner.mjs`
-- `scripts/playwright/playwright_project_runner.mjs`
-- `scripts/playwright/playwright_all_runner.mjs`
-- `scripts/playwright/playwright_project_preflight.mjs`
+- `scripts/playwright/run-playwright-cli.mjs`
+- `scripts/playwright/playwright-catalog-runner.mjs`
+- `scripts/playwright/playwright-catalog-dev-runner.mjs`
+- `scripts/playwright/playwright-project-runner.mjs`
+- `scripts/playwright/playwright-all-runner.mjs`
+- `scripts/playwright/playwright-project-preflight.mjs`
 
 Optional browser exploration/debugging tool:
 

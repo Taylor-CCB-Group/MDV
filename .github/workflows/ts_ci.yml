@@ -33,6 +33,6 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run vite-build
+      - run: pnpm run build:vite
       - run: pnpm run test
       # - uses: icrawl/action-tsc@v1

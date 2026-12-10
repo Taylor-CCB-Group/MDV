@@ -14,13 +14,13 @@ From the MDV folder:
 (If `pnpm` is not installed yet, follow the official installation guide: https://pnpm.io/installation. On recent Node.js versions, the quickest option is `corepack enable` then `corepack use pnpm@10.21.0`.)
 
 2. Setup Python virtual environment and build the front-end that it will use. On Unix-like systems, there is a pnpm script that will do this automatically, provided that you have Python 3.12 installed and `uv` is available in your PATH:
-    `pnpm run python-setup`
+    `pnpm run python:setup`
 
 This is equivalent to running the following commands, so in case it doesn't work run these:
     `cd python`\
     `uv sync --group dev --frozen`\
     `cd ..`\
-    `pnpm run build-flask-vite`
+    `pnpm run build:flask`
 
 NOTE:
 In case python does not run because the default is python3, try again the above commands replacing python with python3.

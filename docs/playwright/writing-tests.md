@@ -200,7 +200,7 @@ Avoid:
 
 - mixing smoke checks and destructive flows in one file
 - sharing one backend project across mutation-heavy tests
-- calling `run_playwright_cli.mjs` directly as the default mixed-suite command (use `pnpm run playwright-test` instead)
+- calling `run-playwright-cli.mjs` directly as the default mixed-suite command (use `pnpm run playwright:test` instead)
 - treating `playwright-cli` as the suite runner
 - adding broad speculative coverage before verifying the previous file
 

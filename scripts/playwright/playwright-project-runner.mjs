@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, hasPositionalArgs, normalizeRunnerArgs } from "./arg_utils.mjs";
+import { hasFlag, hasPositionalArgs, normalizeRunnerArgs } from "./arg-utils.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../..");
@@ -36,5 +36,5 @@ if (!hasFlag(args, "--workers")) {
     forwardedArgs.push("--workers=1");
 }
 
-await run("node", ["scripts/playwright/playwright_project_preflight.mjs"]);
-await run("node", ["scripts/playwright/run_playwright_cli.mjs", "test", ...forwardedArgs]);
+await run("node", ["scripts/playwright/playwright-project-preflight.mjs"]);
+await run("node", ["scripts/playwright/run-playwright-cli.mjs", "test", ...forwardedArgs]);

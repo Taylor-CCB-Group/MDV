@@ -6,12 +6,12 @@
  *   2. Replace "Template" with a descriptive suite name.
  *   3. Implement the test body.
  *   4. Run:
- *        TEST_BASE_URL=http://localhost:5055 pnpm run playwright-test-project tests_playwright/project/<area>/<name>.spec.ts --project=chromium --reporter=list
+ *        TEST_BASE_URL=http://localhost:5055 pnpm run playwright:test-project tests_playwright/project/<area>/<name>.spec.ts --project=chromium --reporter=list
  *
  * Prerequisites (see docs/playwright/guide.md):
  *   - Docker backend running on localhost:5055
- *   - `pnpm run playwright-setup` (browser binaries)
- *   - `pnpm run playwright-preflight-project` (Python env)
+ *   - `pnpm run playwright:setup` (browser binaries)
+ *   - `pnpm run playwright:preflight-project` (Python env)
  *
  * Only run in an unsandboxed environment (requires localhost and a real browser).
  */

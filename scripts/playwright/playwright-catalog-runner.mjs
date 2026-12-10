@@ -1,11 +1,15 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizeRunnerArgs } from "./arg_utils.mjs";
+import { hasFlag, hasPositionalArgs, normalizeRunnerArgs } from "./arg-utils.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "../..");
 const args = normalizeRunnerArgs(process.argv.slice(2));
+const DEFAULT_CATALOG_SPECS = [
+    "tests_playwright/catalog/catalog_view.spec.ts",
+    "tests_playwright/catalog/project_operations.spec.ts",
+];
 
 async function run(command, commandArgs) {
     await new Promise((resolve, reject) => {
@@ -25,5 +29,12 @@ async function run(command, commandArgs) {
     });
 }
 
-await run("node", ["scripts/playwright/playwright_catalog_runner.mjs", ...args]);
-await run("node", ["scripts/playwright/playwright_project_runner.mjs", ...args]);
+const forwardedArgs = [...args];
+if (!hasPositionalArgs(args)) {
+    forwardedArgs.unshift(...DEFAULT_CATALOG_SPECS);
+}
+if (!hasFlag(args, "--project")) {
+    forwardedArgs.push("--project=chromium");
+}
+
+await run("node", ["scripts/playwright/run-playwright-cli.mjs", "test", ...forwardedArgs]);

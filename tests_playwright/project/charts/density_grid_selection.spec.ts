@@ -8,7 +8,7 @@
  *
  * Runs against whichever frontend TEST_BASE_URL serves; to test a branch's UI, use Vite from that checkout, e.g.
  *   PORT=5171 pnpm run dev
- *   PLAYWRIGHT_HTML_OPEN=never TEST_BASE_URL=http://127.0.0.1:5171 pnpm run playwright-test-project tests_playwright/project/charts/density_grid_selection.spec.ts --project=chromium --reporter=list
+ *   PLAYWRIGHT_HTML_OPEN=never TEST_BASE_URL=http://127.0.0.1:5171 pnpm run playwright:test-project tests_playwright/project/charts/density_grid_selection.spec.ts --project=chromium --reporter=list
  */
 
 import test, { expect, type Locator, type Page } from "@playwright/test";

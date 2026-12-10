@@ -20,7 +20,7 @@ and artifacts on failure.
 
 - Split jobs by tier: catalog-only (mocked, lighter) vs project tests (Docker backend, Python,
   browsers).
-- Reuse existing wrapper scripts (`playwright-test-catalog`, `playwright-test-project`) so CI
+- Reuse existing wrapper scripts (`playwright:test-catalog`, `playwright:test-project`) so CI
   matches local commands.
 - Set `TEST_BASE_URL`, `PLAYWRIGHT_HTML_OPEN=never`, and install browsers in the job (default
   Playwright location only).
@@ -66,12 +66,12 @@ and artifacts on failure.
   when safe.
 - Trim synthetic data size (`minimal` profile, smaller `nCells`/`nGenes`) where assertions allow.
 - Run a focused subset during development (`<spec>` or `--grep`) before full suite.
-- Cache Playwright browsers and pnpm store in CI; avoid redundant `playwright-setup` steps.
+- Cache Playwright browsers and pnpm store in CI; avoid redundant `playwright:setup` steps.
 - Measure baseline times per spec/file and target the slowest tests first.
 
 **Open questions:**
 
-- Whether catalog and project suites can run in parallel jobs vs sequential `playwright-test-all`.
+- Whether catalog and project suites can run in parallel jobs vs sequential `playwright:test-all`.
 - Trade-offs of skipping preflight in CI when env is pre-provisioned.
 
 ---
@@ -84,7 +84,7 @@ and artifacts on failure.
 **Directions to explore:**
 
 - Standard workflow: explore → snapshot/locators → fresh spec from `_template.spec.ts` →
-  validate with `pnpm run playwright-test-project` (documented in `guide.md`).
+  validate with `pnpm run playwright:test-project` (documented in `guide.md`).
 - Use `--debug=cli` + `playwright-cli attach` for failing tests (see `guide.md`).
 - Optional seed specs or tagged flows for common setups (e.g. scatter + legend) once patterns
   stabilize.

@@ -113,7 +113,7 @@ ignores. Build it before you package:
 
 ```bash
 pnpm install
-pnpm run build-flask-vite        # writes to python/mdvtools/static
+pnpm run build:flask        # writes to python/mdvtools/static
 ```
 
 ### 3. Build the sdist and wheel
