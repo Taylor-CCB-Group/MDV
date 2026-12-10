@@ -46,5 +46,6 @@ dmypy.json
 # Test data and sample files that the app never reads at runtime. The dev
 # container and the Playwright CI job mount the repository, so they still see them.
 python/tutorials/data/
+python/manual_tests/data/
 e2e/test-data/
 examples/data/
