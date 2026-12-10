@@ -9,9 +9,11 @@ import "./shell.css";
 
 type Props = {
     chart?: ChartSummary;
-    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart"> &
+    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart" | "clearFilter"> &
         Pick<WorkspaceRuntime, "chartSources" | "openAddChart" | "resetFilters">;
     loading: boolean;
+    /** whether any rows are filtered out, and so there are filters to reset */
+    filtered: boolean;
     inspectorOpen: boolean;
     onOpenSettings: () => void;
     onToggleInspector: () => void;
@@ -21,6 +23,7 @@ export default function SelectionToolbar({
     chart,
     runtime,
     loading,
+    filtered,
     inspectorOpen,
     onOpenSettings,
     onToggleInspector,
@@ -64,6 +67,17 @@ export default function SelectionToolbar({
                     </button>
                     <button
                         type="button"
+                        className={chart.filtering ? undefined : "is-unavailable"}
+                        aria-label="Reset the selected chart's filter"
+                        title={chart.filtering ? "Reset this chart's filter" : "This chart is not filtering"}
+                        disabled={!chart.filtering}
+                        onClick={() => runtime.clearFilter(chart.id)}
+                    >
+                        <FilterXIcon aria-hidden="true" />
+                        <span>Reset filter</span>
+                    </button>
+                    <button
+                        type="button"
                         className="is-danger"
                         aria-label="Delete the selected chart"
                         title="Delete"
@@ -79,12 +93,13 @@ export default function SelectionToolbar({
             <span className="workspace-spacer" />
             <button
                 type="button"
-                title="Reset the filters on every data source"
-                disabled={loading}
+                className={loading || filtered ? undefined : "is-unavailable"}
+                title={filtered ? "Reset the filters on every data source" : "No filters to reset"}
+                disabled={loading || !filtered}
                 onClick={() => runtime.resetFilters()}
             >
                 <FilterXIcon aria-hidden="true" />
-                <span>Reset filters</span>
+                <span>Reset all filters</span>
             </button>
             <span className="workspace-toolbar-sep" />
             <button

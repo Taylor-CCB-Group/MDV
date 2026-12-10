@@ -553,6 +553,12 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
     cursor: wait;
     opacity: 0.6;
 }
+/* nothing to do, rather than busy */
+.workspace-toolbar button.is-unavailable:disabled {
+    background: transparent;
+    cursor: default;
+    opacity: 0.45;
+}
 .workspace-toolbar button[aria-pressed="true"] {
     background: var(--lab-accent-soft);
     color: var(--lab-accent);

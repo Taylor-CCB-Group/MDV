@@ -245,6 +245,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     // no view is shown while one loads, or after one failed to
     const loading = snapshot.status !== "ready";
     const noChart = loading || !selectedChart;
+    // some data source has rows filtered out
+    const filtered = snapshot.dataSources.some((dataSource) => dataSource.filtered < dataSource.total);
     const save = () => void runtime.saveView();
     const canSave = runtime.editable && !loading;
     // ⌘S or Ctrl+S saves the view, as the File menu's Save view does
@@ -405,7 +407,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                     {
                         label: "Reset all filters",
                         icon: FilterXIcon,
-                        disabled: loading,
+                        disabled: loading || !filtered,
                         run: () => runtime.resetFilters(),
                     },
                     { label: "Data sources", icon: DatabaseIcon, run: () => openInspector("data") },
@@ -476,6 +478,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                 chart={selectedChart}
                 runtime={runtime}
                 loading={loading}
+                filtered={filtered}
                 inspectorOpen={inspectorOpen}
                 onOpenSettings={() => openInspector("chart")}
                 onToggleInspector={() => setInspectorOpen(!inspectorOpen)}

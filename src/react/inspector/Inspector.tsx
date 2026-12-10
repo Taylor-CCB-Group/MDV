@@ -230,14 +230,7 @@ export default function Inspector({
                                 document.getElementById(`${id}-${next}`)?.focus();
                             }}
                         >
-                            <span className="workspace-inspector-tab-label">{label}</span>
-                            {value === "charts" && !loading && (
-                                // read as "Charts 12"
-                                <>
-                                    {" "}
-                                    <span className="workspace-inspector-badge">{state.charts.length}</span>
-                                </>
-                            )}
+                            {label}
                         </button>
                     ))}
                 </div>
