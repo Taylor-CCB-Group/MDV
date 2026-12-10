@@ -31,6 +31,10 @@ python ligand_network_example.py
 - Linking to spatial data
 - View creation with instructional text
 
+### `load_network_examples.py`
+
+Loads the network CSV files from the repository's `examples/data/` folder into one project, with a view of instructions for each network. See `NETWORK_EXAMPLES_QUICKSTART.md` for the file formats and steps.
+
 ## Column Curation
 
 ### `rename_delete_columns_example.py`

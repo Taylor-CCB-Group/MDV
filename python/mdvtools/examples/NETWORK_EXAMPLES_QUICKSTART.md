@@ -5,7 +5,7 @@
 **Want to see the network chart in action right now?**
 
 ```bash
-cd /app/examples
+cd /app/python/mdvtools/examples
 python load_network_examples.py
 ```
 
@@ -81,7 +81,7 @@ TP53,BAX,0.88,activation,7.5
 
 ```bash
 # Run this script
-cd /app/examples
+cd /app/python/mdvtools/examples
 python load_network_examples.py
 
 # Then open MDV GUI and load "network_examples" project
@@ -257,7 +257,7 @@ cell2,cell3,0.72,ligand_b,8.3,0.003,22,typeB
 
 ### Quick Start:
 ```bash
-cd /app/examples
+cd /app/python/mdvtools/examples
 python load_network_examples.py
 # Open MDV → Load "network_examples" → Visualize!
 ```

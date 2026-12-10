@@ -7,14 +7,14 @@ Run this to create a project with all 3 example networks ready to visualize!
 import pandas as pd
 from pathlib import Path
 
-# Add mdvtools to path if running from examples directory
+# Add mdvtools to the path when running from a repository checkout
 import sys
-sys.path.insert(0, str(Path(__file__).parent.parent / "python"))
+sys.path.insert(0, str(Path(__file__).parents[2]))
 
 from mdvtools import MDVProject
 
-# Get the data directory
-data_dir = Path(__file__).parent / "data"
+# The data lives in the repository-level examples/data folder
+data_dir = Path(__file__).parents[3] / "examples" / "data"
 
 print("="*70)
 print("LOADING NETWORK EXAMPLE DATA")

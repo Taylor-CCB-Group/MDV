@@ -28,6 +28,7 @@ python/mdvtools/llm/temp_code_3.py
 python/mdvtools/llm/timing_results.log
 python/mdvtools/tests/temp/*
 python/mdvtools/test_projects/cache/*
+python/mdvtools/examples/network_examples/
 python/mdvtools/static/*
 .ipynb_checkpoints
 
