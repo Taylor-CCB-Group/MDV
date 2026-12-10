@@ -45,7 +45,7 @@ Use catalog tests when the behavior is:
 
 Guidelines:
 
-1. Use route mocks from `tests_playwright/utils/routes.ts`
+1. Use route mocks from `e2e/utils/routes.ts`
 2. Keep the test independent from `projectFixtures`
 3. Prefer focused interaction checks over broad end-to-end sweeps
 4. If the behavior depends on `import.meta.env.PROD === false`, keep it in the
@@ -119,7 +119,7 @@ test.describe.serial("my read-only feature", () => {
 });
 ```
 
-Import paths are relative to a spec under `tests_playwright/project/`. Adjust
+Import paths are relative to a spec under `e2e/project/`. Adjust
 `../../` if your spec sits at a different depth.
 
 ## Choosing The Lifecycle Model
@@ -152,7 +152,7 @@ Use shared-project optimization only when:
 Prefer this layering:
 
 - `projectFixtures` owns project lifecycle
-- `tests_playwright/utils/helpers.ts` owns repeated UI actions
+- `e2e/utils/helpers.ts` owns repeated UI actions
 - specs describe behavior only
 
 Good reuse:
@@ -200,7 +200,7 @@ Avoid:
 
 - mixing smoke checks and destructive flows in one file
 - sharing one backend project across mutation-heavy tests
-- calling `run_playwright_cli.mjs` directly as the default mixed-suite command (use `pnpm run playwright-test` instead)
+- calling `run-playwright-cli.mjs` directly as the default mixed-suite command (use `pnpm run playwright:test` instead)
 - treating `playwright-cli` as the suite runner
 - adding broad speculative coverage before verifying the previous file
 

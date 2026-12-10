@@ -45,7 +45,7 @@ dmypy.json
 
 # Test data and sample files that the app never reads at runtime. The dev
 # container and the Playwright CI job mount the repository, so they still see them.
-# Keep the rest of python/mdvtools/test_projects: chat reads RAG_examples/ at runtime.
-python/mdvtools/test_projects/data/
-tests_playwright/test-data/
+python/tutorials/data/
+python/manual_tests/data/
+e2e/test-data/
 examples/data/

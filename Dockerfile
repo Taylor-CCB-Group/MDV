@@ -69,7 +69,7 @@ COPY --chown=pn:pn biome.jsonc ./
 RUN mkdir -p dist
 ## Run the JS build script for Flask and Vite
 # This step will be cached unless frontend-related files change
-RUN pnpm run build-flask-dockerjs
+RUN pnpm run build:flask-docker
 
 # Copy the complete project again to ensure all directories exist in final container
 COPY --chown=pn:pn . .

@@ -115,8 +115,8 @@ required-version = ">=0.11.14"
 
 [tool.uv.build-backend]
 module-root = ""
-wheel-exclude = ["test_projects", "tests", "*.ipynb", "*.map"]
-source-exclude = ["test_projects", "tests", "*.ipynb", "*.map"]
+wheel-exclude = ["rag_examples", "eval", "tests", "*.ipynb", "*.map"]
+source-exclude = ["rag_examples", "eval", "tests", "*.ipynb", "*.map"]
 
 [build-system]
 requires = ["uv_build>=0.11.1,<0.12.0"]
@@ -164,7 +164,10 @@ exclude = [
     "manual_tests",
     "mdvtools/auth",
     "mdvtools/dbutils",
-    "mdvtools/test_projects",
+    "mdvtools/tests/auth",
+    "mdvtools/tests/dbutils",
+    "mdvtools/llm/rag_examples",
+    "mdvtools/llm/eval",
 ]
 typeCheckingMode = "standard"
 
@@ -175,7 +178,7 @@ markers = [
     "integration: marks tests as integration tests"
 ]
 
-testpaths = ["mdvtools/tests", "mdvtools/dbutils/tests", "mdvtools/auth/tests"]
+testpaths = ["mdvtools/tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]

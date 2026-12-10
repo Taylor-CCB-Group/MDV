@@ -77,19 +77,20 @@ For front-end development, a vite dev-server can be started with `pnpm run dev` 
 
 If you prefer to manage tools differently - for a lighter-weight environment, non VSCode-based editors, or integration into other workflows etc, this is also possible. Further documentation can be found on the [MDV documentation website](https://mdv.ndm.ox.ac.uk/)
 
-On native Windows, outside WSL, `pnpm run fix_pnpm_win` makes pnpm run scripts with `cmd`. It changes your global pnpm configuration, so it affects every project on the machine. To undo it, run `pnpm config delete script-shell`.
+On native Windows, outside WSL, `pnpm run fix:pnpm-windows` makes pnpm run scripts with `cmd`. It changes your global pnpm configuration, so it affects every project on the machine. To undo it, run `pnpm config delete script-shell`.
 
-To build the TypeScript API reference, run `pnpm run build-tsdocs`. It uses the settings in `typedoc.json` and writes the pages to `docs/typedoc/`.
+To build the TypeScript API reference, run `pnpm run docs:tsdocs`. It uses the settings in `typedoc.json` and writes the pages to `docs/typedoc/`.
 
 ## Deployment Scripts (Local Docker)
 
-The repository includes three deployment entrypoints:
+The repository includes two deployment entrypoints:
 
-- `deploy.sh`
-- `deploy.bat`
-- `deploy_gui.sh`
+- `deploy.sh` for Linux, macOS and Windows WSL
+- `deploy.bat` for Windows
 
-All three support:
+`deploy.sh` asks its questions in the terminal. Run `./deploy.sh --gui` to answer them in zenity dialogs instead, which needs [zenity](https://help.gnome.org/users/zenity/stable/) installed.
+
+Both support:
 
 - database backend selection (`sqlite` default, `postgres` optional)
 - deployment mode (`new` or `replace`)

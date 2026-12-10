@@ -275,7 +275,7 @@ df = pd.read_csv("your_network.csv")
 
 - **Full Guide:** `/app/docs/FLEXIBLE_NETWORK_GUIDE.md`
 - **Data Files:** `/app/examples/data/`
-- **Python Examples:** `/app/python/mdvtools/examples/`
+- **Python Examples:** `/app/examples/`
 
 **Questions? Check the documentation or just try it - it's designed to be intuitive!**
 

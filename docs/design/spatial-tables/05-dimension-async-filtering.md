@@ -27,7 +27,7 @@ a later request is pending, so brushing faster than results arrive still shows e
 dropped if a newer result was applied first, or `removeFilter`, `removeAllFilters`, `destroy` or
 `updateSize` cancelled it. Listeners are notified when results land; `filter()` returns a promise.
 Sync methods still commit before `filter()` returns, so existing callers are unaffected.
-Coverage: `src/tests/datastore/dimension*.spec.ts` (including model-based randomized tests for
+Coverage: `src/tests/datastore/dimension*.test.ts` (including model-based randomized tests for
 sync and async interleavings).
 
 **First worker backend (A1/A4 for RangeDimension).** `filterRange`, `filterSquare` and
@@ -39,7 +39,7 @@ per-dimension `rangeFilterWorker.ts` above it, so there is one definition of the
 queued one (latest-wins), so rapid brushing never builds a backlog; it falls back to the main
 thread if the worker fails or a spec can't be posted. Mask commits (`Dimension._applyByteMask`)
 skip unchanged rows four at a time, including background (2/3) states.
-`rangeFilterWorker.spec.ts` checks the evaluator against the previous predicates on random data
+`rangeFilterWorker.test.ts` checks the evaluator against the previous predicates on random data
 (bounds, NaN/±Infinity, region scoping, typed-array columns) and sync vs worker end to end; the
 randomized model test also runs with the worker forced on.
 

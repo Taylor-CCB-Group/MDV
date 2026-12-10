@@ -83,8 +83,8 @@ human workflow: generate under `~/mdv`, hit `GET /rescan_projects`, then select 
 new project id from `GET /projects`.
 
 Use `createTemporaryProjectViaSyntheticSpatial` from
-`tests_playwright/utils/projectFixtures/syntheticSpatial.ts` (also re-exported from
-`tests_playwright/utils/projectFixtures`) instead of duplicating that orchestration in each spec. Default folder names include
+`e2e/utils/projectFixtures/syntheticSpatial.ts` (also re-exported from
+`e2e/utils/projectFixtures`) instead of duplicating that orchestration in each spec. Default folder names include
 the `synth-spatial--playwright-rescan--...` prefix so they are easy to match in SQL
 filters.
 
@@ -150,11 +150,11 @@ Use this mode to verify the **current branch's** frontend against a generated
 project (apples-to-apples performance comparisons, build-vs-dev checks, etc.).
 
 ```bash
-pnpm run build-flask-vite
+pnpm run build:flask
 venv/bin/mdvtools serve ~/mdv/synth-spatial--scatter-table--100k--single --port 5057
 ```
 
-`build-flask-vite` writes the bundle to `python/mdvtools/static/`, which the
+`build:flask` writes the bundle to `python/mdvtools/static/`, which the
 local `mdvtools serve` CLI (using `serverlite.py` and `templates/page.html`)
 serves directly. Use a port that does not clash with the container (5055) or
 Vite (5170). Multiple concurrent instances on different ports are fine.
@@ -289,7 +289,7 @@ Use Playwright from the repo root. For focused ad hoc row-chart timing against
 an already-served project:
 
 ```bash
-node scripts/profile_mdv_interactions.mjs \
+node scripts/profile-mdv-interactions.mjs \
   --url http://localhost:5055/project/191 \
   --views "react view,classic view" \
   --categories type_0,type_1,type_2 \
