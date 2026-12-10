@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { f32AtLeast, f32AtMost, gpuCanEvaluate } from "@/datastore/gpuRangeFilter";
+import { f32AtLeast, f32AtMost, gpuCanEvaluate, gpuFiltering } from "@/datastore/gpuRangeFilter";
 import RangeDimension from "@/datastore/RangeDimension";
 import { assertConsistent, createStore, passingRows, rng, settleFilters, stubWorker } from "./dimensionHarness";
 
@@ -58,28 +58,34 @@ test("gpuCanEvaluate only accepts f32 value columns", () => {
     expect(gpuCanEvaluate({ kind: "screenPoly", data1: f, data2: f, data3: f, matrix: [], points: [] })).toBe(true);
 });
 
-describe("RangeDimension.gpuFilter without WebGPU", () => {
-    const restore = { minRows: RangeDimension.asyncFilterMinRows, gpu: RangeDimension.gpuFilter };
+describe("gpuFiltering without WebGPU", () => {
+    const restore = { asyncMinRows: RangeDimension.asyncFilterMinRows, ...gpuFiltering };
+    let workers: ReturnType<typeof stubWorker>;
     beforeEach(() => {
-        stubWorker({ rangeFilter: true });
+        workers = stubWorker({ rangeFilter: true, filteredIndex: true });
         vi.spyOn(console, "log").mockImplementation(() => {});
         RangeDimension.asyncFilterMinRows = 0;
-        RangeDimension.gpuFilter = true;
+        Object.assign(gpuFiltering, { enabled: true, minRows: 0 });
     });
     afterEach(() => {
-        RangeDimension.asyncFilterMinRows = restore.minRows;
-        RangeDimension.gpuFilter = restore.gpu;
+        RangeDimension.asyncFilterMinRows = restore.asyncMinRows;
+        Object.assign(gpuFiltering, { enabled: restore.enabled, minRows: restore.minRows });
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
-    test("falls back to the worker", async () => {
+    test("range filters and filtered indices fall back to their workers", async () => {
         const ds = createStore(6, [{ field: "x", datatype: "double", data: [0, 1, 2, 3, 4, 5] }]);
         const dim = ds.getDimension("range_dimension");
-        const done = dim.filter("filterRange", ["x"], { min: 1.5, max: 4 });
-        await expect(done).resolves.toBe(true);
+        await expect(dim.filter("filterRange", ["x"], { min: 1.5, max: 4 })).resolves.toBe(true);
         await settleFilters(ds);
         expect(passingRows(ds)).toEqual([2, 3, 4]);
         assertConsistent(ds);
+
+        const indices = ds.getFilteredIndices();
+        const [worker] = workers.filteredIndexWorkers;
+        await vi.waitFor(() => expect(worker.queue.length).toBe(1));
+        worker.runNext();
+        expect(Array.from(await indices)).toEqual([2, 3, 4]);
     });
 });

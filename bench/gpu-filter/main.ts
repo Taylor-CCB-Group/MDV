@@ -1,4 +1,6 @@
+import { encodeCompact, getCompactCtx, streamCompactGpu, uploadMask } from "intraspatial/gpu/scan/streamCompact";
 import Dimension from "../../src/datastore/Dimension.js";
+import { writeFilteredIndices } from "../../src/datastore/filteredIndexEval";
 import { GpuRangeFilterClient } from "../../src/datastore/gpuRangeFilter";
 import { RangeFilterClient } from "../../src/datastore/rangeFilterClient";
 import { evaluateFilterSpec, type FilterSpec } from "../../src/datastore/rangeFilterEval";
@@ -130,6 +132,92 @@ function commitCost(size: number, masks: Uint8Array[]) {
     return median(times);
 }
 
+type CompactRow = {
+    n: number;
+    passing: number;
+    /** MDV's filtered-index loop (what filteredIndexWorker runs), main thread */
+    cpu: number;
+    /** intraspatial streamCompactGpu: upload the store's filterArray, compact, read back */
+    gpuUpload: number;
+    /** encodeCompact on a mask already on the GPU, indices read back */
+    gpuResidentReadback: number;
+    /** encodeCompact on a mask already on the GPU, indices left there (phase 2) */
+    gpuResident: number;
+    matches: boolean;
+};
+
+/**
+ * Filtered indices from a store-style filterArray (0 = passes): the work after a commit that
+ * every chart drawing only passing rows waits for.
+ */
+async function compactBench(n: number, c: Columns, device: GPUDevice): Promise<CompactRow> {
+    // ref-count array like DataStore.filterArray: two filters, rows pass where both keep
+    const a = new Uint8Array(n);
+    const b = new Uint8Array(n);
+    evaluateFilterSpec(makeSpec("poly", c, 3), n, a);
+    evaluateFilterSpec(makeSpec("range", c, 3), n, b);
+    const filterArray = new Uint8Array(Math.ceil(n / 4) * 4);
+    let passing = 0;
+    for (let i = 0; i < n; i++) {
+        filterArray[i] = (a[i] ? 0 : 1) + (b[i] ? 0 : 1);
+        if (filterArray[i] === 0) passing++;
+    }
+    const view = filterArray.subarray(0, n);
+    const out = new Uint32Array(passing);
+    const cpu = await timeIt(REPS, () => writeFilteredIndices(view, out));
+
+    const opts = { pass: "eq", value: 0, device } as const;
+    let gpuResult = await streamCompactGpu(view, opts);
+    const gpuUpload = await timeIt(REPS, async () => {
+        gpuResult = await streamCompactGpu(view, opts);
+    });
+
+    const ctx = await getCompactCtx(device);
+    const maskBuf = device.createBuffer({ size: filterArray.byteLength, usage: 0x80 | 0x8 });
+    uploadMask(device, maskBuf, filterArray);
+    const record = () => {
+        const enc = device.createCommandEncoder();
+        const r = encodeCompact(ctx, maskBuf, n, enc, { ...opts, mask: "u8" });
+        return { enc, r };
+    };
+    const gpuResident = await timeIt(REPS, async () => {
+        const { enc } = record();
+        device.queue.submit([enc.finish()]);
+        await device.queue.onSubmittedWorkDone();
+    });
+    const readBuf = (src: GPUBuffer, bytes: number, enc: GPUCommandEncoder) => {
+        const staging = device.createBuffer({ size: Math.max(4, bytes), usage: 0x1 | 0x8 });
+        enc.copyBufferToBuffer(src, 0, staging, 0, Math.max(4, bytes));
+        return staging;
+    };
+    let resident = new Uint32Array(0);
+    const gpuResidentReadback = await timeIt(REPS, async () => {
+        const { enc, r } = record();
+        const countStaging = readBuf(r.countBuf, 4, enc);
+        device.queue.submit([enc.finish()]);
+        await countStaging.mapAsync(1);
+        const count = new Uint32Array(countStaging.getMappedRange())[0];
+        countStaging.destroy();
+        const enc2 = device.createCommandEncoder();
+        const idxStaging = readBuf(r.indices, count * 4, enc2);
+        device.queue.submit([enc2.finish()]);
+        await idxStaging.mapAsync(1);
+        resident = new Uint32Array(idxStaging.getMappedRange().slice(0, count * 4));
+        idxStaging.destroy();
+    });
+    maskBuf.destroy();
+    const same = (x: Uint32Array) => x.length === out.length && x.every((v, i) => v === out[i]);
+    return {
+        n,
+        passing,
+        cpu,
+        gpuUpload,
+        gpuResidentReadback,
+        gpuResident,
+        matches: same(gpuResult.indices) && same(resident),
+    };
+}
+
 type Row = {
     n: number;
     kind: Kind;
@@ -140,6 +228,7 @@ type Row = {
     gpuWarm: number;
     gpuResident: number;
     commit: number;
+    commitStep: number;
     mismatches: number;
     workerBrush: { landed: number; frames: number; latency: number };
     gpuBrush: { landed: number; frames: number; latency: number };
@@ -151,14 +240,14 @@ function render(rows: Row[], adapterInfo: string) {
     const table = document.getElementById("out") as HTMLTableElement;
     const head =
         "<tr><th>n</th><th>kind</th><th>kept</th><th>cpu sync</th><th>worker</th><th>gpu cold</th><th>gpu warm</th>" +
-        "<th>gpu resident</th><th>commit</th><th>mismatch</th><th>brush worker</th><th>brush gpu</th></tr>";
+        "<th>gpu resident</th><th>commit jump</th><th>commit step</th><th>mismatch</th><th>brush worker</th><th>brush gpu</th></tr>";
     table.innerHTML =
         head +
         rows
             .map(
                 (r) =>
                     `<tr><td>${r.n.toLocaleString()}</td><td>${r.kind}</td><td>${(100 * r.selected).toFixed(0)}%</td>` +
-                    [r.cpuSync, r.worker, r.gpuCold, r.gpuWarm, r.gpuResident, r.commit]
+                    [r.cpuSync, r.worker, r.gpuCold, r.gpuWarm, r.gpuResident, r.commit, r.commitStep]
                         .map((v) => `<td>${fmt(v)}</td>`)
                         .join("") +
                     `<td>${r.mismatches}</td>` +
@@ -178,6 +267,7 @@ async function main() {
     const info = (gpu.device as GPUDevice & { adapterInfo?: GPUAdapterInfo }).adapterInfo;
     const adapterInfo = info ? `${info.vendor} ${info.architecture} ${info.description}`.trim() : "WebGPU";
     const rows: Row[] = [];
+    const compaction: CompactRow[] = [];
     for (const n of SIZES) {
         const c = makeColumns(n);
         const worker = new RangeFilterClient(
@@ -213,6 +303,13 @@ async function main() {
                 masks.push(m);
             }
             const commit = commitCost(n, masks);
+            // consecutive frames of a drag: each mask differs from the last by one brush step
+            const steps = Array.from({ length: 7 }, (_, k) => {
+                const m = new Uint8Array(n);
+                evaluateFilterSpec(makeSpec(kind, c, 100 + k), n, m);
+                return m;
+            });
+            const commitStep = commitCost(n, steps);
             const workerBrush = await brush((s) => workerEval(s), kind, c, n);
             const gpuBrush = await brush((s, size) => gpu.evaluate(s, size), kind, c, n);
             rows.push({
@@ -225,6 +322,7 @@ async function main() {
                 gpuWarm,
                 gpuResident,
                 commit,
+                commitStep,
                 mismatches,
                 workerBrush,
                 gpuBrush,
@@ -232,8 +330,9 @@ async function main() {
             render(rows, adapterInfo);
         }
         worker.terminate();
+        compaction.push(await compactBench(n, c, gpu.device));
     }
-    return { adapterInfo, reps: REPS, rows };
+    return { adapterInfo, reps: REPS, rows, compaction };
 }
 
 const w = window as Window & { __bench?: unknown; __benchError?: string };

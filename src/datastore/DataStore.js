@@ -27,6 +27,7 @@ import {
 } from "./columnMetadataUtils";
 import { getColumnByteLength, viewColumnStorage } from "./columnTypes";
 import { writeFilteredIndices } from "./filteredIndexEval";
+import { gpuFilteredIndices, gpuFiltering } from "./gpuRangeFilter";
 
 /** The code that fills a multitext row's unused slots. */
 const MULTITEXT_ABSENT = 65535;
@@ -975,6 +976,29 @@ class DataStore {
      * @returns {Promise<Uint32Array>} the indices for the filter as it is when this resolves
      */
     _requestFilteredIndices() {
+        if (gpuFiltering.enabled && this.size >= gpuFiltering.minRows) {
+            const request = gpuFilteredIndices(this.filterArray)
+                .catch((e) => {
+                    console.warn("GPU filtered indices failed; using the worker instead", e);
+                    return null;
+                })
+                .then((indices) => {
+                    // the filter was copied when this was requested; if it has changed since, the
+                    // cache was cleared, so answer for the filter as it is now
+                    if (this._filteredIndicesPromise !== request) return this.getFilteredIndices();
+                    return indices ?? this._requestFilteredIndicesOnWorker(request);
+                });
+            return request;
+        }
+        return this._requestFilteredIndicesOnWorker();
+    }
+
+    /**
+     * {@link _requestFilteredIndices} on the worker, or here if it can't be used.
+     * @param {Promise<Uint32Array> | null} [owner] the promise cached for this request, when it is not
+     *   the one returned here (the GPU path falling back)
+     */
+    _requestFilteredIndicesOnWorker(owner = null) {
         const outputBuffer = new SharedArrayBuffer(this.filterSize * Uint32Array.BYTES_PER_ELEMENT);
         const output = new Uint32Array(outputBuffer);
         const worker = this._filteredIndexWorker;
@@ -986,7 +1010,7 @@ class DataStore {
                     // when this was requested. If it has changed in between (which clears the cache), the output need
                     // not match any one state of it - a buffer with room for three rows scanned when only one still
                     // passes holds [n, 0, 0] - so answer with the indices for the filter as it is now.
-                    if (this._filteredIndicesPromise !== request) resolve(this.getFilteredIndices());
+                    if (this._filteredIndicesPromise !== (owner ?? request)) resolve(this.getFilteredIndices());
                     else resolve(output);
                 };
                 this._filteredIndexPending.set(id, { output, settle });

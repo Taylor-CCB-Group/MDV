@@ -1,3 +1,4 @@
+import { streamCompactGpu } from "intraspatial/gpu/scan/streamCompact";
 import type { FilterSpec, NumericArray, PolyFilterSpec, ScreenPolyFilterSpec } from "./rangeFilterEval";
 
 /**
@@ -22,6 +23,31 @@ import type { FilterSpec, NumericArray, PolyFilterSpec, ScreenPolyFilterSpec } f
  * - Resident columns are cached by array identity: data mutated in place is not re-uploaded
  *   until `invalidate(array)` is called.
  */
+
+/**
+ * PROTOTYPE switch, off by default. When on, `RangeDimension` evaluates filters at or above its
+ * async thresholds with {@link GpuRangeFilterClient}, and `DataStore.getFilteredIndices` lists
+ * passing rows with intraspatial's GPU stream compaction from `minRows` rows. Both fall back to
+ * their workers without WebGPU.
+ */
+export const gpuFiltering = { enabled: false, minRows: 100_000 };
+
+/**
+ * The ascending indices of rows whose `filterArray` byte is 0 (DataStore's "passes every filter"),
+ * compacted on the GPU. `filterArray` is copied to the GPU before this returns, so the result is
+ * for the filter as it is now. Resolves to `null` without WebGPU.
+ */
+export async function gpuFilteredIndices(filterArray: Uint8Array): Promise<Uint32Array | null> {
+    // a private copy: it is read after the await below, by which time the filter may have changed
+    const snapshot = filterArray.slice();
+    const device = await getFilterDevice();
+    if (!device) return null;
+    const { indices, count } = await streamCompactGpu(snapshot, { pass: "eq", value: 0, device });
+    // shared, like the worker's output, so it can be handed to other workers without a copy
+    const out = new Uint32Array(new SharedArrayBuffer(count * Uint32Array.BYTES_PER_ELEMENT));
+    out.set(indices.subarray(0, count));
+    return out;
+}
 
 /** Thrown for specs this prototype cannot evaluate exactly; callers fall back to the CPU. */
 export class GpuFilterUnsupported extends Error {}

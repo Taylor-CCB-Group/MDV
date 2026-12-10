@@ -1,5 +1,5 @@
 // Runs the GPU filter benchmark in Chrome and prints the results as JSON.
-//   node bench/gpu-filter/run.mjs [--headed] [--n=100000,1000000] [--reps=10]
+//   node bench/gpu-filter/run.mjs [--headed] [--n=100000,1000000] [--reps=10] [--page=store.html]
 import { chromium } from "@playwright/test";
 import { createServer } from "vite";
 
@@ -11,7 +11,8 @@ if (arg("reps")) query.set("reps", arg("reps"));
 
 const server = await createServer({ configFile: new URL("./vite.config.mts", import.meta.url).pathname });
 await server.listen();
-const url = `${server.resolvedUrls.local[0]}?${query}`;
+const page_ = arg("page") ?? "";
+const url = `${server.resolvedUrls.local[0]}${page_}?${query}`;
 const browser = await chromium.launch({
     channel: "chrome",
     headless: !headed,

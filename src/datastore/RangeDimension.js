@@ -1,5 +1,5 @@
 import Dimension from "./Dimension.js";
-import { GpuRangeFilterClient, gpuCanEvaluate } from "./gpuRangeFilter";
+import { GpuRangeFilterClient, gpuCanEvaluate, gpuFiltering } from "./gpuRangeFilter";
 import { RangeFilterClient } from "./rangeFilterClient";
 import { evaluateFilterSpec } from "./rangeFilterEval";
 
@@ -102,7 +102,7 @@ class RangeDimension extends Dimension {
             evaluateFilterSpec(spec, size, mask);
             return this.commitFilter(mask);
         }
-        if (RangeDimension.gpuFilter && gpuCanEvaluate(spec)) {
+        if (gpuFiltering.enabled && gpuCanEvaluate(spec)) {
             return this.commitFilter(this._evaluateOnGpu(spec, size));
         }
         return this.commitFilter(this._evaluateOnWorker(spec, size));
@@ -115,7 +115,7 @@ class RangeDimension extends Dimension {
         return this._filterClient.evaluate(spec, size);
     }
 
-    /** Prototype GPU path (see {@link RangeDimension.gpuFilter}); falls back to the worker. */
+    /** Prototype GPU path (see `gpuFiltering` in gpuRangeFilter.ts); falls back to the worker. */
     async _evaluateOnGpu(spec, size) {
         this._gpuClient ??= GpuRangeFilterClient.create().catch(() => null);
         const gpu = await this._gpuClient;
@@ -193,14 +193,6 @@ RangeDimension.asyncFilterMinRows = 100_000;
  * before testing it, so moves to the worker much sooner.
  */
 RangeDimension.asyncScreenFilterMinRows = 10_000;
-
-/**
- * PROTOTYPE, off by default: evaluate filters at or above the async thresholds with WebGPU
- * (`gpuRangeFilter.ts`) instead of the worker, when the columns are f32. Columns stay resident on
- * the GPU; polygon tests are f32, so rows within rounding error of an edge may differ from the
- * worker. See `bench/gpu-filter/` for timings.
- */
-RangeDimension.gpuFilter = false;
 
 Dimension.types["range_dimension"] = RangeDimension;
 
