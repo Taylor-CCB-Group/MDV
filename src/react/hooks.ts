@@ -17,6 +17,8 @@ import {
     getOwnerVisibleRows,
     isRowFilteredByOtherOwner,
     type RowScopePredicate,
+    rowsInMask,
+    scopeMaskOf,
 } from "@/lib/filterOwnership";
 import { isArray, notEmpty, parseDelimitedString } from "@/lib/utils";
 import type { CategoricalDataType, ColumnName, DataColumn, DataType, LoadedDataColumn } from "../charts/charts";
@@ -512,13 +514,28 @@ export function useChartScopeFilterPredicate() {
     };
 }
 
-function useScopedFilteredIndices({ predicate, ready }: ReturnType<typeof useChartScopeFilterPredicate>) {
+/**
+ * The chart-scope predicate evaluated once per row (null without one), so that each filter change
+ * tests a byte per row rather than calling the predicate: the scope rarely changes, the filter
+ * often does.
+ */
+export function useChartScopeMask({ predicate, ready }: ReturnType<typeof useChartScopeFilterPredicate>) {
+    const ds = useDataStore();
+    const size = ds.size;
+    return useMemo(() => (ready && predicate ? scopeMaskOf(predicate, size) : null), [predicate, ready, size]);
+}
+
+function useScopedFilteredIndices(
+    chartScope: ReturnType<typeof useChartScopeFilterPredicate>,
+    scopeMask: Uint8Array | null,
+) {
     const simpleFilteredIndices = useSimplerFilteredIndices();
+    const { predicate, ready } = chartScope;
     return useMemo(() => {
         if (!ready) return new Uint32Array(0);
-        if (!predicate) return simpleFilteredIndices;
-        return simpleFilteredIndices.filter(predicate);
-    }, [predicate, ready, simpleFilteredIndices]);
+        if (!predicate || !scopeMask) return simpleFilteredIndices;
+        return rowsInMask(simpleFilteredIndices, scopeMask);
+    }, [predicate, ready, scopeMask, simpleFilteredIndices]);
 }
 
 /**
@@ -529,7 +546,8 @@ function useScopedFilteredIndices({ predicate, ready }: ReturnType<typeof useCha
  */
 export function useFilteredIndices() {
     const chartScope = useChartScopeFilterPredicate();
-    return useScopedFilteredIndices(chartScope);
+    const scopeMask = useChartScopeMask(chartScope);
+    return useScopedFilteredIndices(chartScope, scopeMask);
 }
 
 /**
@@ -593,13 +611,41 @@ function sameRows(a: Uint32Array, b: Uint32Array) {
     return true;
 }
 
-export function useOwnedFilteredIndices(filterOwner?: FilterOwner | null) {
+/**
+ * What a chart that owns a filter needs to work out which rows it draws, without working it out:
+ * the aggregate filtered rows (in its scope), the store's filter and its own local filter. For a
+ * layer that draws every row and filters on the GPU (see `writeOwnerVisibility`); charts that
+ * want the rows themselves use {@link useOwnedFilteredIndices}.
+ */
+export function useOwnedFilterState(filterOwner?: FilterOwner | null) {
     const chartScope = useChartScopeFilterPredicate();
-    const aggregateFilteredRows = useScopedFilteredIndices(chartScope);
+    const scopeMask = useChartScopeMask(chartScope);
+    const aggregateFilteredRows = useScopedFilteredIndices(chartScope, scopeMask);
     const globalFilter = useFilterArray();
     const localFilter = filterOwner?.getLocalFilter() ?? null;
     const localFilterIsActive = Boolean(filterOwner?.filterMethod || filterOwner?.bgfArray);
     const { predicate, ready } = chartScope;
+
+    const isExternallyFiltered = useCallback(
+        (rowIndex: number) => ready && isRowFilteredByOtherOwner(rowIndex, globalFilter, localFilter, predicate),
+        [globalFilter, localFilter, predicate, ready],
+    );
+
+    return {
+        aggregateFilteredRows,
+        globalFilter,
+        localFilter,
+        localFilterIsActive,
+        predicate,
+        scopeMask,
+        ready,
+        isExternallyFiltered,
+    };
+}
+
+export function useOwnedFilteredIndices(filterOwner?: FilterOwner | null) {
+    const state = useOwnedFilterState(filterOwner);
+    const { aggregateFilteredRows, globalFilter, localFilter, localFilterIsActive, predicate, ready } = state;
     const [keepIfUnchanged] = useState(createRowsStabilizer);
 
     const ownerVisibleRows = useMemo(() => {
@@ -615,15 +661,10 @@ export function useOwnedFilteredIndices(filterOwner?: FilterOwner | null) {
         );
     }, [keepIfUnchanged, aggregateFilteredRows, globalFilter, localFilter, localFilterIsActive, predicate, ready]);
 
-    const isExternallyFiltered = useCallback(
-        (rowIndex: number) => ready && isRowFilteredByOtherOwner(rowIndex, globalFilter, localFilter, predicate),
-        [globalFilter, localFilter, predicate, ready],
-    );
-
     return {
         aggregateFilteredRows,
         ownerVisibleRows,
-        isExternallyFiltered,
+        isExternallyFiltered: state.isExternallyFiltered,
     };
 }
 
