@@ -83,13 +83,14 @@ To build the TypeScript API reference, run `pnpm run docs:tsdocs`. It uses the s
 
 ## Deployment Scripts (Local Docker)
 
-The repository includes three deployment entrypoints:
+The repository includes two deployment entrypoints:
 
-- `deploy.sh`
-- `deploy.bat`
-- `deploy_gui.sh`
+- `deploy.sh` for Linux, macOS and Windows WSL
+- `deploy.bat` for Windows
 
-All three support:
+`deploy.sh` asks its questions in the terminal. Run `./deploy.sh --gui` to answer them in zenity dialogs instead, which needs [zenity](https://help.gnome.org/users/zenity/stable/) installed.
+
+Both support:
 
 - database backend selection (`sqlite` default, `postgres` optional)
 - deployment mode (`new` or `replace`)
