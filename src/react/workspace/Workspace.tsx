@@ -453,7 +453,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                 </div>
                 <span className="workspace-spacer" />
                 <LayoutModeSwitch mode={snapshot.mode} disabled={loading} onChange={setMode} />
-                <span className="workspace-appbar-sep" />
+                <span className="workspace-appbar-sep workspace-mode-sep" />
                 {measurement && (
                     <span className="lab-results workspace-measurement">
                         {measurement.avgFps} fps · worst {measurement.worstFrameMs} ms
@@ -461,15 +461,22 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                 )}
                 <button
                     type="button"
-                    className="workspace-icon-button"
+                    className="workspace-icon-button workspace-theme-button"
                     aria-label={`Use ${theme === "dark" ? "light" : "dark"} theme`}
                     title={`Use ${theme === "dark" ? "light" : "dark"} theme`}
                     onClick={toggleTheme}
                 >
                     {theme === "dark" ? <SunIcon aria-hidden="true" /> : <MoonIcon aria-hidden="true" />}
                 </button>
-                <button type="button" className="workspace-button" onClick={leavePreview}>
-                    Leave preview
+                <button
+                    type="button"
+                    className="workspace-button workspace-leave-preview"
+                    aria-label="Leave preview"
+                    title="Leave the workspace preview"
+                    onClick={leavePreview}
+                >
+                    <LogOutIcon aria-hidden="true" />
+                    <span>Leave preview</span>
                 </button>
                 {appEnd}
             </header>

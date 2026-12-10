@@ -703,3 +703,68 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
         display: inline-flex;
     }
 }
+/* ---------- narrower windows: what has another way in gives way ---------- */
+/* the selected chart's name and data source, which shrink before the actions do */
+.workspace-toolbar-chart {
+    display: flex;
+    align-items: center;
+    flex: 0 1 auto;
+    gap: 6px;
+    min-width: 0;
+}
+.workspace-leave-preview {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.workspace-appbar .workspace-leave-preview svg {
+    display: none;
+    width: 16px;
+    height: 16px;
+}
+/* the host's chat and settings, at the size of the workspace's own icons */
+.workspace-app-actions .MuiIconButton-root {
+    padding: 6px;
+}
+.workspace-app-actions .MuiSvgIcon-root {
+    font-size: 20px;
+}
+@media (max-width: 900px) {
+    /* the toolbar's labels go, but not Add chart's yet */
+    .workspace-toolbar button.workspace-primary-button span {
+        display: inline;
+    }
+    .workspace-appbar .workspace-leave-preview {
+        width: 32px;
+        height: 32px;
+        justify-content: center;
+        padding: 0;
+    }
+    .workspace-appbar .workspace-leave-preview svg {
+        display: block;
+    }
+    .workspace-appbar button.workspace-leave-preview span {
+        display: none;
+    }
+}
+/* the layout and theme are in the View menu, and the chart is named on its card */
+@media (max-width: 720px) {
+    .workspace-appbar .workspace-mode-switch,
+    .workspace-appbar .workspace-mode-sep,
+    .workspace-appbar .workspace-theme-button,
+    .workspace-toolbar .workspace-toolbar-chart {
+        display: none;
+    }
+    .workspace-toolbar button.workspace-primary-button {
+        width: 32px;
+        justify-content: center;
+        padding: 0;
+    }
+    .workspace-toolbar button.workspace-primary-button span {
+        display: none;
+    }
+    .workspace-appbar {
+        gap: 8px;
+        padding: 6px 10px 6px 6px;
+    }
+}

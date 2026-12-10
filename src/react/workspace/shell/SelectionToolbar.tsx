@@ -36,12 +36,15 @@ export default function SelectionToolbar({
             <span className="workspace-toolbar-sep" />
             {chart && Icon ? (
                 <>
-                    <Icon className="workspace-card-type" aria-hidden="true" />
-                    <strong title={chart.title}>{chart.title}</strong>
-                    <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
-                        {chart.dataSource}
+                    {/* which chart: on a narrow window, its own card says so */}
+                    <span className="workspace-toolbar-chart">
+                        <Icon className="workspace-card-type" aria-hidden="true" />
+                        <strong title={chart.title}>{chart.title}</strong>
+                        <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
+                            {chart.dataSource}
+                        </span>
+                        <span className="workspace-toolbar-sep" />
                     </span>
-                    <span className="workspace-toolbar-sep" />
                     <button
                         type="button"
                         aria-label="Settings for the selected chart"
