@@ -249,18 +249,18 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const filtered = snapshot.dataSources.some((dataSource) => dataSource.filtered < dataSource.total);
     const save = () => void runtime.saveView();
     const canSave = runtime.editable && !loading;
-    // ⌘S or Ctrl+S saves the view, as the File menu's Save view does
+    // ⌘S or Ctrl+S saves the view, as the File menu's Save view does. The workspace owns the shortcut: it hears it
+    // first and marks it handled, so the old view selector behind it, which listens too, does not save a second time
     const saveRef = useRef<(() => void) | undefined>(save);
     saveRef.current = canSave ? save : undefined;
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "s") return;
-            if (!saveRef.current) return;
             e.preventDefault();
-            saveRef.current();
+            saveRef.current?.();
         };
-        window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
+        window.addEventListener("keydown", onKey, { capture: true });
+        return () => window.removeEventListener("keydown", onKey, { capture: true });
     }, []);
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
     // saving writes the charts and their settings in the old layout: the workspace's arrangement has no saved form yet

@@ -36,6 +36,15 @@ function DataSources({ dataSources, onOpen }: { dataSources: readonly DataSource
                     +{rest} more
                 </button>
             )}
+            {/* on a narrow window, in place of the chips */}
+            <button
+                type="button"
+                className="workspace-data-chip workspace-data-summary"
+                title="Show the data sources"
+                onClick={onOpen}
+            >
+                {dataSources.length} data source{dataSources.length === 1 ? "" : "s"}
+            </button>
         </div>
     );
 }

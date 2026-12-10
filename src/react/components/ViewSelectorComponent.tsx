@@ -44,6 +44,8 @@ function useKeyboardShortcuts() {
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
+            // already handled, by the workspace preview when it is shown over this
+            if (event.defaultPrevented) return;
             if (event.key === "s" && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 // Save the current view

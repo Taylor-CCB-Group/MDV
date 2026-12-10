@@ -448,7 +448,7 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
     min-width: 0;
 }
 .workspace-menu-label small {
-    color: var(--lab-faint);
+    color: var(--lab-muted);
     font-size: 11.5px;
     line-height: 1.3;
 }
@@ -659,12 +659,18 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
     cursor: default;
 }
 /* as the window narrows: the data sources' counts, then their bars, then the layout's labels */
+.workspace-data-chips > .workspace-data-summary {
+    display: none;
+}
 @media (max-width: 1400px) {
     .workspace-data-chip-count {
         display: none;
     }
 }
 @media (max-width: 1100px) {
+    .workspace-data-chip-name {
+        max-width: 96px;
+    }
     .workspace-data-bar,
     .workspace-mode-switch button span {
         display: none;
@@ -686,5 +692,14 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
     .workspace-brand > .workspace-menus {
         order: -1;
         margin-left: 0;
+    }
+}
+/* narrow: the data sources fold into one chip, leaving the view tabs their room */
+@media (max-width: 900px) {
+    .workspace-data-chips > .workspace-data-chip:not(.workspace-data-summary) {
+        display: none;
+    }
+    .workspace-data-chips > .workspace-data-summary {
+        display: inline-flex;
     }
 }
