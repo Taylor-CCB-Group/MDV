@@ -16,14 +16,21 @@ internals (column loading, the view session, bugs). This note covers its callers
   runtime-plan.md counted only the lines that fetch it.
 - **A chart needs eight things from its host** (below). Five are already one function or one
   value. Only the table chart's column editing needs more than that.
-- **Six files find charts through `cm.charts`**. Once the workspace runtime builds charts itself,
-  `ChartManager` no longer knows them, so these break silently: chart links, linked-chart hooks,
-  spatial statistics, the table chart's column edits, and pop-outs. Step 3 has to give them
+- **Six files that charts depend on find other charts through `cm.charts` or `getChart`**.
+  Once the workspace runtime builds charts itself, `ChartManager` no longer knows them, so these
+  break silently: chart links (`link_utils`), linked-chart hooks (`chartLinkHooks`), spatial
+  statistics (`domainSourceEnv`), the table chart's column edits (`useSlickGridReact`), and
+  pop-outs (`Popout`, `InterProcessCommunication`). The other readers of `charts` in the member
+  table are app-level or legacy (`ViewManager`, `GridstackManager`, `dataStoreReplacement`, the
+  workspace adapter) and move with their own concern. Step 3 has to give them
   another way to find charts. That answers runtime-plan.md's open question about charts that "look
   themselves up through `window.mdv.chartManager`".
-- **Gates and datasource links need no workspace work.** Both are project-level: they are set up
-  once per datasource, at start-up or when a derived datasource is registered, and don't depend
-  on views or panes.
+- **Gates need no workspace work.** They are project-level: set up once per datasource, at
+  start-up or when a derived datasource is registered, and don't depend on views or panes.
+- **Datasource links need a little.** They are set up at project level too, but `_init` refreshes
+  the `rows_as_columns` links on every view load, and `getRowsAsColumnsLinks` finds the linked
+  datasource through `window.mdv.chartManager.dataSources`. The runtime keeps the refresh (the
+  `_init` table below), and the lookup moves with datasources in step 2b.
 - **Proposed: a host context first** (step 2b below). It would be one interface, with a default
   backed by `ChartManager` so preview-off behaviour is unchanged, and chart code would move to
   it one need at a time. The workspace runtime then supplies its own implementation, and an
@@ -99,7 +106,7 @@ The other direction: what the workspace runtime has to do itself, or call the ol
 | When | What | Workspace runtime |
 |---|---|---|
 | Constructing (`addChart`, `_addChart`) | Registers a lazy chart type; works out and loads the columns the config needs (`withLoadedColumns`); turns saved params into field names; `new Type(dataStore, div, config)`; `deferredInit` → `setParams` for active-link params; waits for stored filters (`_whenStoredFiltersApplied`) | The chart host does all of this into any element. Column loading goes through the host context. |
-| After constructing | Adds the pop-out and remove icons; makes the div draggable and resizable (`_makeChartRD`); `setupLinks` / `_giveChartAccess` for `index_link_to` and `accessOtherDataStore`; `createColumnLinks` for `column_link_to` | Icons and drag: already replaced by the card. The three link set-ups: called as they are, with datasources from `ProjectData`. |
+| After constructing | Adds the pop-out and remove icons; makes the div draggable and resizable (`_makeChartRD`); `setupLinks` / `_giveChartAccess` for `index_link_to` and `accessOtherDataStore`; `createColumnLinks` for `column_link_to` | Icons and drag: already replaced by the card. The three link set-ups load columns through `ChartManager`: `_giveChartAccess` passes the chart a loader that calls `_getColumnsAsync`, and the `createColumnLinks` callback calls `_getColumnsThen`. The runtime calls the same set-ups with datasources from `ProjectData` and a loader built on the host's `columns.ensure`, which calls the old loading at first. |
 | Theme change | `themeChanged()` on every chart | The runtime calls it on its charts. Only the genome browser and the old table chart implement it. |
 | A column is removed | `onColumnRemoved(col)` on each chart of that datasource. A chart that returns `true` is removed. | The runtime does the same for its charts. |
 | Removing | `_removeLinks`, `remove()`, `chart_removed` | Shares `_removeLinks`, which needs the runtime's chart registry. |
@@ -113,7 +120,7 @@ The other direction: what the workspace runtime has to do itself, or call the ol
 | Warn about withheld datasources | No | Keep |
 | Build a pane per datasource, its menu bar and layout menu | Yes | Not needed |
 | First time only: offsets and colour sync between datasources | No: project-level, once | Leave in `ChartManager` for now. These belong to project opening. |
-| `ViewFilterReadiness`: which datasources wait on stored filters | No: built from the charts | Build it from the runtime's charts, so `filtersReady(ds)` works for links. |
+| `ViewFilterReadiness`: which datasources wait on stored filters | No: built from the charts | Build it from the runtime's charts, so `filtersReady(ds)` works for links. Pass `linkCycleMembers(...)` of the `rows_as_columns` link targets as the ungated set, as `ChartManager` does; otherwise datasources on a link cycle wait on each other until the 10-second timeout. |
 | Refresh `rows_as_columns` links | No | Keep |
 | Restore saved highlights (`_restoreHighlights`), before and after charts load | Reads `viewData.dataSources[name].highlight` | Read them from the workspace view. datasource-model.md change 4 saves them by key. |
 | Add each chart; when all are loaded, set up chart links (`_setUpLink`) and send `view_loaded` | No | Same order: links need every chart to exist. |
@@ -162,6 +169,8 @@ isn't needed for the steps below.
 
 ## Corrections to runtime-plan.md
 
+These are now made in runtime-plan.md.
+
 - The counts: 62 files and 267 uses, not 49 files and 76 references (see Summary).
 - "Gates, computed graph, filter events (ADR 0030)": ADR 0030 is about moving legacy UI into
   React, not filter events. What the row needs is answered above:
@@ -176,8 +185,13 @@ preview usable, and steps marked *shared* must leave preview-off behaviour uncha
 
 1. **Step 2b, new: the host context** (*shared*, several small PRs). Define a `ChartHost`
    interface with the eight needs above. Its default implementation reads `ChartManager`, so
-   nothing changes with the preview off. Class charts receive it as an optional constructor
-   argument (`this.host`, defaulting to the `ChartManager`-backed one). React charts receive it
+   nothing changes with the preview off. Class charts get it as a class field on `BaseChart`
+   (`host`, defaulting to the `ChartManager`-backed one), not a constructor argument: subclass
+   constructors differ (`TableChart` takes three arguments, while `CategoryChart`, `WGLChart` and
+   `SVGChart` take `axisTypes` fourth), so an extra argument would be dropped or bound to
+   `axisTypes`. A field initialiser runs before any subclass constructor, so every chart has the
+   default. Step 3 decides how the runtime gives a chart its own host before its constructor
+   reads it. React charts receive it
    through a context, replacing `useChartManager()` in chart hooks. Then move the 20 chart-side
    files over, one need per PR, starting with the ones step 3 would otherwise break:
    1. other charts and links: `link_utils`, `chartLinkHooks`, `domainSourceEnv`;
