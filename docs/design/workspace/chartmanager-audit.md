@@ -185,16 +185,19 @@ These are now made in runtime-plan.md.
 This replaces the first-guess order in runtime-plan.md's concern table. Each step leaves the
 preview usable, and steps marked *shared* must leave preview-off behaviour unchanged.
 
-1. **Step 2b, new: the host context** (*shared*, several small PRs). Define a `ChartHost`
-   interface with the eight needs above. Its default implementation reads `ChartManager`, so
-   nothing changes with the preview off. Class charts get it as a class field on `BaseChart`
-   (`host`, defaulting to the `ChartManager`-backed one), not a constructor argument: subclass
-   constructors differ (`TableChart` takes three arguments, while `CategoryChart`, `WGLChart` and
-   `SVGChart` take `axisTypes` fourth), so an extra argument would be dropped or bound to
-   `axisTypes`. A field initialiser runs before any subclass constructor, so every chart has the
-   default. Step 3 decides how the runtime gives a chart its own host before its constructor
-   reads it. React charts receive it
-   through a context, replacing `useChartManager()` in chart hooks. Then move the 20 chart-side
+1. **Step 2b, new: the host context** (*shared*, several small PRs). Define a `ChartHost` interface
+   with the eight needs above. Its default implementation reads `ChartManager`, so nothing changes
+   with the preview off. Class charts get it as a class field on `BaseChart`, not a constructor
+   argument: subclass constructors differ (`TableChart` takes three arguments, while
+   `CategoryChart`, `WGLChart` and `SVGChart` take `axisTypes` fourth), so an extra argument would
+   be dropped or bound to `axisTypes`. The field reads a construction-time host:
+   `host = constructingHost() ?? chartManagerHost`. A runtime builds a chart inside
+   `withChartHost(host, () => new Type(dataStore, div, config))`, which sets that host for the
+   synchronous `new` call and restores the previous one afterwards, even if the constructor throws.
+   `BaseChart`'s field initialiser runs before any subclass constructor body, so every chart class
+   has its host from the start, whatever its arguments, and a chart built outside `withChartHost`
+   (all of them, with the preview off) gets the `ChartManager`-backed default. React charts receive
+   it through a context, replacing `useChartManager()` in chart hooks. Then move the 20 chart-side
    files over, one need per PR, starting with the ones step 3 would otherwise break:
    1. other charts and links: `link_utils`, `chartLinkHooks`, `domainSourceEnv`;
    2. datasources and column loading;
