@@ -40,14 +40,20 @@ vi.mock("use-debounce", () => ({
 }));
 
 import { useDataStore } from "../../react/context";
+
+/** What the mocked data store reports from `columnVersion`. */
+let columnVersions: Record<string, number> = {};
+
 import { useViewState } from "../../react/deck_state";
 import { useCategoryFilterIndices, useFieldSpec, useFieldSpecs, useParamColumns } from "../../react/hooks";
 
 describe("useCategoryContour", () => {
     const mockCx = {
+        field: "x",
         data: new Float32Array([0, 1, 2, 3, 4]),
     };
     const mockCy = {
+        field: "y",
         data: new Float32Array([0, 1, 2, 3, 4]),
     };
 
@@ -65,6 +71,7 @@ describe("useCategoryContour", () => {
         (useParamColumns as any).mockReturnValue([mockCx, mockCy]);
         (useViewState as any).mockReturnValue({ zoom: 1 });
         (useDataStore as any).mockReturnValue({
+            columnVersion: (field: string) => columnVersions[field] ?? 0,
             getColumnColors: vi.fn(() => [
                 [255, 0, 0],
                 [0, 255, 0],
@@ -137,7 +144,8 @@ describe("useCategoryContour", () => {
         (useFieldSpec as any).mockReturnValue(mockContourParameter);
         (useCategoryFilterIndices as any).mockReturnValue(mockData);
 
-        const { result } = renderHook(() =>
+        columnVersions = {};
+        const { result, rerender } = renderHook(() =>
             useCategoryContour({
                 ...baseProps,
                 parameter: "test-field",
@@ -153,6 +161,13 @@ describe("useCategoryContour", () => {
         expect(result.current?.contourFill).toBe(2);
         expect(result.current?.pickable).toBe(false);
         expect(typeof result.current?.getPosition).toBe("function");
+
+        // x edited in place (column offsets): same arrays, new version, so density re-leases them
+        const before = result.current?.positionsVersion;
+        columnVersions = { [mockCx.field]: 1 };
+        rerender();
+        expect(result.current?.positionsVersion).not.toBe(before);
+        columnVersions = {};
     });
 
     test("emphasises the contour hovered in the legend and attenuates it while another is hovered", () => {
@@ -192,6 +207,7 @@ describe("useCategoryContour", () => {
         (useFieldSpec as any).mockReturnValue(mockContourParameter);
         (useCategoryFilterIndices as any).mockReturnValue(new Uint32Array([0]));
         (useDataStore as any).mockReturnValue({
+            columnVersion: (field: string) => columnVersions[field] ?? 0,
             getColumnColors: vi.fn(() =>
                 mockContourParameter.values.length === 1
                     ? [[255, 0, 0]]
@@ -307,6 +323,7 @@ describe("useCategoryContourLegend", () => {
         vi.clearAllMocks();
         (useFieldSpec as any).mockReturnValue(mockContourParameter);
         (useDataStore as any).mockReturnValue({
+            columnVersion: (field: string) => columnVersions[field] ?? 0,
             getColumnColors: vi.fn(() => [
                 [255, 0, 0],
                 [0, 255, 0],
