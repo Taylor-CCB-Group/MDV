@@ -204,10 +204,15 @@ function checkReads(nodes: readonly ComputedNodeSpec[]) {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const producer = new Map<string, string>(); // "datasource\0field" -> node id
     const writers = new Map<string, string[]>(); // derived datasource -> node ids
+    const keys = new Map<string, string>(); // derived datasource -> its key column
     for (const n of nodes) {
         const ds = outputDatasource(n);
         if (ds === undefined) continue;
-        if (outputTable(n)) writers.set(ds, [...(writers.get(ds) ?? []), n.id]);
+        const table = outputTable(n);
+        if (table) {
+            writers.set(ds, [...(writers.get(ds) ?? []), n.id]);
+            keys.set(ds, table.key);
+        }
         for (const c of outputColumns(n)) {
             const k = `${ds}\0${c.field}`;
             const other = producer.get(k);
@@ -230,6 +235,14 @@ function checkReads(nodes: readonly ComputedNodeSpec[]) {
             if (ref.kind !== "column" && ref.kind !== "columns" && ref.kind !== "rows") continue;
             const ds = ref.datasource;
             const ws = writers.get(ds);
+            // the node that makes the key column makes the rows: every read of the table needs them
+            const key = keys.get(ds);
+            const base = key === undefined ? undefined : producer.get(`${ds}\0${key}`);
+            if (base && !reach.has(base)) {
+                throw new Error(
+                    `Computed node "${n.id}" reads derived datasource "${ds}" (input "${port}") without a node input from "${base}", which makes its rows`,
+                );
+            }
             if (ws && !ws.some((w) => reach.has(w))) {
                 throw new Error(
                     `Computed node "${n.id}" reads derived datasource "${ds}" (input "${port}") without a node input from ${ws.map((w) => `"${w}"`).join(" or ")}`,

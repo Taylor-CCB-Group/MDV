@@ -84,11 +84,19 @@ export type PatchGridNodeOptions = {
     /** Kept when a node is rebuilt from its spec; no editor sets these yet. */
     resolution?: number;
     live?: ComputedNodeSpec["live"];
+    /**
+     * A saved grid's element coordinates where they name another region than its frame: kept
+     * while the grid stays over the same cells and `withRegion`, dropped once an edit moves it.
+     */
+    savedCoordinates?: { cells: string; region?: string; withRegion?: string };
 };
 
 /** A patch-grid node over one datasource's cells: the element `name`, annotated by the table `name`. */
 export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
     const regionField = o.region !== undefined ? o.regionField : undefined;
+    const saved = o.savedCoordinates;
+    const coordinatesRegion =
+        saved && saved.cells === o.cells && saved.withRegion === o.region ? saved.region : o.region;
     return {
         id: o.id,
         label: `Patch grid${o.region ? ` over ${o.region}` : ""}`,
@@ -112,7 +120,7 @@ export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
             kind: "element",
             elementType: "shapes",
             name: o.name,
-            coordinates: { datasource: o.cells, ...(o.region ? { region: o.region } : {}) },
+            coordinates: { datasource: o.cells, ...(coordinatesRegion ? { region: coordinatesRegion } : {}) },
             table: { name: o.name, key: "patch_id", columns: [...PATCH_COLUMNS] },
         },
     };

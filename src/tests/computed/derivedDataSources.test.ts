@@ -1,13 +1,18 @@
+import { autorun } from "mobx";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod/v4";
 import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
-import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
-import type { DerivedTable } from "@/computed/derivedTable";
+import {
+    type DerivedDataSourceHost,
+    observeDerivedRegistrations,
+    ProjectComputed,
+} from "@/computed/derivedDataSources";
+import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
-import { pruneComputedNodes } from "@/computed/pruneNodes";
+import { pruneComputedNodes, usedByOtherViews } from "@/computed/pruneNodes";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore, stubWorker } from "../datastore/dimensionHarness";
@@ -51,6 +56,41 @@ const node = (params: { n: number; scale?: number; fail?: boolean }, name = "der
             { field: "v", datatype: "double" },
         ],
     },
+});
+
+/**
+ * Adds `w` = v × factor to the rows of the node it reads, joined on `id`, in reverse order and
+ * without the first row unless `all` is set. Fails when `fail` is set.
+ */
+const extraOp = defineOp({
+    id: "extra",
+    version: 1,
+    params: z.object({ factor: z.number().default(1), all: z.boolean().default(false), fail: z.boolean().optional() }),
+    run: {
+        main: async (_ctx, inputs, { factor, all, fail }): Promise<DerivedTable> => {
+            if (fail) throw new Error("extra failed");
+            const input = inputs.rows;
+            if (input?.kind !== "node") throw new Error("no rows");
+            const t = input.value;
+            if (!isDerivedTable(t) || !t.columns.id || !t.columns.v) throw new Error("rows are not a table");
+            const ids = Array.from(t.columns.id, String).reverse();
+            const vs = Array.from(t.columns.v, Number).reverse();
+            const keep = all ? ids.length : ids.length - 1;
+            return {
+                size: keep,
+                columns: { id: ids.slice(0, keep), w: Float64Array.from(vs.slice(0, keep), (v) => v * factor) },
+            };
+        },
+    },
+});
+
+const extraNode = (params: { factor?: number; all?: boolean; fail?: boolean } = {}): ComputedNodeSpec => ({
+    id: "extra_derived",
+    op: "extra",
+    opVersion: 1,
+    inputs: { rows: { kind: "node", node: "make_derived" } },
+    params,
+    output: { kind: "datasource", name: "derived", key: "id", columns: [{ field: "w", datatype: "double" }] },
 });
 
 class FakeHost implements DerivedDataSourceHost {
@@ -105,9 +145,13 @@ const until = (fn: () => boolean) =>
     });
 
 function setup(...nodes: ComputedNodeSpec[]) {
-    const ops = new Map<string, AnyComputedOp>([[rowsOp.id, rowsOp]]);
+    const ops = new Map<string, AnyComputedOp>([
+        [rowsOp.id, rowsOp],
+        [extraOp.id, extraOp],
+    ]);
     // results are cached per op across tests; a fresh cache keeps each test's runs its own
     rowsOp.cache.clear();
+    extraOp.cache.clear();
     const runtime = new ComputedGraphRuntime(env(), (id) => ops.get(id));
     runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
     const host = new FakeHost();
@@ -176,12 +220,49 @@ describe("derived datasources", () => {
         expect(host.stores.has("derived")).toBe(false);
     });
 
+    test("a failure while a replacement is applied is not cleared when it finishes", async () => {
+        const { runtime, host, project } = setup(node({ n: 2 }));
+        const { binding } = project.acquire("derived");
+        await binding.ready;
+        let release = () => {};
+        host.gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        runtime.setParams("make_derived", { n: 3 });
+        await until(() => host.replaced.length === 1);
+        runtime.setParams("make_derived", { n: 3, fail: true });
+        await until(() => binding.status === "error");
+        release();
+        await until(() => host.stores.get("derived")?.size === 3);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(binding.status).toBe("error");
+        expect(binding.error).toContain("rows failed");
+    });
+
     test("a later failure keeps the last good store", async () => {
         const { runtime, host, project } = setup(node({ n: 3 }));
         const b = project.acquire("derived").binding;
         await b.ready;
         runtime.setParams("make_derived", { fail: true });
         await until(() => b.status === "error");
+        expect(host.stores.get("derived")?.size).toBe(3);
+    });
+
+    test("a binding stopped before its first result settles ready, so no caller waits forever", async () => {
+        const { project } = setup(node({ n: 3 }));
+        const held = project.acquire("derived");
+        held.release();
+        await expect(held.binding.ready).rejects.toThrow(/removed before/);
+    });
+
+    test("a new binding whose first result fails settles ready, though an older store stays", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }));
+        const first = project.acquire("derived");
+        await first.binding.ready;
+        first.release();
+        runtime.setParams("make_derived", { fail: true });
+        const again = project.acquire("derived").binding;
+        await expect(again.ready).rejects.toThrow(/rows failed/);
         expect(host.stores.get("derived")?.size).toBe(3);
     });
 
@@ -286,6 +367,21 @@ describe("derived datasources", () => {
         held.release(); // the layer's late release is harmless
     });
 
+    test("registering and removing a derived datasource can be observed by lookups", async () => {
+        const seen: number[] = [];
+        const stop = autorun(() => {
+            seen.push(observeDerivedRegistrations());
+        });
+        const { project } = setup(node({ n: 2 }));
+        const held = project.acquire("derived");
+        await held.binding.ready;
+        expect(seen).toHaveLength(2);
+        project.removeNodes(["make_derived"]);
+        expect(seen).toHaveLength(3);
+        held.release();
+        stop();
+    });
+
     test("pruning keeps everything when a view cannot be read", async () => {
         const { runtime, project } = setup(node({ n: 2 }));
         const removed = await pruneComputedNodes(project, ["make_derived"], {
@@ -304,5 +400,74 @@ describe("derived datasources", () => {
         });
         expect(removed).toEqual(["make_derived"]);
         expect(runtime.spec("make_derived")).toBeUndefined();
+    });
+
+    test("another view as saved uses a node whose table is its pane, and an unreadable one may", async () => {
+        const { project } = setup(node({ n: 2 }));
+        const views = (...others: ({ dataSources: Record<string, unknown> } | undefined)[]) => ({
+            currentView: () => ({}),
+            otherViews: async () => others,
+        });
+        expect(await usedByOtherViews(project, ["make_derived"], views({ dataSources: { derived: {} } }))).toEqual({
+            used: ["make_derived"],
+            unreadable: false,
+        });
+        expect(await usedByOtherViews(project, ["make_derived"], views({ dataSources: {} }))).toEqual({
+            used: [],
+            unreadable: false,
+        });
+        expect(await usedByOtherViews(project, ["make_derived"], views(undefined))).toEqual({
+            used: [],
+            unreadable: true,
+        });
+    });
+
+    test("two nodes writing one table are joined on its key", async () => {
+        const { host, project } = setup(node({ n: 3, scale: 2 }), extraNode({ factor: 10 }));
+        const { binding } = project.acquire("derived");
+        await binding.ready;
+        const store = host.stores.get("derived");
+        expect(store?.columns.map((c) => c.field)).toEqual(["id", "v", "w"]);
+        // r0 has no `w` row; the others are matched by id, not by position
+        expect(values(store, "v")).toEqual([0, 2, 4]);
+        expect(values(store, "w").map((w) => (Number.isNaN(w) ? "NaN" : w))).toEqual(["NaN", 20, 40]);
+        // the base node's own result: what an element's geometry is read from
+        expect(binding.applied?.columns.id).toEqual(["r0", "r1", "r2"]);
+        expect(binding.applied?.columns.w).toBeUndefined();
+    });
+
+    test("a joined table waits for every writer, then follows edits to either", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }), extraNode({ all: true }));
+        await project.acquire("derived").binding.ready;
+        runtime.setParams("make_derived", { n: 4 });
+        await until(() => host.stores.get("derived")?.size === 4);
+        // the replaced store already has the joiner's columns for the new rows
+        expect(values(host.stores.get("derived"), "w")).toEqual([0, 1, 2, 3]);
+        expect(host.replaced).toEqual([{ name: "derived", size: 4 }]);
+        runtime.setParams("extra_derived", { factor: 3 });
+        await until(() => values(host.stores.get("derived"), "w")[3] === 9);
+        expect(host.replaced).toHaveLength(1);
+    });
+
+    test("a node added to a table already bound joins it", async () => {
+        const { runtime, host, project } = setup(node({ n: 2 }));
+        await project.acquire("derived").binding.ready;
+        runtime.addNode(extraNode({ all: true, factor: 5 }));
+        await until(() => host.stores.get("derived")?.columnIndex.w !== undefined);
+        expect(values(host.stores.get("derived"), "w")).toEqual([0, 5]);
+        expect(runtime.isObserved("extra_derived")).toBe(true);
+        project.removeNodes(["extra_derived"]);
+        await until(() => host.stores.get("derived")?.columnIndex.w === undefined);
+        expect(host.stores.get("derived")?.size).toBe(2);
+    });
+
+    test("a joining node that fails leaves its columns empty and reports it", async () => {
+        const { host, project } = setup(node({ n: 2 }), extraNode({ fail: true }));
+        const { binding } = project.acquire("derived");
+        await binding.ready;
+        expect(values(host.stores.get("derived"), "v")).toEqual([0, 1]);
+        expect(values(host.stores.get("derived"), "w").every(Number.isNaN)).toBe(true);
+        expect(binding.status).toBe("error");
+        expect(binding.error).toMatch(/extra failed/);
     });
 });

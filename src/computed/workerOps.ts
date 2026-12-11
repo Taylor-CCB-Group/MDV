@@ -1,4 +1,5 @@
 import { type CrossPcfRequest, crossPcfInDomain } from "@/spatial_stats/crossPcfCompute";
+import { type AnchorScreenRequest, anchorScreenCompute } from "./ops/anchorScreenCompute";
 import { type PatchGridRequest, patchGridCompute } from "./ops/patchGridCompute";
 
 /** What a worker op returns: its result, and the buffers to transfer rather than copy back. */
@@ -23,6 +24,11 @@ export const workerOps = {
             result,
             transfer: [result.geometry, result.tiles, x0, y0, x1, y1, cx, cy, edge, n_cells].map((a) => a.buffer),
         };
+    },
+    anchorScreen(req: AnchorScreenRequest) {
+        const result = anchorScreenCompute(req);
+        const { rho, abs_rho, p, n_finite } = result.columns;
+        return { result, transfer: [rho, abs_rho, p, n_finite].map((a) => a.buffer) };
     },
 } satisfies Record<string, (payload: never) => WorkerOpResult<unknown>>;
 

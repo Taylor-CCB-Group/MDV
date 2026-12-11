@@ -1,6 +1,6 @@
 import type { ComputedGraph } from "./computedSpec";
 import type { ProjectComputed } from "./derivedDataSources";
-import { unusedNodes, type ViewLike } from "./nodeReferences";
+import { referencedNodes, unusedNodes, type ViewLike } from "./nodeReferences";
 
 /** What pruning needs of the app: the current view as it is now, and the others as saved. */
 export type ViewSource = {
@@ -26,6 +26,21 @@ export async function pruneComputedNodes(
     const graph: ComputedGraph = computed.runtime.toJSON();
     const all = [current, ...others.filter((v) => v !== undefined)];
     return computed.removeNodes(unusedNodes(graph.nodes, candidates, all));
+}
+
+/**
+ * Of `ids`, those another view uses as saved, which removing them would take from it. With
+ * `unreadable`, a view could not be read, so it may use any of them.
+ */
+export async function usedByOtherViews(
+    computed: ProjectComputed,
+    ids: readonly string[],
+    views: ViewSource,
+): Promise<{ used: string[]; unreadable: boolean }> {
+    const others = await views.otherViews();
+    const read = others.filter((v) => v !== undefined);
+    const referenced = referencedNodes(computed.runtime.toJSON().nodes, read);
+    return { used: ids.filter((id) => referenced.has(id)), unreadable: read.length < others.length };
 }
 
 type ViewHost = {

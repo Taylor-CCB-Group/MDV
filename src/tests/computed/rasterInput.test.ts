@@ -1,0 +1,217 @@
+import { Matrix4 } from "@math.gl/core";
+import { chunkCounts, levelToLevel0 } from "intraspatial/datasource/multiscale";
+import { describe, expect, test } from "vitest";
+import { loadOmeZarrMultiscalesFromStore } from "zarrextra";
+import { pixelSourceRaster } from "@/computed/raster/pixelSourceRaster";
+import { type RasterElementLike, RasterSources, type ZarrStore } from "@/computed/raster/spatialDataRaster";
+
+/**
+ * The SpatialData image → intraspatial `TiledRaster` adapter, against a small synthetic OME-Zarr
+ * (zarr v3, uncompressed) read through zarrextra, as the app reads real stores.
+ */
+
+const encoder = new TextEncoder();
+
+/** A `c, y, x` uint16 image, value `100·c + 10·y + x`, as a two-level OME-Zarr in memory. */
+function syntheticStore(channels: number, height: number, width: number, chunk: number): ZarrStore {
+    const files = new Map<string, Uint8Array>();
+    const json = (path: string, v: unknown) => files.set(path, encoder.encode(JSON.stringify(v)));
+    const levels = [
+        [height, width],
+        [Math.floor(height / 2), Math.floor(width / 2)],
+    ];
+    json("/zarr.json", {
+        zarr_format: 3,
+        node_type: "group",
+        attributes: {
+            ome: {
+                version: "0.5",
+                multiscales: [
+                    {
+                        axes: [
+                            { name: "c", type: "channel" },
+                            { name: "y", type: "space" },
+                            { name: "x", type: "space" },
+                        ],
+                        datasets: levels.map((_, l) => ({
+                            path: `s${l}`,
+                            coordinateTransformations: [{ type: "scale", scale: [1, 2 ** l, 2 ** l] }],
+                        })),
+                    },
+                ],
+            },
+        },
+    });
+    for (const [l, [h, w]] of levels.entries()) {
+        json(`/s${l}/zarr.json`, {
+            zarr_format: 3,
+            node_type: "array",
+            shape: [channels, h, w],
+            data_type: "uint16",
+            chunk_grid: { name: "regular", configuration: { chunk_shape: [channels, chunk, chunk] } },
+            chunk_key_encoding: { name: "default", configuration: { separator: "/" } },
+            fill_value: 0,
+            codecs: [{ name: "bytes", configuration: { endian: "little" } }],
+            dimension_names: ["c", "y", "x"],
+        });
+        // every chunk is stored whole; zarr pads edge chunks
+        for (let cy = 0; cy * chunk < h; cy++) {
+            for (let cx = 0; cx * chunk < w; cx++) {
+                const data = new Uint16Array(channels * chunk * chunk);
+                for (let c = 0; c < channels; c++) {
+                    for (let y = 0; y < chunk; y++) {
+                        for (let x = 0; x < chunk; x++) {
+                            const gy = cy * chunk + y;
+                            const gx = cx * chunk + x;
+                            if (gy < h && gx < w) data[(c * chunk + y) * chunk + x] = 100 * c + 10 * gy + gx + l * 1000;
+                        }
+                    }
+                }
+                files.set(`/s${l}/c/0/${cy}/${cx}`, new Uint8Array(data.buffer));
+            }
+        }
+    }
+    return { get: async (key: string) => files.get(key) };
+}
+
+describe("SpatialData image → TiledRaster", () => {
+    test("one channel's tiles at their real extent, with raw values", async () => {
+        const levels = await loadOmeZarrMultiscalesFromStore(syntheticStore(3, 7, 9, 4));
+        const raster = pixelSourceRaster(levels, { channel: 2 });
+        expect(raster.ms.voxelDims0).toEqual([9, 7, 1]);
+        expect(raster.ms.chunkShape).toEqual([4, 4, 1]);
+        expect(raster.ms.levelCount).toBe(2);
+        expect(raster.ms.levelDims).toEqual([
+            [9, 7, 1],
+            [4, 3, 1],
+        ]);
+        expect(chunkCounts(raster.ms, 0)).toEqual([3, 2, 1]);
+
+        const corner = await raster.loader.getChunk({ level: 0, x: 0, y: 0, z: 0 });
+        expect(corner.dims).toEqual([4, 4, 1]);
+        expect(corner.data?.[0]).toBe(200);
+        expect(corner.data?.[4 + 3]).toBe(200 + 10 + 3);
+
+        // the bottom-right chunk holds 1 × 3 pixels of the 9 × 7 image, not a padded 4 × 4
+        const edge = await raster.loader.getChunk({ level: 0, x: 2, y: 1, z: 0 });
+        expect(edge.dims).toEqual([1, 3, 1]);
+        expect(Array.from(edge.data ?? [])).toEqual([248, 258, 268]);
+
+        const coarse = await raster.loader.getChunk({ level: 1, x: 0, y: 0, z: 0 });
+        expect(coarse.dims).toEqual([4, 3, 1]);
+        expect(coarse.data?.[0]).toBe(1200);
+    });
+
+    test("a chunk read passes the driver's signal to the pixel source", async () => {
+        const signals: (AbortSignal | undefined)[] = [];
+        const level = {
+            labels: ["y", "x"],
+            tileSize: 2,
+            shape: [2, 2],
+            getTile: async (props: { signal?: AbortSignal }) => {
+                signals.push(props.signal);
+                return { data: new Float32Array(4), width: 2, height: 2 };
+            },
+        };
+        const controller = new AbortController();
+        await pixelSourceRaster([level]).loader.getChunk({ level: 0, x: 0, y: 0, z: 0 }, { signal: controller.signal });
+        expect(signals).toEqual([controller.signal]);
+    });
+
+    test("a channel the image does not have is an error", async () => {
+        const levels = await loadOmeZarrMultiscalesFromStore(syntheticStore(2, 4, 4, 4));
+        expect(() => pixelSourceRaster(levels, { channel: 2 })).toThrow(/2 channel/);
+    });
+
+    test("an element resolves by channel name, with its frame, and its source is reused", async () => {
+        const store = syntheticStore(2, 4, 4, 4);
+        let loads = 0;
+        const sources = new RasterSources(async (s) => {
+            loads++;
+            return loadOmeZarrMultiscalesFromStore(s);
+        });
+        const image: RasterElementLike = {
+            getStore: () => store,
+            getTransformation: () => ({
+                ok: true,
+                value: {
+                    toMatrix: () => new Matrix4().translate([10, 0, 0]),
+                    output: { name: "global", axes: [{ name: "x", unit: "millimeter" }] },
+                },
+            }),
+            channels: [{ label: "Collagen I" }, { label: "Cu" }],
+        };
+        const sdata = { images: { img: image } };
+        const a = await sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: "Cu" });
+        expect(a.channel).toEqual({ index: 1, name: "Cu" });
+        expect(a.elementKind).toBe("images");
+        expect(a.unit).toBe("µm");
+        // array → global (translate 10 mm) → µm
+        expect(new Matrix4(a.toAnalysis).transformAsPoint([0, 0, 0])).toEqual([10000, 0, 0]);
+        expect((await a.raster.loader.getChunk({ level: 0, x: 0, y: 0, z: 0 })).data?.[0]).toBe(100);
+
+        const b = await sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: 1, level: 1 });
+        expect(b.raster).toBe(a.raster);
+        expect(loads).toBe(1);
+        await expect(sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: "Zn" })).rejects.toThrow(
+            /No channel "Zn"/,
+        );
+        await expect(
+            sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: 0, level: 2 }),
+        ).rejects.toThrow(/no level 2/);
+    });
+
+    test("a pyramid that failed to load is loaded again by the next run", async () => {
+        const store = syntheticStore(1, 4, 4, 4);
+        let loads = 0;
+        const sources = new RasterSources(async (s) => {
+            loads++;
+            if (loads === 1) throw new Error("network");
+            return loadOmeZarrMultiscalesFromStore(s);
+        });
+        const image: RasterElementLike = {
+            getStore: () => store,
+            getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
+            channels: [{ label: "c" }],
+        };
+        const sdata = { images: { img: image } };
+        const ref = { element: "img", channel: 0 };
+        await expect(sources.resolve(sdata, "store.zarr", "global", ref)).rejects.toThrow("network");
+        const r = await sources.resolve(sdata, "store.zarr", "global", ref);
+        expect(r.raster.ms.levelCount).toBe(2);
+        expect(loads).toBe(2);
+    });
+
+    test("a pyramid's levels are placed where its multiscales declare them, if they do", async () => {
+        const sources = new RasterSources(loadOmeZarrMultiscalesFromStore);
+        const multiscales = (level1: object[] | undefined) => [
+            {
+                axes: [
+                    { name: "c", type: "channel" },
+                    { name: "y", type: "space" },
+                    { name: "x", type: "space" },
+                ],
+                datasets: [
+                    { path: "0", coordinateTransformations: [{ type: "scale", scale: [1, 1, 1] }] },
+                    { path: "1", ...(level1 && { coordinateTransformations: level1 }) },
+                ],
+            },
+        ];
+        const image = (name: string, level1: object[] | undefined): RasterElementLike => ({
+            getStore: () => syntheticStore(1, 4, 4, 4),
+            getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
+            channels: [{ label: "c" }],
+            attrs: { multiscales: multiscales(level1), name },
+        });
+        const declared = [
+            { type: "scale", scale: [1, 2, 2] },
+            { type: "translation", translation: [0, 0.5, 0.5] },
+        ];
+        const sdata = { images: { placed: image("placed", declared), silent: image("silent", undefined) } };
+        const placed = await sources.resolve(sdata, "a.zarr", "global", { element: "placed", channel: 0, level: 1 });
+        expect(levelToLevel0(placed.raster.ms, 1)).toEqual({ scale: [2, 2, 1], translation: [0.5, 0.5, 0] });
+        // a level that declares nothing keeps the ratio of the levels' sizes
+        const silent = await sources.resolve(sdata, "b.zarr", "global", { element: "silent", channel: 0, level: 1 });
+        expect(silent.raster.ms.levelTransforms?.[1]).toBeUndefined();
+    });
+});
