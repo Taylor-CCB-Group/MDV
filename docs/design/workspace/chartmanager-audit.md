@@ -18,9 +18,11 @@ internals (column loading, the view session, bugs). This note covers its callers
   value. Only the table chart's column editing needs more than that.
 - **Six files that charts depend on find other charts through `cm.charts` or `getChart`**.
   Once the workspace runtime builds charts itself, `ChartManager` no longer knows them, so these
-  break silently: chart links (`link_utils`), linked-chart hooks (`chartLinkHooks`), spatial
-  statistics (`domainSourceEnv`), the table chart's column edits (`useSlickGridReact`), and
-  pop-outs (`Popout`, `InterProcessCommunication`). The other readers of `charts` in the member
+  break: chart links (`link_utils`), linked-chart hooks (`chartLinkHooks`), spatial statistics
+  (`domainSourceEnv`), the table chart's column edits (`useSlickGridReact`), and pop-outs
+  (`Popout`, `InterProcessCommunication`). Not all of them fail quietly: `getChart` returns `null`,
+  which `chartLinkHooks` dereferences on the next viewer-state update and throws, while spatial
+  statistics and the table chart get an empty list of charts and carry on with wrong results. The other readers of `charts` in the member
   table are app-level or legacy (`ViewManager`, `GridstackManager`, `dataStoreReplacement`, the
   workspace adapter) and move with their own concern. Step 3 has to give them
   another way to find charts. That answers runtime-plan.md's open question about charts that "look
@@ -120,7 +122,7 @@ The other direction: what the workspace runtime has to do itself, or call the ol
 | Warn about withheld datasources | No | Keep |
 | Build a pane per datasource, its menu bar and layout menu | Yes | Not needed |
 | First time only: offsets and colour sync between datasources | No: project-level, once | Leave in `ChartManager` for now. These belong to project opening. |
-| `ViewFilterReadiness`: which datasources wait on stored filters | No: built from the charts | Build it from the runtime's charts, so `filtersReady(ds)` works for links. Pass `linkCycleMembers(...)` of the `rows_as_columns` link targets as the ungated set, as `ChartManager` does; otherwise datasources on a link cycle wait on each other until the 10-second timeout. |
+| `ViewFilterReadiness`: which datasources wait on stored filters | No: built from the charts | Build it from the view's saved chart configs, before any chart is constructed, so `filtersReady(ds)` works for links. Pass `linkCycleMembers(...)` of the `rows_as_columns` link targets as the ungated set, as `ChartManager` does; otherwise datasources on a link cycle wait on each other until the 10-second timeout. After each chart loads, or fails to, call `settle(dataSource, config)` with the same config object it was built from: it matches by identity, so a chart instance or a copied config is ignored and its datasource waits for the timeout. |
 | Refresh `rows_as_columns` links | No | Keep |
 | Restore saved highlights (`_restoreHighlights`), before and after charts load | Reads `viewData.dataSources[name].highlight` | Read them from the workspace view. datasource-model.md change 4 saves them by key. |
 | Add each chart; when all are loaded, set up chart links (`_setUpLink`) and send `view_loaded` | No | Same order: links need every chart to exist. |
@@ -176,7 +178,7 @@ These are now made in runtime-plan.md.
   React, not filter events. What the row needs is answered above:
   - gates: nothing to do;
   - computed graph: `prepareView` given the datasources the view's charts use;
-  - filters: `ViewFilterReadiness` and stored filters, built from the runtime's charts.
+  - filters: `ViewFilterReadiness` and stored filters, built from the view's saved chart configs.
 
 ## Order
 

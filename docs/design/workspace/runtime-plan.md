@@ -101,7 +101,7 @@ from [chartmanager-audit.md](chartmanager-audit.md), which also adds a host-cont
 | Drag and resize | `_makeChartRD`, gridstack | **Already replaced** by the workspace layout. |
 | Pop-outs | `_popOutChart` | **Later.** Calls the old code meanwhile, if it works. |
 | Theme | `setTheme` | **Shared.** Already applied to the workspace. |
-| Gates, computed graph, view filters | Hooks in `ChartManager` | **Answered by the audit.** Gates: nothing to do. Computed graph: `prepareView` given the datasources the view's charts use. Filters: `ViewFilterReadiness` and stored filters, built from the runtime's charts. |
+| Gates, computed graph, view filters | Hooks in `ChartManager` | **Answered by the audit.** Gates: nothing to do. Computed graph: `prepareView` given the datasources the view's charts use. Filters: `ViewFilterReadiness` and stored filters, built from the view's saved chart configs. |
 
 ### Replacing `DataStore`, later and behind an interface
 
