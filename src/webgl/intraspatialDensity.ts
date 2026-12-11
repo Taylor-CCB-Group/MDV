@@ -124,6 +124,8 @@ export function contourToDensityProps(
         contourInterval: CONTOUR_SPACING / perDensity,
         contourOpacity,
         modelMatrix: props.modelMatrix ?? null,
+        // x and y keep their identity when edited in place (column offsets): re-lease the positions
+        updateTriggers: { positions: props.positionsVersion },
         pickable: false,
     };
 }
