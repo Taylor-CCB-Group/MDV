@@ -422,6 +422,8 @@ type RowVisibilityInput = Parameters<typeof writeOwnerVisibility>[1] & {
     /** 1 for rows a 3D selection left out. */
     leftOut: Uint8Array | null;
     colorColumn: DataColumn<DataType> | undefined;
+    /** Changes when the colour column's values are edited in place. */
+    colorVersion: number;
     shouldFilterMissing: boolean;
     fallbackOnZero: boolean;
 };
@@ -445,6 +447,7 @@ function useRowVisibility({
     scopeMask,
     leftOut,
     colorColumn,
+    colorVersion,
     shouldFilterMissing,
     fallbackOnZero,
 }: RowVisibilityInput) {
@@ -457,13 +460,15 @@ function useRowVisibility({
     const drawn = useMemo(() => new Float32Array(rowCount), [rowCount]);
     const colorData = colorColumn?.data;
     const missing = useMemo(() => {
+        // the column keeps its data array when edited in place; `colorVersion` does not
+        colorVersion;
         if (!shouldFilterMissing || !colorData) return null;
         const mask = new Uint8Array(rowCount);
         for (let i = 0; i < rowCount; i++) {
             if (getMissingColorFilterValue(i, colorColumn, true, fallbackOnZero) === 0) mask[i] = 1;
         }
         return mask;
-    }, [colorColumn, colorData, shouldFilterMissing, fallbackOnZero, rowCount]);
+    }, [colorColumn, colorData, colorVersion, shouldFilterMissing, fallbackOnZero, rowCount]);
     const filterValues = useMemo(() => {
         changed;
         if (ready) {
@@ -576,6 +581,7 @@ export function useScatterplotLayer(
         scopeMask,
         leftOut,
         colorColumn,
+        colorVersion: colorColumn ? chart.dataStore.columnVersion(colorColumn.field) : 0,
         shouldFilterMissing,
         fallbackOnZero,
     });

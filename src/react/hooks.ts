@@ -511,6 +511,8 @@ export function useChartScopeFilterPredicate() {
     return {
         predicate,
         ready: activeFilters.length === 0 || (loadedFilterKey === filterKey && predicate !== null),
+        /** Changes when a scope column's values are edited in place, which the predicate reads live. */
+        version: activeFilters.map(({ column }) => dataStore.columnVersion(column)).join(":"),
     };
 }
 
@@ -519,10 +521,14 @@ export function useChartScopeFilterPredicate() {
  * tests a byte per row rather than calling the predicate: the scope rarely changes, the filter
  * often does.
  */
-export function useChartScopeMask({ predicate, ready }: ReturnType<typeof useChartScopeFilterPredicate>) {
+export function useChartScopeMask({ predicate, ready, version }: ReturnType<typeof useChartScopeFilterPredicate>) {
     const ds = useDataStore();
     const size = ds.size;
-    return useMemo(() => (ready && predicate ? scopeMaskOf(predicate, size) : null), [predicate, ready, size]);
+    return useMemo(() => {
+        // the predicate keeps its identity when a scope column is edited in place; `version` does not
+        version;
+        return ready && predicate ? scopeMaskOf(predicate, size) : null;
+    }, [predicate, ready, size, version]);
 }
 
 function useScopedFilteredIndices(
