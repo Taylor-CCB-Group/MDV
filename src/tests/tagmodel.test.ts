@@ -161,7 +161,8 @@ describe("TagModel", () => {
 
     test("can operate on highlighted rows instead of the filtered model selection", async () => {
         const tagColumn = {
-            name: "__tags",
+            // renamed column: change notifications must use the field, which is what versions and filters key on
+            name: "Tags",
             field: "__tags",
             datatype: "multitext" as const,
             values: ["a", "b"],

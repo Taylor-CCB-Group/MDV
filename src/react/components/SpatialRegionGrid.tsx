@@ -274,10 +274,10 @@ export default observer(function SpatialRegionGrid({
     const regions = chart.dataStore.regions;
     const regionColumn = useFieldSpec(regions?.region_field);
 
-    // the chart's own points while the render stack's are hidden: the same rows, so regions are
-    // still counted and left out
-    const { scatterplotLayer } = useSpatialLayers().scatterProps;
-    const pointRows = (pointsLayer ?? scatterplotLayer)?.props.data;
+    // the rows the chart's points show (the render stack's copy draws the same ones), so regions
+    // are counted and left out by what is shown
+    const { getVisibleRows } = useSpatialLayers().scatterProps;
+    const pointRows = useMemo(() => getVisibleRows?.(), [getVisibleRows]);
     const rowsByRegion = useMemo(() => {
         if (!(pointRows instanceof Uint32Array) || !regionColumn?.data || !regionColumn.values) return null;
         return partitionRowsByCategory(pointRows, regionColumn.data, regionColumn.values);

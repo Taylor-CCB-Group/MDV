@@ -1,7 +1,7 @@
 import type { Deck, Layer, OrthographicView, OrthographicViewState, PickingInfo } from "@deck.gl/core";
 import { action } from "mobx";
 import { observer } from "mobx-react-lite";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { getPickingInfoWithAlternates } from "@/lib/deckPicking";
 import { getCombinedScatterTooltip } from "@/lib/scatterTooltip";
 import { useChart } from "../context";
@@ -63,10 +63,12 @@ export const DeckColorGridComponent = observer(function DeckColorGridComponent({
 }) {
     const chartId = useChartID();
     const config = useConfig<DeckScatterConfig>();
-    const { scatterplotLayer, greyScatterplotLayer, recolorPoints, regreyPoints } = useSpatialLayers().scatterProps;
+    const { scatterplotLayer, greyScatterplotLayer, recolorPoints, regreyPoints, getVisibleRows } =
+        useSpatialLayers().scatterProps;
+    const visibleRows = useMemo(() => getVisibleRows?.(), [getVisibleRows]);
     const { colorCells: shownCells, rowsByCategory } = useColorGridCategoryRows(
         colorCells,
-        scatterplotLayer?.props.data,
+        visibleRows,
         hidesEmptyCells(config.grid),
     );
     const shown = shownCells ?? colorCells;
