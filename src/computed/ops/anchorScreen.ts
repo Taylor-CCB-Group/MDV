@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { z } from "zod";
 import type { ColumnSpec, ComputedNodeSpec } from "@/computed/computedSpec";
 import { columnsInput, type ResolvedInputs, rowsInput, valuesInput } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";

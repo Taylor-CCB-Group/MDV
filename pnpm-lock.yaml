@@ -383,8 +383,8 @@ importers:
         specifier: 0.8.0
         version: 0.8.0
       zod:
-        specifier: ^3.25.49
-        version: 3.25.49
+        specifier: ^4.6.7
+        version: 4.6.7
       zustand:
         specifier: ^5.0.6
         version: 5.0.6(@types/react@19.2.14)(react@19.2.6)(use-sync-external-store@1.6.0(react@19.2.6))
@@ -6529,8 +6529,8 @@ packages:
   zod@3.25.49:
     resolution: {integrity: sha512-JMMPMy9ZBk3XFEdbM3iL1brx4NUSejd6xr3ELrrGEfGb355gjhiAWtG3K5o+AViV/3ZfkIrCzXsZn6SbLwTR8Q==}
 
-  zod@4.4.3:
-    resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
   zstd-codec@0.1.5:
     resolution: {integrity: sha512-v3fyjpK8S/dpY/X5WxqTK3IoCnp/ZOLxn144GZVlNUjtwAchzrVo03h+oMATFhCIiJ5KTr4V3vDQQYz4RU684g==}
@@ -8701,7 +8701,7 @@ snapshots:
       ol: 10.10.0
       zarrextra: 0.8.0
       zarrita: 0.7.5
-      zod: 4.4.3
+      zod: 4.6.7
 
   '@spatialdata/layers@0.18.0(18d0b1988163398b2acda8186b9578b1)':
     dependencies:
@@ -8715,7 +8715,7 @@ snapshots:
       '@luma.gl/engine': 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))
       '@math.gl/core': 4.1.0
       '@spatialdata/core': 0.18.0
-      zod: 4.4.3
+      zod: 4.6.7
     transitivePeerDependencies:
       - '@luma.gl/constants'
       - '@luma.gl/shadertools'
@@ -13548,7 +13548,7 @@ snapshots:
 
   zod@3.25.49: {}
 
-  zod@4.4.3: {}
+  zod@4.6.7: {}
 
   zstd-codec@0.1.5:
     optional: true

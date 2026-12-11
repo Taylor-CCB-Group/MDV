@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import * as z from "zod/v4";
+import * as z from "zod";
 import { useProject } from "@/modules/ProjectContext";
 import { useChartManager, useViewManager } from "@/react/hooks";
 

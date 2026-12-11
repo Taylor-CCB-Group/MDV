@@ -1,6 +1,6 @@
 import { when } from "mobx";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { z } from "zod/v4";
+import { z } from "zod";
 import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";

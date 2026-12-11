@@ -2,7 +2,7 @@ import { Matrix4 } from "@math.gl/core";
 import { levelToLevel0 } from "intraspatial/datasource";
 import type { ZonalTiledOptions, ZonalTiledResult } from "intraspatial/gpu/spatial/zonalTiled";
 import { type PolygonDomain, polygonDomain } from "intraspatial/spatial/domain";
-import { z } from "zod/v4";
+import { z } from "zod";
 import type { ColumnSpec, ComputedNodeSpec, InputRef } from "@/computed/computedSpec";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { frameInput, nodeInput, type ResolvedInputs, rasterInput } from "@/computed/inputs";

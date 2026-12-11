@@ -1,5 +1,5 @@
 import { renderStackSchema } from "@spatialdata/core";
-import { z } from "zod/v4";
+import { z } from "zod";
 import { getAllChartConfigSchemas, registerChartConfigSchema } from "./ChartConfigRegistry";
 
 // Basic data types that can be stored in columns
