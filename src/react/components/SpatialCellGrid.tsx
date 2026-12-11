@@ -288,7 +288,7 @@ const SpatialColorGrid = observer(function SpatialColorGrid({
 }) {
     const chartId = useChartID();
     const config = useConfig<{ grey_other_categories?: boolean | null; grid?: object | null }>();
-    const { scatterplotLayer, recolorPoints, regreyPoints, getVisibleRows } = useSpatialLayers().scatterProps;
+    const { recolorPoints, regreyPoints, getVisibleRows } = useSpatialLayers().scatterProps;
     // the rows the chart's points show (the render stack's copy draws the same ones)
     const rows = useMemo(() => getVisibleRows?.(), [getVisibleRows]);
     const { colorCells: shownCells, rowsByCategory } = useColorGridCategoryRows(
