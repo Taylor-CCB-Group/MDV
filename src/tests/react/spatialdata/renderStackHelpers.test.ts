@@ -48,6 +48,7 @@ import {
 } from "@/react/spatialdata/render_stack_control";
 import {
     createHostOnlyRenderStack,
+    listSpatialElementsMissingFromStack,
     mergeHostOverlayEntriesInPlace,
     migrateSavedRenderStack,
     normalizeRenderStack,
@@ -446,6 +447,12 @@ describe("render stack defaults", () => {
         const stack = createHostOnlyRenderStack();
         expect(stack.entries.length).toBeGreaterThan(0);
         expect(stack.entries.every((entry) => entry.kind === "host")).toBe(true);
+    });
+
+    test("listSpatialElementsMissingFromStack lists store elements not yet in the stack", () => {
+        const stack = renderStack([spatialEntry({ id: "image-a", elementKey: "imageA" })]);
+        const missing = listSpatialElementsMissingFromStack(fakeSpatialData(), "global", stack);
+        expect(missing).toEqual([{ elementType: "image", elementKey: "imageB" }]);
     });
 
     test("seedRenderStackFromSpatialData adds the first image layer for brand-new charts", () => {
