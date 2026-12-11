@@ -2,3 +2,4 @@
 - Run Python checks from `python/` via `make test` and `make type`.
 - Prefer follow-up PRs for wider type-system cleanups.
 - Keep commit messages concise and clear; avoid filler words like "enhance".
+- Before working in `src/computed/`, read `src/computed/AGENTS.md`.
