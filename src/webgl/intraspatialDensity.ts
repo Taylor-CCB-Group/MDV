@@ -104,7 +104,7 @@ export function contourToDensityProps(
         weightKey?: WeightKey;
         modelMatrix?: Matrix4 | null;
     },
-): DensityLayerProps {
+): DensityLayerProps & { weights: Float32Array } {
     const { id, x, y, data, getWeight, weightKey, bandwidth, fillOpacity, contourOpacity, contourFill, colorRange } =
         props;
     // radiusPixels / 6 screen pixels, and `radiusPixels = 30 · bandwidth · 2^zoom`: 5 · bandwidth world units.
