@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { z } from "zod/v4";
+import { z } from "zod";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";

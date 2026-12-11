@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as z from "zod/v4";
+import * as z from "zod";
 import { ChartConfigSchema } from "../src/charts/schemas/ChartConfigSchema.ts";
 import { DataSourceSchema, DataSourcesArraySchema } from "../src/charts/schemas/DataSourceSchema.ts";
 

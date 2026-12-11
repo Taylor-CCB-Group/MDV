@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { z } from "zod";
 import { DataTypeSchema, FieldSpecSchema } from "@/charts/schemas/ChartConfigSchema";
 import { digest, stableJSON } from "./digest";
 

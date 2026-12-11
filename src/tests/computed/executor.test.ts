@@ -1,7 +1,7 @@
 import { Matrix4 } from "@math.gl/core";
 import { observable, runInAction, when } from "mobx";
 import { afterEach, describe, expect, test } from "vitest";
-import { z } from "zod/v4";
+import { z } from "zod";
 import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import type { ComputedNodeSpec } from "@/computed/computedSpec";
 import { ComputedNodeRun } from "@/computed/executor";

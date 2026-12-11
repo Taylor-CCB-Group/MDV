@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { z } from "zod";
 import type { DomainSourceRef } from "./domainSourceRef";
 import type { LabelPair } from "./pairSelection";
 

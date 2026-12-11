@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { z } from "zod";
 import { type AnyComputedOp, defineOp } from "./ops";
 
 const registered = new Map<string, AnyComputedOp>();

@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { z } from "zod";
 import type { ComputedNodeSpec } from "@/computed/computedSpec";
 import { columnInput, domainInput, frameInput } from "@/computed/inputs";
 import { defineOp } from "@/computed/ops";
