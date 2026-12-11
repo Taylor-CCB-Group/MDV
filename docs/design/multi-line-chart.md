@@ -1,6 +1,6 @@
 # Multi-line chart in React, with `values` and a grid — plan
 
-Status: plan (2026-11-20); 1 and 2 implemented. Spread over several PRs; each one stands on its own. Tracked in #694.
+Status: plan (2026-11-20); 1, 2 and 3 implemented, with the optional merge of sibling charts. Spread over several PRs; each one stands on its own. Tracked in #694.
 
 ## Why
 
@@ -121,8 +121,30 @@ What landed:
 - `MultiLineChart.js` is removed. The `multi_line_chart` zod schema stays, describing the legacy
   config the conversion reads.
 
-Left, optional and not automatic: a view upgrade that merges sibling charts with the same
-`categories` and settings into one grid chart.
+**Merging sibling charts into one grid chart** (optional, never automatic):
+
+- `findMultiLineMerges` (`multiLineMerge.ts`) is pure: given one datasource's chart configs as a
+  view saves them, it groups the multi-line charts (legacy ones converted first) that share
+  `categories`, `scaletrim`, `band_width`, `intervals`, `stacked`, `fill` and `share_x`. Each
+  group of two or more becomes one chart with `grid: { by: "values" }`, the union of their
+  `values` in visual order (rows top to bottom, each left to right; a chart a few pixels out of
+  line still reads as the same row), every chart's `brush`, and the rectangle covering them all,
+  which starts at the first chart's position when they are laid out as a grid. Gridstack charts
+  are ordered and sized in grid units. The merged chart keeps the first chart's id and other
+  settings; its x axis label is cleared (each cell names its value), and it keeps a title the
+  charts share or is named for the categories. Charts that differ, lone charts and charts with no
+  categories are left as they are.
+- The datasource menu bar shows a merge icon only while the datasource has such a group; its
+  menu has an entry per group ("Merge 13 charts by sample into one grid chart"), so the user
+  picks which. The bar is where a datasource's chart actions already are (add chart, layout,
+  patch grid, which also appears only when it applies), and merging is per datasource. Charts
+  converted on load are not merged: the user sees the conversion first, and saving the view keeps
+  either.
+- `ViewManager.mergeMultiLineCharts` replaces the group's charts with the merged one, keeping the
+  links of the first chart; links of the others go, as when a chart is removed. If the merged
+  chart can't be made, the charts are put back. Saving the view keeps the change.
+- Not yet: the workspace preview has no entry point for it (the `ViewManager` methods are
+  there to call).
 
 ### 4. Lazy `values` — #693
 

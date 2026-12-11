@@ -8,6 +8,17 @@ const { chartManager, renameDialogMock } = vi.hoisted(() => ({
         config: { permission: "edit" },
         layoutMenus: { people: { show: vi.fn() } },
         createInfoAlert: vi.fn(),
+        charts: [] as { config: Record<string, unknown> }[],
+        getAllCharts(_dataSource: string) {
+            return this.charts;
+        },
+        listeners: {} as Record<string, (type: string) => void>,
+        addListener(id: string, listener: (type: string) => void) {
+            this.listeners[id] = listener;
+        },
+        removeListener(id: string) {
+            delete this.listeners[id];
+        },
     },
     renameDialogMock: vi.fn(),
 }));
@@ -49,7 +60,24 @@ function setFilterSize(dataSource: DataSource, filterSize: number) {
 
 beforeEach(() => {
     chartManager.config.permission = "edit";
+    chartManager.charts = [];
 });
+
+/** A multi-line chart of one value, by `sample`. */
+function multiLineChart(value: string, extra: Record<string, unknown> = {}) {
+    return {
+        config: {
+            id: value,
+            type: "multi_line_chart_react",
+            title: value,
+            param: [],
+            values: [value],
+            categories: "sample",
+            size: [300, 200],
+            ...extra,
+        },
+    };
+}
 
 afterEach(() => {
     cleanup();
@@ -163,5 +191,18 @@ describe("DataSourceMenuBar", () => {
         expect(screen.getByLabelText("Full Screen")).toBeTruthy();
 
         showFullscreen(null);
+    });
+
+    test("offers to merge multi-line charts that could be one, once there are some", () => {
+        chartManager.charts = [multiLineChart("CD3"), multiLineChart("CD4", { scaletrim: "0.05" })];
+        render(<DataSourceMenuBar dataSource={createDataSource()} />);
+        expect(screen.queryByLabelText(/^Merge/)).toBeNull();
+
+        act(() => {
+            chartManager.charts.push(multiLineChart("CD8"));
+            for (const listener of Object.values(chartManager.listeners)) listener("chart_added");
+        });
+
+        expect(screen.getByLabelText("Merge 2 multi-line charts into one")).toBeTruthy();
     });
 });
