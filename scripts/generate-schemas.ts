@@ -92,6 +92,11 @@ function generateClassFromSchema(jsonSchema: any, className: string): string {
 // Function to get Python type from JSON schema
 function getPythonType(schema: any, fieldName: string): string {
     if (!schema) return "Any";
+    // zod 4 writes a nullable primitive as `type: ["string", "null"]`, where zod 3.25 wrote an anyOf.
+    if (Array.isArray(schema.type)) {
+        const types = schema.type.map((t: string) => getPythonType({ ...schema, type: t }, fieldName));
+        return types.length === 1 ? types[0] : `Union[${types.join(", ")}]`;
+    }
     if (schema.type === "string") {
         if (schema.enum) {
             return "str";
