@@ -881,7 +881,9 @@ Each step is useful alone:
      channel of an image is; the first colours the layer by its median. Choose the pyramid level
      and the minimum supported fraction; "Show screen" picks an anchor and features and opens the
      screen's table in the view. Removing the patch layer removes the stats and screen nodes that
-     read it, unless a view still shows their tables.
+     read it, unless a view still shows their tables. This UI (`ui/PatchStatsPanel.tsx`,
+     `ui/patchStats.ts`) is interim: a read-only graph view with per-node inspectors replaces it
+     (map #777).
    - **Parity on Leap034** (project `Leap034_v2_aoi`, in the browser): on SIMBA's own 387
      collagen-level patches (from `Leap034_patch_regions.csv`), collagen median, Cu and Zn p50 match
      SIMBA's tables within 6e-8 relative (the CSV's rounding) and the acquired fraction exactly, in
