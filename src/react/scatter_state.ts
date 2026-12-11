@@ -13,6 +13,7 @@ import { escapeHtml } from "@/utilities/Utilities";
 import { MdvDataFilterExtension } from "@/webgl/MdvDataFilterExtension";
 import { MdvScatterplotLayer } from "@/webgl/MdvScatterplotLayer";
 import SpatialLayer, { DensityOverlayLayer } from "@/webgl/SpatialLayer";
+import { markEveryRow, type PositionColumns } from "@/webgl/sharedPositions";
 import { ScatterDensityExension, ScatterSquareExtension } from "../webgl/ScatterDeckExtension";
 import { type AxisScaling, radiusReferenceRange, radiusReferenceRange3D } from "./axisScaling";
 import { type RowColor, useChartColorBy } from "./colorFields";
@@ -407,7 +408,7 @@ export function getMissingColorFilterValue(
 function identityRows(count: number) {
     const rows = new Uint32Array(count);
     for (let i = 0; i < count; i++) rows[i] = i;
-    return rows;
+    return markEveryRow(rows);
 }
 
 /** Rows with a deck.gl `data.attributes` entry, which deck uploads in place of an accessor's values. */
@@ -579,6 +580,20 @@ export function useScatterplotLayer(
         fallbackOnZero,
     });
     const [cx, cy, cz] = params;
+    // every full-row layer draws from one GPU copy of these (see `sharedPositions.ts`); the version
+    // changes when they are edited in place (column offsets), when the arrays stay the same
+    const positionsVersion = [cx, cy, cz].map((c) => (c ? chart.dataStore.columnVersion(c.field) : "")).join(":");
+    const positionColumns = useMemo<PositionColumns>(
+        () => ({
+            x: cx.data,
+            y: cy.data,
+            // as `getPosition` below: z only with a range, otherwise 0
+            z: cz?.minMax ? cz.data : null,
+            n: rowCount,
+            version: positionsVersion,
+        }),
+        [cx, cy, cz, rowCount, positionsVersion],
+    );
     const scale = useRegionScale();
     const hoverInfoRef = useRef<PickingInfo | null>(null);
     const scatterKeyboardActiveRef = useRef(false);
@@ -764,6 +779,7 @@ export function useScatterplotLayer(
                 return target as unknown as Float32Array; // deck.gl types are wrong AFAICT
             },
             modelMatrix,
+            positionColumns,
             ...({
                 // todo - consider lower overhead version of this.
                 // future work https://deck.gl/docs/developer-guide/performance#use-binary-data
@@ -776,7 +792,7 @@ export function useScatterplotLayer(
             } as any),
             updateTriggers: {
                 getFillColor: colorBy,
-                getPosition: [cx, cy, cz],
+                getPosition: [cx, cy, cz, positionsVersion],
                 getFilterValue: [filterValues],
             },
             pickable: true,
@@ -825,6 +841,8 @@ export function useScatterplotLayer(
         highlightLineWidth,
         config.dimension,
         filterValues,
+        positionColumns,
+        positionsVersion,
         getModifierState,
         updateHighlightedRows,
         paintHoveredRow,
@@ -837,11 +855,12 @@ export function useScatterplotLayer(
                       id: `density_${getVivId(`${id}detail-react`)}`,
                       contourLayers,
                       modelMatrix,
+                      positionColumns,
                       // as when drawn inside the points layer, which is pickable
                       pickable: true,
                   })
                 : null,
-        [separateDensityLayer, contourLayers, modelMatrix, id],
+        [separateDensityLayer, contourLayers, modelMatrix, positionColumns, id],
     );
 
     const hideMissing = !!config.hideMissing;
@@ -881,7 +900,7 @@ export function useScatterplotLayer(
     const greyOnFilter = config.on_filter === "grey";
     // deck.gl regenerates every attribute when `data` changes identity (and updates hidden
     // layers too), so this must not be a fresh object each time the layer is rebuilt
-    const greyData = useMemo(() => ({ length: rowCount }), [rowCount]);
+    const greyData = useMemo(() => markEveryRow({ length: rowCount }), [rowCount]);
     const greyScatterplotLayer = useMemo(
         () =>
             new MdvScatterplotLayer({
@@ -902,6 +921,7 @@ export function useScatterplotLayer(
                 getLineColor: [0, 0, 0],
                 billboard: true,
                 modelMatrix,
+                positionColumns,
                 parameters: {
                     // portable form of WebGL's `depthTest: false`, which WebGPU rejects
                     depthCompare: "always",
@@ -923,7 +943,7 @@ export function useScatterplotLayer(
                               fallbackOnZero,
                           ]
                         : false,
-                    getPosition: [cx.data, cy.data, cz?.data],
+                    getPosition: [cx.data, cy.data, cz?.data, positionsVersion],
                 },
                 extensions: [new MdvDataFilterExtension()],
                 visible: greyOnFilter,
@@ -943,6 +963,8 @@ export function useScatterplotLayer(
             colorColumn,
             shouldFilterMissing,
             fallbackOnZero,
+            positionColumns,
+            positionsVersion,
         ],
     );
 
@@ -1000,6 +1022,7 @@ export function useScatterplotLayer(
                 getFillColor: [200, 200, 200],
                 billboard: true,
                 modelMatrix,
+                positionColumns,
                 parameters: { depthWriteEnabled: false },
                 getFilterValue: (_: unknown, { index }: { index: number }) =>
                     leftOut?.[index]
@@ -1007,7 +1030,7 @@ export function useScatterplotLayer(
                         : 0,
                 filterRange: [0.5, 1],
                 updateTriggers: {
-                    getPosition: [cx, cy, cz],
+                    getPosition: [cx, cy, cz, positionsVersion],
                     // a full pass over every row; only worth redoing while the layer is shown
                     getFilterValue: leftOut ? [colorColumn, shouldFilterMissing, fallbackOnZero, leftOut] : false,
                 },
@@ -1028,6 +1051,8 @@ export function useScatterplotLayer(
             colorColumn,
             shouldFilterMissing,
             fallbackOnZero,
+            positionColumns,
+            positionsVersion,
         ],
     );
 
