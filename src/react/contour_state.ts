@@ -132,6 +132,8 @@ function createBaseContourLayerProps(params: {
     data: any;
     cx: { data: ArrayLike<number> };
     cy: { data: ArrayLike<number> };
+    /** Changes when x or y are edited in place (see `usePositionsVersion`). */
+    positionsVersion: string;
     radiusPixels: number;
     /** The configured bandwidth, for layers that size their kernel in data units. */
     bandwidth: number;
@@ -140,7 +142,19 @@ function createBaseContourLayerProps(params: {
     contourFill: number;
     colorRange: readonly (readonly number[])[];
 }) {
-    const { id, data, cx, cy, radiusPixels, bandwidth, fillOpacity, contourOpacity, contourFill, colorRange } = params;
+    const {
+        id,
+        data,
+        cx,
+        cy,
+        positionsVersion,
+        radiusPixels,
+        bandwidth,
+        fillOpacity,
+        contourOpacity,
+        contourFill,
+        colorRange,
+    } = params;
 
     return {
         id,
@@ -148,6 +162,7 @@ function createBaseContourLayerProps(params: {
         // the coordinate columns themselves, for layers that take arrays rather than accessors
         x: cx.data,
         y: cy.data,
+        positionsVersion,
         fillOpacity,
         contourOpacity,
         contourFill,
@@ -166,11 +181,21 @@ function createBaseContourLayerProps(params: {
     };
 }
 
+/**
+ * Changes when the coordinate columns' values do. Column offsets rotate and translate x and y in
+ * place, so the arrays keep their identity; layers that key uploads on identity need this too.
+ */
+function usePositionsVersion(cx: { field: string }, cy: { field: string }) {
+    const dataStore = useDataStore();
+    return `${dataStore.columnVersion(cx.field)}:${dataStore.columnVersion(cy.field)}`;
+}
+
 export function useCategoryContour(props: CategoryContourProps) {
     const { id, parameter, category, fill, bandwidth, intensity, opacity, fillThreshold, hoveredContour } = props;
     // there's a possiblity that in future different layers of the same chart might draw from different data sources...
     // so encapsulating things like getPosition might be useful.
     const [cx, cy] = useParamColumns();
+    const positionsVersion = usePositionsVersion(cx, cy);
     // this has a regression... while in the process of loading data, it will return undefined which we don't handle well.
     // (could do with some more testing but I think this is less problematic now?)
     const contourParameter = useFieldSpec(parameter);
@@ -198,6 +223,7 @@ export function useCategoryContour(props: CategoryContourProps) {
             data,
             cx,
             cy,
+            positionsVersion,
             radiusPixels,
             bandwidth,
             fillOpacity: getHoverEmphasis(intensity, isHovered, hoveredContour),
@@ -213,6 +239,7 @@ export function useCategoryContour(props: CategoryContourProps) {
         intensity,
         cx,
         cy,
+        positionsVersion,
         colorRange,
         debounceZoom,
         bandwidth,
@@ -238,6 +265,7 @@ export function useFieldContour(props: FieldContourProps) {
     // there's a possiblity that in future different layers of the same chart might draw from different data sources...
     // so encapsulating things like getPosition might be useful.
     const [cx, cy] = useParamColumns();
+    const positionsVersion = usePositionsVersion(cx, cy);
     const data = useFilteredIndices();
     const { zoom } = useViewState();
     // we can compensate so that we don't have radiusPixels, but it makes it very slow...
@@ -275,6 +303,7 @@ export function useFieldContour(props: FieldContourProps) {
                 data, //todo filter sparse data
                 cx,
                 cy,
+                positionsVersion,
                 radiusPixels,
                 bandwidth,
                 fillOpacity: adjustedIntensity,
@@ -324,7 +353,21 @@ export function useFieldContour(props: FieldContourProps) {
                 // extensions: [new DataFilterExtension({filterSize: 1})]
             };
         });
-    }, [id, data, intensity, cx, cy, debounceZoom, bandwidth, fill, opacity, fillThreshold, fields, hoveredContour]);
+    }, [
+        id,
+        data,
+        intensity,
+        cx,
+        cy,
+        positionsVersion,
+        debounceZoom,
+        bandwidth,
+        fill,
+        opacity,
+        fillThreshold,
+        fields,
+        hoveredContour,
+    ]);
 }
 
 export type ContourVisualConfig = {
