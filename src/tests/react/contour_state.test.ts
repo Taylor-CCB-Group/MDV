@@ -144,7 +144,8 @@ describe("useCategoryContour", () => {
         (useFieldSpec as any).mockReturnValue(mockContourParameter);
         (useCategoryFilterIndices as any).mockReturnValue(mockData);
 
-        const { result } = renderHook(() =>
+        columnVersions = {};
+        const { result, rerender } = renderHook(() =>
             useCategoryContour({
                 ...baseProps,
                 parameter: "test-field",
@@ -160,20 +161,8 @@ describe("useCategoryContour", () => {
         expect(result.current?.contourFill).toBe(2);
         expect(result.current?.pickable).toBe(false);
         expect(typeof result.current?.getPosition).toBe("function");
-    });
 
-    test("changes positionsVersion when a coordinate column is edited in place", () => {
-        (useFieldSpec as any).mockReturnValue({
-            field: "test-field",
-            values: ["cat1"],
-            data: new Uint8Array([0]),
-            datatype: "text" as CategoricalDataType,
-        });
-        (useCategoryFilterIndices as any).mockReturnValue(new Uint32Array([0]));
-        columnVersions = {};
-        const { result, rerender } = renderHook(() =>
-            useCategoryContour({ ...baseProps, parameter: "test-field", category: "cat1" }),
-        );
+        // x edited in place (column offsets): same arrays, new version, so density re-leases them
         const before = result.current?.positionsVersion;
         columnVersions = { [mockCx.field]: 1 };
         rerender();
