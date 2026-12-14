@@ -8,6 +8,7 @@ import type { ColumnSpec, ComputedNodeSpec, InputRef } from "@/computed/computed
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { frameInput, imageInput, nodeInput, type ResolvedInputs } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
+import { resampledAnyOf } from "@/computed/raster/resampledSupport.PROTOTYPE";
 import type { ImageInput } from "@/computed/raster/spatialDataRaster";
 import { allOfAnySupport } from "@/computed/raster/supportRaster";
 import { typedArrayBytes } from "@/computed/resultCache";
@@ -45,8 +46,25 @@ export const ImageReadSchema = z.object({
     channels: z.array(ChannelRefSchema).min(1),
     /** Count a pixel only where any of the image's channels is non-zero: where it was acquired. */
     acquiredArea: z.boolean().default(true),
-    /** The input port of a mask: count a pixel only where the mask is non-zero. */
-    mask: z.string().optional(),
+    /**
+     * A mask: count a pixel only where any channel of the mask input is non-zero. For a labels
+     * element that is "label ≠ 0"; for another image, its acquired area.
+     *
+     * PROTOTYPE (zonal mask on another image): the V2 shape is the port name alone. The object
+     * shape adds what the port name cannot say: which channels count (default: all of them, the
+     * mask image's acquired area) and what to do when the mask is not on the image's grid at the
+     * level read (absent: refused, as V2; `"nearest"`: resampled onto the image's grid).
+     */
+    mask: z
+        .union([
+            z.string(),
+            z.object({
+                input: z.string(),
+                channels: z.array(ChannelRefSchema).min(1).optional(),
+                resample: z.literal("nearest").optional(),
+            }),
+        ])
+        .optional(),
     /**
      * By channel: other channels of the same image, and a pixel counts only where any of them is
      * non-zero (SIMBA's tissue support written per channel).
@@ -56,6 +74,11 @@ export const ImageReadSchema = z.object({
     valid: z.record(z.string(), z.enum(["finite", "positive"])).default({}),
 });
 export type ImageRead = z.infer<typeof ImageReadSchema>;
+
+/** PROTOTYPE: a mask param in its object shape, whichever shape the node holds. */
+export type MaskRead = { input: string; channels?: ChannelRef[]; resample?: "nearest" };
+export const maskRead = (m: ImageRead["mask"]): MaskRead | undefined =>
+    m === undefined ? undefined : typeof m === "string" ? { input: m } : m;
 
 export const ZonalStatsParamsSchema = z.object({
     /** By image port. One image a node, until port groups (xinaesthete/intraspatial#98). */
@@ -190,10 +213,13 @@ function checkOnePlane(image: ImageInput) {
     }
 }
 
-/** Throws unless `other` lies on `image`'s grid at `level`: the same pixels and tiles, placed alike. */
-function checkSameGrid(image: ImageInput, other: ImageInput, level: number, what: string) {
+/**
+ * Why `other` does not lie on `image`'s grid at `level` (the same pixels and tiles, placed alike),
+ * or undefined when it does. PROTOTYPE: a message, not a throw, so a resampling mask can go on.
+ */
+function sameGridProblem(image: ImageInput, other: ImageInput, level: number, what: string): string | undefined {
     if (level >= other.levelCount) {
-        throw new Error(`${what} ${other.element} has ${other.levelCount} level(s); there is no level ${level}`);
+        return `${what} ${other.element} has ${other.levelCount} level(s); there is no level ${level}`;
     }
     const a = image.channel(0).ms;
     const b = other.channel(0).ms;
@@ -206,8 +232,16 @@ function checkSameGrid(image: ImageInput, other: ImageInput, level: number, what
         sameMatrix(pa.translation, pb.translation) &&
         sameMatrix(levelVoxelDims(a, level), levelVoxelDims(b, level)) &&
         sameMatrix(a.chunkShape, b.chunkShape);
-    if (!same)
-        throw new Error(`${what} ${other.element} is not on the same grid as ${image.element} at level ${level}`);
+    if (same) return undefined;
+    const ratio = pixelSize(other) / pixelSize(image);
+    const scale = Math.abs(ratio - 1) < 1e-6 ? "" : ` (its pixels are ${+ratio.toFixed(3)}× ${image.element}'s)`;
+    return `${what} ${other.element} is not on the same grid as ${image.element} at level ${level}${scale}`;
+}
+
+/** The side of a level-0 pixel in the analysis frame (the root of the 2D determinant). */
+export function pixelSize(i: Pick<ImageInput, "toAnalysis">) {
+    const m = i.toAnalysis;
+    return Math.sqrt(Math.abs(m[0] * m[5] - m[1] * m[4]));
 }
 
 /**
@@ -225,7 +259,9 @@ export async function zonalStatsRun(
     if (inputs[port]?.kind !== "image")
         throw new Error(`Zonal statistics read image "${port}", which is not an image input`);
     const image = imageInput(inputs, port);
-    const second = Object.keys(inputs).find((p) => p !== port && p !== read.mask && inputs[p].kind === "image");
+    const second = Object.keys(inputs).find(
+        (p) => p !== port && p !== maskRead(read.mask)?.input && inputs[p].kind === "image",
+    );
     if (second) throw new Error(`Zonal statistics read one image; "${second}" is a second`);
     checkOnePlane(image);
     const level = params.level;
@@ -238,12 +274,21 @@ export async function zonalStatsRun(
         name: `${port}_${channelName(ref)}`,
     }));
     let mask: TiledRaster[] | undefined;
-    if (read.mask) {
-        const m = inputs[read.mask];
-        if (m?.kind !== "image") throw new Error(`The mask "${read.mask}" is not an image input`);
+    const maskParam = maskRead(read.mask);
+    if (maskParam) {
+        const m = inputs[maskParam.input];
+        if (m?.kind !== "image") throw new Error(`The mask "${maskParam.input}" is not an image input`);
         checkOnePlane(m);
-        checkSameGrid(image, m, level, "The mask");
-        mask = m.channels.map((_, i) => m.channel(i));
+        const counted = maskParam.channels?.map((c) => channelIndex(m, c)) ?? m.channels.map((_, i) => i);
+        const grid = sameGridProblem(image, m, level, "The mask");
+        if (!grid) {
+            mask = counted.map((i) => m.channel(i));
+        } else if (maskParam.resample === "nearest") {
+            // PROTOTYPE: the mask's any-of, sampled onto the image's grid at the level read
+            mask = [resampledAnyOf(image, m, counted, level)];
+        } else {
+            throw new Error(grid);
+        }
     }
     if (inputs.frame) {
         const frame = frameInput(inputs, "frame");
@@ -366,7 +411,7 @@ export type ZonalStatsNodeOptions = {
     channels: ChannelRef[];
     acquiredArea?: boolean;
     /** A mask on the image's grid (a tissue labels element), on a port named after it unless `port` says. */
-    mask?: { region: string; element: string; port?: string };
+    mask?: { region: string; element: string; port?: string; resample?: "nearest"; channels?: ChannelRef[] };
     support?: Record<string, ChannelRef[]>;
     valid?: ImageRead["valid"];
     level?: number;
@@ -434,7 +479,19 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
                 [port]: {
                     channels: o.channels,
                     acquiredArea: o.acquiredArea ?? true,
-                    ...(maskPort ? { mask: maskPort } : {}),
+                    // PROTOTYPE: the port alone (V2's shape) unless the mask says more
+                    ...(maskPort
+                        ? {
+                              mask:
+                                  o.mask?.resample || o.mask?.channels
+                                      ? {
+                                            input: maskPort,
+                                            ...(o.mask.channels ? { channels: o.mask.channels } : {}),
+                                            ...(o.mask.resample ? { resample: o.mask.resample } : {}),
+                                        }
+                                      : maskPort,
+                          }
+                        : {}),
                     ...(Object.keys(support).length ? { support } : {}),
                     ...(Object.keys(valid).length ? { valid } : {}),
                 },

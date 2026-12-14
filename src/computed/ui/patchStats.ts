@@ -10,6 +10,7 @@ import {
     channelName,
     type ImageRead,
     imageRead,
+    maskRead,
     portName,
     RESERVED_PORTS,
     type ZonalStat,
@@ -33,7 +34,7 @@ export type ZonalEdit = {
     image: { region: string; element: string };
     channels: ChannelRef[];
     acquiredArea: boolean;
-    mask?: { region: string; element: string; port: string };
+    mask?: { region: string; element: string; port: string; resample?: "nearest"; channels?: ChannelRef[] };
     /** Not edited here, but kept: a node made elsewhere may set them. */
     support: Record<string, ChannelRef[]>;
     valid: ImageRead["valid"];
@@ -69,7 +70,8 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
     const { port, read } = imageRead(params.data);
     const image = spec.inputs[port];
     if (image?.kind !== "image") return undefined;
-    const mask = read.mask ? spec.inputs[read.mask] : undefined;
+    const maskParam = maskRead(read.mask);
+    const mask = maskParam ? spec.inputs[maskParam.input] : undefined;
     const frame = spec.inputs.frame;
     return {
         id: spec.id,
@@ -81,8 +83,16 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
         image: { region: image.region, element: image.element },
         channels: read.channels,
         acquiredArea: read.acquiredArea,
-        ...(read.mask && mask?.kind === "image"
-            ? { mask: { region: mask.region, element: mask.element, port: read.mask } }
+        ...(maskParam && mask?.kind === "image"
+            ? {
+                  mask: {
+                      region: mask.region,
+                      element: mask.element,
+                      port: maskParam.input,
+                      ...(maskParam.resample ? { resample: maskParam.resample } : {}),
+                      ...(maskParam.channels ? { channels: maskParam.channels } : {}),
+                  },
+              }
             : {}),
         support: read.support,
         valid: read.valid,
@@ -223,11 +233,22 @@ export function setAcquiredArea(runtime: ComputedGraphRuntime, zonalNode: string
     edit(runtime, zonalNode, (e) => ({ ...e, acquiredArea: on }));
 }
 
-/** Count a pixel only where `element` (of the image's region) is non-zero; undefined for no mask. */
-export function setZonalMask(runtime: ComputedGraphRuntime, zonalNode: string, element: string | undefined) {
+/**
+ * Count a pixel only where any channel of `element` (of the image's region) is non-zero: a labels
+ * element's labels, or another image's acquired area; undefined for no mask. PROTOTYPE:
+ * `resample` resamples a mask on another grid onto the image's, where V2 refuses it.
+ */
+export function setZonalMask(
+    runtime: ComputedGraphRuntime,
+    zonalNode: string,
+    element: string | undefined,
+    resample?: "nearest",
+) {
     edit(runtime, zonalNode, (e) => ({
         ...e,
-        mask: element ? { region: e.image.region, element, port: portName(element) } : undefined,
+        mask: element
+            ? { region: e.image.region, element, port: portName(element), ...(resample ? { resample } : {}) }
+            : undefined,
     }));
 }
 

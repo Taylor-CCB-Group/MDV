@@ -15,8 +15,10 @@ import {
     TextField,
     Typography,
 } from "@mui/material";
+import { rasterLevelsFromTree } from "@spatialdata/core";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useState } from "react";
+import { getChildGroup } from "zarrextra";
 import { useChartManager } from "@/react/hooks";
 import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
@@ -25,8 +27,10 @@ import { type ComputedNodeSpec, outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import type { ChannelRef } from "../ops/zonalStats";
 import { appViewSource } from "../pruneNodes";
-import { AcquiredAreaToggle, ChannelChecklist, ImagePicker, LevelPicker, MaskPicker } from "./ImageReadPickers";
-import { levelLabel, type StoreImages } from "./imageReadOptions";
+import { rasterFrame } from "../raster/spatialDataRaster";
+import { AcquiredAreaToggle, ChannelChecklist, ImagePicker, LevelPicker } from "./ImageReadPickers";
+import { type ElementGrid, levelLabel, type StoreImages } from "./imageReadOptions";
+import { MaskPickerPrototype, MaskShapePrototype, PrototypeSwitcher, useMaskVariant } from "./MaskPicker.PROTOTYPE";
 import {
     addZonalChannel,
     earlierZonalNodes,
@@ -69,6 +73,25 @@ function useStoreImages(
                 (sdata) => {
                     if (!current) return;
                     const levels = (el: { scaleLevels: readonly unknown[] }) => Math.max(1, el.scaleLevels.length);
+                    // PROTOTYPE: each element's grid, so the mask picker can say which share the image's
+                    const cs = ds.regions?.all_regions?.[key]?.spatial?.coordinate_system ?? "global";
+                    const grid = (
+                        kind: "images" | "labels",
+                        name: string,
+                        el: Parameters<typeof rasterFrame>[0] & { scaleLevels: readonly string[] },
+                    ): ElementGrid | undefined => {
+                        try {
+                            const node = getChildGroup(sdata.rootStore.tree, kind, name);
+                            const shape = node && rasterLevelsFromTree(node, el.scaleLevels)[0]?.shape;
+                            if (!shape) return undefined;
+                            return {
+                                toAnalysis: rasterFrame(el, cs).toAnalysis,
+                                dims: [shape.at(-1) ?? 0, shape.at(-2) ?? 0],
+                            };
+                        } catch {
+                            return undefined;
+                        }
+                    };
                     setState({
                         source,
                         region: key,
@@ -77,10 +100,12 @@ function useStoreImages(
                                 name,
                                 channels: el.channels.map((c) => c.label),
                                 levels: levels(el),
+                                grid: grid("images", name, el),
                             })),
                             labels: Object.entries(sdata.labels ?? {}).map(([name, el]) => ({
                                 name,
                                 levels: levels(el),
+                                grid: grid("labels", name, el),
                             })),
                         },
                     });
@@ -123,7 +148,10 @@ async function removeScreenHere(
 
 /** A zonal node in a line: its image, channels and read options. */
 function describeNode(e: ZonalEdit) {
-    const where = [e.acquiredArea ? "acquired area" : "", e.mask ? `where ${e.mask.element} ≠ 0` : ""].filter(Boolean);
+    const where = [
+        e.acquiredArea ? "acquired area" : "",
+        e.mask ? `where ${e.mask.element} ≠ 0${e.mask.resample ? " (resampled)" : ""}` : "",
+    ].filter(Boolean);
     return `${e.image.element}: ${e.channels.join(", ")}${where.length ? ` · ${where.join(", ")}` : ""}${
         e.level ? ` · ${levelLabel(e.level)}` : ""
     }`;
@@ -167,7 +195,11 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     const image = store?.images.find((i) => i.name === element);
     const node = nodes.find((e) => e.image.region === storeRegion && e.image.element === element);
     const run = node ? runtime.run(node.id) : undefined;
-    const mask = node?.mask && store?.labels.find((l) => l.name === node.mask?.element);
+    const variant = useMaskVariant();
+    const mask =
+        node?.mask && !node.mask.resample
+            ? [...(store?.labels ?? []), ...(store?.images ?? [])].find((l) => l.name === node.mask?.element)
+            : undefined;
     const levelCounts = image ? [image.levels, ...(mask ? [mask.levels] : [])] : [1];
 
     const attempt = (f: () => void) => {
@@ -279,19 +311,24 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                                 onChange={(on) => attempt(() => setAcquiredArea(runtime, node.id, on))}
                             />
                             <div className="grid grid-cols-2 gap-2">
-                                <MaskPicker
+                                <MaskPickerPrototype
                                     id={`${patchNode}-mask`}
                                     store={store}
+                                    image={node.image.element}
+                                    variant={variant}
                                     value={node.mask?.element}
                                     onChange={(m) =>
                                         attempt(() => {
-                                            const levels = store.labels.find((l) => l.name === m)?.levels ?? 1;
-                                            if (m && node.level >= levels) {
+                                            const levels =
+                                                [...store.labels, ...store.images].find((l) => l.name === m?.element)
+                                                    ?.levels ?? 1;
+                                            // a resampled mask is read at its own level, by pixel size
+                                            if (m && !m.resample && node.level >= levels) {
                                                 throw new Error(
-                                                    `${m} has ${levels} pyramid level(s): pick a finer resolution first`,
+                                                    `${m.element} has ${levels} pyramid level(s): pick a finer resolution first`,
                                                 );
                                             }
-                                            setZonalMask(runtime, node.id, m);
+                                            setZonalMask(runtime, node.id, m?.element, m?.resample);
                                         })
                                     }
                                 />
@@ -320,6 +357,8 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                     )}
                 </>
             )}
+            <PrototypeSwitcher current={variant} />
+            {node && <MaskShapePrototype spec={runtime.spec(node.id)} status={run?.status} />}
             {node && node.level > 0 && (
                 <Alert severity="info">
                     Coarse preview: {node.image.element} is read at {levelLabel(node.level)}. Its columns say so until
