@@ -76,6 +76,19 @@ export function migrateColorBy<
     });
 }
 
+/**
+ * For a saved config: also writes the first colour column as `color_by`, so that an MDV built
+ * before `color_fields` existed (which reads only `color_by`) still colours the chart when the view
+ * is opened there. `migrateColorBy` ignores it while `color_fields` is present.
+ */
+export function withLegacyColorBy<T extends { color_by?: unknown; color_fields?: FieldSpecs }>(config: T): T {
+    const first = config.color_fields?.[0];
+    if (first !== undefined) return Object.assign(config, { color_by: first });
+    // biome-ignore lint/performance/noDelete: leave the key out of saved views
+    delete config.color_by;
+    return config;
+}
+
 /** The colour settings `getColorFieldsSettingsFolder` sets (as well as `color_fields`). */
 type ColorSettingKey = "log_color_scale" | "trim_color_scale" | "fallbackOnZero" | "hideMissing";
 

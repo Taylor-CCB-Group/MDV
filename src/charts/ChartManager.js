@@ -1044,7 +1044,9 @@ export class ChartManager {
                 set.add(i);
             }
         }
-        if (config.color_by) {
+        // a chart with `color_fields` loads them itself, and keeps `color_by` only for older MDV
+        // builds (`withLegacyColorBy`): it needs nothing loaded, and may name a column since removed
+        if (config.color_by && !config.color_fields) {
             // LegacyColorBy - can we nip it in the bud so we can use narrower types elsehwere?
             if (config.color_by.column) {
                 set.add(config.color_by.column.field);
