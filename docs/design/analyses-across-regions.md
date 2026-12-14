@@ -166,6 +166,7 @@ What pulls what:
 | Who | Pulls |
 |---|---|
 | A spatial chart showing region R with a computed layer | R's geometry (the row-making node) and, for colour, R's chunk of the column it colours by, so only the node that writes that column |
+| A grid by region with a computed layer | The same, for each cell **in view** (cells already load only when in view). Grid cells don't draw computed layers yet; see Prototype findings |
 | A table, histogram or scatter on a long table (Q3 A) | Each in-scope region's chunk of each column it shows, and only those columns. In scope: every region, narrowed by the samples table |
 | A chart on a regions-as-`var` table (Q3 B) | The regions whose columns it shows: those picked in the samples table |
 | A filter on a long table's region column | Narrows its pulls to the regions that pass. The region column needs no compute, because its values come from the partition |
@@ -407,6 +408,22 @@ a simulated zonal cost.
 - **On a param edit, values vanished instead of showing stale** until recomputed. The real version
   keeps stale-while-revalidate per sample.
 - **Two charts on one sample share one pull**, as designed.
+- **Grid cells don't draw computed layers** (found on cg). A grid by region is the natural way to
+  see a per-sample layer across samples, and a region selector turns one into a pick of samples.
+  But `SpatialRegionGrid` gives each cell only the render stack's SpatialData layers and the points
+  ("without the MDV overlays"), so a `computed:` host entry reaches no cell, and the layer vanishes
+  as soon as a chart becomes a grid. The same node drew in a single view. Before R1 ships a layer
+  across samples, each cell needs its region's computed layers: the cell's region pulls the
+  (node, region) pair, placed through that region's frame. Since every cell in view pulls,
+  scrolling a grid of 96 samples is the case decision 4's per-view budget must count.
+- **Frames and images can disagree on units** (found on cg). Its SpatialData stores state no unit.
+  The cells' frame takes µm from the datasource's `regions.scale` fallback (0.325 µm per pixel),
+  but an image input has no such fallback and stays in unitless "global units". Zonal statistics
+  then refuse the mismatch ("The regions are in µm, but morphology is in global units"), and every
+  patch's value is empty. A per-sample run hits this on every sample at once, so where a region's
+  physical scale comes from has to be one rule for every input that reads the region: the frame,
+  images and rasters alike. Today `micrometresPerUnit` exists only on the frame ref. Whether 0.325
+  is right for cg is a data question.
 
 ## Open questions
 
@@ -425,6 +442,9 @@ a simulated zonal cost.
   an op that turns A's chunks into B's columns, or a param of the writer. It's needed for the
   sample-level tables in the paper.
 - **The pull threshold:** a fixed number of regions, an estimate of the time, or both.
+- **One physical scale per region:** a region-level scale (from the store, else `regions.scale`,
+  else a chart setting) that every input reading the region applies, or the scale carried on each
+  ref as today. A per-region node needs one answer for every sample.
 - **`ndarray` outputs:** when, and whether the axes an op declares belong in the upstream
   descriptor (`deriveOutputs`) or in an MDV output kind first.
 - **Glossary.** If A is chosen, **Partition** (or "per region") and **Gather** join
