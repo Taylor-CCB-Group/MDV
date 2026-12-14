@@ -10,12 +10,19 @@ sampled onto the image's pixels: nearest, or by the area it covers?
 
 ## Run it
 
+Make a copy of a project with a Leap034 store (an `imc_processed`, a `laicpmsi_processed` and
+labels elements, all on one grid), and add the off-grid element to the copy's store:
+
 ```
-PORT=5186 pnpm dev
+uv run python add_native_element.PROTOTYPE.py <copy>/spatial/Leap034.zarr
 ```
 
-Open `http://localhost:5186/project/83?view=patchV3&variant=B`. Open the layers dialog, then the
-patch grid layer, and pick the `laicpmsi_processed` chip. ← → (or the bottom bar) switch between:
+That adds `laicpmsi_native`: `laicpmsi_processed` block-averaged 5×5 and placed with a 5× scale,
+as LA-ICP-MS at a native 5 µm spot would be stored. Our Leap and TNBC stores have every element on
+one registered 1 µm grid, so no real local data has a mask on other pixels. Register the copy
+(rescan projects), run `pnpm dev`, and open the copy's view with a patch grid that has statistics
+of `laicpmsi_processed`, adding `?variant=A` or `?variant=B` to the URL. Open the layers dialog,
+then the patch grid layer, and pick the image's chip. ← → (or the bottom bar) switch between:
 
 | Variant | Mask picker offers |
 |---|---|
@@ -24,12 +31,6 @@ patch grid layer, and pick the `laicpmsi_processed` chip. ← → (or the bottom
 
 The dashed box shows the node as stored and what placing the mask cost on the last run. On this
 branch the op places any mask by its transformation, so A differs from V2 in its picker only.
-
-Project 83 (`~/mdv/PROTOTYPE_mask_grids_Leap034`, "wipe me") is an APFS clone of
-`Leap034_v2_aoi` (46) with one added element, `laicpmsi_native`. That is `laicpmsi_processed`
-block-averaged 5×5 and placed with a 5× scale, as LA-ICP-MS at a native 5 µm spot would be stored.
-Every element of our Leap and TNBC stores is on one registered 1 µm grid, so no real local data
-has a mask on other pixels. To remove it: delete the folder, then rescan projects.
 
 ## How it works
 
