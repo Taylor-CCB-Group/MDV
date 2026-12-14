@@ -224,7 +224,11 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
             const url = `${base}?prefix=${encodeURIComponent(prefix.replace(/\/+$/, ""))}`;
             const response = await doFetch(url, { cache: "no-store" });
             if (!response.ok) return failed(response, url);
-            return listedObjects(await response.json(), url).map((o) => ({ id: o.id, createdAt: new Date(o.modified * 1000), sizeBytes: o.size }));
+            return listedObjects(await response.json(), url).map((o) => ({
+                id: o.id,
+                createdAt: new Date(o.modified * 1000),
+                sizeBytes: o.size,
+            }));
         },
 
         deleteBatch: async (_err: unknown, { prefix, batch }: StorageDeleteBatchArgs) => {
