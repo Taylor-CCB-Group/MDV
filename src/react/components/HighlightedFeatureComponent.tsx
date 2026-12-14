@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { isColumnLoaded } from "@/lib/columnTypeHelpers";
 // should maybe be FieldName rather than ColumnName here
 import type { ColumnName, DataColumn } from "../../charts/charts";
-import { useChart, useDataStore } from "../context";
+import { useChart, useChartHost, useDataStore } from "../context";
 import { useHighlightedIndex } from "../selectionHooks";
 import type { HighlightedFeatureConfig } from "./HighlightedFeatureChart";
 
@@ -12,15 +12,15 @@ import type { HighlightedFeatureConfig } from "./HighlightedFeatureChart";
  */
 function useColumnData(columnName: ColumnName, maxItems = 100) {
     const ds = useDataStore();
+    const host = useChartHost();
     const [columnData, setColumnData] = useState<Float32Array | null>();
     const [indices, setIndices] = useState<Uint32Array | null>();
     const [column, setColumn] = useState<DataColumn<any> | null>(null);
     // biome-ignore lint/correctness/useExhaustiveDependencies: ds._filteredIndicesPromise is used to trigger reactivity
     useEffect(() => {
         if (!window.mdv.chartManager) return;
-        const cm = window.mdv.chartManager;
         const indexPromise = ds.getFilteredIndices();
-        const colPromise = cm._getColumnsAsync(ds.name, [columnName]);
+        const colPromise = host.columns.ensure(ds.name, [columnName]);
         setColumn(null);
         setColumnData(null);
         setIndices(null);
@@ -50,7 +50,7 @@ function useColumnData(columnName: ColumnName, maxItems = 100) {
         return () => {
             cancel = true;
         };
-    }, [columnName, ds._filteredIndicesPromise, ds.name, ds.columnIndex, maxItems, ds.getFilteredIndices]);
+    }, [columnName, ds._filteredIndicesPromise, ds.name, ds.columnIndex, maxItems, ds.getFilteredIndices, host]);
     return { columnData, indices, column };
 }
 

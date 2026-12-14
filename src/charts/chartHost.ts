@@ -1,4 +1,5 @@
 import type BaseChart from "./BaseChart";
+import type { DataSource } from "./charts";
 
 /** Any chart: chart classes are invariant in their config, so a specific chart isn't a `BaseChart<BaseConfig>`. */
 export type AnyChart = BaseChart<any>;
@@ -19,6 +20,25 @@ export interface ChartHost {
     };
     /** The links between this host's charts, as saved with the view. */
     readonly links: readonly unknown[];
+    /** The project's datasources, by name. */
+    readonly dataSources: {
+        get(name: string): DataSource | undefined;
+        /** The same list each time while it is unchanged, so it can be an effect dependency. */
+        all(): readonly DataSource[];
+    };
+    /** Loading column data into a datasource's store. */
+    readonly columns: {
+        /**
+         * Load these fields, then call `onLoaded`: at once, before returning, if they are all
+         * loaded already. Fields are plain column fields, not links.
+         */
+        load(dataSource: string, fields: string[], onLoaded: () => void): void;
+        /**
+         * Load these params, which may include links (rows as columns), and resolve once their
+         * columns have data. Rejects with `MissingColumnDataError` if any are still missing.
+         */
+        ensure(dataSource: string, params: unknown[]): Promise<unknown>;
+    };
 }
 
 function chartManager() {
@@ -38,5 +58,13 @@ export const chartManagerHost: ChartHost = {
     },
     get links() {
         return window.mdv?.chartManager?.viewData?.links ?? [];
+    },
+    dataSources: {
+        get: (name) => chartManager().dataSources.find((ds) => ds.name === name),
+        all: () => chartManager().dataSources,
+    },
+    columns: {
+        load: (dataSource, fields, onLoaded) => chartManager().loadColumnSet(fields, dataSource, onLoaded),
+        ensure: (dataSource, params) => chartManager()._getColumnsAsync(dataSource, params),
     },
 };

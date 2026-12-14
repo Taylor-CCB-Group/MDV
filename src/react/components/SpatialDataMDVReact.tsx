@@ -509,7 +509,7 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
         const url = spatialDataUrlForRegion(region);
         const spatialData = url ? this.spatialDataReader.peek(url)?.state.spatialData : undefined;
         if (!spatialData) return undefined;
-        const dataSources = window.mdv.chartManager.dataSources;
+        const dataSources = this.host.dataSources.all();
         const spatialDataName = spatialDataNameForRegion(region);
         return ({ elementType, elementKey, fillColumn }) => {
             const table = resolveAssociatedElementTable({

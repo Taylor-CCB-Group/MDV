@@ -69,9 +69,8 @@ class GenomeBrowser extends BaseChart {
             //i.e. the browser update if a region is highlighted in another datastore
 
             if (c.sync_with_datastores) {
-                const dsources = window.mdv.chartManager.dataSources;
                 for (const ds of c.sync_with_datastores) {
-                    const dobj = dsources.find((x) => x.name === ds);
+                    const dobj = this.host.dataSources.get(ds);
                     if (dobj) {
                         this.linkToOtherDataStore(dobj.dataStore);
                     }

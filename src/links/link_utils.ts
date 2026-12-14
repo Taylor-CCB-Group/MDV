@@ -2,7 +2,8 @@ import { computed, makeObservable, observable, runInAction } from "mobx";
 import type DataStore from "@/datastore/DataStore";
 import { isColumnLoaded } from "@/lib/columnTypeHelpers";
 import type ChartManager from "../charts/ChartManager";
-import type { ColumnName, DataColumn, DataType, FieldName } from "../charts/charts";
+import { chartManagerHost } from "../charts/chartHost";
+import type { ColumnName, DataColumn, DataSource, DataType, FieldName } from "../charts/charts";
 import type { loadColumnData } from "../datastore/decorateColumnMethod";
 // zod?
 
@@ -282,7 +283,7 @@ class DeserializedQueryError extends Error {
     getSuggestions() {
         return {
             missingLink: this.serialized.linkedDsName,
-            availableAlternatives: getRowsAsColumnsLinks(this.dataStore),
+            availableAlternatives: getRowsAsColumnsLinks(this.dataStore, chartManagerHost.dataSources.all()),
             // Could even include Levenshtein distance suggestions
         };
     }
@@ -377,7 +378,9 @@ export class RowsAsColsQuery implements MultiColumnQuery {
      * @internal This should only be called by the `deserialiseParam` factory method.
      */
     static fromSerialized(ds: DataStore, serialized: RowsAsColsQuerySerialized) {
-        const link = getRowsAsColumnsLinks(ds).find((l) => l?.linkedDs.name === serialized.linkedDsName)?.link;
+        const link = getRowsAsColumnsLinks(ds, chartManagerHost.dataSources.all()).find(
+            (l) => l?.linkedDs.name === serialized.linkedDsName,
+        )?.link;
         if (!link) {
             throw new DeserializedQueryError(serialized, ds, `Link not found for ${serialized.linkedDsName}`);
         }
@@ -611,8 +614,8 @@ async function initRacListenerImpl(link: RowsAsColslink, ds: DataStore, tds: Dat
     await initialised;
     console.log("link initialized", link);
 }
-export function getRowsAsColumnsLinks(dataStore: DataStore) {
-    const dataSources = window.mdv.chartManager.dataSources;
+/** `dataStore`'s rows-as-columns links, to datasources found in `dataSources`. */
+export function getRowsAsColumnsLinks(dataStore: DataStore, dataSources: readonly DataSource[]) {
     if (dataStore.links) {
         return Object.keys(dataStore.links).flatMap((linkedDsName) => {
             if (!dataStore.links) throw "unreachable";

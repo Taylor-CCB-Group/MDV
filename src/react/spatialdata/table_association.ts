@@ -5,7 +5,8 @@ import { reaction } from "mobx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type DataStore from "@/datastore/DataStore";
-import { useChartManager, useDataSources } from "@/react/hooks";
+import { useChartHost } from "@/react/context";
+import { useDataSources } from "@/react/hooks";
 import { useListenerKey } from "@/react/hooks/useListenerKey";
 import { fillColorSchemeFromDataStore } from "@/react/spatialdata/fill_color_scheme";
 import { measureSpatial, recordSpatialPerf } from "@/react/spatialdata/perf";
@@ -217,7 +218,7 @@ export function resolveAssociatedElementTable<TDataStore>({
     spatialData: SpatialDataAssociationSource | undefined;
     elementType: AssociableSpatialElementType;
     elementKey: string | undefined;
-    dataSources: DataSourceAssociationCandidate<TDataStore>[];
+    dataSources: readonly DataSourceAssociationCandidate<TDataStore>[];
     spatialDataName?: string;
 }): AssociatedElementTable<TDataStore> {
     const tables = associatedSpatialDataTables(spatialData, elementType, elementKey);
@@ -620,7 +621,7 @@ export function useElementTableAssociation(
     // to pass a placeholder `"shapes"` for that case, which read as a shapes lookup.
     elementType: AssociableSpatialElementType | undefined,
     elementKey: string | undefined,
-    dataSources: AssociatedDataSource[],
+    dataSources: readonly AssociatedDataSource[],
     /** The store on the canvas, as `region.spatial.file` names it. */
     spatialDataName?: string,
 ): TableAssociation {
@@ -677,7 +678,7 @@ export function useElementTableAssociation(
 export function useShapesTableAssociation(
     spatialData: SpatialData | undefined,
     elementKey: string | undefined,
-    dataSources: AssociatedDataSource[],
+    dataSources: readonly AssociatedDataSource[],
 ): TableAssociation {
     return useElementTableAssociation(spatialData, "shapes", elementKey, dataSources);
 }
@@ -831,23 +832,24 @@ function getFillColumnsByDataSource(
 
 /** Load these columns of each datasource; the version bumps as each set lands. */
 function useLoadedColumnsVersion(columnsByDataSource: Record<string, string[]>) {
-    const chartManager = useChartManager();
+    const host = useChartHost();
     const [version, setVersion] = useState(0);
 
     useEffect(() => {
         let cancelled = false;
         for (const [dataSourceName, columns] of Object.entries(columnsByDataSource)) {
-            const dataStore = chartManager.getDataSource(dataSourceName);
+            const dataStore = host.dataSources.get(dataSourceName)?.dataStore;
+            if (!dataStore) throw new Error(`No datasource "${dataSourceName}"`);
             const missing = columns.filter((columnName) => !dataStore.columnsWithData.includes(columnName));
             if (missing.length === 0) continue;
-            chartManager.loadColumnSet(missing, dataSourceName, () => {
+            host.columns.load(dataSourceName, missing, () => {
                 if (!cancelled) setVersion((current) => current + 1);
             });
         }
         return () => {
             cancelled = true;
         };
-    }, [chartManager, columnsByDataSource]);
+    }, [host, columnsByDataSource]);
 
     return version;
 }

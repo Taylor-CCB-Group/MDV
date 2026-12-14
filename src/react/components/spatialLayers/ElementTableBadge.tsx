@@ -62,7 +62,7 @@ type AssociationSource = Parameters<typeof resolveAssociatedElementTable>[0]["sp
  */
 export function summarizeElementTable<TDataStore>(
     spatialData: AssociationSource,
-    dataSources: DataSourceAssociationCandidate<TDataStore>[],
+    dataSources: readonly DataSourceAssociationCandidate<TDataStore>[],
     elementType: RenderStackSpatialElementType,
     elementKey: string,
     spatialDataName?: string,

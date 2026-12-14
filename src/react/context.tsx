@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 
 import type BaseChart from "@/charts/BaseChart";
 import type { BaseConfig } from "@/charts/BaseChart";
+import { chartManagerHost } from "@/charts/chartHost";
 import type DataStore from "../datastore/DataStore";
 import type { VivConfig } from "./components/avivatorish/state";
 
@@ -26,9 +27,12 @@ export function useChart<T extends BaseConfig, C extends BaseChart<T> = BaseChar
     if (!chart) throw new Error("no chart context");
     return chart as C;
 }
-/** What shows the current chart (see `chartHost.ts`). Must be used within a ChartContext. */
+/**
+ * What shows the current chart (see `chartHost.ts`). Outside a chart, for example in a dialog
+ * that lists datasources, the default `ChartManager` host.
+ */
 export function useChartHost() {
-    return useChart().host;
+    return useContext(ChartContext)?.host ?? chartManagerHost;
 }
 export function useDataStore(foreignDataStore?: DataStore) {
     const dataStore = useContext(DataStoreContext);
