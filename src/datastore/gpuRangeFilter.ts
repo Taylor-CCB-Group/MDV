@@ -47,12 +47,38 @@ export function gpuFilteringEnabled(): boolean {
  * compacted on the GPU. `filterArray` is copied to the GPU before this returns, so the result is
  * for the filter as it is now. Resolves to `null` without WebGPU.
  */
-export async function gpuFilteredIndices(filterArray: Uint8Array): Promise<Uint32Array | null> {
-    // a private copy: it is read after the await below, by which time the filter may have changed
+export function gpuFilteredIndices(filterArray: Uint8Array): Promise<Uint32Array | null> {
+    // a private copy: it is read after awaits, by which time the filter may have changed
     const snapshot = filterArray.slice();
+    const run = compacting.then(() => compactOnGpu(snapshot));
+    compacting = run.catch(() => {});
+    return run;
+}
+
+/**
+ * Compactions run one at a time, so the error scopes each pushes are the ones it pops: the
+ * scopes stay open across awaits, and interleaved requests would pop each other's.
+ */
+let compacting: Promise<unknown> = Promise.resolve();
+
+/**
+ * `streamCompactGpu` throws for an over-limit binding itself; the scopes catch what it can't
+ * check, such as a failed allocation, which would otherwise read back stale indices.
+ */
+async function compactOnGpu(snapshot: Uint8Array): Promise<Uint32Array | null> {
     const device = await getFilterDevice();
     if (!device) return null;
-    const { indices, count } = await streamCompactGpu(snapshot, { pass: "eq", value: 0, device });
+    device.pushErrorScope("out-of-memory");
+    device.pushErrorScope("validation");
+    const outcome = await streamCompactGpu(snapshot, { pass: "eq", value: 0, device }).then(
+        (compacted) => ({ compacted, thrown: undefined }),
+        (thrown: unknown) => ({ compacted: null, thrown: thrown ?? new Error("compaction failed") }),
+    );
+    const errors = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
+    if (outcome.thrown !== undefined || !outcome.compacted) throw outcome.thrown;
+    const error = errors.find((e) => e !== null);
+    if (error) throw new GpuFilterUnsupported(`GPU compaction failed: ${error.message}`);
+    const { indices, count } = outcome.compacted;
     // shared, like the worker's output, so it can be handed to other workers without a copy
     const out = new Uint32Array(new SharedArrayBuffer(count * Uint32Array.BYTES_PER_ELEMENT));
     out.set(indices.subarray(0, count));

@@ -173,34 +173,52 @@ describe("GpuRangeFilterClient on a device that reports errors", () => {
         const mod = await import("@/datastore/gpuRangeFilter");
         const client = await mod.GpuRangeFilterClient.create();
         if (!client) throw new Error("no client");
-        return { ...fake, client, GpuFilterUnsupported: mod.GpuFilterUnsupported };
+        return { ...fake, client, mod };
     };
     afterEach(() => {
         Reflect.deleteProperty(navigator, "gpu");
+        vi.doUnmock("intraspatial/gpu/scan/streamCompact");
     });
     const spec = (data: Float32Array) => ({ kind: "range" as const, data, min: 0.25, max: 0.75 });
 
     test("refuses a column larger than the device can bind, without submitting", async () => {
-        const { client, state, GpuFilterUnsupported } = await load({
+        const { client, state, mod } = await load({
             maxStorageBufferBindingSize: 64,
             maxBufferSize: 1024,
         });
-        await expect(client.evaluate(spec(new Float32Array(100)), 100)).rejects.toBeInstanceOf(GpuFilterUnsupported);
+        await expect(client.evaluate(spec(new Float32Array(100)), 100)).rejects.toBeInstanceOf(
+            mod.GpuFilterUnsupported,
+        );
         expect(state.submits).toBe(0);
         expect(state.depth).toBe(0);
     });
 
     test("rejects when the error scopes catch an error, and uploads the column again next time", async () => {
-        const { client, state, GpuFilterUnsupported } = await load({
+        const { client, state, mod } = await load({
             maxStorageBufferBindingSize: 1 << 20,
             maxBufferSize: 1 << 20,
         });
         const data = new Float32Array(100);
         state.scopeError = { message: "binding too large" };
-        await expect(client.evaluate(spec(data), 100)).rejects.toBeInstanceOf(GpuFilterUnsupported);
+        await expect(client.evaluate(spec(data), 100)).rejects.toBeInstanceOf(mod.GpuFilterUnsupported);
         expect(state.depth).toBe(0);
         state.scopeError = null;
         await expect(client.evaluate(spec(data), 100)).resolves.toBeInstanceOf(Uint8Array);
         expect(state.uploads).toBe(2);
+    });
+
+    test("filtered indices reject when the error scopes catch an error, and resolve otherwise", async () => {
+        vi.doMock("intraspatial/gpu/scan/streamCompact", () => ({
+            streamCompactGpu: async () => ({ indices: new Uint32Array([1, 3, 0, 0]), count: 2 }),
+        }));
+        const { state, mod } = await load({ maxStorageBufferBindingSize: 1 << 20, maxBufferSize: 1 << 20 });
+        const filter = new Uint8Array([1, 0, 1, 0]);
+        state.scopeError = { message: "out of memory" };
+        await expect(mod.gpuFilteredIndices(filter)).rejects.toBeInstanceOf(mod.GpuFilterUnsupported);
+        expect(state.depth).toBe(0);
+        state.scopeError = null;
+        const indices = await mod.gpuFilteredIndices(filter);
+        expect(Array.from(indices ?? [])).toEqual([1, 3]);
+        expect(state.depth).toBe(0);
     });
 });
