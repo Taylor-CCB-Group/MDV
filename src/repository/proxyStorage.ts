@@ -1,0 +1,222 @@
+/**
+ * Icechunk custom storage over the MDV server's repository proxy (ADR-0032).
+ *
+ * `Storage.newCustom(createProxyStorageBackend(url))` gives a `@earthmover/icechunk`
+ * repository whose objects live in the project's repository folder. The server keeps the
+ * one guarantee Icechunk needs from storage: the conditional update of `repo` is atomic.
+ * This side maps Icechunk's preconditions onto HTTP and recovers from lost responses,
+ * which custom storage otherwise doesn't get.
+ *
+ * It imports nothing at runtime, so it works with either build of the package, and the
+ * Node race test (`scripts/icechunk-race`) runs it unchanged.
+ */
+import type {
+    Storage,
+    StorageCopyObjectArgs,
+    StorageDeleteBatchArgs,
+    StorageGetModifiedResult,
+    StorageGetObjectConditionalArgs,
+    StorageGetObjectRangeArgs,
+    StorageGetObjectResponse,
+    StorageListInfo,
+    StoragePutObjectArgs,
+    StorageVersionedUpdateResult,
+    StorageVersionInfo,
+} from "@earthmover/icechunk";
+
+/** The one object Icechunk updates conditionally. */
+const REPO_KEY = "repo";
+
+type CustomBackend = Parameters<typeof Storage.newCustom>[0];
+type Bytes = Uint8Array;
+
+export type ProxyStorageOptions = {
+    /** Replaces the global `fetch`, e.g. to add credentials or for tests. */
+    fetch?: typeof fetch;
+};
+
+type ListResponse = { objects: { id: string; modified: number; size: number }[] };
+
+const notOnLatest: StorageVersionedUpdateResult = { kind: "not_on_latest_version" };
+
+/** The proxy's ETag for some bytes: `"sha256-<hex>"`, as the server computes it. */
+export async function contentEtag(data: Bytes): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", data as BufferSource);
+    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    return `"sha256-${hex}"`;
+}
+
+/**
+ * Preconditions arrive in three shapes, which mean different things:
+ * `undefined` overwrites, `{}` creates only if absent, `{etag}` replaces only if it matches.
+ */
+function preconditionHeaders(previousVersion: StorageVersionInfo | undefined): Record<string, string> {
+    if (previousVersion === undefined) return {};
+    if (previousVersion.etag) return { "If-Match": previousVersion.etag };
+    if (previousVersion.generation) {
+        throw new Error("The repository proxy compares ETags, not generations");
+    }
+    return { "If-None-Match": "*" };
+}
+
+/**
+ * The callbacks for `Storage.newCustom`, talking to the repository proxy at `baseUrl`
+ * (for example `/project/<id>/repository`).
+ */
+export function createProxyStorageBackend(baseUrl: string, options: ProxyStorageOptions = {}): CustomBackend {
+    const base = baseUrl.replace(/\/+$/, "");
+    const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
+    const urlOf = (path: string) => `${base}/${path}`;
+
+    async function failed(response: Response, url: string): Promise<never> {
+        if (response.status === 404) {
+            // The binding recognises a missing object by this word in the message.
+            throw new Error(`ObjectNotFound: ${url}`);
+        }
+        const body = await response.text().catch(() => "");
+        throw new Error(`HTTP ${response.status} from ${url}: ${body}`);
+    }
+
+    function updated(response: Response): StorageVersionedUpdateResult {
+        return { kind: "updated", newVersion: { etag: response.headers.get("etag") ?? undefined } };
+    }
+
+    /**
+     * A `repo` write whose response was lost may or may not have landed. Re-read `repo`:
+     * if it holds exactly the bytes we sent, our write won. Anything else is reported as a
+     * failed precondition, so Icechunk re-reads `repo` and either retries or reports a
+     * conflict. A conditional write is never retried blindly.
+     */
+    async function recoverRepoPut(sent: Bytes, cause: unknown): Promise<StorageVersionedUpdateResult> {
+        let response: Response;
+        try {
+            response = await doFetch(urlOf(REPO_KEY), { cache: "no-store" });
+        } catch {
+            throw cause;
+        }
+        if (!response.ok) return notOnLatest;
+        const etag = response.headers.get("etag");
+        const expected = await contentEtag(sent);
+        return etag === expected ? { kind: "updated", newVersion: { etag } } : notOnLatest;
+    }
+
+    const backend = {
+        canWrite: async () => true,
+
+        getObjectRange: async (
+            _err: unknown,
+            { path, rangeStart, rangeEnd }: StorageGetObjectRangeArgs,
+        ): Promise<StorageGetObjectResponse> => {
+            const url = urlOf(path);
+            const headers: Record<string, string> = {};
+            if (rangeStart != null && rangeEnd != null) {
+                headers.Range = `bytes=${rangeStart}-${rangeEnd - 1}`;
+            } else if (rangeStart != null) {
+                headers.Range = `bytes=${rangeStart}-`;
+            }
+            const response = await doFetch(url, { headers, cache: "no-store" });
+            if (!response.ok) return failed(response, url);
+            const data = new Uint8Array(await response.arrayBuffer());
+            return {
+                data: data as StorageGetObjectResponse["data"],
+                version: { etag: response.headers.get("etag") ?? undefined },
+            };
+        },
+
+        getObjectConditional: async (
+            _err: unknown,
+            { path, previousVersion }: StorageGetObjectConditionalArgs,
+        ): Promise<StorageGetModifiedResult> => {
+            const url = urlOf(path);
+            const headers: Record<string, string> = {};
+            if (previousVersion?.etag) headers["If-None-Match"] = previousVersion.etag;
+            const response = await doFetch(url, { headers, cache: "no-store" });
+            if (response.status === 304) return { kind: "on_latest_version" };
+            if (!response.ok) return failed(response, url);
+            const data = new Uint8Array(await response.arrayBuffer());
+            return {
+                kind: "modified",
+                data: data as StorageGetModifiedResult["data"],
+                newVersion: { etag: response.headers.get("etag") ?? undefined },
+            };
+        },
+
+        putObject: async (
+            _err: unknown,
+            { path, data, contentType, previousVersion }: StoragePutObjectArgs,
+        ): Promise<StorageVersionedUpdateResult> => {
+            const url = urlOf(path);
+            const body = new Uint8Array(data);
+            const headers: Record<string, string> = {
+                "Content-Type": contentType ?? "application/octet-stream",
+                ...preconditionHeaders(previousVersion),
+            };
+            let response: Response;
+            try {
+                response = await doFetch(url, { method: "PUT", headers, body });
+            } catch (e) {
+                if (path === REPO_KEY && previousVersion !== undefined) return recoverRepoPut(body, e);
+                throw e;
+            }
+            if (response.status === 412) return notOnLatest;
+            if (!response.ok) return failed(response, url);
+            return updated(response);
+        },
+
+        copyObject: async (
+            _err: unknown,
+            { from, to, version }: StorageCopyObjectArgs,
+        ): Promise<StorageVersionedUpdateResult> => {
+            const url = urlOf(to);
+            const headers: Record<string, string> = { "X-Copy-Source": from };
+            if (version?.etag) headers["X-Copy-Source-If-Match"] = version.etag;
+            let response: Response;
+            try {
+                response = await doFetch(url, { method: "PUT", headers });
+            } catch (e) {
+                // Copies always go to a fresh name, so the destination existing means it landed.
+                const check = await doFetch(url, { method: "HEAD", cache: "no-store" }).catch(() => {
+                    throw e;
+                });
+                return check.ok ? { kind: "updated" } : notOnLatest;
+            }
+            if (response.status === 412) return notOnLatest;
+            if (!response.ok) return failed(response, url);
+            return updated(response);
+        },
+
+        listObjects: async (_err: unknown, prefix: string): Promise<StorageListInfo[]> => {
+            const url = `${base}?prefix=${encodeURIComponent(prefix.replace(/\/+$/, ""))}`;
+            const response = await doFetch(url, { cache: "no-store" });
+            if (!response.ok) return failed(response, url);
+            const { objects } = (await response.json()) as ListResponse;
+            return objects.map((o) => ({ id: o.id, createdAt: new Date(o.modified * 1000), sizeBytes: o.size }));
+        },
+
+        deleteBatch: async (_err: unknown, { prefix, batch }: StorageDeleteBatchArgs) => {
+            let deletedObjects = 0;
+            let deletedBytes = 0;
+            for (const item of batch) {
+                const key = prefix ? `${prefix.replace(/\/+$/, "")}/${item.id}` : item.id;
+                const url = urlOf(key);
+                const response = await doFetch(url, { method: "DELETE" });
+                if (!response.ok) return failed(response, url);
+                deletedObjects += 1;
+                deletedBytes += item.size;
+            }
+            return { deletedObjects, deletedBytes };
+        },
+
+        getObjectLastModified: async (_err: unknown, path: string): Promise<Date> => {
+            const url = urlOf(path);
+            const response = await doFetch(url, { method: "HEAD", cache: "no-store" });
+            if (!response.ok) return failed(response, url);
+            const lastModified = response.headers.get("last-modified");
+            if (!lastModified) throw new Error(`No Last-Modified header from ${url}`);
+            return new Date(lastModified);
+        },
+    };
+    // The binding calls each callback error-first, as `(err, args)`; its declared types omit the
+    // leading argument (see the package's fetch-storage-backend.mjs).
+    return backend as unknown as CustomBackend;
+}

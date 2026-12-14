@@ -90,10 +90,16 @@ class ProjectBlueprint(ProjectBlueprintProtocol):
 
     @staticmethod
     def register_app(app: Flask) -> None:
+        # A route that needs another method also needs it added here: the
+        # dispatcher only sees requests this catch-all accepts.
+        methods = ["GET", "POST", "PATCH", "PUT", "DELETE"]
+        @app.route("/project/<project_id>/", defaults={"subpath": ""}, methods=methods)
+        # strict_slashes=False: a path without the trailing slash is served, not
+        # redirected (308), so a request with a body is sent once. mdv_server_app
+        # sets this app-wide; it's set here too so the router doesn't rely on it.
         @app.route(
-            "/project/<project_id>/", defaults={"subpath": ""}, methods=["GET", "POST", "PATCH"]
+            "/project/<project_id>/<path:subpath>/", methods=methods, strict_slashes=False
         )
-        @app.route("/project/<project_id>/<path:subpath>/", methods=["GET", "POST", "PATCH"])
         def project_route(project_id: str, subpath: str):
             """This generic route should call the appropriate method on the project with the given id.
 
@@ -113,11 +119,24 @@ class ProjectBlueprint(ProjectBlueprintProtocol):
     def __init__(self, name: str, _ignored: str, url_prefix: str) -> None:
         self.name = name
         self.url_prefix = url_prefix  # i.e. /project/<project_id>/
-        self.routes: Dict[re.Pattern[str], Tuple[Callable, Dict[str, Any]]] = {}
-        # The Flask-style rule each pattern came from, such as '/get_data'.
-        self.rules: Dict[re.Pattern[str], str] = {}
+        # Every registered route in order. Several may share a rule if they
+        # declare different methods.
+        self.entries: List[_RouteEntry] = []
         self.before_request_funcs: List[Callable] = []
         ProjectBlueprint.blueprints[name] = self
+
+    @property
+    def routes(self) -> Dict[re.Pattern[str], Tuple[Callable, Dict[str, Any]]]:
+        """Each compiled pattern with the first handler and options registered for it."""
+        routes: Dict[re.Pattern[str], Tuple[Callable, Dict[str, Any]]] = {}
+        for entry in self.entries:
+            routes.setdefault(entry.pattern, (entry.handler, entry.options))
+        return routes
+
+    @property
+    def rules(self) -> Dict[re.Pattern[str], str]:
+        """The Flask-style rule each pattern came from, such as '/get_data'."""
+        return {entry.pattern: entry.rule for entry in self.entries}
 
     def before_request(self, f: Callable) -> Callable:
         """Register a function to run before each request for this blueprint."""
@@ -189,8 +208,7 @@ class ProjectBlueprint(ProjectBlueprintProtocol):
             rule_re = re.compile(f'^{rule_pattern}$')
             
             # Store route with handler and options (options may contain access_level, methods, etc.)
-            self.routes[rule_re] = (f, options)
-            self.rules[rule_re] = rule
+            self.entries.append(_RouteEntry(rule_re, rule, f, options))
             return f
 
         return decorator
@@ -207,22 +225,36 @@ class ProjectBlueprint(ProjectBlueprintProtocol):
         Example: '/tracks/<path:path>' compiles to regex '/tracks/(.+)'
                  Request '/tracks/mytrack/file.json' matches and calls handler('mytrack/file.json')
         
-        NOTE: Routes are tried in iteration order (Python 3.7+ dict ordering).
+        NOTE: Routes are tried in registration order. A route that declares
+        `methods` only matches requests with one of them (GET implies HEAD); a
+        route that declares none matches any method. A path that only matches
+        routes declared for other methods answers 405.
         For more control over route priority, consider using werkzeug.routing.Map
         which supports priority/specificity rules.
         """
         # Parse URL to get clean path without query parameters
         subpath = f"/{urlparse(subpath).path}"
-        
-        for rule, (method, options) in self.routes.items():
+        request_method = request.method if has_request_context() else None
+        allowed: set[str] = set()
+
+        for entry in self.entries:
+            rule, method, options = entry.pattern, entry.handler, entry.options
             match = rule.match(subpath)
             if match:
+                route_methods = entry.methods
+                if (
+                    request_method is not None
+                    and route_methods is not None
+                    and request_method not in route_methods
+                ):
+                    allowed |= route_methods
+                    continue
                 # Flask only knows the catch-all project route. Report the rule
                 # that matched, so request metrics and traces name each project
                 # route separately, without the project's id.
                 # Keep the catch-all's endpoint and methods, which Flask reads from url_rule.
                 if has_request_context():
-                    matched_rule = self.rules.get(rule)
+                    matched_rule = entry.rule
                     if matched_rule is not None:
                         endpoint = request.url_rule.endpoint if request.url_rule else None
                         methods = request.url_rule.methods if request.url_rule else None
@@ -245,8 +277,32 @@ class ProjectBlueprint(ProjectBlueprintProtocol):
                 # Currently just passes strings - handlers must convert themselves
                 return method(*match.groups())
         
+        if allowed:
+            return (
+                {"status": "error", "message": f"method not allowed for '{subpath}'"},
+                405,
+                {"Allow": ", ".join(sorted(allowed))},
+            )
         # No route matched
-        return {"status": "error", "message": f"no matching route for '{subpath}'"}, 404        
+        return {"status": "error", "message": f"no matching route for '{subpath}'"}, 404
+
+
+class _RouteEntry:
+    """One registered route: its pattern, the rule it came from, handler and options."""
+
+    def __init__(
+        self, pattern: re.Pattern[str], rule: str, handler: Callable, options: Dict[str, Any]
+    ) -> None:
+        self.pattern = pattern
+        self.rule = rule
+        self.handler = handler
+        self.options = options
+        declared = options.get("methods")
+        self.methods: set[str] | None = None
+        if declared is not None:
+            self.methods = {m.upper() for m in declared}
+            if "GET" in self.methods:
+                self.methods.add("HEAD")
 
 
 

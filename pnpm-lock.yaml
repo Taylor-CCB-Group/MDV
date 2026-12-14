@@ -64,6 +64,9 @@ importers:
       '@dnd-kit/utilities':
         specifier: 3.2.2
         version: 3.2.2(react@19.2.6)
+      '@earthmover/icechunk':
+        specifier: ~2.4.2
+        version: 2.4.2
       '@emotion/cache':
         specifier: 11.13.1
         version: 11.13.1
@@ -1005,6 +1008,40 @@ packages:
     resolution: {integrity: sha512-+MKAJEOfaBe5SmV6t34p80MMKhjvUz0vRrvVJbPT0WElzaOJ/1xs+D+KDv+tD/NE5ujfrChEcshd4fLn0wpiqg==}
     peerDependencies:
       react: '>=16.8.0'
+
+  '@earthmover/icechunk-darwin-arm64@2.4.2':
+    resolution: {integrity: sha512-42jfZiH37rDu2gwTiXwN5ztK/v/M++yU8Ru8YhlEuk9kjGtJhRV+vuEkGscQ4pLSxlOFMOiECsV/Nol+6B33dQ==}
+    engines: {node: '>= 12.22.0 < 13 || >= 14.17.0 < 15 || >= 15.12.0 < 16 || >= 16.0.0'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@earthmover/icechunk-darwin-x64@2.4.2':
+    resolution: {integrity: sha512-YxMVfm5NJFQIQFkEwQazxnr4FUu6840exAUdUsS74or3zBvIN/EwpxoxcNvfVJ/yvIhas7xBhUbDyQJ9eSUnvA==}
+    engines: {node: '>= 12.22.0 < 13 || >= 14.17.0 < 15 || >= 15.12.0 < 16 || >= 16.0.0'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@earthmover/icechunk-linux-arm64-gnu@2.4.2':
+    resolution: {integrity: sha512-g/501N+JyxKz/ciHoAoBmabeqOAbz1SXm2aQeVdYp5n6tF49mpnIfcvKCNHaco6tPRIwH+2a0Us/rQ6itt2b7A==}
+    engines: {node: '>= 12.22.0 < 13 || >= 14.17.0 < 15 || >= 15.12.0 < 16 || >= 16.0.0'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@earthmover/icechunk-linux-x64-gnu@2.4.2':
+    resolution: {integrity: sha512-wFTnMzGlcuA847QVlK53Je1mc9OtrrCu/3ACrych3Ewx/mSJC2KVFrcjnAq6w7Z/bjUCoUMG8fRNbj89JTY95w==}
+    engines: {node: '>= 12.22.0 < 13 || >= 14.17.0 < 15 || >= 15.12.0 < 16 || >= 16.0.0'}
+    cpu: [x64]
+    os: [linux]
+
+  '@earthmover/icechunk-win32-x64-msvc@2.4.2':
+    resolution: {integrity: sha512-5BjIbQsuymKpx1+0ayjHOBu9yWDX3jzOcj381erTChEFhAs6isdR6FOiUZK31jJCPMe9mY4CL+qaI0OGh26TAg==}
+    engines: {node: '>= 12.22.0 < 13 || >= 14.17.0 < 15 || >= 15.12.0 < 16 || >= 16.0.0'}
+    cpu: [x64]
+    os: [win32]
+
+  '@earthmover/icechunk@2.4.2':
+    resolution: {integrity: sha512-hJxjlVBpr1KRdaXXKI+tmQrs4P/By3/SMzo2Tz9pKYSUI4nIVyVW5ozsW1K+6ndgjnjgJqz7HanfETLYiFYKyQ==}
+    engines: {node: '>= 12.22.0 < 13 || >= 14.17.0 < 15 || >= 15.12.0 < 16 || >= 16.0.0'}
 
   '@emnapi/core@1.10.0':
     resolution: {integrity: sha512-yq6OkJ4p82CAfPl0u9mQebQHKPJkY7WrIuk205cTYnYe+k2Z8YBh11FrbRG/H6ihirqcacOgl2BIO8oyMQLeXw==}
@@ -7227,6 +7264,29 @@ snapshots:
     dependencies:
       react: 19.2.6
       tslib: 2.8.1
+
+  '@earthmover/icechunk-darwin-arm64@2.4.2':
+    optional: true
+
+  '@earthmover/icechunk-darwin-x64@2.4.2':
+    optional: true
+
+  '@earthmover/icechunk-linux-arm64-gnu@2.4.2':
+    optional: true
+
+  '@earthmover/icechunk-linux-x64-gnu@2.4.2':
+    optional: true
+
+  '@earthmover/icechunk-win32-x64-msvc@2.4.2':
+    optional: true
+
+  '@earthmover/icechunk@2.4.2':
+    optionalDependencies:
+      '@earthmover/icechunk-darwin-arm64': 2.4.2
+      '@earthmover/icechunk-darwin-x64': 2.4.2
+      '@earthmover/icechunk-linux-arm64-gnu': 2.4.2
+      '@earthmover/icechunk-linux-x64-gnu': 2.4.2
+      '@earthmover/icechunk-win32-x64-msvc': 2.4.2
 
   '@emnapi/core@1.10.0':
     dependencies:
