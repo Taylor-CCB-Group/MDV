@@ -14,6 +14,9 @@ persistence format, project/data lifecycle or final mobile experience.
 | [plan.md](plan.md) | Showcase scope, architecture guardrails, implementation sequence, checkpoints and open decisions |
 | [research.md](research.md) | Consolidated inventory of current layout, view, chart-chrome and theme code |
 | [layout-evaluation.md](layout-evaluation.md) | Layout-lab evidence and the next grid/tiling/hybrid comparison |
+| [datasource-model.md](datasource-model.md) | `ProjectData`, derived datasources and the #736 fix |
+| [runtime-plan.md](runtime-plan.md) | A workspace runtime without backward compatibility, and the order of work |
+| [chartmanager-audit.md](chartmanager-audit.md) | Every use of `ChartManager`, sorted into host context and app-level, and the order of replacing it |
 | [prototype.html](prototype.html) | Executable visual reference; open it directly in a browser |
 | [ADR 0026](../../adr/0026-preview-one-view-workspace-saved-to-views-v2.md) | Preview boundary, in-memory model and candidate persistence |
 | [ADR 0027](../../adr/0027-build-the-workspace-grid-on-the-prototypes-own-engine.md) | In-house engine as the initial baseline behind a replaceable seam |

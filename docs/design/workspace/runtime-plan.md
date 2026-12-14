@@ -83,8 +83,8 @@ way, nothing converts back.
 ### Replacing `ChartManager`, concern by concern
 
 The workspace runtime takes over each concern for workspace views. Where it hasn't yet, it calls
-the old code directly, as a temporary dependency. The order comes from the audit (next steps); this
-is a first guess.
+the old code directly, as a temporary dependency. This table was a first guess; the order now comes
+from [chartmanager-audit.md](chartmanager-audit.md), which also adds a host-context step (2b).
 
 | Concern | Today in `ChartManager` | Workspace runtime |
 |---|---|---|
@@ -101,7 +101,7 @@ is a first guess.
 | Drag and resize | `_makeChartRD`, gridstack | **Already replaced** by the workspace layout. |
 | Pop-outs | `_popOutChart` | **Later.** Calls the old code meanwhile, if it works. |
 | Theme | `setTheme` | **Shared.** Already applied to the workspace. |
-| Gates, computed graph, filter events (ADR 0030) | Hooks in `ChartManager` | **Audit.** Each needs a workspace answer that doesn't depend on `viewData.dataSources`. |
+| Gates, computed graph, view filters | Hooks in `ChartManager` | **Answered by the audit.** Gates: nothing to do. Computed graph: `prepareView` given the datasources the view's charts use. Filters: `ViewFilterReadiness` and stored filters, built from the view's saved chart configs. |
 
 ### Replacing `DataStore`, later and behind an interface
 
@@ -152,8 +152,8 @@ the logistics for its viewer (`docs/plans/claude-embedding.md` on that branch). 
   - The config schemas registered for each chart type (#732) are the input schema.
   - `getState` should report what the chart shows (filters, selection), not only its config.
 - **Everything a chart needs comes through a host context,** not `window.mdv.chartManager`: data,
-  theme, the tool host (`BaseChart.toolHost` already works this way), dialogs and menus. Today
-  49 files make 76 references to `window.mdv.chartManager` or `useChartManager()`.
+  theme, the tool host (`BaseChart.toolHost` already works this way), dialogs and menus. Today,
+  code outside `ChartManager` uses it 267 times in 62 files ([chartmanager-audit.md](chartmanager-audit.md)).
 - **Data the host provides.** In a notebook, Python supplies the table (for example as Arrow over
   anywidget's binary traits), not MDV's `/get_data`. That is a fourth origin for `ProjectData`,
   alongside stored, spatial and derived.
@@ -196,12 +196,12 @@ later. One chart on its own data comes first.
 
 In order. Each step is its own PR or doc and leaves the preview usable.
 
-1. **Audit how charts and the rest of the app use `ChartManager`.** 49 files outside it reach it,
-   through `window.mdv.chartManager` or `useChartManager()`; in the other direction it gives
-   charts their links, column loading, filter listeners and menus. The audit sorts these by concern
-   and fixes the order in the table above. For each dependency it also asks: is this something a
-   chart needs from whatever hosts it (so it goes in the host context), or is it app-level (views,
-   saving, the menu bar)? A doc in `docs/design/workspace/`.
+1. **Audit how charts and the rest of the app use `ChartManager`.** Code outside it uses it 267
+   times in 62 files; in the other direction it gives charts their links, column loading, filter
+   listeners and menus. The audit sorts these by concern and fixes the order in the table above. For
+   each dependency it also asks: is this something a chart needs from whatever hosts it (so it goes
+   in the host context), or is it app-level (views, saving, the menu bar)? **Done:**
+   [chartmanager-audit.md](chartmanager-audit.md).
 2. **Agree the persistence checkpoint:** the workspace view format, migration rules, highlights by
    key, the computed graph, view operations and what Python reads. A superseding ADR.
 3. **`ProjectData` and the workspace runtime's first slice:** open a workspace view and construct
