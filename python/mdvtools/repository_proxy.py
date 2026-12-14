@@ -37,6 +37,7 @@ from zlib import adler32
 
 import fasteners
 from flask import Response, jsonify, request
+from werkzeug.exceptions import RequestedRangeNotSatisfiable
 
 from mdvtools.server_utils import send_file_ranged
 
@@ -141,6 +142,12 @@ def _fsync_dir(path: str) -> None:
         os.close(fd)
 
 
+# Group-writable, as `save_json_atomic` does for project JSON, so other users' servers
+# can read and replace objects in a group-shared project. `mkstemp` would give 0600,
+# and the rename keeps it.
+_OBJECT_MODE = 0o664
+
+
 def _write_temp(paths: RepositoryPaths, data: bytes) -> str:
     """Write and fsync a temporary file outside the root; return its path."""
     os.makedirs(paths.tmp_dir, exist_ok=True)
@@ -150,6 +157,7 @@ def _write_temp(paths: RepositoryPaths, data: bytes) -> str:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+        os.chmod(tmp, _OBJECT_MODE)
     except BaseException:
         _remove_quietly(tmp)
         raise
@@ -163,14 +171,26 @@ def _remove_quietly(path: str) -> None:
         pass
 
 
-def _install(tmp: str, target: str) -> None:
-    """Rename a written temporary file into place and make the rename durable."""
+def _install(paths: RepositoryPaths, tmp: str, target: str) -> None:
+    """Rename a written temporary file into place and make the rename durable.
+
+    New directories are synced up to the project folder, so the root and its
+    subfolders survive a crash. Writing `repo` syncs the root and the project folder
+    too: a commit only counts once `repo` is written, so that also covers folders
+    another writer created but hadn't synced yet.
+    """
     parent = os.path.dirname(target)
-    if not os.path.isdir(parent):
+    created = not os.path.isdir(parent)
+    if created:
         os.makedirs(parent, exist_ok=True)
-        _fsync_dir(os.path.dirname(parent))
     os.replace(tmp, target)
     _fsync_dir(parent)
+    if created or os.path.samefile(parent, paths.root):
+        project_dir = os.path.dirname(os.path.abspath(paths.root))
+        directory = os.path.abspath(parent)
+        while directory != project_dir and os.path.dirname(directory) != directory:
+            directory = os.path.dirname(directory)
+            _fsync_dir(directory)
 
 
 def _read_or_none(path: str) -> Optional[bytes]:
@@ -201,7 +221,7 @@ def _check_and_install(
             raise PreconditionFailed("object already exists")
         if if_match is not None and (current is None or content_etag(current) != if_match):
             raise PreconditionFailed("object has changed")
-        _install(tmp, target)
+        _install(paths, tmp, target)
 
 
 def put_object(
@@ -223,7 +243,7 @@ def put_object(
         if create_only or if_match is not None:
             _check_and_install(paths, tmp, target, create_only=create_only, if_match=if_match)
         else:
-            _install(tmp, target)
+            _install(paths, tmp, target)
     finally:
         _remove_quietly(tmp)
     return etag_for(key, target, data)
@@ -250,7 +270,7 @@ def copy_object(
             raise PreconditionFailed("copy destination already exists")
         tmp = _write_temp(paths, data)
         try:
-            _install(tmp, destination_path)
+            _install(paths, tmp, destination_path)
         finally:
             _remove_quietly(tmp)
     return etag_for(destination, destination_path, data)
@@ -324,7 +344,11 @@ def _serve(paths: RepositoryPaths, key: str):
     response.set_etag(content_etag(data)[1:-1])
     response.headers["Last-Modified"] = formatdate(os.stat(path).st_mtime, usegmt=True)
     response.headers["Cache-Control"] = "no-store"
-    return response.make_conditional(request, accept_ranges=True)
+    try:
+        return response.make_conditional(request, accept_ranges=True, complete_length=len(data))
+    except RequestedRangeNotSatisfiable:
+        # Returned rather than raised, so the project router doesn't turn it into a 500.
+        return Response(status=416, headers={"Content-Range": f"bytes */{len(data)}"})
 
 
 def register_repository_routes(project: "MDVProject", project_bp: "ProjectBlueprintProtocol") -> None:

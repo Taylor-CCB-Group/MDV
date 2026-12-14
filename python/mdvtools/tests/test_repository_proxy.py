@@ -1,4 +1,4 @@
-"""The object proxy over a project's Icechunk repository (ADR-0032), driven over HTTP."""
+"""The object proxy over a project's Icechunk repository (ADR-0033), driven over HTTP."""
 
 import hashlib
 import os
@@ -7,6 +7,7 @@ import threading
 import pytest
 from flask import Flask
 
+from mdvtools import repository_proxy
 from mdvtools.mdvproject import MDVProject
 from mdvtools.project_router import ProjectBlueprint
 from mdvtools.repository_proxy import RepositoryPaths
@@ -104,6 +105,19 @@ def test_repo_is_served_with_its_content_hash_and_no_store(proxy):
     assert again.status_code == 304
     stale = client.get(f"{base}/repo", headers={"If-None-Match": sha_etag(b"older")})
     assert stale.status_code == 200
+
+
+def test_repo_honours_range_requests(proxy):
+    client, base, _ = proxy
+    client.put(f"{base}/repo", data=b"repo v1", headers={"If-None-Match": "*"})
+
+    part = client.get(f"{base}/repo", headers={"Range": "bytes=0-3"})
+    assert part.status_code == 206
+    assert part.data == b"repo"
+    assert part.headers["Content-Range"] == "bytes 0-3/7"
+    beyond = client.get(f"{base}/repo", headers={"Range": "bytes=100-"})
+    assert beyond.status_code == 416
+    assert beyond.headers["Content-Range"] == "bytes */7"
 
 
 # --- conditional writes ----------------------------------------------------------
@@ -236,6 +250,45 @@ def test_only_objects_appear_under_the_root(proxy):
 
 
 # --- permissions -----------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_objects_are_group_writable(proxy):
+    client, base, project = proxy
+    client.put(f"{base}/{SNAPSHOT}", data=b"snapshot")
+    client.put(f"{base}/repo", data=b"repo v1", headers={"If-None-Match": "*"})
+    root = RepositoryPaths.for_project(project.dir).root
+    for key in (SNAPSHOT, "repo"):
+        assert os.stat(os.path.join(root, *key.split("/"))).st_mode & 0o777 == 0o664
+
+
+def test_new_folders_and_repo_are_synced_up_to_the_project_folder(proxy, monkeypatch):
+    client, base, project = proxy
+    synced = []
+    real_fsync_dir = repository_proxy._fsync_dir
+
+    def record(path):
+        synced.append(os.path.realpath(path))
+        real_fsync_dir(path)
+
+    monkeypatch.setattr(repository_proxy, "_fsync_dir", record)
+    root = os.path.realpath(RepositoryPaths.for_project(project.dir).root)
+    project_dir = os.path.realpath(project.dir)
+
+    client.put(f"{base}/{SNAPSHOT}", data=b"snapshot")
+    assert synced == [os.path.join(root, "snapshots"), root, project_dir]
+
+    synced.clear()
+    client.put(f"{base}/{CHUNK}", data=b"chunk")
+    client.put(f"{base}/repo", data=b"repo v1", headers={"If-None-Match": "*"})
+    assert synced == [
+        os.path.join(root, "chunks"), root, project_dir,  # a new folder
+        root, project_dir,  # repo
+    ]
+
+    synced.clear()
+    client.put(f"{base}/{SNAPSHOT[:-1]}1", data=b"another snapshot")
+    assert synced == [os.path.join(root, "snapshots")]
 
 
 def test_writes_need_an_editable_project(proxy):
