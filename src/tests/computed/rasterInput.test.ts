@@ -172,6 +172,32 @@ describe("SpatialData image → TiledRaster", () => {
         );
     });
 
+    test("an image declares the planes of its axes other than x, y and c", async () => {
+        const level = (shape: number[]) => ({
+            labels: ["t", "c", "z", "y", "x"],
+            tileSize: 4,
+            shape,
+            getTile: async () => ({ data: new Float32Array(16), width: 4, height: 4 }),
+        });
+        const sources = new RasterSources(async () => [level([2, 3, 5, 4, 4])]);
+        const element: RasterElementLike = {
+            getStore: () => ({ get: async () => undefined }),
+            getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
+            channels: [{ label: "a" }, { label: "b" }, { label: "c" }],
+        };
+        const stack = await sources.image({ images: { stack: element } }, "s.zarr", "global", "stack");
+        expect(stack.planes).toEqual({ t: 2, z: 5 });
+        expect(stack.channels).toEqual(["a", "b", "c"]);
+        // a c, y, x image has no other planes
+        const flat = await new RasterSources(loadOmeZarrMultiscalesFromStore).image(
+            { images: { flat: { ...element, getStore: () => syntheticStore(3, 4, 4, 4) } } },
+            "f.zarr",
+            "global",
+            "flat",
+        );
+        expect(flat.planes).toEqual({});
+    });
+
     test("a pyramid that failed to load is loaded again by the next run", async () => {
         const store = syntheticStore(1, 4, 4, 4);
         let loads = 0;

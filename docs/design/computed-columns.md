@@ -894,7 +894,8 @@ Each step is useful alone:
      passes it to the pixel source's `getTile`. Coarse levels are placed by their OME-NGFF
      transforms (intraspatial 0.6.0). There is no CPU fallback: the CPU golden needs the whole
      level in memory. A version 1 node (a `raster` input per channel) fails with a message to
-     remove it and add it again.
+     remove it and add it again. An image with several `z` or `t` planes is refused: the adapter reads
+     plane 0 of every axis but x, y and c, and choosing planes is a read option still to come.
    - **`anchorScreen`** (`ops/anchorScreen.ts`): intraspatial's CPU screen in the compute worker,
      one row per sample and feature (`row` = `<sample>|<feature>`, with `|` and `\` escaped in
      each). It reads the patch table's columns through edges (version 2): the features from its
