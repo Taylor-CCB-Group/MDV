@@ -10,28 +10,29 @@ import {
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ComputedNodeSpec } from "../computedSpec";
+import type { MaskSampling } from "../raster/resampledSupport.PROTOTYPE";
 import { type ElementGrid, type GridRelation, gridRelation, type StoreImages } from "./imageReadOptions";
 
 /**
  * PROTOTYPE, throwaway (branch prototype/zonal-mask-acquired-area). Not for main.
  *
  * Question: what would bringing back V2's dropped "where any channel of another image ≠ 0" mask
- * mean? Three variants of the patch-statistics mask picker, switchable via `?variant=`:
- *  A. V2 as merged: labels elements only.
- *  B. Images too (their acquired area); a mask on another grid is refused, as V2 refuses labels.
- *  C. Images too; a mask on another grid is resampled onto the image's grid (nearest).
+ * mean, with elements of one coordinate system lining up by their transformations? Two variants
+ * of the patch-statistics mask picker, switchable via `?variant=`:
+ *  A. V2 as merged: labels elements only, refused unless on the image's pixels.
+ *  B. Images too (their acquired area); any mask is placed by its transformation, and how it is
+ *     sampled onto the image's pixels is a choice (nearest, or by the area it covers).
  */
-export type MaskVariant = "A" | "B" | "C";
+export type MaskVariant = "A" | "B";
 export const MASK_VARIANTS: Record<MaskVariant, string> = {
-    A: "V2 as merged: labels only",
-    B: "Images too, other grids refused",
-    C: "Images too, other grids resampled",
+    A: "V2 as merged: labels only, same pixels",
+    B: "Images too, placed by transformation",
 };
 
 export function useMaskVariant(): MaskVariant {
     const read = () => {
         const v = new URLSearchParams(window.location.search).get("variant");
-        return v === "B" || v === "C" ? v : "A";
+        return v === "B" ? v : "A";
     };
     const [v, setV] = useState<MaskVariant>(read);
     useEffect(() => {
@@ -53,8 +54,8 @@ function setVariant(v: MaskVariant) {
     window.dispatchEvent(new Event("maskvariant"));
 }
 
-/** A mask choice: the element, and whether a mask on another grid is resampled. */
-export type MaskChoice = { element: string; resample?: "nearest" };
+/** A mask choice: the element. */
+export type MaskChoice = { element: string };
 
 type Option = { kind: "labels" | "images"; name: string; levels: number; relation?: GridRelation };
 
@@ -72,9 +73,9 @@ export function maskOptions(store: StoreImages, image: string, variant: MaskVari
 
 function caption(o: Option, variant: MaskVariant) {
     const what = o.kind === "labels" ? "label ≠ 0" : "any channel ≠ 0: its acquired area";
-    if (!o.relation || o.relation.same) return `${what} · same grid`;
-    if (variant === "C") return `${what} · another grid (${o.relation.why}): resampled, nearest`;
-    return `${what} · another grid (${o.relation.why}): the node refuses it`;
+    if (!o.relation || o.relation.same) return `${what} · same pixels as the image`;
+    if (variant === "B") return `${what} · placed by its transformation (${o.relation.why})`;
+    return `${what} · other pixels (${o.relation.why}): the node refuses it`;
 }
 
 export function MaskPickerPrototype({
@@ -97,8 +98,7 @@ export function MaskPickerPrototype({
         const name = e.target.value;
         const o = options.find((x) => x.name === name);
         if (!o) return onChange(undefined);
-        const resample = variant === "C" && o.relation && !o.relation.same ? ("nearest" as const) : undefined;
-        onChange({ element: name, ...(resample ? { resample } : {}) });
+        onChange({ element: name });
     };
     const item = (o: Option) => (
         <MenuItem key={o.name} value={o.name}>
@@ -106,7 +106,7 @@ export function MaskPickerPrototype({
                 primary={o.kind === "labels" ? `Where ${o.name} ≠ 0` : `Where any channel of ${o.name} ≠ 0`}
                 secondary={caption(o, variant)}
                 secondaryTypographyProps={{
-                    color: o.relation && !o.relation.same ? (variant === "C" ? "info" : "error") : undefined,
+                    color: o.relation && !o.relation.same ? (variant === "B" ? "info" : "error") : undefined,
                 }}
             />
         </MenuItem>
@@ -135,6 +135,43 @@ export function MaskPickerPrototype({
                 {images.length > 0 && <ListSubheader>Other images (their acquired area)</ListSubheader>}
                 {images.map(item)}
                 {!listed && <MenuItem value={value}>Where {value} ≠ 0 (not offered in this variant)</MenuItem>}
+            </Select>
+        </FormControl>
+    );
+}
+
+const SAMPLING_LABELS: Record<MaskSampling | "", string> = {
+    "": "Default: as stored on the same pixels, else nearest",
+    nearest: "Nearest: the pixel centre (store's pyramid when coarser)",
+    "area-half": "Area: counts where at least half the pixel is masked",
+    "area-any": "Area: counts where any part of the pixel is masked",
+};
+
+/** How the mask is sampled onto the image's pixels; empty for the default. */
+export function SamplingPickerPrototype({
+    id,
+    value,
+    onChange,
+}: {
+    id: string;
+    value: MaskSampling | undefined;
+    onChange(s: MaskSampling | undefined): void;
+}) {
+    return (
+        <FormControl fullWidth size="small">
+            <InputLabel id={id}>Mask sampling (PROTOTYPE)</InputLabel>
+            <Select
+                labelId={id}
+                label="Mask sampling (PROTOTYPE)"
+                value={value ?? ""}
+                displayEmpty
+                onChange={(e) => onChange((e.target.value || undefined) as MaskSampling | undefined)}
+            >
+                {(Object.keys(SAMPLING_LABELS) as (MaskSampling | "")[]).map((k) => (
+                    <MenuItem key={k} value={k}>
+                        {SAMPLING_LABELS[k]}
+                    </MenuItem>
+                ))}
             </Select>
         </FormControl>
     );
@@ -205,9 +242,12 @@ export function MaskShapePrototype({ spec, status }: { spec?: ComputedNodeSpec; 
     const input = typeof mask === "string" ? mask : (mask as { input?: string } | undefined)?.input;
     const element = input ? (spec.inputs[input] as { element?: string } | undefined)?.element : undefined;
     const level = spec.params.level;
+    const sampling = typeof mask === "object" ? (mask as { sampling?: MaskSampling }).sampling : undefined;
     // the last resample of this mask at this level (a cached result runs nothing new)
     const cost = element
-        ? window.__maskResample?.filter((c) => c.mask === element && c.level === level).at(-1)
+        ? window.__maskResample
+              ?.filter((c) => c.mask === element && c.level === level && c.sampling === (sampling ?? "nearest"))
+              .at(-1)
         : undefined;
     return (
         <div style={{ border: "1px dashed #c60", borderRadius: 4, padding: 6, fontSize: 11 }}>
@@ -215,10 +255,9 @@ export function MaskShapePrototype({ spec, status }: { spec?: ComputedNodeSpec; 
             <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify(shown, null, 1)}</pre>
             {cost && (
                 <div style={{ marginTop: 4 }}>
-                    Resampled {cost.mask} (its level {cost.maskLevel}) onto {cost.image} (level {cost.level}):{" "}
-                    {cost.tiles} tiles made, {cost.maskTileReads} mask tile reads (
-                    {(cost.maskTileReads / Math.max(1, cost.tiles)).toFixed(1)} per tile), {cost.ms.toFixed(0)} ms in
-                    tile making ({(cost.ms / Math.max(1, cost.tiles)).toFixed(1)} ms per tile, mostly waiting on reads)
+                    Placed {cost.mask} onto {cost.image} (level {cost.level}) by {cost.sampling}, from its level{" "}
+                    {cost.maskLevel} at {cost.samples} point(s) a pixel: {cost.tiles} tiles made, {cost.maskTileReads}{" "}
+                    mask tile reads ({(cost.maskTileReads / Math.max(1, cost.tiles)).toFixed(1)} per tile)
                 </div>
             )}
         </div>

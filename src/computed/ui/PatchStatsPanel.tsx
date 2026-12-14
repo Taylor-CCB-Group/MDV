@@ -30,7 +30,13 @@ import { appViewSource } from "../pruneNodes";
 import { rasterFrame } from "../raster/spatialDataRaster";
 import { AcquiredAreaToggle, ChannelChecklist, ImagePicker, LevelPicker } from "./ImageReadPickers";
 import { type ElementGrid, levelLabel, type StoreImages } from "./imageReadOptions";
-import { MaskPickerPrototype, MaskShapePrototype, PrototypeSwitcher, useMaskVariant } from "./MaskPicker.PROTOTYPE";
+import {
+    MaskPickerPrototype,
+    MaskShapePrototype,
+    PrototypeSwitcher,
+    SamplingPickerPrototype,
+    useMaskVariant,
+} from "./MaskPicker.PROTOTYPE";
 import {
     addZonalChannel,
     earlierZonalNodes,
@@ -150,7 +156,7 @@ async function removeScreenHere(
 function describeNode(e: ZonalEdit) {
     const where = [
         e.acquiredArea ? "acquired area" : "",
-        e.mask ? `where ${e.mask.element} ≠ 0${e.mask.resample ? " (resampled)" : ""}` : "",
+        e.mask ? `where ${e.mask.element} ≠ 0${e.mask.sampling ? ` (${e.mask.sampling})` : ""}` : "",
     ].filter(Boolean);
     return `${e.image.element}: ${e.channels.join(", ")}${where.length ? ` · ${where.join(", ")}` : ""}${
         e.level ? ` · ${levelLabel(e.level)}` : ""
@@ -197,7 +203,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     const run = node ? runtime.run(node.id) : undefined;
     const variant = useMaskVariant();
     const mask =
-        node?.mask && !node.mask.resample
+        node?.mask && variant === "A"
             ? [...(store?.labels ?? []), ...(store?.images ?? [])].find((l) => l.name === node.mask?.element)
             : undefined;
     const levelCounts = image ? [image.levels, ...(mask ? [mask.levels] : [])] : [1];
@@ -322,13 +328,13 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                                             const levels =
                                                 [...store.labels, ...store.images].find((l) => l.name === m?.element)
                                                     ?.levels ?? 1;
-                                            // a resampled mask is read at its own level, by pixel size
-                                            if (m && !m.resample && node.level >= levels) {
+                                            // B: a mask is read at its own level, by pixel size
+                                            if (variant === "A" && m && node.level >= levels) {
                                                 throw new Error(
                                                     `${m.element} has ${levels} pyramid level(s): pick a finer resolution first`,
                                                 );
                                             }
-                                            setZonalMask(runtime, node.id, m?.element, m?.resample);
+                                            setZonalMask(runtime, node.id, m?.element, node.mask?.sampling);
                                         })
                                     }
                                 />
@@ -339,6 +345,15 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                                     onChange={(l) => attempt(() => setZonalLevel(runtime, node.id, l))}
                                 />
                             </div>
+                            {variant === "B" && node.mask && (
+                                <SamplingPickerPrototype
+                                    id={`${patchNode}-sampling`}
+                                    value={node.mask.sampling}
+                                    onChange={(sm) =>
+                                        attempt(() => setZonalMask(runtime, node.id, node.mask?.element, sm))
+                                    }
+                                />
+                            )}
                             <TextField
                                 label="Leave a patch empty when less of it is supported (%)"
                                 type="number"

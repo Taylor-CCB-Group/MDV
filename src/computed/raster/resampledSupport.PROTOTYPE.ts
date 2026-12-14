@@ -9,23 +9,38 @@ import type { ImageInput } from "./spatialDataRaster";
 /**
  * PROTOTYPE, throwaway (branch prototype/zonal-mask-acquired-area). Not for main.
  *
- * A mask on another grid, resampled: a `TiledRaster` on `image`'s grid at `level` whose tiles are
- * 1 where any of `channels` of `other` is non-zero at the nearest `other` pixel, else 0. `other`
- * is read at its own level whose pixels are closest to (and no coarser than) `image`'s at `level`,
- * through the two elements' placements in the analysis frame.
+ * A mask placed by its transformation: a `TiledRaster` on `image`'s pixels at `level`, 1 where the
+ * mask holds over that pixel by the sampling rule, else 0. The mask holds at a point where any of
+ * `channels` of `other` is non-zero (NaN counts). Points go image level-`level` array → level 0 →
+ * the analysis frame (the coordinate system) → `other`'s level 0 → its level read.
+ *
+ * - `nearest`: one point, the pixel's centre, in the mask's level whose pixels are the coarsest
+ *   still no coarser than the image's (the store's pyramid does any downsampling).
+ * - `area-half` / `area-any`: the fraction of the pixel's footprint the mask covers, from `s × s`
+ *   points spread over it in the mask's level 0 (`s` so that the points are about a mask pixel
+ *   apart, 2 to 8); the pixel counts where that fraction is at least ½, or above 0.
+ *
+ * intraspatial's support is all-or-nothing per pixel, so the fraction is thresholded here. Using
+ * it as a weight would need weighted zonal statistics upstream.
  *
  * What it costs is counted in `window.__maskResample`, for the write-up.
  */
+export const MASK_SAMPLINGS = ["nearest", "area-half", "area-any"] as const;
+export type MaskSampling = (typeof MASK_SAMPLINGS)[number];
+
 export type ResampleCost = {
     mask: string;
     image: string;
     level: number;
+    sampling: MaskSampling;
     maskLevel: number;
+    /** Points sampled per image pixel. */
+    samples: number;
     /** Tiles of the image's grid made. */
     tiles: number;
     /** Mask tiles read (one per channel counted per mask tile touched). */
     maskTileReads: number;
-    /** Time spent making tiles, ms, including waiting for mask tiles. */
+    /** Time spent making tiles, ms, summed over tiles made concurrently. */
     ms: number;
 };
 
@@ -34,8 +49,6 @@ declare global {
         __maskResample?: ResampleCost[];
     }
 }
-
-const isNonZero = (v: number) => v !== 0; // NaN counts, as in intraspatial's support
 
 /** Side of a level-0 pixel in the analysis frame. */
 function pixelSize(m: readonly number[]) {
@@ -47,20 +60,23 @@ function levelMatrix(ms: TiledRaster["ms"], level: number) {
     return new Matrix4().translate([t.translation[0], t.translation[1], 0]).scale([t.scale[0], t.scale[1], 1]);
 }
 
-export function resampledAnyOf(
+export function placedMask(
     image: ImageInput,
     other: ImageInput,
     channels: readonly number[],
     level: number,
+    sampling: MaskSampling,
 ): TiledRaster {
     const target = image.channel(0).ms;
     const source = other.channel(0).ms;
-    // the mask level whose pixels are the coarsest still no coarser than the image's at `level`
-    const want = pixelSize(image.toAnalysis) * levelToLevel0(target, level).scale[0];
+    const imagePx = pixelSize(image.toAnalysis) * levelToLevel0(target, level).scale[0];
+    const maskPx = (l: number) => pixelSize(other.toAnalysis) * levelToLevel0(source, l).scale[0];
     let maskLevel = 0;
-    for (let l = 0; l < other.levelCount; l++) {
-        const size = pixelSize(other.toAnalysis) * levelToLevel0(source, l).scale[0];
-        if (size <= want * (1 + 1e-6)) maskLevel = l;
+    let s = 1;
+    if (sampling === "nearest") {
+        for (let l = 0; l < other.levelCount; l++) if (maskPx(l) <= imagePx * (1 + 1e-6)) maskLevel = l;
+    } else {
+        s = Math.min(8, Math.max(2, Math.ceil(imagePx / maskPx(0) - 1e-6)));
     }
     // image level-`level` array → mask level-`maskLevel` array
     const m = levelMatrix(source, maskLevel)
@@ -72,12 +88,16 @@ export function resampledAnyOf(
     const [mw, mh] = levelVoxelDims(source, maskLevel);
     const [cw, ch] = source.chunkShape;
     const rasters = channels.map((i) => other.channel(i));
+    const need = sampling === "area-half" ? 0.5 * s * s : sampling === "area-any" ? 1 : 1;
+    const offsets = Array.from({ length: s }, (_, k) => (k + 0.5) / s);
 
     const cost: ResampleCost = {
         mask: other.element,
         image: image.element,
         level,
+        sampling,
         maskLevel,
+        samples: s * s,
         tiles: 0,
         maskTileReads: 0,
         ms: 0,
@@ -114,38 +134,52 @@ export function resampledAnyOf(
                 const cx1 = Math.floor(clampX(Math.max(...corners.map((p) => p[0]))) / cw);
                 const cy0 = Math.floor(clampY(Math.min(...corners.map((p) => p[1]))) / ch);
                 const cy1 = Math.floor(clampY(Math.max(...corners.map((p) => p[1]))) / ch);
-                const chunks = new Map<string, Tile[]>();
+                const nx = cx1 - cx0 + 1;
+                // per mask chunk under the tile: 1 where any channel counted is non-zero
+                const held: (Uint8Array | undefined)[] = new Array(nx * (cy1 - cy0 + 1));
+                const widths: number[] = new Array(held.length).fill(cw);
                 const loads: Promise<void>[] = [];
                 for (let cy = cy0; cy <= cy1; cy++) {
                     for (let cx = cx0; cx <= cx1; cx++) {
+                        const k = (cy - cy0) * nx + (cx - cx0);
                         const mid: ChunkId = { level: maskLevel, x: cx, y: cy, z: 0 };
                         loads.push(
                             Promise.all(rasters.map((r) => read(r, mid, opts?.signal))).then((tiles) => {
-                                chunks.set(`${cx},${cy}`, tiles);
+                                const [tw, th] = tiles[0].dims;
+                                const any = new Uint8Array(tw * th);
+                                for (const t of tiles) {
+                                    const data = t.data;
+                                    if (!data) continue;
+                                    for (let i = 0; i < any.length; i++) if (data[i] !== 0) any[i] = 1;
+                                }
+                                held[k] = any;
+                                widths[k] = tw;
                             }),
                         );
                     }
                 }
                 await Promise.all(loads);
+                const at = (u: number, v: number) => {
+                    if (u < 0 || v < 0 || u >= mw || v >= mh) return 0;
+                    const ux = Math.floor(u / cw) - cx0;
+                    const vy = Math.floor(v / ch) - cy0;
+                    if (ux < 0 || vy < 0 || ux >= nx) return 0;
+                    const k = vy * nx + ux;
+                    const any = held[k];
+                    return any ? any[(Math.floor(v) % ch) * widths[k] + (Math.floor(u) % cw)] : 0;
+                };
                 const out = new Float32Array(w * h);
                 for (let j = 0; j < h; j++) {
-                    const py = y0 + j + 0.5;
                     for (let i = 0; i < w; i++) {
-                        const px = x0 + i + 0.5;
-                        const u = Math.floor(a * px + c * py + tx);
-                        const v = Math.floor(b * px + d * py + ty);
-                        if (u < 0 || v < 0 || u >= mw || v >= mh) continue;
-                        const tiles = chunks.get(`${Math.floor(u / cw)},${Math.floor(v / ch)}`);
-                        if (!tiles) continue;
-                        const lu = u % cw;
-                        const lv = v % ch;
-                        for (const t of tiles) {
-                            const data = t.data;
-                            if (data && isNonZero(data[lv * t.dims[0] + lu] as number)) {
-                                out[j * w + i] = 1;
-                                break;
+                        let n = 0;
+                        for (const oy of offsets) {
+                            const py = y0 + j + oy;
+                            for (const ox of offsets) {
+                                const px = x0 + i + ox;
+                                n += at(a * px + c * py + tx, b * px + d * py + ty);
                             }
                         }
+                        if (n >= need) out[j * w + i] = 1;
                     }
                 }
                 cost.tiles++;

@@ -8,7 +8,7 @@ import type { ColumnSpec, ComputedNodeSpec, InputRef } from "@/computed/computed
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { frameInput, imageInput, nodeInput, type ResolvedInputs } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
-import { resampledAnyOf } from "@/computed/raster/resampledSupport.PROTOTYPE";
+import { MASK_SAMPLINGS, type MaskSampling, placedMask } from "@/computed/raster/resampledSupport.PROTOTYPE";
 import type { ImageInput } from "@/computed/raster/spatialDataRaster";
 import { allOfAnySupport } from "@/computed/raster/supportRaster";
 import { typedArrayBytes } from "@/computed/resultCache";
@@ -50,10 +50,12 @@ export const ImageReadSchema = z.object({
      * A mask: count a pixel only where any channel of the mask input is non-zero. For a labels
      * element that is "label ≠ 0"; for another image, its acquired area.
      *
-     * PROTOTYPE (zonal mask on another image): the V2 shape is the port name alone. The object
-     * shape adds what the port name cannot say: which channels count (default: all of them, the
-     * mask image's acquired area) and what to do when the mask is not on the image's grid at the
-     * level read (absent: refused, as V2; `"nearest"`: resampled onto the image's grid).
+     * PROTOTYPE (zonal mask on another image): elements in the node's coordinate system line up
+     * by following their transformations. A mask whose pixels are the image's at the level read
+     * is used as it is; any other mask is placed by its transformation and sampled onto the
+     * image's pixels. The V2 shape (the port name alone) samples by `"nearest"`. The object shape
+     * adds which channels count (default: all, the mask image's acquired area) and the sampling
+     * rule, which, when given, applies even where the pixels match (from the mask's level 0).
      */
     mask: z
         .union([
@@ -61,7 +63,7 @@ export const ImageReadSchema = z.object({
             z.object({
                 input: z.string(),
                 channels: z.array(ChannelRefSchema).min(1).optional(),
-                resample: z.literal("nearest").optional(),
+                sampling: z.enum(MASK_SAMPLINGS).optional(),
             }),
         ])
         .optional(),
@@ -76,7 +78,7 @@ export const ImageReadSchema = z.object({
 export type ImageRead = z.infer<typeof ImageReadSchema>;
 
 /** PROTOTYPE: a mask param in its object shape, whichever shape the node holds. */
-export type MaskRead = { input: string; channels?: ChannelRef[]; resample?: "nearest" };
+export type MaskRead = { input: string; channels?: ChannelRef[]; sampling?: MaskSampling };
 export const maskRead = (m: ImageRead["mask"]): MaskRead | undefined =>
     m === undefined ? undefined : typeof m === "string" ? { input: m } : m;
 
@@ -281,13 +283,11 @@ export async function zonalStatsRun(
         checkOnePlane(m);
         const counted = maskParam.channels?.map((c) => channelIndex(m, c)) ?? m.channels.map((_, i) => i);
         const grid = sameGridProblem(image, m, level, "The mask");
-        if (!grid) {
+        if (!grid && !maskParam.sampling) {
             mask = counted.map((i) => m.channel(i));
-        } else if (maskParam.resample === "nearest") {
-            // PROTOTYPE: the mask's any-of, sampled onto the image's grid at the level read
-            mask = [resampledAnyOf(image, m, counted, level)];
         } else {
-            throw new Error(grid);
+            // PROTOTYPE: placed by its transformation, sampled onto the image's pixels at the level read
+            mask = [placedMask(image, m, counted, level, maskParam.sampling ?? "nearest")];
         }
     }
     if (inputs.frame) {
@@ -411,7 +411,7 @@ export type ZonalStatsNodeOptions = {
     channels: ChannelRef[];
     acquiredArea?: boolean;
     /** A mask on the image's grid (a tissue labels element), on a port named after it unless `port` says. */
-    mask?: { region: string; element: string; port?: string; resample?: "nearest"; channels?: ChannelRef[] };
+    mask?: { region: string; element: string; port?: string; sampling?: MaskSampling; channels?: ChannelRef[] };
     support?: Record<string, ChannelRef[]>;
     valid?: ImageRead["valid"];
     level?: number;
@@ -483,11 +483,11 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
                     ...(maskPort
                         ? {
                               mask:
-                                  o.mask?.resample || o.mask?.channels
+                                  o.mask?.sampling || o.mask?.channels
                                       ? {
                                             input: maskPort,
                                             ...(o.mask.channels ? { channels: o.mask.channels } : {}),
-                                            ...(o.mask.resample ? { resample: o.mask.resample } : {}),
+                                            ...(o.mask.sampling ? { sampling: o.mask.sampling } : {}),
                                         }
                                       : maskPort,
                           }

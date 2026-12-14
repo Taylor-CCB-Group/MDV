@@ -20,6 +20,7 @@ import {
     zonalStatsOp,
 } from "../ops/zonalStats";
 import { usedByOtherViews, type ViewSource } from "../pruneNodes";
+import type { MaskSampling } from "../raster/resampledSupport.PROTOTYPE";
 import { uniqueName } from "./patchGridControls";
 
 /** A zonal node over a patch grid, read back into the parts the layer panel edits. */
@@ -34,7 +35,7 @@ export type ZonalEdit = {
     image: { region: string; element: string };
     channels: ChannelRef[];
     acquiredArea: boolean;
-    mask?: { region: string; element: string; port: string; resample?: "nearest"; channels?: ChannelRef[] };
+    mask?: { region: string; element: string; port: string; sampling?: MaskSampling; channels?: ChannelRef[] };
     /** Not edited here, but kept: a node made elsewhere may set them. */
     support: Record<string, ChannelRef[]>;
     valid: ImageRead["valid"];
@@ -89,7 +90,7 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
                       region: mask.region,
                       element: mask.element,
                       port: maskParam.input,
-                      ...(maskParam.resample ? { resample: maskParam.resample } : {}),
+                      ...(maskParam.sampling ? { sampling: maskParam.sampling } : {}),
                       ...(maskParam.channels ? { channels: maskParam.channels } : {}),
                   },
               }
@@ -236,18 +237,19 @@ export function setAcquiredArea(runtime: ComputedGraphRuntime, zonalNode: string
 /**
  * Count a pixel only where any channel of `element` (of the image's region) is non-zero: a labels
  * element's labels, or another image's acquired area; undefined for no mask. PROTOTYPE:
- * `resample` resamples a mask on another grid onto the image's, where V2 refuses it.
+ * `sampling` sets how the mask is sampled onto the image's pixels (default: as stored where its
+ * pixels are the image's, else nearest).
  */
 export function setZonalMask(
     runtime: ComputedGraphRuntime,
     zonalNode: string,
     element: string | undefined,
-    resample?: "nearest",
+    sampling?: MaskSampling,
 ) {
     edit(runtime, zonalNode, (e) => ({
         ...e,
         mask: element
-            ? { region: e.image.region, element, port: portName(element), ...(resample ? { resample } : {}) }
+            ? { region: e.image.region, element, port: portName(element), ...(sampling ? { sampling } : {}) }
             : undefined,
     }));
 }
