@@ -14,8 +14,8 @@
  */
 import { action, computed, makeObservable, observable, runInAction } from "mobx";
 import type ChartManager from "@/charts/ChartManager";
-import type DataStore from "@/datastore/DataStore";
 import { loadColumn } from "@/dataloaders/DataLoaderUtil";
+import type DataStore from "@/datastore/DataStore";
 
 export type SampleStatus = "not pulled" | "stale" | "waiting to ask" | "queued" | "computing" | "done" | "failed";
 

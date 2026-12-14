@@ -12,6 +12,8 @@ import {
 import type { Layer, OrthographicViewState, PickingInfo } from "deck.gl";
 import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+// PROTOTYPE (analyses across regions): remove with src/react/prototypes/regionFreeGrid
+import { useRegionFreeLayers } from "@/react/prototypes/regionFreeGrid/useRegionFreeLayers";
 import type { DeckDevice } from "@/react/spatialdata/deck_backend";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
 import { regionsAfterClick, regionsAfterKey, selectedRegions } from "@/react/spatialdata/region_selection";
@@ -23,7 +25,7 @@ import { useChartID, useConfig, useFieldSpec } from "../hooks";
 import { type ChartArrayCell, useChartArrayGrid } from "../hooks/useChartArrayGrid";
 import type { ViewControllerOptions } from "../hooks/useGateLayers";
 import type { TooltipContent } from "../hooks/useOuterContainerDeckTooltip";
-import { useSpatialLayers } from "../spatial_context";
+import { useRange, useSpatialLayers } from "../spatial_context";
 import { hidesEmptyCells, partitionRowsByCategory } from "./colorGridUtils";
 import DeckCellGrid, { type DeckCellLabel } from "./DeckCellGrid";
 import { getDensityGridViewId } from "./densityGridUtils";
@@ -419,6 +421,10 @@ export default observer(function SpatialRegionGrid({
     }, []);
 
     const visibleCells = grid.visibleCellIndices;
+    // PROTOTYPE: a region-free layer, pulled per cell in view (no-op unless `?regionfree`)
+    const { modelMatrix: dataToWorld } = useRange();
+    const regionsInView = visibleCells.flatMap((index) => (cells[index] ? [cells[index].key] : []));
+    const regionFreeLayers = useRegionFreeLayers(config.renderStack, chart.dataStore, regionsInView, dataToWorld);
     // the image controls read the chart's own region when it is in view, else the first cell in view
     const imageDataCell = visibleCells.find((index) => cells[index]?.key === config.region) ?? visibleCells[0];
     // each region's points, with only its own highlighted rows: the highlight is drawn apart from `data`
@@ -492,7 +498,10 @@ export default observer(function SpatialRegionGrid({
                         registerHover={registerHover}
                         onFeatureHover={host.onFeatureHover}
                         pointsLayer={regionPoints.get(cell.key)}
-                        computedLayers={computedLayers.get(cell.key)}
+                        computedLayers={[
+                            ...(computedLayers.get(cell.key) ?? []),
+                            ...(regionFreeLayers.get(cell.key) ?? []),
+                        ]}
                         onReadError={onReadError}
                     />
                 );

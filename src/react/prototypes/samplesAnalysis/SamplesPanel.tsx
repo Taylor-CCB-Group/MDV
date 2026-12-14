@@ -10,7 +10,7 @@ import { runInAction } from "mobx";
 import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useState } from "react";
 import type ChartManager from "@/charts/ChartManager";
-import { findCells, type SampleResult, SamplesAnalysis, type SampleStatus } from "./model";
+import { findCells, type SampleResult, type SampleStatus, SamplesAnalysis } from "./model";
 
 export const VARIANTS = ["A", "B", "C"] as const;
 export type Variant = (typeof VARIANTS)[number];
