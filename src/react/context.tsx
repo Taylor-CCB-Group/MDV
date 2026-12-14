@@ -26,6 +26,10 @@ export function useChart<T extends BaseConfig, C extends BaseChart<T> = BaseChar
     if (!chart) throw new Error("no chart context");
     return chart as C;
 }
+/** What shows the current chart (see `chartHost.ts`). Must be used within a ChartContext. */
+export function useChartHost() {
+    return useChart().host;
+}
 export function useDataStore(foreignDataStore?: DataStore) {
     const dataStore = useContext(DataStoreContext);
     if (foreignDataStore) return foreignDataStore;

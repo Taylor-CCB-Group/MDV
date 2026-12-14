@@ -13,6 +13,7 @@ import { createEl } from "../utilities/Elements.js";
 import { getRandomString } from "../utilities/Utilities";
 import { chartTypes } from "./ChartTypes";
 import { initialiseChartConfig } from "./chartConfigUtils";
+import { type ChartHost, chartManagerHost } from "./chartHost";
 import type { DataColumn, FieldName, GuiSpecs, Quantiles } from "./charts";
 import getParamsGuiSpec from "./dialogs/utils/ParamsSettingGui";
 import "tippy.js/dist/tippy.css";
@@ -132,6 +133,8 @@ class BaseChart<T extends BaseConfig> {
     resetButton: HTMLButtonElement | HTMLSpanElement;
     contextMenu: ContextMenu;
     dialogs: BaseDialog[] = [];
+    /** What shows this chart, and what it asks for other charts and links (see `chartHost.ts`). */
+    host: ChartHost = chartManagerHost;
     settingsDialogState?: SettingsDialogState;
     legendIcon: HTMLElement;
     /** `toolHost`: where the chart puts its selection tools, when something outside the chart shows them */

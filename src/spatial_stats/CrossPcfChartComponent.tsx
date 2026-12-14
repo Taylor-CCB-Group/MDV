@@ -3,7 +3,7 @@ import { observer } from "mobx-react-lite";
 import { useRef, useState } from "react";
 import { crossPcfNodeSpec, crossPcfOp } from "@/computed/ops/crossPcf";
 import { useComputedNode } from "@/computed/useComputedNode";
-import { useDataStore } from "../react/context";
+import { useChartHost, useDataStore } from "../react/context";
 import { useChartSize, useConfig } from "../react/hooks";
 import type { CrossPcfConfig } from "./CrossPcfChart";
 import { CrossPcfCurves, type CurvePair, PAIR_COLOURS, PairLegend } from "./CrossPcfCurves";
@@ -19,17 +19,18 @@ import { useFollowLegacyInteractions } from "./useFollowLegacyInteractions";
 export const CrossPcfChartComponent = observer(() => {
     const config = useConfig<CrossPcfConfig>();
     const dataStore = useDataStore();
+    const host = useChartHost();
     const [width, height] = useChartSize();
     useFollowLegacyInteractions(config);
 
     // Reading the source here (inside `observer`) tracks the other chart's selection and the gate map.
-    const env = domainSourceEnv(dataStore);
+    const env = domainSourceEnv(dataStore, host);
     const source = resolveDomainSourceRef(config.domain_source ?? defaultDomainSourceRef(env), env);
 
     // The last finished result stays on screen, marked stale, while a newer one computes (lasso drags
     // edit the source often); results are cached by key, so returning to an earlier window is free.
     const run = useComputedNode(crossPcfOp, () => {
-        const env = domainSourceEnv(dataStore);
+        const env = domainSourceEnv(dataStore, host);
         const domain = config.domain_source ?? defaultDomainSourceRef(env);
         const typeColumn = config.type_column || defaultTypeColumn(dataStore);
         if (!typeColumn) throw new Error("No categorical cell-type column found: pick one in settings");
@@ -46,7 +47,7 @@ export const CrossPcfChartComponent = observer(() => {
             edgeCorrected: config.edge_corrected,
             micrometresPerUnit: config.um_per_unit,
         });
-    }, [dataStore, config]);
+    }, [dataStore, config, host]);
     const res = run.result;
     const inside = res ? res.candidates - (res.outside ?? 0) : 0;
     const headerH = 52;
