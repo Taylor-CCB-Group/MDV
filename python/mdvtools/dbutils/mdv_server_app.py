@@ -47,7 +47,11 @@ if ENABLE_AUTH:
 
 def create_flask_app(config_name=None):
     """Create and configure the Flask app."""
-    app = Flask(__name__, template_folder='../templates', static_folder='/app/dist/flask')
+    # The Docker image sets MDV_STATIC_FOLDER to a build outside /app (ADR-0032).
+    # static_url_path is explicit because Flask would otherwise derive it from the
+    # folder's name, and the templates expect /flask/...
+    static_folder = os.environ.get("MDV_STATIC_FOLDER", "/app/dist/flask")
+    app = Flask(__name__, template_folder='../templates', static_folder=static_folder, static_url_path='/flask')
 
     if config_name == 'test':
         app.config['TESTING'] = True
