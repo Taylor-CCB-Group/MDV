@@ -64,18 +64,15 @@ const host: DerivedDataSourceHost = {
     replaceDataStore: async () => {},
     removeDerivedDataSource: () => {},
 };
-const env = {
-    dataStore: () => undefined,
-    domainEnv: () => {
-        throw new Error("not used");
-    },
-    loadColumn: async () => {
-        throw new Error("not used");
-    },
-    resolveFrame: async () => {
-        throw new Error("not used");
-    },
-} as unknown as InputEnv;
+const notUsed = (): never => {
+    throw new Error("not used");
+};
+const env: InputEnv = {
+    dataStore: notUsed,
+    domainEnv: notUsed,
+    loadColumn: notUsed,
+    resolveFrame: notUsed,
+};
 
 // React Flow measures its viewport and nodes; jsdom has none of these (as React Flow's testing guide sets up)
 beforeAll(() => {
@@ -114,7 +111,11 @@ function setup(graph: unknown) {
 const graphOf = (...nodes: ComputedNodeSpec[]) => ({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
 const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
 const board = () => screen.getByTestId("graph-view-board");
-const chainPicker = () => screen.getByRole("combobox", { name: "Chain" }) as HTMLSelectElement;
+const chainPicker = () => {
+    const picker = screen.getByRole("combobox", { name: "Chain" });
+    if (!(picker instanceof HTMLSelectElement)) throw new Error("the chain picker isn't a select");
+    return picker;
+};
 
 describe("GraphViewPanel", () => {
     test("Show in graph opens the panel on a node, and the inspector shows its op, inputs and params", () => {

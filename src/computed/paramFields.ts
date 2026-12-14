@@ -10,8 +10,8 @@ export type ParamField = {
     value: unknown;
     /** The stored params leave it out, and the schema's default supplied it. */
     fromDefault: boolean;
-    /** The field's own schema, wrappers included, so `.meta()` can be read from it; none for an unknown field. */
-    schema?: z.ZodType;
+    /** The field's own schema, wrappers included, so its metadata can be read; none for an unknown field. */
+    schema?: z.core.$ZodType;
 };
 
 export type ParamFields = {
@@ -20,19 +20,24 @@ export type ParamFields = {
     error?: string;
 };
 
-type Def = { type: string; innerType?: z.ZodType };
-
-/** The schema under `default`, `optional`, `nullable` and `readonly` wrappers. */
-function unwrap(schema: z.ZodType): z.ZodType {
+/** The schema under `default`, `prefault`, `optional`, `nullable` and `readonly` wrappers. */
+function unwrap(schema: z.core.$ZodType): z.core.$ZodType {
     let s = schema;
-    for (;;) {
-        const def = s.def as Def;
-        if (!def.innerType || !["default", "optional", "nullable", "readonly", "prefault"].includes(def.type)) return s;
-        s = def.innerType;
+    while (
+        s instanceof z.ZodDefault ||
+        s instanceof z.ZodPrefault ||
+        s instanceof z.ZodOptional ||
+        s instanceof z.ZodNullable ||
+        s instanceof z.ZodReadonly
+    ) {
+        s = s.def.innerType;
     }
+    return s;
 }
 
-function kindOf(schema: z.ZodType): ParamKind {
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+
+function kindOf(schema: z.core.$ZodType): ParamKind {
     const s = unwrap(schema);
     if (s instanceof z.ZodNumber) return s.isInt ? "integer" : "number";
     if (s instanceof z.ZodString) return "string";
@@ -66,17 +71,18 @@ const issues = (error: z.ZodError) =>
  * op is missing), or when the schema refuses the params, the stored values are listed as they are.
  */
 export function paramFields(schema: z.ZodType | undefined, params: Record<string, unknown>): ParamFields {
-    const shape = schema && unwrap(schema) instanceof z.ZodObject ? (unwrap(schema) as z.ZodObject).shape : undefined;
+    const object = schema && unwrap(schema);
+    const shape = object instanceof z.ZodObject ? object.shape : undefined;
     if (!schema || !shape) return { fields: unknownFields(params, Object.keys(params)) };
     const parsed = schema.safeParse(params);
     if (!parsed.success) return { fields: unknownFields(params, Object.keys(params)), error: issues(parsed.error) };
-    const values = parsed.data as Record<string, unknown>;
+    const values = isRecord(parsed.data) ? parsed.data : {};
     const fields: ParamField[] = Object.entries(shape).map(([key, field]) => ({
         key,
-        kind: kindOf(field as z.ZodType),
+        kind: kindOf(field),
         value: values[key],
         fromDefault: !(key in params) && values[key] !== undefined,
-        schema: field as z.ZodType,
+        schema: field,
     }));
     return {
         fields: [
