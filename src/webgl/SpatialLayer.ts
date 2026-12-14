@@ -14,6 +14,7 @@ import type { ContourLayerProps } from "@/react/contour_state";
 import { TriangleLayerContours } from "./HeatmapContourExtension";
 import { contourToDensityProps } from "./intraspatialDensity";
 import { MdvScatterplotLayer } from "./MdvScatterplotLayer";
+import { type PositionColumns, sharedPositionsAxes } from "./sharedPositions";
 import { isWebGPULayer } from "./wgslLayerExtension";
 
 export type SpatialLayerProps = ScatterplotLayerProps & {
@@ -23,6 +24,8 @@ export type SpatialLayerProps = ScatterplotLayerProps & {
     highlightLineWidth?: number;
     highlightRadiusScale?: number;
     highlightLineColor?: [number, number, number];
+    /** The points' columns, for every row; the points and the density share one GPU copy. */
+    positionColumns?: PositionColumns | null;
 };
 
 /**
@@ -34,10 +37,17 @@ export type SpatialLayerProps = ScatterplotLayerProps & {
  * converted from the heatmap props in `intraspatialDensity.ts`.
  */
 function densitySubLayers(
+    layer: CompositeLayer,
     contourLayers: ContourLayerProps[],
-    isWebGPU: boolean,
+    positionColumns: PositionColumns | null | undefined,
     subLayerProps: (props: ContourLayerProps) => any,
 ): Layer[] {
+    const isWebGPU = isWebGPULayer(layer);
+    // the chart's points, already on the GPU, in place of an upload of the same columns
+    const shared = (x: unknown, y: unknown) =>
+        isWebGPU && positionColumns && positionColumns.x === x && positionColumns.y === y
+            ? sharedPositionsAxes(layer.context.device, positionColumns)
+            : null;
     const contourSubLayerProps = {
         triangle: {
             type: TriangleLayerContours,
@@ -47,7 +57,10 @@ function densitySubLayers(
         .filter((l) => l)
         .map((props) => {
             const { extensions, ...p } = subLayerProps(props);
-            if (isWebGPU) return new DensityLayer(contourToDensityProps(p));
+            if (isWebGPU) {
+                const density = contourToDensityProps(p);
+                return new DensityLayer({ ...density, positions: shared(density.x, density.y) });
+            }
             return new HeatmapLayer({
                 ...p,
                 _subLayerProps: {
@@ -64,6 +77,8 @@ function densitySubLayers(
 
 export type DensityOverlayLayerProps = Pick<LayerProps, "id" | "modelMatrix" | "pickable"> & {
     contourLayers: ContourLayerProps[];
+    /** The points' columns, for every row, whose GPU copy the density reads (see `SpatialLayer`). */
+    positionColumns?: PositionColumns | null;
 };
 
 /**
@@ -73,7 +88,9 @@ export type DensityOverlayLayerProps = Pick<LayerProps, "id" | "modelMatrix" | "
 export class DensityOverlayLayer extends CompositeLayer<DensityOverlayLayerProps> {
     static layerName = "DensityOverlayLayer";
     renderLayers(): LayersList {
-        return densitySubLayers(this.props.contourLayers, isWebGPULayer(this), (p) => this.getSubLayerProps(p));
+        return densitySubLayers(this, this.props.contourLayers, this.props.positionColumns, (p) =>
+            this.getSubLayerProps(p),
+        );
     }
 }
 
@@ -105,7 +122,9 @@ export default class SpatialLayer extends CompositeLayer<SpatialLayerProps> {
             highlightRadiusScale,
             highlightLineColor = [255, 255, 255],
         } = this.props;
-        const densityLayers = densitySubLayers(contourLayers, isWebGPULayer(this), (p) => this.getSubLayerProps(p));
+        const densityLayers = densitySubLayers(this, contourLayers, this.props.positionColumns, (p) =>
+            this.getSubLayerProps(p),
+        );
         return [
             // add 'grey-out' layer here... that implies a different type of data being passed.
             // it might want to know about background_filter...

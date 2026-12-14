@@ -2,18 +2,19 @@
  * PROTOTYPE — compatibility boundary between the workspace and today's ChartManager runtime.
  * Keep legacy objects private so the workspace can outlive this adapter.
  */
-import { reaction, runInAction } from "mobx";
+import { isObservableProp, reaction, runInAction } from "mobx";
 import { createElement, type ReactNode } from "react";
 import type BaseChart from "@/charts/BaseChart";
-import type { BaseConfig } from "@/charts/BaseChart";
+import type { BaseConfig, ChartPanel } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
+import type { ReplaceableDataSource } from "@/charts/dataStoreReplacement";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
-import type { PaneGeometry } from "@/charts/viewChartConfigs";
+import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
-import type { DataSourceSummary } from "@/react/inspector/types";
+import type { ChartPanelView, DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
@@ -68,6 +69,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     private copies = new Map<string, string>();
     private toolHosts = new Map<string, HTMLElement>();
     private views: ViewSwitch;
+    /** data sources whose store is watched for being replaced */
+    private watched = new WeakSet<ReplaceableDataSource>();
 
     constructor(private readonly cm: ChartManager) {
         this.views = new ViewSwitch(
@@ -92,6 +95,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             else if (type === "filtered") this.emit({ type: "data-changed" });
             else if (type === "chart_removed") this.emit({ type: "chart-removed", chartId: value.config.id });
             else if (type === "chart_added") {
+                const state = this.cm.charts[value.config.id];
+                if (state) this.watchDataSource(state.dataSource);
                 const chart = this.summary(value.config.id);
                 if (chart) this.emit({ type: "chart-added", chart, copyOf: this.copies.get(chart.id) });
             }
@@ -99,6 +104,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     }
 
     snapshot(): ViewSnapshot {
+        for (const ds of this.cm.dataSources) this.watchDataSource(ds);
         const internalCharts: LegacyChart[] = Object.entries(this.cm.charts).map(([id, state]) => ({
             id,
             title: state.chart.config.title || state.chart.config.type,
@@ -113,6 +119,48 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             layout: convertPaneView(this.cm, internalCharts),
             panes: panesOf(this.cm, internalCharts),
         };
+    }
+
+    /**
+     * A data source whose store can be replaced (a derived one) has its charts rebuilt on the new store
+     * without being reported as removed or added. Its cards show that they are rebuilding, and then the
+     * rebuilt charts, or that a chart failed. See `replaceDataStore`.
+     */
+    private watchDataSource(ds: ReplaceableDataSource) {
+        if (this.watched.has(ds) || !isObservableProp(ds, "dataStore")) return;
+        this.watched.add(ds);
+        reaction(
+            () => ds.dataStore,
+            () => {
+                const rebuilding = ds.rebuilding;
+                if (!rebuilding) return;
+                this.emit({ type: "data-source-rebuilding", dataSource: ds.name });
+                // a later replacement reports for itself
+                void rebuilding.then(() => {
+                    if (ds.rebuilding) return;
+                    this.reportRebuilt(ds.name);
+                    this.emit({ type: "data-changed" });
+                });
+            },
+        );
+    }
+
+    private reportRebuilt(dataSource: string) {
+        const chartIds = Object.entries(this.cm.charts)
+            .filter(([, state]) => state.dataSource.name === dataSource)
+            .map(([id]) => id);
+        this.emit({ type: "data-source-rebuilt", dataSource, chartIds });
+    }
+
+    async retryChart(chartId: string) {
+        const failed = this.cm.failedCharts.take(chartId);
+        if (!failed) return;
+        failed.element?.remove();
+        await this.cm.addChart(failed.dataSource, copyChartConfig(failed.config));
+        if (!this.cm.charts[chartId]) {
+            this.cm.createInfoAlert("The chart could not be built", { type: "danger", duration: 4000 });
+        }
+        this.reportRebuilt(failed.dataSource);
     }
 
     private summary(chartId: string): ChartSummary | undefined {
@@ -152,6 +200,11 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     settingsPanel(chartId: string): ReactNode {
         const chart = this.cm.charts[chartId]?.chart;
         return chart ? createElement(SettingsDialogComponent, { chart, docked: true }) : null;
+    }
+
+    chartPanels(chartId: string): ChartPanelView[] {
+        const panels: ChartPanel[] = this.cm.charts[chartId]?.chart.panels() ?? [];
+        return panels.map(({ id, label, render }) => ({ id, label, content: render() }));
     }
 
     columns(dataSource: string): { field: string; name: string; datatype: string }[] {
@@ -231,7 +284,10 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     deleteChart(chartId: string) {
         const chart = this.cm.charts[chartId]?.chart;
-        if (chart) this.cm.removeChart(chart);
+        if (chart) return this.cm.removeChart(chart);
+        // a chart that failed to rebuild is only a kept config, which removing it forgets
+        this.cm.removeFailedChart(chartId);
+        this.emit({ type: "chart-removed", chartId });
     }
 
     /** The parts of the saved-view candidate (ADR 0026) that the legacy runtime owns. */
@@ -381,6 +437,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         runInAction(() => {
             chart.observable.toolHost = toolHost;
         });
+        // the chart's panels open in the inspector, not in dialogs of their own
+        chart.panelHost = { open: (panel: string) => this.emit({ type: "panel-requested", chartId, panel }) };
         // every chart hears of the page leaving full screen. Its card sizes it, so it must not go back
         // to its pane's old size and layout, even while hidden: this outlives the hosting
         chart.onFullscreenExit = () => {};
@@ -396,6 +454,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
                 runInAction(() => {
                     chart.observable.toolHost = undefined;
                 });
+                chart.panelHost = undefined;
                 const pane = chart.paneGeometry;
                 chart.paneGeometry = undefined;
                 // the card resized the chart, which recorded the card's size as its own

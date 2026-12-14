@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DataColumn, DataType } from "@/charts/charts";
 import type DataStore from "@/datastore/DataStore";
 import { type ColorFieldsConfig, type RowColor, useColorFields } from "../colorFields";
@@ -6,6 +6,7 @@ import { type ColorGridCell, colorGridCells, colorGridSplit } from "../component
 import { useDataStore } from "../context";
 import { getFieldColor } from "../fieldColorManager";
 import { useConfig } from "../hooks";
+import { useListenerKey } from "./useListenerKey";
 
 /** The cells of a colour grid, by how it splits the colour. */
 export type ColorGridCells =
@@ -34,15 +35,14 @@ const NO_VALUES: readonly string[] = [];
 /** A version that advances when the datastore's data is changed in place (`data_changed`). */
 function useDataChangedVersion(dataStore: DataStore, active: boolean) {
     const [version, setVersion] = useState(0);
-    const instanceId = useId();
+    const listenerId = useListenerKey("color-grid-cells");
     useEffect(() => {
         if (!active) return;
-        const listenerId = `color-grid-cells-${instanceId}`;
         dataStore.addListener(listenerId, (type: string) => {
             if (type === "data_changed") setVersion((current) => current + 1);
         });
         return () => dataStore.removeListener(listenerId);
-    }, [dataStore, active, instanceId]);
+    }, [dataStore, active, listenerId]);
     return version;
 }
 

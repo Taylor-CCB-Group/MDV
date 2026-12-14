@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type DataStore from "@/datastore/DataStore";
 import { showFeaturePreviews } from "@/lib/browserSettings";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
-import { outputTable } from "../computedSpec";
+import { type ComputedNodeSpec, outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import { type PatchGridNodeOptions, PatchGridParamsSchema, patchGridOp } from "../ops/patchGrid";
 
@@ -70,25 +70,45 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
     const spec = computed.runtime.spec(nodeId);
     const table = spec && outputTable(spec);
     if (!spec || spec.op !== patchGridOp.id || !table) return undefined;
-    const { x, y, regionColumn } = spec.inputs;
+    const { x, y, regionColumn, frame } = spec.inputs;
     const params = PatchGridParamsSchema.safeParse(spec.params);
     if (x?.kind !== "column" || y?.kind !== "column" || !params.success) return undefined;
     if (typeof x.field !== "string" || typeof y.field !== "string") return undefined;
+    // the region the grid is over: its param only when a region column filters the cells, so
+    // otherwise its frame's, even when that names none (its datasource's own scale); its
+    // element's coordinates' only for a grid with no frame
+    const region = params.data.region ?? (frame?.kind === "frame" ? frame.region : elementRegion(spec));
+    const coordinatesRegion = elementRegion(spec);
     return {
         id: spec.id,
         name: table.name,
         cells: x.datasource,
         x: x.field,
         y: y.field,
+        // only a grid whose cells are filtered to a region keeps its region column: with the
+        // fallback region below, the pair would otherwise write a filter the grid never had
         regionField:
-            regionColumn?.kind === "column" && typeof regionColumn.field === "string" ? regionColumn.field : undefined,
-        region: params.data.region,
+            params.data.region !== undefined &&
+            regionColumn?.kind === "column" &&
+            typeof regionColumn.field === "string"
+                ? regionColumn.field
+                : undefined,
+        region,
         size: params.data.size,
         stride: params.data.stride,
         minCells: params.data.minCells,
         resolution: params.data.resolution,
         live: spec.live,
+        ...(coordinatesRegion !== region
+            ? { savedCoordinates: { cells: x.datasource, region: coordinatesRegion, withRegion: region } }
+            : {}),
     };
+}
+
+function elementRegion(spec: ComputedNodeSpec): string | undefined {
+    const out = spec.output;
+    if (out.kind !== "element") return undefined;
+    return out.coordinates.region;
 }
 
 export function uniqueName(base: string, taken: (name: string) => boolean) {

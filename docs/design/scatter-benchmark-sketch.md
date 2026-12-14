@@ -7,7 +7,7 @@ is not implemented.
 
 ## Shape
 
-A Playwright spec under `tests_playwright/perf/` (kept out of the default
+A Playwright spec under `e2e/perf/` (kept out of the default
 project run), using `createTemporaryProjectViaSyntheticAnndata` with large
 `nCells`. Each scenario runs once per chart type, with the other chart absent,
 and reports median and p95 over N repeats to a JSON file in

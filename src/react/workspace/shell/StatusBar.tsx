@@ -1,88 +1,89 @@
+import { EyeOffIcon } from "lucide-react";
+import type { InspectorTab } from "@/react/inspector/Inspector";
 import type { DataSourceSummary } from "@/react/inspector/types";
 import type { WorkspaceRuntime } from "../types";
-import type { LayoutMode, WorkspaceSnapshot } from "../WorkspaceSession";
+import type { WorkspaceSnapshot } from "../WorkspaceSession";
 import ViewTabs from "./ViewTabs";
 import "./shell.css";
 
-function DataSourcesMenu({ dataSources }: { dataSources: readonly DataSourceSummary[] }) {
+/** How many data sources the status bar shows before the rest are counted. */
+const SHOWN_SOURCES = 3;
+
+/** Each data source with its filtered rows; any one opens the inspector's Data tab. */
+function DataSources({ dataSources, onOpen }: { dataSources: readonly DataSourceSummary[]; onOpen: () => void }) {
+    const rest = dataSources.length - SHOWN_SOURCES;
     return (
-        <details className="workspace-status-menu workspace-data-menu">
-            <summary title="Data-source row counts">
+        <div className="workspace-data-chips">
+            {dataSources.slice(0, SHOWN_SOURCES).map(({ name, label, filtered, total }) => (
+                <button
+                    type="button"
+                    key={name}
+                    className="workspace-data-chip"
+                    title={`${label}: ${filtered.toLocaleString()} of ${total.toLocaleString()} rows pass the filters`}
+                    onClick={onOpen}
+                >
+                    <span className="workspace-data-chip-name">{label}</span>
+                    <span className="workspace-data-chip-count">
+                        {filtered.toLocaleString()} / {total.toLocaleString()}
+                    </span>
+                    <span className="workspace-data-bar" aria-hidden="true">
+                        <i style={{ width: `${total ? (100 * filtered) / total : 0}%` }} />
+                    </span>
+                </button>
+            ))}
+            {rest > 0 && (
+                <button type="button" className="workspace-data-chip" title="Show every data source" onClick={onOpen}>
+                    +{rest} more
+                </button>
+            )}
+            {/* on a narrow window, in place of the chips */}
+            <button
+                type="button"
+                className="workspace-data-chip workspace-data-summary"
+                title="Show the data sources"
+                onClick={onOpen}
+            >
                 {dataSources.length} data source{dataSources.length === 1 ? "" : "s"}
-            </summary>
-            <div className="workspace-popover workspace-data-list">
-                {dataSources.map((dataSource) => {
-                    const percent = dataSource.total ? (100 * dataSource.filtered) / dataSource.total : 0;
-                    return (
-                        <div className="workspace-data-row" key={dataSource.name}>
-                            <div>
-                                <strong>{dataSource.label}</strong>
-                                <span>
-                                    {dataSource.filtered.toLocaleString()} / {dataSource.total.toLocaleString()}
-                                </span>
-                            </div>
-                            <span className="workspace-data-bar">
-                                <i style={{ width: `${percent}%` }} />
-                            </span>
-                        </div>
-                    );
-                })}
-            </div>
-        </details>
+            </button>
+        </div>
     );
 }
 
-const MODES: { mode: LayoutMode; label: string; title: string }[] = [
-    { mode: "grid", label: "Grid", title: "Lay the view out on a 12-column grid" },
-    { mode: "tiling", label: "Tiling", title: "Tile the view's charts to fill the canvas" },
-];
-
-/** The view's tabs, its layout mode, data sources and how many charts there are. */
+/** The view's tabs, its data sources, and any charts hidden from it. */
 export default function StatusBar({
     runtime,
     snapshot,
-    columns,
     stacked,
-    onModeChange,
+    onOpenInspector,
 }: {
     runtime: Pick<WorkspaceRuntime, "openView" | "addView" | "openGallery">;
     snapshot: WorkspaceSnapshot;
-    columns: number;
     /** a tiling too narrow to show as tiles, shown one chart above another */
     stacked: boolean;
-    onModeChange: (mode: LayoutMode) => void;
+    onOpenInspector: (tab: InspectorTab) => void;
 }) {
-    const loading = snapshot.status !== "ready";
+    const hidden = snapshot.hiddenCharts.size;
     return (
         <footer className="workspace-statusbar">
             <ViewTabs runtime={runtime} snapshot={snapshot} />
             <div className="workspace-status-info">
-                <fieldset className="workspace-mode-switch" aria-label="Layout">
-                    {MODES.map(({ mode, label, title }) => (
-                        <button
-                            key={mode}
-                            type="button"
-                            aria-pressed={snapshot.mode === mode}
-                            title={title}
-                            disabled={loading}
-                            onClick={() => onModeChange(mode)}
-                        >
-                            {label}
-                        </button>
-                    ))}
-                </fieldset>
-                <span className="workspace-layout-status" role="status">
-                    {snapshot.mode === "grid"
-                        ? `${columns}-column grid`
-                        : stacked
-                          ? "Stacked: widen the window to edit tiles"
-                          : "Tiled"}
-                </span>
-                <DataSourcesMenu dataSources={snapshot.dataSources} />
-                <span className="workspace-count">
-                    {snapshot.charts.length} charts
-                    {snapshot.hiddenCharts.size > 0 && ` · ${snapshot.hiddenCharts.size} hidden`}
-                </span>
+                {hidden > 0 && (
+                    <button
+                        type="button"
+                        className="workspace-status-link"
+                        title="Show the view's charts, to bring hidden ones back"
+                        onClick={() => onOpenInspector("charts")}
+                    >
+                        <EyeOffIcon aria-hidden="true" />
+                        {hidden} hidden
+                    </button>
+                )}
+                <DataSources dataSources={snapshot.dataSources} onOpen={() => onOpenInspector("data")} />
+                {stacked && (
+                    <span className="workspace-layout-status" role="status">
+                        Stacked: widen the window to edit tiles
+                    </span>
+                )}
             </div>
         </footer>
     );

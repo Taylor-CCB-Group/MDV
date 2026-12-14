@@ -57,7 +57,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # the wheel ships the frontend from python/mdvtools/static, which git ignores
-      - run: pnpm run build-flask-vite
+      - run: pnpm run build:flask
 
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:

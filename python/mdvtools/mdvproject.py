@@ -2430,7 +2430,7 @@ class MDVProject:
         # call init with no route, will be interpreted as static page (at /)
         page = page.replace(
             "_mdvInit('{{route}}')", "_mdvInit()"
-        )  # not relevant for build-flask-vite build
+        )  # not relevant for build:flask build
         # correct config
         conf = self.state
         # can't edit static page

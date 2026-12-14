@@ -1,5 +1,5 @@
 /** PROTOTYPE — actions on the selected chart. Per-type quick fields wait. */
-import { CopyIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
+import { CopyIcon, FilterXIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { chartIcon } from "@/react/chartCard/chartIcon";
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
@@ -9,9 +9,11 @@ import "./shell.css";
 
 type Props = {
     chart?: ChartSummary;
-    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart"> &
-        Pick<WorkspaceRuntime, "chartSources" | "openAddChart">;
+    runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart" | "clearFilter"> &
+        Pick<WorkspaceRuntime, "chartSources" | "openAddChart" | "resetFilters">;
     loading: boolean;
+    /** whether any rows are filtered out, and so there are filters to reset */
+    filtered: boolean;
     inspectorOpen: boolean;
     onOpenSettings: () => void;
     onToggleInspector: () => void;
@@ -21,6 +23,7 @@ export default function SelectionToolbar({
     chart,
     runtime,
     loading,
+    filtered,
     inspectorOpen,
     onOpenSettings,
     onToggleInspector,
@@ -33,12 +36,15 @@ export default function SelectionToolbar({
             <span className="workspace-toolbar-sep" />
             {chart && Icon ? (
                 <>
-                    <Icon className="workspace-card-type" aria-hidden="true" />
-                    <strong title={chart.title}>{chart.title}</strong>
-                    <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
-                        {chart.dataSource}
+                    {/* which chart: on a narrow window, its own card says so */}
+                    <span className="workspace-toolbar-chart">
+                        <Icon className="workspace-card-type" aria-hidden="true" />
+                        <strong title={chart.title}>{chart.title}</strong>
+                        <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
+                            {chart.dataSource}
+                        </span>
+                        <span className="workspace-toolbar-sep" />
                     </span>
-                    <span className="workspace-toolbar-sep" />
                     <button
                         type="button"
                         aria-label="Settings for the selected chart"
@@ -64,6 +70,17 @@ export default function SelectionToolbar({
                     </button>
                     <button
                         type="button"
+                        className={chart.filtering ? undefined : "is-unavailable"}
+                        aria-label="Reset the selected chart's filter"
+                        title={chart.filtering ? "Reset this chart's filter" : "This chart is not filtering"}
+                        disabled={!chart.filtering}
+                        onClick={() => runtime.clearFilter(chart.id)}
+                    >
+                        <FilterXIcon aria-hidden="true" />
+                        <span>Reset filter</span>
+                    </button>
+                    <button
+                        type="button"
                         className="is-danger"
                         aria-label="Delete the selected chart"
                         title="Delete"
@@ -79,6 +96,18 @@ export default function SelectionToolbar({
             <span className="workspace-spacer" />
             <button
                 type="button"
+                className={loading || filtered ? undefined : "is-unavailable"}
+                title={filtered ? "Reset the filters on every data source" : "No filters to reset"}
+                disabled={loading || !filtered}
+                onClick={() => runtime.resetFilters()}
+            >
+                <FilterXIcon aria-hidden="true" />
+                <span>Reset all filters</span>
+            </button>
+            <span className="workspace-toolbar-sep" />
+            <button
+                type="button"
+                className="workspace-inspector-toggle"
                 aria-label="Inspector"
                 aria-pressed={inspectorOpen}
                 title={inspectorOpen ? "Close inspector" : "Open inspector"}

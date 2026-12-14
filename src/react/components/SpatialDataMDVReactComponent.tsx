@@ -113,7 +113,7 @@ function getSpatialRegionMetadata(region: unknown): SpatialRegionMetadata | null
  * Viv's image extensions and per-layer props for the chart's render stack, for the single view
  * and the grids alike.
  */
-function useSpatialVivPassthrough(stack: SpatialDataMdvReactConfig["renderStack"]) {
+export function useSpatialVivPassthrough(stack: SpatialDataMdvReactConfig["renderStack"]) {
     const extensions = useMemo(() => [new ColorPaletteExtension(), new VivContrastExtension()], []);
     // For image layers with "opacity from brightness" on, and only those (see
     // `imageAlphaFromIntensity`). Both lists keep their identity, so deck sees no change of

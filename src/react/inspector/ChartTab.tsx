@@ -1,13 +1,15 @@
-import { useDeferredValue } from "react";
+import { useDeferredValue, useMemo } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { chartIcon } from "@/react/chartCard/chartIcon";
 import type { ChartSummary } from "@/react/chartCard/types";
 import type { InspectorRuntime } from "./types";
 
-/** The selected chart's settings. */
+/** The selected chart's settings, and below them its other panels, such as its layers. */
 export default function ChartTab({ chart, runtime }: { chart?: ChartSummary; runtime: InspectorRuntime }) {
     // building a chart's settings can be slow, and a chart is selected as it starts to be dragged
     const shown = useDeferredValue(chart);
+    // a chart replaced under the same id, and so a new summary, may have other panels
+    const panels = useMemo(() => (shown ? runtime.chartPanels(shown.id) : []), [runtime, shown]);
     if (!shown) return <p className="workspace-inspector-note">Select a chart to change its settings here.</p>;
     const Icon = chartIcon(shown.type);
     return (
@@ -23,6 +25,16 @@ export default function ChartTab({ chart, runtime }: { chart?: ChartSummary; run
             >
                 {runtime.settingsPanel(shown.id)}
             </ErrorBoundary>
+            {panels.map(({ id, label, content }) => (
+                <section key={`${shown.id}:${id}`} className="workspace-inspector-section" aria-label={label}>
+                    <h3 className="workspace-inspector-section-head">{label}</h3>
+                    <ErrorBoundary
+                        fallback={<p className="workspace-inspector-note">This panel could not be shown.</p>}
+                    >
+                        {content}
+                    </ErrorBoundary>
+                </section>
+            ))}
         </>
     );
 }

@@ -5,11 +5,11 @@
 
 ### Environment setup (recommended)
 
-From the repository root, use the `python-setup` script in `package.json`. It creates a [uv](https://docs.astral.sh/uv/)-managed virtual environment at `python/.venv`, installs Python dependencies, and builds the front-end assets that `mdvtools serve` serves from `python/mdvtools/static`:
+From the repository root, use the `python:setup` script in `package.json`. It creates a [uv](https://docs.astral.sh/uv/)-managed virtual environment at `python/.venv`, installs Python dependencies, and builds the front-end assets that `mdvtools serve` serves from `python/mdvtools/static`:
 
 ```bash
 pnpm i
-pnpm run python-setup
+pnpm run python:setup
 ```
 
 You need [pnpm](https://pnpm.io/installation) (see `packageManager` in the root `package.json`) and `uv` on your PATH. Install uv if it is not already available (e.g. the dev Docker image includes it):
@@ -29,24 +29,24 @@ uv run -- mdvtools serve /path/to/project
 
 On Windows, the environment lives at `python/.venv`; activate with `python\.venv\Scripts\activate.bat` only if you prefer a traditional shell session.
 
-Avoid creating a separate `venv` with `python -m venv` elsewhere in the tree — that diverges from the repo’s normal layout and tooling (Playwright preflight, pyright, and agent docs expect `python/.venv` or the root `python-setup` flow).
+Avoid creating a separate `venv` with `python -m venv` elsewhere in the tree — that diverges from the repo’s normal layout and tooling (Playwright preflight, pyright, and agent docs expect `python/.venv` or the root `python:setup` flow).
 
-### Manual install (equivalent to `python-setup`)
+### Manual install (equivalent to `python:setup`)
 
-If `python-setup` fails, run its steps directly (you still need pnpm for the front-end build):
+If `python:setup` fails, run its steps directly (you still need pnpm for the front-end build):
 
 ```bash
 cd python
 uv sync --group dev --frozen
 cd ..
-pnpm run build-flask-vite
+pnpm run build:flask
 ```
 
 Syncing Python packages alone is not enough for `mdvtools serve` — the Vite build must run at least once.
 
 ### Optional extras
 
-`python-setup` installs the core package and the `dev` group only. Two optional extras add more:
+`python:setup` installs the core package and the `dev` group only. Two optional extras add more:
 
 - `app` — database/server, chat/LLM and auth (what the Docker image runs).
 - `genomics` — `pysam` and `pyranges`, used for SV VCF import (`conversions.add_svvcf_to_mdv`) and gene overlap mapping (`mdvtools.feature_mapper`). These have no native Windows wheels, so this extra needs Linux, macOS or WSL.
@@ -230,13 +230,13 @@ To run the auth-only test suite:
 make test-auth
 ```
 
-To run all core tests including performance tests:
+To run every test, including performance tests (an empty `-m` overrides the `-m "not performance"` in `addopts`):
 
 ```bash
-uv run -- pytest mdvtools/tests
+uv run -- pytest mdvtools/tests -m ""
 ```
 
-Auth, backend and genomics tests depend on optional extras that are not installed by `pnpm run python-setup`; without them those tests are skipped or fail to import.
+Auth, backend and genomics tests depend on optional extras that are not installed by `pnpm run python:setup`; without them those tests are skipped or fail to import.
 Install the extras first to run the full suite (as CI does):
 
 ```bash

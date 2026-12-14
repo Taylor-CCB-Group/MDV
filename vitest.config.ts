@@ -28,7 +28,7 @@ export default defineConfig(async () => {
         test: {
             environment: 'jsdom',
             globals: true,
-            include: ['src/**/*.{test,spec}.{js,ts,jsx,tsx}'],
+            include: ['src/tests/**/*.test.{js,ts,jsx,tsx}'],
             deps: {
                 optimizer: {
                     client: {

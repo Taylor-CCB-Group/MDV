@@ -28,12 +28,17 @@ describe("vivImageLayerProps", () => {
         });
     });
 
-    test("keeps the props saved on the entry", () => {
+    test("keeps the props saved on the entry and preserves nested array references across calls", () => {
         const vivLayerProps = { brightness: [0.4], contrast: [0.6] };
         const stack = stackWithImage({ vivLayerProps });
-        expect(vivImageLayerProps(stack, "image-1")).toEqual({ ...vivLayerProps, pickable: false });
+        const first = vivImageLayerProps(stack, "image-1");
+        const second = vivImageLayerProps(stack, "image-1");
+        expect(first).toEqual({ ...vivLayerProps, pickable: false });
         // a copy: the entry's props are patched in place, and must not gain `pickable`
         expect(vivLayerProps).not.toHaveProperty("pickable");
+        // nested tone arrays keep referential identity on unchanged entries (prevents deck uniform churn)
+        expect(first.brightness).toBe(second.brightness);
+        expect(first.contrast).toBe(second.contrast);
     });
 
     test("ignores entries that are not spatial", () => {

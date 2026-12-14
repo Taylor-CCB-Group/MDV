@@ -3,7 +3,7 @@
 A file served under a fixed name can change between deploys, and a copy cached before the
 change then runs against code that no longer matches it (kir-rescomp/ood-app-mdv#36).
 Checks the Flask build in `MDV_STATIC_DIR` (default: mdvtools/static, from
-`pnpm run build-flask-vite`); skipped when that isn't a hashed build.
+`pnpm run build:flask`); skipped when that isn't a hashed build.
 """
 
 import os

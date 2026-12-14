@@ -41,6 +41,8 @@ export type WorkspaceSnapshot = {
     lockedChartIds: ReadonlySet<string>;
     /** charts taken off the grid but still in the view, and the place each goes back to */
     hiddenCharts: ReadonlyMap<string, Rect>;
+    /** charts being built again on their data source's new store, or that could not be */
+    rebuilding: ReadonlyMap<string, "rebuilding" | "failed">;
     dirty: boolean;
 };
 
@@ -66,6 +68,7 @@ export class WorkspaceSession {
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
+            rebuilding: new Map(),
             dirty: false,
         };
     }
@@ -97,6 +100,7 @@ export class WorkspaceSession {
             selectedChartIds: [],
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
+            rebuilding: new Map(),
             dirty: false,
         };
         this.clearVacated();
@@ -114,6 +118,7 @@ export class WorkspaceSession {
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
+            rebuilding: new Map(),
             dirty: false,
         };
         this.clearVacated();
@@ -201,6 +206,8 @@ export class WorkspaceSession {
         if (tiling && tileIds(tiling.root).includes(chartId)) this.vacatedTilings.set(chartId, tiling);
         const hiddenCharts = new Map(this.state.hiddenCharts);
         hiddenCharts.delete(chartId);
+        const rebuilding = new Map(this.state.rebuilding);
+        rebuilding.delete(chartId);
         const charts = this.state.charts.filter(({ id }) => id !== chartId);
         const lockedChartIds = new Set([...this.state.lockedChartIds].filter((id) => id !== chartId));
         this.state = {
@@ -208,6 +215,7 @@ export class WorkspaceSession {
             charts,
             lockedChartIds,
             hiddenCharts,
+            rebuilding,
             tiling: this.tilingWithout(chartId),
             ...this.without(chartId, charts, rest, lockedChartIds),
         };
@@ -221,6 +229,33 @@ export class WorkspaceSession {
         const layout = toLayout(compact(toItems(this.state.layout), COLS, lockedChartIds));
         this.state = { ...this.state, lockedChartIds, layout, dirty: true };
         this.emit();
+    }
+
+    /** A data source's store was replaced: its charts show that they are being rebuilt. */
+    beginRebuild(dataSource: string) {
+        if (this.state.status !== "ready") return;
+        const rebuilding = new Map(this.state.rebuilding);
+        for (const { id } of this.state.charts) if (this.chartOn(id, dataSource)) rebuilding.set(id, "rebuilding");
+        this.state = { ...this.state, rebuilding };
+        this.emit();
+    }
+
+    /** A data source's charts were rebuilt: those in `chartIds` are back; any other on it failed. */
+    endRebuild(dataSource: string, chartIds: readonly string[]) {
+        if (this.state.status !== "ready") return;
+        const back = new Set(chartIds);
+        const rebuilding = new Map(this.state.rebuilding);
+        for (const { id } of this.state.charts) {
+            if (!this.chartOn(id, dataSource)) continue;
+            if (back.has(id)) rebuilding.delete(id);
+            else rebuilding.set(id, "failed");
+        }
+        this.state = { ...this.state, rebuilding };
+        this.emit();
+    }
+
+    private chartOn(chartId: string, dataSource: string): boolean {
+        return this.state.charts.some(({ id, dataSource: name }) => id === chartId && name === dataSource);
     }
 
     updateDataSources(dataSources: readonly DataSourceSummary[]) {

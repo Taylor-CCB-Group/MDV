@@ -9,7 +9,7 @@
  * A column's `datatype` is the legacy field. {@link LEGACY_DATATYPES} says what each legacy datatype
  * means in those terms, as h5 projects and the DataStore hold it. This is the one place that says
  * so: the Python package reads a copy generated from it (`python/mdvtools/column_types.json`, kept
- * in step by `src/tests/datastore/columnTypes.spec.ts`; update it with `pnpm vitest -u` on that file).
+ * in step by `src/tests/datastore/columnTypes.test.ts`; update it with `pnpm vitest -u` on that file).
  */
 import type { DataType } from "@/charts/charts";
 import { getMultitextCapacity } from "@/lib/multitext";

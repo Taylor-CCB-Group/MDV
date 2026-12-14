@@ -242,6 +242,38 @@ describe("the project's computed graph", () => {
         expect(invalid(nodes)).toMatch(/derived datasource "collagen_patches"/);
     });
 
+    it("refuse a read of a derived table without an edge to the node that makes its rows", () => {
+        const tags = {
+            id: "tags",
+            op: "tagPatches",
+            opVersion: 1,
+            inputs: {},
+            params: {},
+            output: {
+                kind: "datasource",
+                name: "collagen_patches",
+                key: "patch_id",
+                columns: [{ field: "tag", datatype: "text" }],
+            },
+        };
+        const reader = {
+            id: "use_tag",
+            op: "count",
+            opVersion: 1,
+            inputs: {
+                from: { kind: "node", node: "tags" },
+                tag: { kind: "column", datasource: "collagen_patches", field: "tag" },
+            },
+            params: {},
+            output: { kind: "columns", datasource: "cells", columns: [{ field: "tagged", datatype: "integer" }] },
+        };
+        expect(invalid([...workedExample, tags, reader])).toMatch(
+            /without a node input from "patches", which makes its rows/,
+        );
+        const viaBase = { ...reader, inputs: { ...reader.inputs, rows: { kind: "node", node: "patches" } } };
+        expect(invalid([...workedExample, tags, viaBase])).toBe("");
+    });
+
     it("refuse a computed column on a stored datasource named without an edge", () => {
         const distance = {
             id: "fibre_distance",

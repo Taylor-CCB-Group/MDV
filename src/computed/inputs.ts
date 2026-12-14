@@ -4,17 +4,31 @@ import type DataStore from "@/datastore/DataStore";
 import { type AnalysisFrame, withPhysicalUnit } from "@/spatial_stats/analysisFrame";
 import type { DomainSource } from "@/spatial_stats/domainSource";
 import { type DomainSourceEnv, resolveDomainSourceRef } from "@/spatial_stats/domainSourceRef";
-import type { ComputedNodeSpec, InputRef } from "./computedSpec";
-import { stableJSON } from "./digest";
+import type { ComputedNodeSpec, DerivedDataSource, InputRef } from "./computedSpec";
+import { digest, stableJSON } from "./digest";
+import type { RasterInput } from "./raster/spatialDataRaster";
 
 /** An input read for a run, with the key that stands for its content. */
 export type ResolvedInput =
     | { kind: "column"; key: string; column: LoadedDataColumn<DataType> }
     | { kind: "domain"; key: string; source: DomainSource }
     | { kind: "frame"; key: string; frame: AnalysisFrame }
+    /** Stored columns as plain values: a `columns` input. */
+    | { kind: "columns"; key: string; size: number; columns: ColumnValues[] }
+    /**
+     * A row selection: every row, or those passing a datasource's filter, by index (a stored
+     * datasource) or by key value (a derived one, whose rows are its writers' joined result).
+     */
+    | { kind: "rows"; key: string; all: true }
+    | { kind: "rows"; key: string; all: false; indices?: Uint32Array; keys?: ReadonlySet<string> }
+    /** One channel of a SpatialData image or labels element, as a tiled pyramid. */
+    | ({ kind: "raster"; key: string } & RasterInput)
     /** Another node's result; `port`, when the edge names one, is the output column it wants. */
     | { kind: "node"; key: string; node: string; port?: string; value: unknown };
 export type ResolvedInputs = Record<string, ResolvedInput>;
+
+/** A column's values: numbers, or text as strings. */
+export type ColumnValues = { field: string; values: ArrayLike<number> | readonly string[] };
 
 /**
  * An input bound to the current app state. Binding is synchronous and reads observable state (a
@@ -30,11 +44,24 @@ export type InputEnv = {
     loadColumn(dataStore: DataStore, field: string): Promise<LoadedDataColumn<DataType>>;
     resolveFrame(dataStore: DataStore, region?: string): Promise<AnalysisFrame>;
     /**
+     * A SpatialData raster, by region key and element. Synchronous for its key (the store's path,
+     * the element, channel and level: source stores are never written, ADR-0023); `load` opens it.
+     */
+    raster?(ref: RasterRef): { key: string; load(signal: AbortSignal): Promise<RasterInput> };
+    /**
+     * A derived datasource of the graph, by name. A `rows` input on one selects by its key; a
+     * `column` or `columns` input naming one is refused, since node-made columns are read
+     * through edges. Only a graph runtime has one.
+     */
+    derived?(name: string): DerivedDataSource | undefined;
+    /**
      * The evaluation of another node, for `node` inputs. Only a graph runtime has one: a node a
      * chart evaluates on its own has no edges.
      */
     node?(id: string): UpstreamNode | undefined;
 };
+
+export type RasterRef = Extract<InputRef, { kind: "raster" }>;
 
 /** What a `node` input reads of the node it names: observable, so binding re-runs when it settles. */
 export type UpstreamNode = {
@@ -64,21 +91,104 @@ export function frameKey(frame: AnalysisFrame) {
     return `frame:${stableJSON({ m: frame.toAnalysis, unit: frame.unit })}`;
 }
 
-export function bindInput(ref: InputRef, env: InputEnv): BoundInput {
+const decoder = new TextDecoder();
+
+/** A loaded column's values: its data, or for text its strings, one per row. */
+export function columnValues(c: LoadedDataColumn<DataType>): ArrayLike<number> | readonly string[] {
+    const { values, data } = c;
+    if (c.datatype === "unique") {
+        // fixed-width UTF-8, NUL-padded: `stringLength` bytes a row
+        const width = Number(c.stringLength);
+        const n = width > 0 ? Math.floor(data.length / width) : 0;
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        const out: string[] = new Array(n);
+        for (let i = 0; i < n; i++) {
+            out[i] = decoder.decode(bytes.subarray(i * width, (i + 1) * width)).replaceAll("\0", "");
+        }
+        return out;
+    }
+    if (!values || c.datatype === "multitext") return data;
+    const out: string[] = new Array(data.length);
+    for (let i = 0; i < data.length; i++) out[i] = String(values[data[i]] ?? "");
+    return out;
+}
+
+/**
+ * A row selection. `"filtered"` follows the datasource's filter, so a node reading it must say
+ * so (`live.filters: "follow"`); capturing a selection as a snapshot is not supported yet.
+ */
+function bindRows(ref: Extract<InputRef, { kind: "rows" }>, env: InputEnv, spec?: ComputedNodeSpec): BoundInput {
+    if (ref.rows === "all") {
+        const key = `rows:${stableJSON([ref.datasource, "all"])}`;
+        return { load: async () => ({ kind: "rows", key, all: true }) };
+    }
+    if (ref.rows !== "filtered") throw new Error("Computed inputs: gate rows are not supported yet");
+    if (spec?.live?.filters !== "follow") {
+        throw new Error(`Node "${spec?.id}" reads filtered rows: it must follow filters ("live.filters": "follow")`);
+    }
+    const derived = env.derived?.(ref.datasource);
+    let store: DataStore | undefined;
+    try {
+        store = env.dataStore(ref.datasource);
+    } catch {
+        store = undefined; // a derived datasource not registered yet: no filter on it
+    }
+    if (!store)
+        return { load: async () => ({ kind: "rows", key: `rows:${stableJSON([ref.datasource, "all"])}`, all: true }) };
+    void store.filterGeneration; // read while binding: a filter change re-binds
+    const pass: number[] = [];
+    for (let i = 0; i < store.size; i++) if (store.filterArray[i] === 0) pass.push(i);
+    if (pass.length === store.size) {
+        return { load: async () => ({ kind: "rows", key: `rows:${stableJSON([ref.datasource, "all"])}`, all: true }) };
+    }
+    if (derived) {
+        // by key, since the store's rows are an earlier join than the one the node may read
+        const column = store.columnIndex[derived.key];
+        if (!column) throw new Error(`Derived datasource "${ref.datasource}" has no key column "${derived.key}"`);
+        const keys = pass.map((i) => String(column.getValue(i)));
+        const key = `rows:${digest(stableJSON([ref.datasource, keys]))}`;
+        return { load: async () => ({ kind: "rows", key, all: false, keys: new Set(keys) }) };
+    }
+    const key = `rows:${stableJSON([ref.datasource, "filtered", store.filterGeneration, store.size])}`;
+    return { load: async () => ({ kind: "rows", key, all: false, indices: Uint32Array.from(pass) }) };
+}
+
+export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec): BoundInput {
     switch (ref.kind) {
-        case "column": {
-            const field = ref.field;
-            if (typeof field !== "string") throw new Error("Computed inputs: column queries are not supported yet");
+        case "column":
+        case "columns": {
+            const fields = ref.kind === "column" ? [ref.field] : ref.fields;
+            const names = fields.map((f) => {
+                if (typeof f !== "string") throw new Error("Computed inputs: column queries are not supported yet");
+                return f;
+            });
+            if (env.derived?.(ref.datasource)) {
+                throw new Error(
+                    `Computed inputs: "${ref.datasource}" is made by computed nodes; read its columns through a node edge, not by name (a node saved by an earlier MDV may need to be made again)`,
+                );
+            }
             const ds = env.dataStore(ref.datasource);
-            const version = ds.columnVersion(field);
+            const versions = names.map((f) => ds.columnVersion(f));
+            const keyOf = (i: number) => `column:${stableJSON([ds.name, names[i], versions[i]])}`;
+            if (ref.kind === "column") {
+                return {
+                    load: async () => ({ kind: "column", key: keyOf(0), column: await env.loadColumn(ds, names[0]) }),
+                };
+            }
             return {
-                load: async () => ({
-                    kind: "column",
-                    key: `column:${stableJSON([ds.name, field, version])}`,
-                    column: await env.loadColumn(ds, field),
-                }),
+                load: async () => {
+                    const loaded = await Promise.all(names.map((f) => env.loadColumn(ds, f)));
+                    return {
+                        kind: "columns",
+                        key: `columns:${stableJSON(names.map((_, i) => keyOf(i)))}`,
+                        size: ds.size,
+                        columns: loaded.map((c, i) => ({ field: names[i], values: columnValues(c) })),
+                    };
+                },
             };
         }
+        case "rows":
+            return bindRows(ref, env, spec);
         case "domain": {
             const source = resolveDomainSourceRef(ref.ref, env.domainEnv(env.dataStore(ref.datasource)));
             return { load: async () => ({ kind: "domain", key: `domain:${source.key}`, source }) };
@@ -93,6 +203,13 @@ export function bindInput(ref: InputRef, env: InputEnv): BoundInput {
                         um && resolved.unit !== "µm" ? withPhysicalUnit(resolved, um, "chart setting") : resolved;
                     return { kind: "frame", key: frameKey(frame), frame };
                 },
+            };
+        }
+        case "raster": {
+            if (!env.raster) throw new Error("Computed inputs: rasters are not available here");
+            const source = env.raster(ref);
+            return {
+                load: async (signal) => ({ kind: "raster", key: source.key, ...(await source.load(signal)) }),
             };
         }
         case "node": {
@@ -127,7 +244,7 @@ export function bindInput(ref: InputRef, env: InputEnv): BoundInput {
 
 /** Every non-node input of `spec`, bound. */
 export function bindInputs(spec: ComputedNodeSpec, env: InputEnv): [string, BoundInput][] {
-    return Object.entries(spec.inputs).map(([port, ref]) => [port, bindInput(ref, env)]);
+    return Object.entries(spec.inputs).map(([port, ref]) => [port, bindInput(ref, env, spec)]);
 }
 
 function wrongInput(inputs: ResolvedInputs, port: string, kind: ResolvedInput["kind"]) {
@@ -157,4 +274,22 @@ export function frameInput(inputs: ResolvedInputs, port: string) {
     const i = inputs[port];
     if (i?.kind !== "frame") throw wrongInput(inputs, port, "frame");
     return i.frame;
+}
+
+export function rasterInput(inputs: ResolvedInputs, port: string) {
+    const i = inputs[port];
+    if (i?.kind !== "raster") throw wrongInput(inputs, port, "raster");
+    return i;
+}
+
+export function columnsInput(inputs: ResolvedInputs, port: string) {
+    const i = inputs[port];
+    if (i?.kind !== "columns") throw wrongInput(inputs, port, "columns");
+    return i;
+}
+
+export function rowsInput(inputs: ResolvedInputs, port: string) {
+    const i = inputs[port];
+    if (i?.kind !== "rows") throw wrongInput(inputs, port, "rows");
+    return i;
 }

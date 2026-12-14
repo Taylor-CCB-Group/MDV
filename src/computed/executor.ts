@@ -1,7 +1,7 @@
 import { action, makeObservable, observable, reaction } from "mobx";
 import { type ComputedNodeSpec, type NodeKey, nodeKey } from "./computedSpec";
 import { type BoundInput, bindInputs, type InputEnv, type ResolvedInputs } from "./inputs";
-import { type ComputedOp, pickRuntime } from "./ops";
+import { type ComputedOp, pickRuntime, type RunProgress } from "./ops";
 
 export type NodeStatus = "idle" | "running" | "done" | "error";
 
@@ -34,6 +34,8 @@ export class ComputedNodeRun<P, R> {
     /** `result` may be for an older key than the current spec and inputs. */
     stale = false;
     error: string | undefined = undefined;
+    /** Progress of the run in flight, when its op reports any. */
+    progress: RunProgress | undefined = undefined;
 
     /** Only the latest evaluation sets state; earlier ones that are still awaiting drop theirs. */
     private generation = 0;
@@ -52,6 +54,7 @@ export class ComputedNodeRun<P, R> {
             key: observable.ref,
             stale: observable,
             error: observable,
+            progress: observable.ref,
             set: action,
         });
     }
@@ -82,13 +85,17 @@ export class ComputedNodeRun<P, R> {
         };
     }
 
-    private set(patch: Partial<Pick<ComputedNodeRun<P, R>, "status" | "result" | "key" | "stale" | "error">>) {
+    private set(
+        patch: Partial<Pick<ComputedNodeRun<P, R>, "status" | "result" | "key" | "stale" | "error" | "progress">>,
+    ) {
         Object.assign(this, patch);
     }
 
     private abortRun() {
-        this.running?.controller.abort();
+        if (!this.running) return;
+        this.running.controller.abort();
         this.running = undefined;
+        this.set({ progress: undefined });
     }
 
     /** The run for `key`: the one in flight if it is for this key, else a new one replacing it. */
@@ -97,14 +104,19 @@ export class ComputedNodeRun<P, R> {
         this.abortRun();
         const op = this.op;
         const controller = new AbortController();
-        const result = pickRuntime(op)({ signal: controller.signal }, inputs, params).then((r) => {
+        const progress = (done: number, total: number, phase?: string) => {
+            if (this.running?.controller === controller) this.set({ progress: { done, total, phase } });
+        };
+        const result = pickRuntime(op)({ signal: controller.signal, progress }, inputs, params).then((r) => {
             op.cache.set(key, r, op.sizeOf?.(r)); // a finished result is valid for its key, even if superseded
             return r;
         });
         const run = { key, controller, result };
         this.running = run;
         const settled = () => {
-            if (this.running === run) this.running = undefined;
+            if (this.running !== run) return;
+            this.running = undefined;
+            this.set({ progress: undefined });
         };
         result.then(settled, settled);
         return run;

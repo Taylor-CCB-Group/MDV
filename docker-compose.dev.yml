@@ -19,22 +19,26 @@ services:
       # Volume isolation strategy:
       # - Mount source code from host for development (hot reload)
       # - Exclude build artifacts, dependencies, and virtual environments from host
+      # - These are *named* volumes (anonymous ones were orphaned on every recreate/rebuild,
+      #   several GB each). They persist across rebuilds, so after changing dependencies
+      #   refresh the stale one, e.g. `docker compose -f docker-compose.dev.yml down` then
+      #   `docker volume rm <project>_dev-node-modules` (don't use `down -v`: it also drops dev-db).
       # - This prevents architecture conflicts and permission issues
       - .:/app
-      - /app/venv/                    # Legacy venv directory (if any)
-      - /app/python/.venv/            # uv virtual environment isolation
-      - /app/docsenv/
+      - dev-venv:/app/venv                    # Legacy venv directory (if any)
+      - dev-python-venv:/app/python/.venv            # uv virtual environment isolation
+      - dev-docsenv:/app/docsenv
       # subject to review - 'could not empty the output directory' errors etc...
       # - /app/docs/jsdocs/build/
       # - /app/docs/typedoc/
       # - /app/docs/maindocs/_build/
       # - /app/docs/maindocs/autoapi/
-      - /app/node_modules/
-      - /app/dist/
-      - /app/.claude/                 # Claude worktrees stay on host; empty volume in container
-      - /app/.pnpm-store/
-      - /app/.delta/
-      - /app/vite-dist/
+      - dev-node-modules:/app/node_modules
+      - dev-dist:/app/dist
+      - dev-claude:/app/.claude                 # Claude worktrees stay on host; empty volume in container
+      - dev-pnpm-store:/app/.pnpm-store
+      - dev-delta:/app/.delta
+      - dev-vite-dist:/app/vite-dist
       - ~/mdv:/app/mdv
       - dev-db:/app/dev-db             # SQLite database, one per compose project
       # - ~/mdv:/root/mdv # XXX: so that scripts referring to '~/mdv/...' work - may still be issues with db integration etc...
@@ -114,6 +118,15 @@ services:
       POSTGRES_DB: my_db_name              # Hardcoded database name
 
 volumes:
+  dev-venv:
+  dev-python-venv:
+  dev-docsenv:
+  dev-node-modules:
+  dev-dist:
+  dev-claude:
+  dev-pnpm-store:
+  dev-delta:
+  dev-vite-dist:
   dev-db:
   postgres-data:
   mdv-data:

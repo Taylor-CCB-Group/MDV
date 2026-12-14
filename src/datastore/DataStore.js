@@ -89,7 +89,7 @@ class DataStore {
          */
         this.filterGeneration = 0;
         /**
-         * Per-column data versions, bumped when a column's data changes or it is removed. Read
+         * Per-column data versions, bumped when a column's data changes or it is added or removed. Read
          * through {@link DataStore#columnVersion}, which also folds in row additions.
          * @type {Map<string, number>}
          */
@@ -276,9 +276,9 @@ class DataStore {
     }
 
     /**
-     * Version of a column's data: changes whenever its values do (`dataChanged`, removal, added
-     * rows), so it can stand in for the data in a content key. Loading a column's data for the
-     * first time does not change it. Observable.
+     * Version of a column's data: changes whenever its values do (`dataChanged`, the column being
+     * added or removed, added rows), so it can stand in for the data in a content key. Loading a
+     * column's data for the first time does not change it. Observable.
      * @param {string} field
      * @returns {number}
      */
@@ -615,6 +615,8 @@ class DataStore {
         }
         this.columns.push(c);
         this.columnIndex[c.field] = c;
+        // adding emits no event; this is how a reader keyed on the column sees it appear
+        runInAction(() => this._bumpColumn(c.field));
         if (data) {
             this.setColumnData(c.field, data);
         }

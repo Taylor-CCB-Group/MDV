@@ -30,14 +30,14 @@ import {
     syncOverlayFollowerVisibility,
 } from "@/react/spatialdata/render_stack_defaults";
 import { renderStackEntryDisplayName } from "@/react/spatialdata/render_stack_display";
-import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
+import { spatialDataNameForRegion, spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
 import {
     type SpatialDataSerializableViewState,
     toSerializableSpatialDataViewState,
 } from "@/react/spatialdata/spatialdata_config";
 import { resolveAssociatedElementTable } from "@/react/spatialdata/table_association";
-import BaseChart, { type ColumnChangeEvent, type MenuPip } from "../../charts/BaseChart";
+import BaseChart, { type ChartPanel, type ColumnChangeEvent, type MenuPip } from "../../charts/BaseChart";
 import type { FieldName } from "../../charts/charts";
 import {
     colorFieldsLegendSpec,
@@ -47,6 +47,7 @@ import {
     onColorFieldsDataChanged,
     setUpColorFields,
 } from "../colorFields";
+import { ChartProvider } from "../context";
 import { getDensitySettings } from "../contour_state";
 import { type CategoryFilter, type ScatterPlotConfig, scatterDefaults } from "../scatter_state";
 import { createVivStores, type VivContextType } from "./avivatorish/state";
@@ -62,6 +63,7 @@ import {
     toRegionViewState,
 } from "./regionGridUtils";
 import SpatialDataChartRoot from "./SpatialDataMDVReactComponent";
+import SpatialLayerDialogComponent from "./SpatialLayerDialogComponent";
 import SpatialLayerDialogReactWrapper from "./SpatialLayerDialogReactWrapper";
 import SpatialStatusPanel from "./SpatialStatusPanel";
 import { getRenderBackendSettings, getSharedScatterSettings } from "./sharedScatterSettings";
@@ -460,7 +462,22 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
         });
     }
 
+    panels(): ChartPanel[] {
+        return [
+            {
+                id: "layers",
+                label: "Layers",
+                render: () => (
+                    <ChartProvider chart={this}>
+                        <SpatialLayerDialogComponent />
+                    </ChartProvider>
+                ),
+            },
+        ];
+    }
+
     openLayerDialog() {
+        if (this.panelHost) return this.panelHost.open("layers");
         if (!this.layerDialog) {
             this.layerDialog = new SpatialLayerDialogReactWrapper(this);
             this.dialogs.push(this.layerDialog);
@@ -487,12 +504,20 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
      * it has not been read, when every layer is offered.
      */
     private layerGridSplit(): ((layer: FillColorLayer) => ColorGridSplit | null) | undefined {
-        const url = spatialDataUrlForRegion(this.dataStore.regions?.all_regions[this.config.region]);
+        const region = this.dataStore.regions?.all_regions[this.config.region];
+        const url = spatialDataUrlForRegion(region);
         const spatialData = url ? this.spatialDataReader.peek(url)?.state.spatialData : undefined;
         if (!spatialData) return undefined;
         const dataSources = window.mdv.chartManager.dataSources;
+        const spatialDataName = spatialDataNameForRegion(region);
         return ({ elementType, elementKey, fillColumn }) => {
-            const table = resolveAssociatedElementTable({ spatialData, elementType, elementKey, dataSources });
+            const table = resolveAssociatedElementTable({
+                spatialData,
+                elementType,
+                elementKey,
+                dataSources,
+                spatialDataName,
+            });
             if (table.status !== "resolved") return null;
             return colorGridSplitFor(fillColumn ? table.dataStore.columnIndex[fillColumn] : undefined);
         };

@@ -1,0 +1,106 @@
+# Playwright Architecture
+
+This document explains how the Playwright test system is structured and how the
+main fixtures work.
+
+## Test Areas
+
+- `e2e/catalog/`
+  - browser-only tests
+  - route mocks
+  - no real backend project lifecycle
+- `e2e/project/`
+  - real backend-backed tests
+  - use `e2e/utils/projectFixtures`
+  - create and clean up real temporary projects
+
+## Main Modules
+
+Runner layer:
+
+- `scripts/playwright/run-playwright-cli.mjs`
+- `scripts/playwright/playwright-catalog-runner.mjs`
+- `scripts/playwright/playwright-catalog-dev-runner.mjs`
+- `scripts/playwright/playwright-project-runner.mjs`
+- `scripts/playwright/playwright-all-runner.mjs`
+- `scripts/playwright/playwright-project-preflight.mjs`
+
+Optional browser exploration/debugging tool:
+
+- local `playwright-cli` via `pnpm exec playwright-cli`
+- `@playwright/cli` dev dependency for interactive exploration (`pnpm exec playwright-cli`)
+- useful for authoring and debugging
+- not part of the canonical suite execution contract
+
+Fixture layer:
+
+- `e2e/utils/projectFixtures/core.ts`
+- `e2e/utils/projectFixtures/syntheticAnndata.ts`
+- `e2e/utils/projectFixtures/syntheticSpatial.ts`
+- `e2e/utils/projectFixtures/importZip.ts`
+- `e2e/utils/projectFixtures/index.ts`
+
+UI helper layer:
+
+- `e2e/utils/helpers.ts`
+
+## Fixture Hierarchy
+
+Use `e2e/utils/projectFixtures`.
+
+- `syntheticAnndata`
+  - default backend-backed project fixture
+  - generates a synthetic AnnData-backed project under `~/mdv`
+  - triggers `/rescan_projects`
+  - opens the project and waits for readiness
+- `syntheticSpatial`
+  - spatial-specific backend-backed fixture
+  - use only when behavior really depends on spatial or image semantics
+- `importZip`
+  - import-workflow fixture only
+  - not the default for general project tests
+
+## Synthetic Project Lifecycle
+
+Default backend-backed project creation flow:
+
+1. generate project files under `~/mdv`
+2. trigger `/rescan_projects`
+3. locate the project in `/projects`
+4. open `/project/:id`
+5. wait until the project is ready
+
+Default cleanup flow:
+
+1. delete backend project row
+2. remove generated files/folders
+
+Retention override:
+
+```bash
+PLAYWRIGHT_KEEP_PROJECTS=1
+```
+
+## Execution Policy
+
+- default lifecycle: one synthetic project per test
+- supported optimization: explicit shared-project setup only for a small number
+of serial, read-mostly specs
+- destructive or mutation-heavy specs should stay per-test
+- backend-backed project runs stay Chromium-first and one-worker by default
+
+## Shared-Project Optimization
+
+The shared-project seam now exists in `syntheticAnndata.ts`.
+
+Use it only when all of these are true:
+
+- the spec is serial
+- the spec is read-mostly
+- each test still gets a fresh Playwright page
+- shared backend state does not invalidate the assertions
+
+Current shared-project example:
+
+- `e2e/project/charts/chart_creation.spec.ts`
+

@@ -92,17 +92,17 @@ Responsibilities:
 
 Prompt text lives in `templates.py`; **retrieval** additionally indexes a **local code corpus** of sample MDV scripts so embeddings can surface chart-construction patterns consistent with AnnData-style projects.
 
-- **Location:** `python/mdvtools/test_projects/RAG_examples/`
+- **Location:** `python/mdvtools/llm/rag_examples/`
   - `ANNDATA_examples/` — default indexed corpus (chart recipes for `.h5ad` / AnnData workflows).
   - `PBMC3K_examples/`, `TABULAR_examples/`, `TAURUS_examples/` — extra runnable demos; excluded from default ChatMDV indexing unless callers pass another `directory_path` into the crawler.
 
-- **Indexing:** `python/mdvtools/llm/local_files_utils.py` — `crawl_local_repo()` defaults to `python/mdvtools/test_projects/RAG_examples/ANNDATA_examples/`.
+- **Indexing:** `python/mdvtools/llm/local_files_utils.py` — `crawl_local_repo()` defaults to `python/mdvtools/llm/rag_examples/ANNDATA_examples/`.
 
 - **When loaded:** Importing `langchain_mdv.py` triggers crawling, chunking, and FAISS index construction on startup.
 
-- **Automation:** `python/mdvtools/test_projects/llm_automated_testing.py` uses the same default `crawl_local_repo()`. `llm_automated_testing_command_line.py` points at the same `ANNDATA_examples` folder but duplicates crawl logic with a different ignore list, so indexed files may not match orchestration exactly.
+- **Automation:** `python/mdvtools/llm/eval/llm_automated_testing.py` uses the same default `crawl_local_repo()`. `llm_automated_testing_command_line.py` points at the same `ANNDATA_examples` folder but duplicates crawl logic with a different ignore list, so indexed files may not match orchestration exactly.
 
-- **Operational impact:** Adding or changing scripts under `ANNDATA_examples/` alters retrieval behavior after process restart / re-embed. Sphinx API generation excludes `**/RAG_examples/**` (`docs/maindocs/conf.py`).
+- **Operational impact:** Adding or changing scripts under `ANNDATA_examples/` alters retrieval behavior after process restart / re-embed. Sphinx API generation excludes `**/rag_examples/**` (`docs/maindocs/conf.py`).
 
 ### 3. Datasource and Field Policy
 
@@ -226,8 +226,8 @@ Policy and regression tests should be concentrated in:
 - `python/mdvtools/tests/test_datasource_roles.py`
 - `python/mdvtools/tests/test_column_field_resolve.py`
 - `python/mdvtools/tests/test_code_execution.py`
-- `python/mdvtools/test_projects/chatmdv_csv_eval/run_prompt_csv.py` — pbmc3k CSV benchmark harness (10 prompts, subprocess row isolation)
-- `python/mdvtools/test_projects/llm_automated_testing.py` — end-to-end LLM harness using the same default RAG corpus as orchestration (`RAG_examples/ANNDATA_examples/`).
+- `python/mdvtools/llm/eval/chatmdv_csv_eval/run_prompt_csv.py` — pbmc3k CSV benchmark harness (10 prompts, subprocess row isolation)
+- `python/mdvtools/llm/eval/llm_automated_testing.py` — end-to-end LLM harness using the same default RAG corpus as orchestration (`rag_examples/ANNDATA_examples/`).
 
 Add new ChatMDV policy tests in these suites rather than unrelated runtime test areas.
 
@@ -323,21 +323,21 @@ export CHATMDV_CSV_EVAL_OUTPUT_DIR=/app/logs/chatmdv
 mkdir -p "$CHATMDV_CSV_EVAL_OUTPUT_DIR"
 
 # Smoke (one row)
-.venv/bin/python mdvtools/test_projects/chatmdv_csv_eval/run_prompt_csv.py \
-  --csv mdvtools/test_projects/chatmdv_csv_eval/prompts_pbmc3k.csv \
+.venv/bin/python mdvtools/llm/eval/chatmdv_csv_eval/run_prompt_csv.py \
+  --csv mdvtools/llm/eval/chatmdv_csv_eval/prompts_pbmc3k.csv \
   --model qwen3-coder:latest \
   --output-dir "$CHATMDV_CSV_EVAL_OUTPUT_DIR" \
   --limit 1
 
 # Full run (Ollama)
-.venv/bin/python mdvtools/test_projects/chatmdv_csv_eval/run_prompt_csv.py \
-  --csv mdvtools/test_projects/chatmdv_csv_eval/prompts_pbmc3k.csv \
+.venv/bin/python mdvtools/llm/eval/chatmdv_csv_eval/run_prompt_csv.py \
+  --csv mdvtools/llm/eval/chatmdv_csv_eval/prompts_pbmc3k.csv \
   --model qwen3-coder:latest \
   --output-dir "$CHATMDV_CSV_EVAL_OUTPUT_DIR"
 
 # Full run (OpenAI baseline)
-.venv/bin/python mdvtools/test_projects/chatmdv_csv_eval/run_prompt_csv.py \
-  --csv mdvtools/test_projects/chatmdv_csv_eval/prompts_pbmc3k.csv \
+.venv/bin/python mdvtools/llm/eval/chatmdv_csv_eval/run_prompt_csv.py \
+  --csv mdvtools/llm/eval/chatmdv_csv_eval/prompts_pbmc3k.csv \
   --model openai:chat:gpt-4.1 \
   --output-dir "$CHATMDV_CSV_EVAL_OUTPUT_DIR"
 ```

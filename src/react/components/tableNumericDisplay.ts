@@ -1,5 +1,5 @@
 import type { Column, Formatter, MenuCommandItem } from "slickgrid-react";
-import { z } from "zod/v4";
+import { z } from "zod";
 import { type TableNumericDisplay, TableNumericDisplaySchema } from "@/charts/schemas/ChartConfigSchema";
 import { isDateColumn } from "@/lib/dateFormat";
 import { escapeHtml } from "@/utilities/Utilities";

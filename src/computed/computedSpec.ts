@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { z } from "zod";
 import { DataTypeSchema, FieldSpecSchema } from "@/charts/schemas/ChartConfigSchema";
 import { digest, stableJSON } from "./digest";
 
@@ -23,11 +23,12 @@ const DomainSourceRefSchema = z.discriminatedUnion("kind", [
 /**
  * What a node reads. References only: a node never holds a copy of its inputs.
  *
- * A dependency on another node is always a `node` input; nothing else is an edge. `column` and
+ * A dependency on another node is always a `node` input; nothing else is an edge. A column that a
+ * node made is read through a `node` input to it, with `port` naming the column. `column` and
  * `columns` take stored columns and queries over them (`FieldSpecSchema`), not a
- * `ComputedColumnsRef`, which belongs to chart config only. A column that a node made may be
- * named here only by a node that already reaches its producer through `node` inputs: see
- * `parseComputedGraph`.
+ * `ComputedColumnsRef`, which belongs to chart config only; naming a derived datasource there is
+ * refused when inputs are bound. A `rows` input may name one only if the node already reaches its
+ * producers through `node` inputs: see `parseComputedGraph`.
  */
 export const InputRefSchema = z.discriminatedUnion("kind", [
     /** One column: a name, or a query that must resolve to exactly one column. */
@@ -196,18 +197,25 @@ function upstream(id: string, byId: Map<string, ComputedNodeSpec>, seen = new Se
 }
 
 /**
- * Names are addresses, not edges. A node may name a column that another node made, or read the
- * rows of a derived datasource, only if it already reaches the producer through `node` inputs.
- * Otherwise the dependency would be invisible to evaluation order and content keys.
+ * Names are addresses, not edges. A node may read the rows of a derived datasource, or name a
+ * column that another node made, only if it already reaches the producer through `node` inputs.
+ * Otherwise the dependency would be invisible to evaluation order and content keys. (Binding
+ * refuses `column` and `columns` reads of a derived datasource anyway; this keeps graphs saved
+ * before that loading, with only those nodes failing.)
  */
 function checkReads(nodes: readonly ComputedNodeSpec[]) {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const producer = new Map<string, string>(); // "datasource\0field" -> node id
     const writers = new Map<string, string[]>(); // derived datasource -> node ids
+    const keys = new Map<string, string>(); // derived datasource -> its key column
     for (const n of nodes) {
         const ds = outputDatasource(n);
         if (ds === undefined) continue;
-        if (outputTable(n)) writers.set(ds, [...(writers.get(ds) ?? []), n.id]);
+        const table = outputTable(n);
+        if (table) {
+            writers.set(ds, [...(writers.get(ds) ?? []), n.id]);
+            keys.set(ds, table.key);
+        }
         for (const c of outputColumns(n)) {
             const k = `${ds}\0${c.field}`;
             const other = producer.get(k);
@@ -230,6 +238,14 @@ function checkReads(nodes: readonly ComputedNodeSpec[]) {
             if (ref.kind !== "column" && ref.kind !== "columns" && ref.kind !== "rows") continue;
             const ds = ref.datasource;
             const ws = writers.get(ds);
+            // the node that makes the key column makes the rows: every read of the table needs them
+            const key = keys.get(ds);
+            const base = key === undefined ? undefined : producer.get(`${ds}\0${key}`);
+            if (base && !reach.has(base)) {
+                throw new Error(
+                    `Computed node "${n.id}" reads derived datasource "${ds}" (input "${port}") without a node input from "${base}", which makes its rows`,
+                );
+            }
             if (ws && !ws.some((w) => reach.has(w))) {
                 throw new Error(
                     `Computed node "${n.id}" reads derived datasource "${ds}" (input "${port}") without a node input from ${ws.map((w) => `"${w}"`).join(" or ")}`,

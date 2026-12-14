@@ -18,6 +18,8 @@ export default function AddChartButton({
             <button
                 type="button"
                 className="workspace-primary-button"
+                aria-label="Add chart"
+                title="Add chart"
                 disabled={disabled || !sources.length}
                 aria-haspopup={sources.length > 1 ? "menu" : undefined}
                 aria-expanded={sources.length > 1 ? !!anchor : undefined}
@@ -26,7 +28,7 @@ export default function AddChartButton({
                 }
             >
                 <PlusIcon size={15} aria-hidden />
-                Add chart
+                <span>Add chart</span>
             </button>
             <Menu open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(undefined)}>
                 {sources.map(({ name, label }) => (

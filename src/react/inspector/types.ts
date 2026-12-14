@@ -13,9 +13,14 @@ export type DataSourceSummary = {
 
 export type ColumnSummary = { field: string; name: string; datatype: string };
 
+/** Something a chart would otherwise show in a dialog of its own, shown below its settings. */
+export type ChartPanelView = { id: string; label: string; content: ReactNode };
+
 export interface InspectorRuntime {
     /** A chart's settings, to show in a panel. */
     settingsPanel(chartId: string): ReactNode;
+    /** The chart's other panels, such as its layers, to show below its settings. */
+    chartPanels(chartId: string): ChartPanelView[];
     columns(dataSource: string): ColumnSummary[];
     /** Removes the filters on one data source, or on them all. */
     resetFilters(dataSource?: string): void;

@@ -447,75 +447,78 @@ const ChannelController = ({ index }: { index: number }) => {
             >
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: only stops clicks/focus reaching the accordion summary */}
                 <div
-                    className="grid w-full min-w-0 grid-cols-[minmax(11rem,0.95fr)_minmax(0,1.15fr)] gap-2"
+                    // narrower than a dialog, such as in the workspace's inspector, the histogram goes below the channel
+                    className="@container w-full min-w-0"
                     onClick={stopAccordionToggle}
                     onFocus={stopAccordionToggle}
                 >
-                    <div className="flex min-h-[86px] min-w-0 flex-col justify-between rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1.5">
-                        <div className="flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-[0.14em] text-[hsl(var(--muted-foreground))]">
-                            <div className="flex items-center gap-2">
-                                <span
-                                    className="h-2.5 w-2.5 rounded-full border border-black/10"
-                                    style={{
-                                        backgroundColor: `rgb(${color[0]}, ${color[1]}, ${color[2]})`,
-                                    }}
-                                />
-                                <span>Channel</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <Checkbox
-                                    checked={channelVisible}
-                                    disabled={isChannelLoading[index]}
-                                    size="small"
-                                    sx={{ padding: "2px" }}
-                                    onClick={stopAccordionToggle}
-                                    onFocus={stopAccordionToggle}
-                                    onChange={() => {
-                                        if (spatial) {
-                                            const visible = spatial.channelsVisible.map((value, i) =>
-                                                i === index ? !channelVisible : value,
-                                            );
-                                            spatial.setChannels({ channelsVisible: visible });
-                                            return;
-                                        }
-                                        const channelsVisible = channelsStore.getState().channelsVisible;
-                                        const visible = [...channelsVisible];
-                                        visible[index] = !channelVisible;
-                                        channelsStore.setState({ channelsVisible: visible });
-                                    }}
-                                />
-                                {/* biome-ignore lint/a11y/noStaticElementInteractions: only stops clicks/focus reaching the accordion summary */}
-                                <div
-                                    className="h-7 min-w-9 overflow-hidden rounded border border-[hsl(var(--border))] bg-[hsl(var(--background))] shadow-xs"
-                                    onClick={stopAccordionToggle}
-                                    onFocus={stopAccordionToggle}
-                                >
-                                    <PopoverPicker
-                                        color={color}
-                                        onChange={(c) => {
-                                            if (spatial) {
-                                                const colors = spatial.colors.map((value, i) =>
-                                                    i === index ? c : value,
-                                                );
-                                                spatial.setChannels({ colors });
-                                                return;
-                                            }
-                                            const colors = channelsStore.getState().colors;
-                                            const newColors = [...colors];
-                                            newColors[index] = c;
-                                            channelsStore.setState({ colors: newColors });
+                    <div className="grid w-full min-w-0 grid-cols-1 gap-2 @sm:grid-cols-[minmax(11rem,0.95fr)_minmax(0,1.15fr)]">
+                        <div className="flex min-h-[86px] min-w-0 flex-col justify-between rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1.5">
+                            <div className="flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-[0.14em] text-[hsl(var(--muted-foreground))]">
+                                <div className="flex items-center gap-2">
+                                    <span
+                                        className="h-2.5 w-2.5 rounded-full border border-black/10"
+                                        style={{
+                                            backgroundColor: `rgb(${color[0]}, ${color[1]}, ${color[2]})`,
                                         }}
                                     />
+                                    <span>Channel</span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    <Checkbox
+                                        checked={channelVisible}
+                                        disabled={isChannelLoading[index]}
+                                        size="small"
+                                        sx={{ padding: "2px" }}
+                                        onClick={stopAccordionToggle}
+                                        onFocus={stopAccordionToggle}
+                                        onChange={() => {
+                                            if (spatial) {
+                                                const visible = spatial.channelsVisible.map((value, i) =>
+                                                    i === index ? !channelVisible : value,
+                                                );
+                                                spatial.setChannels({ channelsVisible: visible });
+                                                return;
+                                            }
+                                            const channelsVisible = channelsStore.getState().channelsVisible;
+                                            const visible = [...channelsVisible];
+                                            visible[index] = !channelVisible;
+                                            channelsStore.setState({ channelsVisible: visible });
+                                        }}
+                                    />
+                                    {/* biome-ignore lint/a11y/noStaticElementInteractions: only stops clicks/focus reaching the accordion summary */}
+                                    <div
+                                        className="h-7 min-w-9 overflow-hidden rounded border border-[hsl(var(--border))] bg-[hsl(var(--background))] shadow-xs"
+                                        onClick={stopAccordionToggle}
+                                        onFocus={stopAccordionToggle}
+                                    >
+                                        <PopoverPicker
+                                            color={color}
+                                            onChange={(c) => {
+                                                if (spatial) {
+                                                    const colors = spatial.colors.map((value, i) =>
+                                                        i === index ? c : value,
+                                                    );
+                                                    spatial.setChannels({ colors });
+                                                    return;
+                                                }
+                                                const colors = channelsStore.getState().colors;
+                                                const newColors = [...colors];
+                                                newColors[index] = c;
+                                                channelsStore.setState({ colors: newColors });
+                                            }}
+                                        />
+                                    </div>
                                 </div>
                             </div>
+                            {/* biome-ignore lint/a11y/noStaticElementInteractions: only stops clicks/focus reaching the accordion summary */}
+                            <div onClick={stopAccordionToggle} onFocus={stopAccordionToggle}>
+                                <ChannelChooser index={index} />
+                            </div>
                         </div>
-                        {/* biome-ignore lint/a11y/noStaticElementInteractions: only stops clicks/focus reaching the accordion summary */}
-                        <div onClick={stopAccordionToggle} onFocus={stopAccordionToggle}>
-                            <ChannelChooser index={index} />
+                        <div className="min-w-0 self-stretch">
+                            <ChannelHistogram index={index} />
                         </div>
-                    </div>
-                    <div className="min-w-0 self-stretch">
-                        <ChannelHistogram index={index} />
                     </div>
                 </div>
                 <IconButton

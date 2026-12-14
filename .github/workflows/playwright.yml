@@ -60,7 +60,7 @@ jobs:
           done
 
       - name: Run Playwright tests
-        run: docker compose -f docker-compose.dev.yml -f docker-compose.ci.yml exec -T playwright_test sh -c "cd /app && TEST_BASE_URL=http://mdv_app:5055 pnpm run playwright-test"
+        run: docker compose -f docker-compose.dev.yml -f docker-compose.ci.yml exec -T playwright_test sh -c "cd /app && TEST_BASE_URL=http://mdv_app:5055 pnpm run playwright:test"
 
       - name: Upload test results
         if: always()

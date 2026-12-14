@@ -7,18 +7,18 @@
 
 ## Since this was written
 
-The workspace (#719, behind the Workspace preview setting; [PLAN.md](../workspace/PLAN.md),
+The workspace (#719, behind the Workspace preview setting; [plan.md](../workspace/plan.md),
 ADR 0026/0027) and derived datasources (#736) have overtaken most of this doc:
 
 | Idea | Where it stands |
 |---|---|
 | **B1** datasource picker | Done in the workspace, outside the dialog: you pick the datasource, then Add chart opens. Limited to datasources with a legacy pane for now. |
 | **B2** shared layout | Done: the workspace is one canvas for all datasources. |
-| **A** a new view kind | ADR 0026 deferred the `kind` discriminator so existing views could be tried in the workspace, which converts pane views and still runs on `_init`. Workspace views not going through `_init` (this doc's "cheaper path") is now an open option in [DATASOURCE-MODEL.md](../workspace/DATASOURCE-MODEL.md) change 3. |
+| **A** a new view kind | ADR 0026 deferred the `kind` discriminator so existing views could be tried in the workspace, which converts pane views and still runs on `_init`. Workspace views not going through `_init` (this doc's "cheaper path") is now an open option in [datasource-model.md](../workspace/datasource-model.md) change 3. |
 | **C** runtime ChartManager swap | Reframed as per-table replacement. #736's `replaceDataStore` is a first version; the swap remains the fallback. |
-| Radical vision | Derived datasources are its first real case; DATASOURCE-MODEL.md gives each datasource an origin (stored, spatial, derived). |
+| Radical vision | Derived datasources are its first real case; datasource-model.md gives each datasource an origin (stored, spatial, derived). |
 
-The reader audit under (A) still applies, and DATASOURCE-MODEL.md builds on it. "A chart config
+The reader audit under (A) still applies, and datasource-model.md builds on it. "A chart config
 never names its datasource" holds for `views.json` only; the workspace's view format binds each
 chart to its data.
 

@@ -124,7 +124,7 @@ function linkedSpatialdataRoots(): string[] {
 }
 
 /**
- * `worker_format` comes from the shell (see the `build-flask-vite-jbrowse` script).
+ * `worker_format` comes from the shell (see the `build:flask-jbrowse` script).
  * A typo used to be cast straight through, so Vite emitted workers in whatever it
  * made of the value and the failure surfaced far from the cause.
  */

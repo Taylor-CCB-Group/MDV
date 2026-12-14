@@ -656,3 +656,146 @@ def test_operation_survives_resident_memory_failure_and_uses_real_meter_provider
         for m in sm.metrics
     }
     assert "mdv.operation.duration" in metric_names
+
+
+def test_operation_histograms_emit_documented_names_units_and_labels(monkeypatch):
+    import os
+
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    from opentelemetry.sdk.trace import TracerProvider
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://alloy:4318")
+    tracer_provider = TracerProvider()
+    metric_reader = InMemoryMetricReader()
+    meter_provider = MeterProvider(metric_readers=[metric_reader])
+
+    class GrowingProcess:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def memory_info(self):
+            self.calls += 1
+            return SimpleNamespace(rss=100 * 1024 * 1024 + self.calls * 1024 * 1024)
+
+    monkeypatch.setattr(telemetry, "otel_trace", SimpleNamespace(get_tracer=tracer_provider.get_tracer))
+    monkeypatch.setattr(telemetry, "otel_metrics", SimpleNamespace(get_meter=meter_provider.get_meter))
+    monkeypatch.setattr(telemetry, "_process", (os.getpid(), GrowingProcess()))
+    telemetry._operation_histograms.cache_clear()
+    try:
+        with telemetry.operation("mdv.contract_check"):
+            pass
+    finally:
+        telemetry._operation_histograms.cache_clear()
+
+    metrics_data = metric_reader.get_metrics_data()
+    assert metrics_data is not None
+    by_name = {
+        m.name: m
+        for rm in metrics_data.resource_metrics
+        for sm in rm.scope_metrics
+        for m in sm.metrics
+    }
+    assert set(by_name) >= {"mdv.operation.duration", "mdv.operation.memory_growth"}
+    assert by_name["mdv.operation.duration"].unit == "s"
+    assert by_name["mdv.operation.memory_growth"].unit == "By"
+    for name in ("mdv.operation.duration", "mdv.operation.memory_growth"):
+        data_points = getattr(by_name[name].data, "data_points")
+        attrs = dict(data_points[0].attributes or {})
+        assert attrs == {"mdv.operation": "mdv.contract_check", "outcome": "ok"}
+
+
+def test_event_loop_blocked_counter_and_log_message_contract(monkeypatch, caplog):
+    pytest.importorskip("opentelemetry.sdk")
+    gevent = pytest.importorskip("gevent")
+    greenlet = pytest.importorskip("greenlet")
+    from gevent import monkey
+    from gevent.events import EventLoopBlocked
+    from opentelemetry import metrics as otel_metrics_api
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    from opentelemetry.sdk.trace import TracerProvider
+    from zope.event import subscribers
+
+    scheduled = []
+    hub = gevent.get_hub()
+    current = greenlet.getcurrent()
+    metric_reader = InMemoryMetricReader()
+    meter_provider = MeterProvider(metric_readers=[metric_reader])
+    prev_print_reports = gevent.config.print_blocking_reports
+    prev_monitor_thread = gevent.config.monitor_thread
+    prev_subscribers_len = len(subscribers)
+
+    monkeypatch.setattr(otel_metrics_api, "get_meter", meter_provider.get_meter)
+    monkeypatch.setattr(monkey, "is_module_patched", lambda name: name == "socket")
+    monkeypatch.setattr(hub, "start_periodic_monitoring_thread", lambda: object())
+    monkeypatch.setattr(
+        hub,
+        "loop",
+        SimpleNamespace(run_callback_threadsafe=lambda fn, *args: scheduled.append((fn, args))),
+    )
+    try:
+        assert telemetry._watch_event_loop(TracerProvider()) is True
+        subscribers[-1](EventLoopBlocked(current, 0.25, ["Blocked Stack", "Info:"], hub=hub))
+    finally:
+        del subscribers[prev_subscribers_len:]
+        gevent.config.print_blocking_reports = prev_print_reports
+        gevent.config.monitor_thread = prev_monitor_thread
+
+    _, (report_fn, *report_args) = scheduled[0]
+    with caplog.at_level(logging.WARNING, logger=telemetry.logger.name):
+        report_fn(*report_args)
+
+    assert any("Event loop blocked" in r.getMessage() for r in caplog.records)
+    metrics_data = metric_reader.get_metrics_data()
+    assert metrics_data is not None
+    by_name = {
+        m.name: m
+        for rm in metrics_data.resource_metrics
+        for sm in rm.scope_metrics
+        for m in sm.metrics
+    }
+    assert "mdv.event_loop.blocked_time" in by_name
+    assert by_name["mdv.event_loop.blocked_time"].unit == "s"
+
+
+def test_telemetry_dashboard_names_match_docs_telemetry_md():
+    """Guard Grafana dashboard contract names in docs/telemetry.md against silent drift."""
+    import inspect
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    doc_path = repo_root / "docs" / "telemetry.md"
+    assert doc_path.is_file(), f"Missing {doc_path}"
+    doc = doc_path.read_text(encoding="utf-8")
+    section_marker = "## Names the dashboards read"
+    assert section_marker in doc
+    names_section = doc.split(section_marker, 1)[1]
+
+    # Process metrics pinned in telemetry._PROCESS_METRICS
+    for process_metric in (
+        "process.cpu.time",
+        "process.memory.usage",
+        "process.open_file_descriptor.count",
+    ):
+        assert process_metric in telemetry._PROCESS_METRICS
+        assert f"`{process_metric}`" in names_section
+
+    # Server metrics, labels, HTTP semconv opt-in, and log strings
+    telemetry_src = inspect.getsource(telemetry)
+    for token in (
+        "mdv.operation.duration",
+        "mdv.operation.memory_growth",
+        "mdv.operation",
+        "outcome",
+        "mdv.event_loop.blocked_time",
+        "OTEL_SEMCONV_STABILITY_OPT_IN",
+        "Event loop blocked",
+    ):
+        assert token in telemetry_src, f"Expected {token!r} in telemetry.py"
+        assert token in names_section, f"Expected {token!r} in docs/telemetry.md § Names the dashboards read"
+
+    # Log trace_id suffix contract
+    assert "trace_id=" in names_section
+

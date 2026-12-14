@@ -1,4 +1,4 @@
-import type { z } from "zod/v4";
+import type { z } from "zod";
 import type { BaseConfig } from "@/charts/BaseChart";
 import type { ImageTableSettingsSchema } from "@/charts/schemas/ChartConfigSchema";
 import type { FieldSpec } from "@/lib/columnTypeHelpers";

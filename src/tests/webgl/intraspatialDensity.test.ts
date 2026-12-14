@@ -13,6 +13,7 @@ function props(extra: Partial<Props>): Props {
         data: indices,
         x,
         y,
+        positionsVersion: "0:0",
         fillOpacity: 0.5,
         contourOpacity: 0.5,
         contourFill: 10000,
@@ -53,5 +54,14 @@ describe("contourToDensityProps weights", () => {
         const narrowed = contourToDensityProps(fieldProps(a, 0, 2)).weights;
         expect(narrowed).not.toBe(wa);
         expect(Array.from(narrowed ?? [])).toEqual([0, 0, 1, 2]);
+    });
+});
+
+describe("contourToDensityProps positions", () => {
+    test("x and y edited in place re-lease the positions, through their columns' version", () => {
+        const before = contourToDensityProps(props({}));
+        const after = contourToDensityProps(props({ positionsVersion: "1:1" }));
+        expect(after.x).toBe(before.x);
+        expect(before.updateTriggers?.positions).not.toEqual(after.updateTriggers?.positions);
     });
 });

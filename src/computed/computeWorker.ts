@@ -16,5 +16,7 @@ function run(req: WorkerRequest) {
             return workerOps.crossPcf(req.payload);
         case "patchGrid":
             return workerOps.patchGrid(req.payload);
+        case "anchorScreen":
+            return workerOps.anchorScreen(req.payload);
     }
 }
