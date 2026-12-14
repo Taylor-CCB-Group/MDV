@@ -158,6 +158,41 @@ export function stateText(state: NodeState): string {
     }
 }
 
+/**
+ * The states a node passes through while it computes. Their text changes with each pass and
+ * tile, so it is drawn in a box of fixed height that the sections below never move for.
+ */
+const steadyStates: ReadonlySet<NodeState["kind"]> = new Set(["waiting", "running", "done"]);
+
+/** Steady while it computes: one sample's run, or a node run per sample none of whose samples failed. */
+function isSteady(state: NodeState): boolean {
+    if (state.kind === "perSample") return state.samples.length > 0 && samplesSummary(state.samples).tone !== "error";
+    return steadyStates.has(state.kind);
+}
+
+/** A status line; `steady`, in a box of fixed height (the full text on hover), else as long as it needs. */
+function StatusLine({ tone, steady, text }: { tone: string; steady: boolean; text: string }) {
+    return (
+        <div className={`gv-status gv-${tone}${steady ? " gv-status-steady" : ""}`} title={steady ? text : undefined}>
+            {text}
+        </div>
+    );
+}
+
+/** One sample's state in the inspector's list: one line while it computes, so the list doesn't move. */
+function SampleStatus({ state }: { state: SampleState }) {
+    const text = stateText(state);
+    const steady = steadyStates.has(state.kind);
+    return (
+        <span
+            className={`gv-status gv-${stateBadge(state).tone}${steady ? " gv-status-line" : ""}`}
+            title={steady ? text : undefined}
+        >
+            {text}
+        </span>
+    );
+}
+
 const json = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
 /** Draws one param's value. V4 replaces these, kind by kind, with editors. */
@@ -341,13 +376,13 @@ function NodeInspector({
                     {spec.partition.only && `: ${partitionText(spec.partition)}`}
                 </div>
             )}
-            <div className={`gv-status gv-${badge.tone}`}>{stateText(node.state)}</div>
+            <StatusLine tone={badge.tone} steady={isSteady(node.state)} text={stateText(node.state)} />
             {node.state.kind === "perSample" && node.state.samples.length > 0 && (
                 <ul className="gv-links" aria-label="Samples">
                     {node.state.samples.map(({ sample, state }) => (
-                        <li key={sample}>
-                            <span className="gv-mono">{sample}</span>{" "}
-                            <span className={`gv-status gv-${stateBadge(state).tone}`}>{stateText(state)}</span>
+                        <li key={sample} className="gv-sample">
+                            <span className="gv-mono">{sample}</span>
+                            <SampleStatus state={state} />
                         </li>
                     ))}
                 </ul>
@@ -433,7 +468,7 @@ function TableInspector({
             <div className="gv-muted">
                 Derived table · key <span className="gv-mono">{table.keyColumn}</span>
             </div>
-            <div className={`gv-status gv-${tone}`}>{tableStatus(table)}</div>
+            <StatusLine tone={tone} steady={table.binding?.status !== "error"} text={tableStatus(table)} />
             <details open className="gv-section">
                 <summary>Columns</summary>
                 <ul className="gv-links">

@@ -94,6 +94,27 @@
 
 .gv-status {
     font-size: 12px;
+    /* counts that tick don't change the text's width */
+    font-variant-numeric: tabular-nums;
+}
+/* a status that changes as a node computes: two lines, always, so nothing below it moves */
+.gv-status-steady {
+    line-height: 1.4;
+    height: 2.8em;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+/* on a card, or a sample's state in the inspector, one line: a card that grows moves its edges */
+.gv-status-line,
+.gv-card .gv-status {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: bottom;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .gv-done {
     color: #15803d;
@@ -361,6 +382,15 @@
 .gv-inspector .gv-section {
     border-top: 1px solid var(--gv-line);
     padding-top: 4px;
+}
+/* a sample and its state on one row: the state takes what's left and is cut short, never wrapped */
+.gv-sample {
+    display: flex;
+    gap: 0.5em;
+    min-width: 0;
+}
+.gv-sample > .gv-status {
+    min-width: 0;
 }
 .gv-links {
     list-style: none;
