@@ -1,0 +1,346 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { initSync } from "@earthmover/icechunk/web/init";
+import { beforeAll, describe, expect, test } from "vitest";
+import { z } from "zod";
+import { AnalysisStore } from "@/computed/analysisStore";
+import type { ComputedGraph, ComputedNodeSpec, InputRef } from "@/computed/computedSpec";
+import { registerOps } from "@/computed/opRegistry";
+import { defineOp } from "@/computed/ops";
+import { openRepositoryDocuments } from "@/repository/repositoryDocuments";
+import { type FakeProxy, fakeProxy } from "../repository/fakeProxy";
+
+const BASE = "/project/p/repository";
+
+beforeAll(() => {
+    const require = createRequire(import.meta.url);
+    initSync({ module: readFileSync(require.resolve("@earthmover/icechunk/web/icechunk_js_bg.wasm")) });
+    registerOps(
+        defineOp<{ n: number }, number>({
+            id: "storeTest",
+            version: 1,
+            params: z.object({ n: z.number() }),
+            run: { main: async (_ctx, _inputs, p) => p.n },
+        }),
+    );
+});
+
+/** A node that makes derived table `table` (or a value), reading `from` through a `node` edge. */
+function node(id: string, opts: { from?: string; table?: string; n?: unknown } = {}): ComputedNodeSpec {
+    const inputs: Record<string, InputRef> = opts.from ? { in: { kind: "node", node: opts.from } } : {};
+    return {
+        id,
+        op: "storeTest",
+        opVersion: 1,
+        inputs,
+        params: { n: opts.n ?? 1 },
+        output: opts.table
+            ? { kind: "datasource", name: opts.table, key: "k", columns: [{ field: "k", datatype: "integer" }] }
+            : { kind: "value", type: "number" },
+    };
+}
+
+const graph = (...nodes: ComputedNodeSpec[]): ComputedGraph => ({ schemaVersion: 1, nodes });
+const nodeIds = (g: ComputedGraph) => g.nodes.map((n) => n.id).sort();
+
+/** One project's repository behind a fake proxy; each `open` is another person's browser. */
+function project(options: { legacyFile?: boolean } = {}) {
+    const proxy = fakeProxy(BASE);
+    let ids = 0;
+    const open = () =>
+        new AnalysisStore(
+            { open: (create) => openRepositoryDocuments(BASE, { fetch: proxy.fetch, create }) },
+            { legacyGraphExists: async () => options.legacyFile ?? false, newId: () => `a${++ids}` },
+        );
+    return { proxy, open };
+}
+
+/** Commit analyses' bodies directly, as another (or an older, or a newer) MDV might have. */
+async function writeRaw(proxy: FakeProxy, docs: Record<string, unknown>) {
+    const repo = await openRepositoryDocuments(BASE, { fetch: proxy.fetch, create: true });
+    if (!repo) throw new Error("no repository");
+    const existing = new Map((await repo.read("analysis")).documents.map((d) => [d.id, d.body]));
+    const result = await repo.commit(
+        Object.entries(docs).map(([id, body]) => ({
+            kind: "analysis" as const,
+            id,
+            expected: existing.get(id) ?? null,
+            summary: { schemaVersion: 1, nodes: [], tables: [], created: "2026-01-01" },
+            body: typeof body === "string" ? body : JSON.stringify(body),
+        })),
+        "raw",
+    );
+    expect(result.ok).toBe(true);
+}
+
+/** Keys of what a save wrote, minus Icechunk's own objects. */
+const committed = (proxy: FakeProxy) => proxy.keys().filter((k) => k === "repo" || k.startsWith("snapshots/")).length;
+
+describe("loading analyses", () => {
+    test("a project with no repository has no analyses", async () => {
+        const { open, proxy } = project();
+        const loaded = await open().load();
+        expect(loaded.graph.nodes).toEqual([]);
+        expect(loaded.analyses).toEqual([]);
+        expect(loaded.legacyNotice).toBe(false);
+        expect(proxy.keys()).toEqual([]);
+    });
+
+    test("saved analyses load in another browser", async () => {
+        const { open } = project();
+        const mine = open();
+        await mine.load();
+        const saved = await mine.save(
+            graph(node("grid", { table: "patches" }), node("stats", { from: "grid" }), node("other")),
+        );
+        expect(saved).toEqual({ ok: true, committed: true });
+
+        const loaded = await open().load();
+        expect(nodeIds(loaded.graph)).toEqual(["grid", "other", "stats"]);
+        expect(loaded.analyses.map((a) => [a.id, a.state, a.nodes])).toEqual([
+            ["a1", "valid", ["grid", "stats"]],
+            ["a2", "valid", ["other"]],
+        ]);
+    });
+});
+
+describe("validating analyses one by one", () => {
+    test("an invalid analysis is blanked on its own, with its reason", async () => {
+        const { open, proxy } = project();
+        await writeRaw(proxy, {
+            a1: graph(node("good")),
+            a2: graph(node("bad", { n: "not a number" })),
+            a3: graph(node("orphan", { from: "missing" })),
+        });
+        const loaded = await open().load();
+        expect(nodeIds(loaded.graph)).toEqual(["good"]);
+        expect(loaded.analyses.map((a) => [a.id, a.state])).toEqual([
+            ["a1", "valid"],
+            ["a2", "invalid"],
+            ["a3", "invalid"],
+        ]);
+        const reasons = loaded.analyses.map((a) => (a.state === "invalid" ? a.reason : ""));
+        expect(reasons[1]).toMatch(/"bad" has invalid settings/);
+        expect(reasons[2]).toMatch(/"orphan" reads missing/);
+    });
+
+    test("an analysis saved by a newer MDV is left alone, and saving never touches it", async () => {
+        const { open, proxy } = project();
+        const future = JSON.stringify({ schemaVersion: 99, nodes: [{ id: "future" }] });
+        await writeRaw(proxy, { a1: future });
+        const mine = open();
+        const loaded = await mine.load();
+        expect(loaded.graph.nodes).toEqual([]);
+        expect(loaded.analyses).toEqual([{ id: "a1", nodes: ["future"], state: "newer", schemaVersion: 99 }]);
+
+        expect((await mine.save(graph(node("mine")))).ok).toBe(true);
+        const again = await open().load();
+        expect(again.analyses.map((a) => [a.id, a.state])).toEqual([
+            ["a1", "newer"],
+            ["a2", "valid"],
+        ]);
+    });
+
+    test("an analysis that reuses a node id or table of an earlier one is invalid", async () => {
+        const { open, proxy } = project();
+        await writeRaw(proxy, {
+            a1: graph(node("grid", { table: "patches" })),
+            a2: graph(node("grid")),
+            a3: graph(node("other", { table: "patches" })),
+        });
+        const loaded = await open().load();
+        expect(loaded.analyses.map((a) => [a.id, a.state])).toEqual([
+            ["a1", "valid"],
+            ["a2", "invalid"],
+            ["a3", "invalid"],
+        ]);
+    });
+});
+
+describe("the notice for projects saved before analyses", () => {
+    test("shown when computed_graph.json exists and the repository has no analyses", async () => {
+        expect((await project({ legacyFile: true }).open().load()).legacyNotice).toBe(true);
+    });
+
+    test("not shown once the repository has analyses, or when there is no old file", async () => {
+        const old = project({ legacyFile: true });
+        await writeRaw(old.proxy, { a1: graph(node("a")) });
+        expect((await old.open().load()).legacyNotice).toBe(false);
+        expect((await project().open().load()).legacyNotice).toBe(false);
+    });
+});
+
+describe("saving analyses", () => {
+    test("there is something to save only when the graph differs from what's stored", async () => {
+        const { open } = project();
+        const mine = open();
+        await mine.load();
+        expect(mine.hasChanges(graph())).toBe(false);
+        expect(mine.hasChanges(graph(node("a")))).toBe(true);
+        await mine.save(graph(node("a")));
+        expect(mine.hasChanges(graph(node("a")))).toBe(false);
+        expect(mine.hasChanges(graph(node("a", { n: 2 })))).toBe(true);
+        expect(mine.hasChanges(graph())).toBe(true);
+    });
+
+    test("a save with nothing changed makes no commit", async () => {
+        const { open, proxy } = project();
+        const mine = open();
+        await mine.load();
+        expect(await mine.save(graph())).toEqual({ ok: true, committed: false });
+        expect(proxy.keys()).toEqual([]);
+
+        await mine.save(graph(node("a")));
+        const before = committed(proxy);
+        expect(await mine.save(graph(node("a")))).toEqual({ ok: true, committed: false });
+        expect(committed(proxy)).toBe(before);
+    });
+});
+
+describe("one browser saving twice at once", () => {
+    test("both saves succeed, and only one commits", async () => {
+        const { open, proxy } = project();
+        const mine = open();
+        await mine.load();
+        const g = graph(node("a"));
+        const results = await Promise.all([mine.save(g), mine.save(g)]);
+        expect(results).toEqual([
+            { ok: true, committed: true },
+            { ok: true, committed: false },
+        ]);
+        expect(nodeIds((await open().load()).graph)).toEqual(["a"]);
+        expect(committed(proxy)).toBeGreaterThan(0);
+    });
+});
+
+describe("two people saving one project", () => {
+    async function twoBrowsers() {
+        const p = project();
+        const first = p.open();
+        await first.load();
+        await first.save(graph(node("grid", { table: "patches" }), node("other")));
+        const mine = p.open();
+        const theirs = p.open();
+        await mine.load();
+        await theirs.load();
+        return { ...p, mine, theirs };
+    }
+
+    test("changes to different analyses both land", async () => {
+        const { open, mine, theirs } = await twoBrowsers();
+        expect(await theirs.save(graph(node("grid", { table: "patches" }), node("other", { n: 2 })))).toEqual({
+            ok: true,
+            committed: true,
+        });
+        expect(
+            await mine.save(graph(node("grid", { table: "patches" }), node("stats", { from: "grid" }), node("other"))),
+        ).toEqual({
+            ok: true,
+            committed: true,
+        });
+        const loaded = await open().load();
+        expect(nodeIds(loaded.graph)).toEqual(["grid", "other", "stats"]);
+        expect(loaded.graph.nodes.find((n) => n.id === "other")?.params).toEqual({ n: 2 });
+    });
+
+    test("saving different analyses at the same moment: both land", async () => {
+        const { open, mine, theirs } = await twoBrowsers();
+        const results = await Promise.all([
+            theirs.save(graph(node("grid", { table: "patches" }), node("other", { n: 2 }), node("theirs"))),
+            mine.save(graph(node("grid", { table: "patches", n: 5 }), node("other"), node("mine"))),
+        ]);
+        expect(results).toEqual([
+            { ok: true, committed: true },
+            { ok: true, committed: true },
+        ]);
+        expect(nodeIds((await open().load()).graph)).toEqual(["grid", "mine", "other", "theirs"]);
+    });
+
+    test("changes to the same analysis: the second save is a conflict, and reloading takes theirs", async () => {
+        const { open, mine, theirs } = await twoBrowsers();
+        await theirs.save(graph(node("grid", { table: "patches", n: 2 }), node("other")));
+        const result = await mine.save(graph(node("grid", { table: "patches", n: 3 }), node("other")));
+        expect(result).toMatchObject({ ok: false, kind: "conflict", documents: ["a1"] });
+
+        const reloaded = await mine.reload(["a1"]);
+        expect(reloaded.remove).toEqual(["grid"]);
+        expect(reloaded.add.map((n) => [n.id, n.params])).toEqual([["grid", { n: 2 }]]);
+        expect(await mine.save(graph(node("grid", { table: "patches", n: 4 }), node("other")))).toEqual({
+            ok: true,
+            committed: true,
+        });
+        expect((await open().load()).graph.nodes.find((n) => n.id === "grid")?.params).toEqual({ n: 4 });
+    });
+
+    test("a new node id that someone else has just saved is a conflict, not a duplicate", async () => {
+        const { open, mine, theirs } = await twoBrowsers();
+        expect((await theirs.save(graph(node("grid", { table: "patches" }), node("other"), node("dup")))).ok).toBe(
+            true,
+        );
+        const result = await mine.save(graph(node("grid", { table: "patches" }), node("other"), node("dup")));
+        expect(result).toMatchObject({ ok: false, kind: "conflict" });
+        if (!result.ok && result.kind === "conflict") expect(result.reason).toMatch(/node "dup"/);
+        expect((await open().load()).analyses.every((a) => a.state === "valid")).toBe(true);
+    });
+});
+
+describe("saves that can't land", () => {
+    test("a wrong clock is reported with how many minutes off it is", async () => {
+        const { open, proxy } = project();
+        const mine = open();
+        await mine.load();
+        await mine.save(graph(node("a")));
+        proxy.skewMs = 25 * 60_000;
+        expect(await mine.save(graph(node("a"), node("b")))).toMatchObject({
+            ok: false,
+            kind: "clock-skew",
+            minutes: 25,
+        });
+    });
+
+    test("a lost response is recovered when re-reading the repository shows the save landed", async () => {
+        const { open, proxy } = project();
+        const mine = open();
+        await mine.load();
+        await mine.save(graph(node("a")));
+        proxy.dropNextRepoResponse();
+        expect(await mine.save(graph(node("a"), node("b")))).toEqual({ ok: true, committed: true });
+        expect(nodeIds((await open().load()).graph)).toEqual(["a", "b"]);
+    });
+
+    test("a lost response whose re-read also fails is reported as unconfirmed", async () => {
+        const { open, proxy } = project();
+        const mine = open();
+        await mine.load();
+        await mine.save(graph(node("a")));
+        proxy.dropNextRepoResponse({ failReread: true });
+        expect(await mine.save(graph(node("a"), node("b")))).toMatchObject({ ok: false, kind: "unconfirmed" });
+    });
+});
+
+describe("reverting an invalid analysis", () => {
+    test("goes back to its last valid version, as a new commit", async () => {
+        const { open, proxy } = project();
+        await writeRaw(proxy, { a1: graph(node("grid", { n: 1 })) });
+        await writeRaw(proxy, { a1: graph(node("grid", { n: 2 })) });
+        await writeRaw(proxy, { a1: graph(node("grid", { n: "broken" })) });
+        await writeRaw(proxy, { a1: graph(node("grid", { n: "still broken" })) });
+        const mine = open();
+        expect((await mine.load()).analyses[0]?.state).toBe("invalid");
+
+        const reverted = await mine.revert("a1");
+        expect(reverted.ok && reverted.nodes.map((n) => n.params)).toEqual([{ n: 2 }]);
+        expect(mine.analyses()).toEqual([{ id: "a1", nodes: ["grid"], state: "valid" }]);
+        const loaded = await open().load();
+        expect(loaded.graph.nodes.map((n) => n.params)).toEqual([{ n: 2 }]);
+    });
+
+    test("says so when no earlier version is valid", async () => {
+        const { open, proxy } = project();
+        await writeRaw(proxy, { a1: graph(node("grid", { n: "broken" })) });
+        const mine = open();
+        await mine.load();
+        expect(await mine.revert("a1")).toMatchObject({ ok: false, kind: "no-valid-version" });
+    });
+});

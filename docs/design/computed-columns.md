@@ -321,11 +321,14 @@ Both are observable, so a node that binds an input re-keys when it changes.
 ### Where specs are stored
 
 - **Every node lives in one project-level registry**, the project's computed graph:
-  `{ schemaVersion, nodes: ComputedNodeSpec[] }`, stored as `computed_graph.json` beside
-  `datasources.json`. It sits beside the datasources list rather than in it; why is explained
-  under schema versions, below. Node ids are unique across the project,
-  so any node can be the end of an edge, wherever its output lands. One file for the whole
-  graph is a first cut; see the open questions.
+  `{ schemaVersion, nodes: ComputedNodeSpec[] }`. It is stored in the project's repository as
+  **analyses** (#782, #811): one group per closed connected component of nodes, its body that
+  component's `{ schemaVersion, nodes }`, committed from the browser through the repository proxy
+  (ADR-0033). The runtime holds one flat graph; it is split into analyses when saved, and each
+  analysis is validated on its own when loaded, so an invalid one blanks only itself. It sits
+  apart from the datasources list rather than in it; why is explained under schema versions,
+  below. Node ids are unique across the project, so any node can be the end of an edge, wherever
+  its output lands. `computed_graph.json`, the first cut, is no longer read or written.
 - **Derived datasources are not listed separately.** They are the `datasource` outputs of nodes in
   the graph, assembled by name and joined on their `key`. A derived datasource has no `size`
   until computed. A view refers to it by name, like any datasource.
@@ -985,7 +988,3 @@ Each step is useful alone:
   that no store backs, with an in-memory associated table, and what that means for its loaders
   and picking.
 - **Who may edit a shared project's nodes.** Same rules as gates and annotations, presumably.
-- **One graph file per project.** `computed_graph.json` is loaded whole, and every save rewrites
-  it. That will not scale as analyses accumulate or several people edit a project. It could be
-  split per analysis or per node. Settle it with the Icechunk store (ADR-0023) rather than invent
-  a file layout first.
