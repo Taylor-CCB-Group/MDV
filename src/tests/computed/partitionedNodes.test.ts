@@ -385,6 +385,37 @@ describe("a partitioned table", () => {
         release();
     });
 
+    test("a sample's offsets index the store they were made for, while a replaced store's charts rebuild", async () => {
+        const { project, host } = setup(sumNode());
+        const { binding, release } = project.acquire("sums");
+        await binding.ready;
+        const pullB = project.pull("sums", "B");
+        await until(() => binding.appliedSamples.has("B"));
+        const before = binding.appliedStore;
+        expect(before).toBe(host.stores.get("sums"));
+        // the next store's charts take a while to rebuild
+        const rebuilt = Promise.withResolvers<void>();
+        let rebuilding = false;
+        host.replaceDataStore = async (name, store) => {
+            host.stores.set(name, store);
+            rebuilding = true;
+            await rebuilt.promise;
+        };
+        // A sorts before B: B's rows move once A is in, but its offset is still for the old store
+        const pullA = project.pull("sums", "A");
+        await until(() => rebuilding);
+        expect(host.stores.get("sums")).not.toBe(before);
+        expect(binding.appliedStore).toBe(before);
+        expect(binding.appliedSamples.get("B")).toMatchObject({ offset: 0, size: 1 });
+        rebuilt.resolve();
+        await until(() => binding.appliedSamples.has("A"));
+        expect(binding.appliedStore).toBe(host.stores.get("sums"));
+        expect(binding.appliedSamples.get("B")).toMatchObject({ offset: 1, size: 1 });
+        pullA();
+        pullB();
+        release();
+    });
+
     test("keeps the old rows of a sample nothing pulls after an edit, marked out of date", async () => {
         const { project, runtime, host } = setup(sumNode());
         const { binding, release } = project.acquire("sums");

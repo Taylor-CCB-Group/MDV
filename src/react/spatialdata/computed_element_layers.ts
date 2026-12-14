@@ -8,6 +8,7 @@ import { outputTable } from "@/computed/computedSpec";
 import type { ProjectComputed } from "@/computed/derivedDataSources";
 import { SamplePulls, type WantedSamples } from "@/computed/samplePulls";
 import type DataStore from "@/datastore/DataStore";
+import { isDatatypeNumeric } from "@/lib/utils";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
 import { nodeIdFromComputedHostLayerId } from "./host_overlay_ids";
 
@@ -73,6 +74,87 @@ function passingRows(store: ComputedLayerStore, from = 0, to = store.size): Uint
     for (let i = from; i < to && n < out.length; i++) if (store.filterArray[i] === 0) out[n++] = i;
     return n === out.length ? out : out.slice(0, n);
 }
+
+/** The same rows: a layer given equal rows keeps its geometry, and only recolours. */
+function sameRows(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (!(a instanceof Uint32Array) || !(b instanceof Uint32Array) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+}
+
+/** How long a colour scale takes to move to a new range (samples arriving widen it). */
+export const COLOR_RANGE_TWEEN_MS = 300;
+
+type Range = readonly [number, number];
+
+/**
+ * Colour ranges that move to their targets over `ms` rather than jumping: as each sample of a
+ * partitioned table arrives its colour column's range widens, and every layer drawn from it would
+ * otherwise recolour at once. A range seen for the first time is drawn as it is.
+ */
+export class RangeTweens {
+    private readonly tweens = new Map<string, { from: Range; to: Range; start: number }>();
+    constructor(readonly ms = COLOR_RANGE_TWEEN_MS) {}
+
+    /** The ranges to draw at `now` (ms) for these targets, and whether any is still moving. */
+    at(targets: ReadonlyMap<string, Range>, now: number): { ranges: Map<string, Range>; moving: boolean } {
+        const ranges = new Map<string, Range>();
+        let moving = false;
+        for (const [key, to] of targets) {
+            let tween = this.tweens.get(key);
+            if (!tween) {
+                tween = { from: to, to, start: now - this.ms };
+                this.tweens.set(key, tween);
+            } else if (tween.to[0] !== to[0] || tween.to[1] !== to[1]) {
+                // from where it is drawn now, so a change mid-way carries on smoothly
+                tween = { from: this.value(tween, now), to, start: now };
+                this.tweens.set(key, tween);
+            }
+            if (now - tween.start < this.ms) moving = true;
+            ranges.set(key, this.value(tween, now));
+        }
+        // a range missing for a moment (its table being replaced) is kept, so it doesn't snap
+        return { ranges, moving };
+    }
+
+    private value({ from, to, start }: { from: Range; to: Range; start: number }, now: number): Range {
+        const t = Math.min(1, Math.max(0, (now - start) / this.ms));
+        if (t >= 1) return to;
+        const e = t * t * (3 - 2 * t);
+        return [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e];
+    }
+}
+
+/** A numeric colour column's range; none for other columns, whose colours don't scale. */
+function colorRange(store: ComputedLayerStore | undefined, colorBy: string): Range | undefined {
+    const column = store?.columnIndex[colorBy];
+    const minMax = column && isDatatypeNumeric(column.datatype) ? column.minMax : undefined;
+    return minMax && Number.isFinite(minMax[0]) && Number.isFinite(minMax[1]) ? [minMax[0], minMax[1]] : undefined;
+}
+
+const rangeKey = (input: ComputedLayerInput) => `${input.id}\0${input.colorBy}`;
+
+/** Each layer's colour range, by `rangeKey`, tweened as it changes (`RangeTweens`): redraws each frame while one moves. */
+function useColorRanges(inputs: readonly ComputedLayerInput[]): ReadonlyMap<string, Range> {
+    const tweens = useRef<RangeTweens>(undefined);
+    tweens.current ??= new RangeTweens();
+    const [, setFrame] = useState(0);
+    const targets = new Map<string, Range>();
+    for (const input of inputs) {
+        const range = colorRange(input.store, input.colorBy);
+        if (range) targets.set(rangeKey(input), range);
+    }
+    const { ranges, moving } = tweens.current.at(targets, performance.now());
+    useEffect(() => {
+        if (!moving) return;
+        const frame = requestAnimationFrame(() => setFrame((f) => f + 1));
+        return () => cancelAnimationFrame(frame);
+    });
+    return ranges;
+}
+
+const rangesKey = (ranges: ReadonlyMap<string, Range>) => [...ranges.values()].map((r) => r.join(",")).join("|");
 
 type ComputedEntry = { entry: RenderStackHostEntry; nodeId: string };
 
@@ -182,11 +264,13 @@ function layerInput(
     }
     const applied = sample === undefined ? undefined : binding?.appliedSamples.get(sample);
     const geometry = quadGeometry(applied?.result, draw);
-    const fits = applied && geometry && store && geometry.length === applied.size * 8;
+    // the store the offsets are for: while a replaced store's charts rebuild, the one before it
+    const sampleStore = binding?.appliedStore;
+    const fits = applied && geometry && sampleStore && geometry.length === applied.size * 8;
     const rows = applied && { offset: applied.offset, size: applied.size };
     return {
         id,
-        store: fits && applied.offset + applied.size <= store.size ? store : undefined,
+        store: fits && applied.offset + applied.size <= sampleStore.size ? sampleStore : undefined,
         geometry,
         rows,
         stale: sample !== undefined && binding?.staleSamples.has(sample),
@@ -233,15 +317,19 @@ export function useComputedElementLayers(
         layerInput(e, computed, host, e.partition === undefined ? undefined : sampleFor(e.partition)),
     );
     const inputsKey = inputs.map(inputKey).join("|");
+    const ranges = useColorRanges(inputs);
+    const shownRanges = rangesKey(ranges);
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: `inputsKey` stands for `inputs`
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `inputsKey` stands for `inputs`, `shownRanges` for `ranges`
     return useMemo(() => {
         const layers: Record<string, Layer | null> = {};
         for (const input of inputs) {
-            layers[input.id] = modelMatrix ? computedLayer(input, modelMatrix, filterVersion) : null;
+            layers[input.id] = modelMatrix
+                ? computedLayer(input, modelMatrix, filterVersion, ranges.get(rangeKey(input)))
+                : null;
         }
         return layers;
-    }, [inputsKey, filterVersion, modelMatrix]);
+    }, [inputsKey, filterVersion, modelMatrix, shownRanges]);
 }
 
 /**
@@ -325,10 +413,13 @@ export function useRegionComputedLayers(
         })),
     );
     const inputsKey = inputs.map(({ region, input }) => `${region}/${inputKey(input)}`).join("|");
-    // biome-ignore lint/correctness/useExhaustiveDependencies: `inputsKey` stands for `inputs`
+    // every cell on the one scale, moving together as samples arrive
+    const ranges = useColorRanges(inputs.map(({ input }) => input));
+    const shownRanges = rangesKey(ranges);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `inputsKey` stands for `inputs`, `shownRanges` for `ranges`
     return useMemo(
-        () => computedLayersByRegion(inputs, frames, dataToWorld, filterVersion),
-        [inputsKey, filterVersion, frames, dataToWorld],
+        () => computedLayersByRegion(inputs, frames, dataToWorld, filterVersion, ranges),
+        [inputsKey, filterVersion, frames, dataToWorld, shownRanges],
     );
 }
 
@@ -341,12 +432,19 @@ export function computedLayersByRegion(
     frames: ReadonlyMap<string, { toAnalysis: readonly number[] }>,
     dataToWorld: Matrix4,
     filterVersion = 0,
+    /** Colour ranges to draw with, by `rangeKey` (`useColorRanges`); else each column's own. */
+    ranges: ReadonlyMap<string, Range> = new Map(),
 ): Map<string, Layer[]> {
     const byRegion = new Map<string, Layer[]>();
     for (const { region, input } of inputs) {
         const frame = frames.get(region);
         if (!frame) continue;
-        const layer = computedLayer(input, frameToChartMatrix(frame, dataToWorld), filterVersion);
+        const layer = computedLayer(
+            input,
+            frameToChartMatrix(frame, dataToWorld),
+            filterVersion,
+            ranges.get(rangeKey(input)),
+        );
         if (!layer) continue;
         byRegion.set(region, [...(byRegion.get(region) ?? []), layer]);
     }
@@ -393,16 +491,23 @@ function computedLayer(
     modelMatrix: Matrix4,
     /** Bumped when the table is filtered or its data changes (`useFilterVersion`). */
     filterVersion: number,
+    /** The colour range to draw with, while it moves to the column's own (`useColorRanges`). */
+    range?: Range,
 ): Layer | null {
     if (!store || !geometry) return null;
     const column = store.columnIndex[colorBy] ? colorBy : undefined;
     const color: (i: number) => number[] = column
-        ? store.getColorFunction(column, { asArray: true })
+        ? store.getColorFunction(column, {
+              asArray: true,
+              overideValues: range && { min: range[0], max: range[1] },
+          })
         : () => [255, 200, 0];
     const offset = rows?.offset ?? 0;
     return new PolygonLayer<number>({
         id,
         data: rows ? passingRows(store, rows.offset, rows.offset + rows.size) : passingRows(store),
+        // the same rows keep their polygons: a frame of a colour tween only recolours
+        dataComparator: sameRows,
         getPolygon: (i: number) => {
             const o = (i - offset) * 8;
             const g = geometry;
@@ -427,7 +532,7 @@ function computedLayer(
         pickable: true,
         autoHighlight: true,
         updateTriggers: {
-            getFillColor: [colorBy, filterVersion],
+            getFillColor: [identity(store), colorBy, filterVersion, range?.[0], range?.[1]],
             getPolygon: [geometry, offset],
             getLineColor: [stale],
         },

@@ -93,6 +93,12 @@ export class DerivedDataSourceBinding {
     appliedSamples: ReadonlyMap<string, AppliedSample> = new Map();
     /** Samples in `appliedSamples` whose rows are from before the last edit. */
     staleSamples: ReadonlySet<string> = new Set();
+    /**
+     * The store `appliedSamples` index. A new sample changes the table's size, so the registered
+     * store is replaced, and its charts rebuilt, before the offsets are; what draws a sample's rows
+     * reads this store, so its rows and offsets always agree.
+     */
+    appliedStore: DataStore | undefined = undefined;
     private readonly readiness = Promise.withResolvers<void>();
     /** Resolves when the store is first registered; rejects if the node fails before that. */
     readonly ready = this.readiness.promise;
@@ -117,6 +123,7 @@ export class DerivedDataSourceBinding {
             applied: observable.ref,
             appliedSamples: observable.ref,
             staleSamples: observable.ref,
+            appliedStore: observable.ref,
             setStatus: action,
             setApplied: action,
         });
@@ -135,6 +142,7 @@ export class DerivedDataSourceBinding {
         this.applied = table;
         this.appliedSamples = samples;
         this.staleSamples = stale;
+        this.appliedStore = this.host.derivedDataStore(this.name);
     }
 
     private setStatus(status: DerivedStatus, error?: string) {
