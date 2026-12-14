@@ -15,8 +15,10 @@ import {
     TextField,
     Typography,
 } from "@mui/material";
+import { rasterLevelsFromTree } from "@spatialdata/core";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useState } from "react";
+import { getChildGroup } from "zarrextra";
 import { useChartManager } from "@/react/hooks";
 import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
@@ -25,8 +27,9 @@ import { type ComputedNodeSpec, outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import type { ChannelRef } from "../ops/zonalStats";
 import { appViewSource } from "../pruneNodes";
+import { type RasterElementLike, rasterFrame } from "../raster/spatialDataRaster";
 import { AcquiredAreaToggle, ChannelChecklist, ImagePicker, LevelPicker, MaskPicker } from "./ImageReadPickers";
-import { levelLabel, type StoreImages } from "./imageReadOptions";
+import { type ElementGrid, levelLabel, type StoreImages } from "./imageReadOptions";
 import {
     addZonalChannel,
     earlierZonalNodes,
@@ -69,6 +72,25 @@ function useStoreImages(
                 (sdata) => {
                     if (!current) return;
                     const levels = (el: { scaleLevels: readonly unknown[] }) => Math.max(1, el.scaleLevels.length);
+                    // where each element's pixels sit in the region's coordinate system, so the
+                    // mask picker can say which masks are placed by their transformation
+                    const cs = ds.regions?.all_regions?.[key]?.spatial?.coordinate_system ?? "global";
+                    const grid = (
+                        kind: "images" | "labels",
+                        name: string,
+                        el: RasterElementLike & { scaleLevels: readonly string[] },
+                    ): ElementGrid | undefined => {
+                        try {
+                            const node = getChildGroup(sdata.rootStore.tree, kind, name);
+                            const shape = node && rasterLevelsFromTree(node, el.scaleLevels)[0]?.shape;
+                            const w = shape?.at(-1);
+                            const h = shape?.at(-2);
+                            return w && h ? { toAnalysis: rasterFrame(el, cs).toAnalysis, dims: [w, h] } : undefined;
+                        } catch {
+                            // no transformation to the region's system: the picker can't say, the node will
+                            return undefined;
+                        }
+                    };
                     setState({
                         source,
                         region: key,
@@ -77,10 +99,12 @@ function useStoreImages(
                                 name,
                                 channels: el.channels.map((c) => c.label),
                                 levels: levels(el),
+                                grid: grid("images", name, el),
                             })),
                             labels: Object.entries(sdata.labels ?? {}).map(([name, el]) => ({
                                 name,
                                 levels: levels(el),
+                                grid: grid("labels", name, el),
                             })),
                         },
                     });
@@ -167,8 +191,6 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     const image = store?.images.find((i) => i.name === element);
     const node = nodes.find((e) => e.image.region === storeRegion && e.image.element === element);
     const run = node ? runtime.run(node.id) : undefined;
-    const mask = node?.mask && store?.labels.find((l) => l.name === node.mask?.element);
-    const levelCounts = image ? [image.levels, ...(mask ? [mask.levels] : [])] : [1];
 
     const attempt = (f: () => void) => {
         try {
@@ -282,22 +304,13 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                                 <MaskPicker
                                     id={`${patchNode}-mask`}
                                     store={store}
+                                    image={node.image.element}
                                     value={node.mask?.element}
-                                    onChange={(m) =>
-                                        attempt(() => {
-                                            const levels = store.labels.find((l) => l.name === m)?.levels ?? 1;
-                                            if (m && node.level >= levels) {
-                                                throw new Error(
-                                                    `${m} has ${levels} pyramid level(s): pick a finer resolution first`,
-                                                );
-                                            }
-                                            setZonalMask(runtime, node.id, m);
-                                        })
-                                    }
+                                    onChange={(m) => attempt(() => setZonalMask(runtime, node.id, m))}
                                 />
                                 <LevelPicker
                                     id={`${patchNode}-level`}
-                                    levelCounts={levelCounts}
+                                    levelCounts={image ? [image.levels] : [1]}
                                     value={node.level}
                                     onChange={(l) => attempt(() => setZonalLevel(runtime, node.id, l))}
                                 />

@@ -8,6 +8,7 @@ import type { ColumnSpec, ComputedNodeSpec, InputRef } from "@/computed/computed
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { frameInput, imageInput, nodeInput, type ResolvedInputs } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
+import { placedMask } from "@/computed/raster/placedMask";
 import type { ImageInput } from "@/computed/raster/spatialDataRaster";
 import { allOfAnySupport } from "@/computed/raster/supportRaster";
 import { typedArrayBytes } from "@/computed/resultCache";
@@ -45,7 +46,11 @@ export const ImageReadSchema = z.object({
     channels: z.array(ChannelRefSchema).min(1),
     /** Count a pixel only where any of the image's channels is non-zero: where it was acquired. */
     acquiredArea: z.boolean().default(true),
-    /** The input port of a mask: count a pixel only where the mask is non-zero. */
+    /**
+     * The input port of a mask, a labels element or another image: count a pixel only where any
+     * of the mask's channels is non-zero ("label ≠ 0", or that image's acquired area). A mask not
+     * on the image's pixels is placed by its transformation, sampled at each pixel's centre.
+     */
     mask: z.string().optional(),
     /**
      * By channel: other channels of the same image, and a pixel counts only where any of them is
@@ -190,11 +195,9 @@ function checkOnePlane(image: ImageInput) {
     }
 }
 
-/** Throws unless `other` lies on `image`'s grid at `level`: the same pixels and tiles, placed alike. */
-function checkSameGrid(image: ImageInput, other: ImageInput, level: number, what: string) {
-    if (level >= other.levelCount) {
-        throw new Error(`${what} ${other.element} has ${other.levelCount} level(s); there is no level ${level}`);
-    }
+/** Whether `other` lies on `image`'s pixels at `level`: the same pixels and tiles, placed alike. */
+function onImagePixels(image: ImageInput, other: ImageInput, level: number): boolean {
+    if (level >= other.levelCount) return false;
     const a = image.channel(0).ms;
     const b = other.channel(0).ms;
     const pa = levelToLevel0(a, level);
@@ -206,8 +209,7 @@ function checkSameGrid(image: ImageInput, other: ImageInput, level: number, what
         sameMatrix(pa.translation, pb.translation) &&
         sameMatrix(levelVoxelDims(a, level), levelVoxelDims(b, level)) &&
         sameMatrix(a.chunkShape, b.chunkShape);
-    if (!same)
-        throw new Error(`${what} ${other.element} is not on the same grid as ${image.element} at level ${level}`);
+    return same;
 }
 
 /**
@@ -242,8 +244,10 @@ export async function zonalStatsRun(
         const m = inputs[read.mask];
         if (m?.kind !== "image") throw new Error(`The mask "${read.mask}" is not an image input`);
         checkOnePlane(m);
-        checkSameGrid(image, m, level, "The mask");
-        mask = m.channels.map((_, i) => m.channel(i));
+        // elements of one coordinate system line up by their transformations: a mask on the
+        // image's pixels is read as it is, any other is placed onto them
+        const every = m.channels.map((_, i) => i);
+        mask = onImagePixels(image, m, level) ? every.map((i) => m.channel(i)) : [placedMask(image, m, every, level)];
     }
     if (inputs.frame) {
         const frame = frameInput(inputs, "frame");
@@ -341,7 +345,7 @@ export async function zonalStatsRun(
  * GPU (`zonalStatsTiled`, tile by tile, exact quantiles by default); abort stops it before its
  * next block and cancels its loads. Inputs: `regions` (a node with quads, e.g. a patch grid), the
  * image (an `image` input on the port `images` names), optionally a mask (another `image` input,
- * on the image's grid) and `frame`, the regions' analysis frame, whose unit must match the image's.
+ * labels or image, placed by its transformation) and `frame`, the regions' analysis frame, whose unit must match the image's.
  */
 export const zonalStatsOp = defineOp<ZonalStatsParams, DerivedTable>({
     id: "zonalStats",
@@ -365,7 +369,7 @@ export type ZonalStatsNodeOptions = {
     image: { region: string; element: string; port?: string };
     channels: ChannelRef[];
     acquiredArea?: boolean;
-    /** A mask on the image's grid (a tissue labels element), on a port named after it unless `port` says. */
+    /** A mask (a labels element or another image), on a port named after it unless `port` says. */
     mask?: { region: string; element: string; port?: string };
     support?: Record<string, ChannelRef[]>;
     valid?: ImageRead["valid"];

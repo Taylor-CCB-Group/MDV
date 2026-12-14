@@ -115,6 +115,8 @@ function imageIn(
         elementKind?: "images" | "labels";
         pyramid?: (r: TiledRaster) => TiledRaster;
         planes?: Record<string, number>;
+        /** Where its pixels sit; default the shared `toAnalysis`. */
+        toAnalysis?: number[];
     } = {},
 ): ResolvedInputs[string] {
     const rasters = Object.values(channels).map((f) => (o.pyramid ?? ((r) => r))(raster(f)));
@@ -124,7 +126,7 @@ function imageIn(
         channels: Object.keys(channels),
         levelCount: rasters[0].ms.levelCount,
         planes: o.planes ?? {},
-        toAnalysis,
+        toAnalysis: o.toAnalysis ?? toAnalysis,
         unit: o.unit ?? "global units (unit unstated)",
         channel: (i) => {
             const r = rasters[i];
@@ -262,6 +264,64 @@ describe("zonal statistics op", () => {
             cpuZonal,
         );
         expect(num(all, "img_cu_supported")).toEqual([2, 2]);
+    });
+
+    test("another image as a mask counts where any of its channels is non-zero: its acquired area", async () => {
+        const inputs: ResolvedInputs = {
+            regions: patches(),
+            img: imageIn({ Cu: (x) => x + 1 }),
+            // acquired in columns 0 and 1 of each patch, by different channels
+            imc: imageIn({ A: (x) => (x % 4 === 0 ? 3 : 0), B: (x) => (x % 4 === 1 ? 0.5 : 0) }, { element: "imc" }),
+        };
+        const t = await zonalStatsRun(
+            ctx(),
+            inputs,
+            read({ channels: ["Cu"], mask: "imc", acquiredArea: false }, { stats: ["supported"] }),
+            cpuZonal,
+        );
+        expect(num(t, "img_cu_supported")).toEqual([8, 8]);
+    });
+
+    test("a mask at another scale is placed by its transformation, sampled at pixel centres", async () => {
+        // the mask's pixels are twice the image's, from the same origin: mask column u covers
+        // image columns 2u and 2u + 1, so u = 0 and 2 cover image columns 0–1 and 4–5
+        const coarse = Array.from(new Matrix4().translate([10, 0, 0]).scale([4, 4, 1]));
+        const inputs: ResolvedInputs = {
+            regions: patches(),
+            img: imageIn({ Cu: (x) => x + 1 }),
+            tissue: imageIn(
+                { labels: (u) => (u === 0 || u === 2 ? 1 : 0) },
+                { element: "tissue", elementKind: "labels", toAnalysis: coarse },
+            ),
+        };
+        const t = await zonalStatsRun(
+            ctx(),
+            inputs,
+            read({ channels: ["Cu"], mask: "tissue", acquiredArea: false }, { stats: ["supported", "median"] }),
+            cpuZonal,
+        );
+        expect(num(t, "img_cu_supported")).toEqual([8, 8]);
+        // Cu = column + 1 over columns 0–1, then 4–5
+        expect(num(t, "img_cu_median")).toEqual([1.5, 5.5]);
+    });
+
+    test("a mask shifted by half its pixel is sampled at the image pixels' centres", async () => {
+        // same pixel size, shifted right by one analysis unit (half a pixel): image column x's
+        // centre lands in mask column x, so the mask is read as if unshifted
+        const shifted = Array.from(new Matrix4().translate([11, 0, 0]).scale([2, 2, 1]));
+        const inputs: ResolvedInputs = {
+            regions: patches(),
+            img: imageIn({ Cu: (x) => x + 1 }),
+            tissue: imageIn({ t: (x) => (x === 1 ? 1 : 0) }, { element: "tissue", toAnalysis: shifted }),
+        };
+        const t = await zonalStatsRun(
+            ctx(),
+            inputs,
+            read({ channels: ["Cu"], mask: "tissue", acquiredArea: false }, { stats: ["supported", "min"] }),
+            cpuZonal,
+        );
+        expect(num(t, "img_cu_supported")).toEqual([4, 0]);
+        expect(num(t, "img_cu_min")[0]).toBe(2);
     });
 
     test("a patch under the minimum supported fraction has no statistics, but keeps its counts", async () => {
@@ -531,15 +591,28 @@ describe("zonal statistics op", () => {
         expect(seen?.regions).toEqual({ kind: "polygons", polygons: regionPolygons(patchGeometry(), toAnalysis) });
     });
 
-    test("a mask placed differently at the level read is refused, though level 0 agrees", async () => {
-        // the mask declares nothing, so intraspatial would place it by the sizes' ratio, 9 / 4
+    test("a mask placed differently at the level read is placed onto the image's pixels, not refused", async () => {
+        // the mask declares nothing, so its level 1 sits by the sizes' ratio, 9 / 4, not the image's 2
+        let seen: ZonalTiledOptions | undefined;
+        const capture: ZonalFn = async (opts) => {
+            seen = opts;
+            throw new Error("captured");
+        };
+        const image = imageIn({ c: () => 1 }, { pyramid: pyramid(twice) });
         const inputs: ResolvedInputs = {
             regions: patches(),
-            img: imageIn({ c: () => 1 }, { pyramid: pyramid(twice) }),
+            img: image,
             tissue: imageIn({ t: () => 1 }, { element: "tissue", pyramid: pyramid() }),
         };
-        const params = read({ channels: ["c"], mask: "tissue" }, { level: 1 });
-        await expect(zonalStatsRun(ctx(), inputs, params, cpuZonal)).rejects.toThrow(/tissue is not on the same grid/);
+        const params = read({ channels: ["c"], mask: "tissue", acquiredArea: false }, { level: 1 });
+        await expect(zonalStatsRun(ctx(), inputs, params, capture)).rejects.toThrow("captured");
+        // one support raster, on the image's grid at the level read
+        const support = seen?.channels[0].support;
+        expect(Array.isArray(support) && support.length).toBe(1);
+        const placed = (support as TiledRaster[])[0];
+        expect(image.kind === "image" && placed.ms).toBe(image.kind === "image" && image.channel(0).ms);
+        const tile = await placed.loader.getChunk({ level: 1, x: 0, y: 0, z: 0 });
+        expect(tile.dims).toEqual([4, 4, 1]);
         const { tissue: _, ...unmasked } = inputs;
         await expect(zonalStatsRun(ctx(), unmasked, read({ channels: ["c"] }, { level: 2 }), cpuZonal)).rejects.toThrow(
             /no level 2/,

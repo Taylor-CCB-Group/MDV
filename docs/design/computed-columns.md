@@ -884,7 +884,9 @@ Each step is useful alone:
      the image's level-0 array space, and `zonalStatsTiled` runs on intraspatial's own device,
      exact quantiles by default, reporting tile progress (`RunContext.progress`, shown in the
      layer panel). A pixel counts where every restriction holds: the **acquired area** (any
-     channel non-zero; on by default), a **mask** (another image on the same grid, non-zero), and
+     channel non-zero; on by default), a **mask** (a labels element or another image, where any of its
+     channels is non-zero; one not on the image's pixels is placed by its transformation and
+     sampled at each pixel's centre, `placedMask`), and
      a channel's support channels. intraspatial takes one any-of list of support rasters, so MDV
      combines them into one 0/1 raster per channel (`allOfAnySupport`) when more than one
      applies. `minSupportFraction` leaves a patch's statistics empty under SIMBA's 50 % rule. Its

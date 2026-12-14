@@ -10,7 +10,7 @@ import { defineOp } from "@/computed/ops";
 import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
 import { zonalStatsNodeSpec } from "@/computed/ops/zonalStats";
 import { createProjectComputed } from "@/computed/projectComputedApp";
-import { channelOptions, levelOptions } from "@/computed/ui/imageReadOptions";
+import { channelOptions, levelOptions, maskOptions } from "@/computed/ui/imageReadOptions";
 import {
     addZonalChannel,
     earlierZonalNodes,
@@ -167,6 +167,19 @@ describe("patch statistics edits", () => {
         setZonalMask(runtime, id, undefined);
         expect(Object.keys(runtime.spec(id)?.inputs ?? {}).sort()).toEqual(["frame", "imc_processed", "regions"]);
         expect(() => setZonalMask(runtime, id, "imc_processed")).toThrow(/the image itself/);
+        // another image as the mask: an image input on a port named after it
+        setZonalMask(runtime, id, "laicpmsi_processed");
+        expect(runtime.spec(id)?.inputs.laicpmsi_processed).toEqual({
+            kind: "image",
+            region: "R",
+            element: "laicpmsi_processed",
+        });
+        expect(runtime.spec(id)?.params.images).toMatchObject({ imc_processed: { mask: "laicpmsi_processed" } });
+        expect(nodeOf(runtime).mask).toEqual({
+            region: "R",
+            element: "laicpmsi_processed",
+            port: "laicpmsi_processed",
+        });
     });
 
     test("a coarse level names the columns as a coarse preview; full resolution clears it", () => {
@@ -296,7 +309,32 @@ describe("patch statistics edits", () => {
         ]);
     });
 
-    test("the levels offered are those the image and its mask both have, and always the one read now", () => {
+    test("masks offered: labels elements, then the other images, marked where placed by their transformation", () => {
+        const grid = (scale: number, w: number, h: number) => ({
+            toAnalysis: [scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            dims: [w, h] as const,
+        });
+        const store = {
+            images: [
+                { name: "imc", channels: ["SMA"], levels: 5, grid: grid(1, 100, 80) },
+                { name: "la_native", channels: ["Cu"], levels: 3, grid: grid(5, 20, 16) },
+                { name: "he", channels: ["R", "G", "B"], levels: 5 },
+            ],
+            labels: [
+                { name: "cells", levels: 5, grid: grid(1, 100, 80) },
+                { name: "rois", levels: 5, grid: grid(1, 100, 81) },
+            ],
+        };
+        expect(maskOptions(store, "imc")).toEqual([
+            { name: "cells", kind: "labels", placed: false },
+            { name: "rois", kind: "labels", placed: true },
+            { name: "la_native", kind: "images", placed: true },
+            // no grid known: the picker can't say
+            { name: "he", kind: "images" },
+        ]);
+    });
+
+    test("the levels offered are those the image has (a mask is placed at any), and always the one read now", () => {
         expect(levelOptions([5, 3])).toEqual([0, 1, 2]);
         expect(levelOptions([1])).toEqual([0]);
         expect(levelOptions([2], 3)).toEqual([0, 1, 2, 3]);
