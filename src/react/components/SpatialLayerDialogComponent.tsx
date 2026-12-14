@@ -150,6 +150,22 @@ const rowLeadingPad = (nested: boolean, depth: number) =>
 /** Dialog-only solo: hide every other stack entry, then restore on exit. */
 type SoloState = { focusId: string; snapshot: Record<string, boolean> };
 
+/**
+ * Apply a solo visibility snapshot. Layers with a recorded draw failure stay hidden —
+ * turning them on is a retry (checkbox / Solo / setEntriesVisible), not an automatic restore.
+ */
+function restoreSoloVisibilitySnapshot(
+    stack: Parameters<typeof patchRenderStackEntry>[0],
+    snapshot: Record<string, boolean>,
+    failedEntryIds: { has(id: string): boolean },
+) {
+    for (const [id, visible] of Object.entries(snapshot)) {
+        patchRenderStackEntry(stack, id, {
+            visible: Boolean(visible) && !failedEntryIds.has(id),
+        });
+    }
+}
+
 function isLayerConfigOfType<TType extends LayerConfig["type"]>(
     layer: LayerConfig | undefined,
     type: TType,
@@ -1045,6 +1061,8 @@ const SpatialLayerDialogComponent = observer(() => {
     soloRef.current = solo;
     const mutateStackRef = useRef(mutateStack);
     mutateStackRef.current = mutateStack;
+    const layerFailuresRef = useRef(chart.layerFailures);
+    layerFailuresRef.current = chart.layerFailures;
     const tableSummary = useElementTableSummary();
     const coordinateSystem = //todo datasources schema including spatial regions when referring to dataStore here.
         (chart.dataStore.regions?.all_regions[config.region] as { spatial?: { coordinate_system?: string } })?.spatial
@@ -1062,9 +1080,7 @@ const SpatialLayerDialogComponent = observer(() => {
             const active = soloRef.current;
             if (!active) return;
             mutateStackRef.current((s) => {
-                for (const [id, visible] of Object.entries(active.snapshot)) {
-                    patchRenderStackEntry(s, id, { visible });
-                }
+                restoreSoloVisibilitySnapshot(s, active.snapshot, layerFailuresRef.current);
             });
         };
     }, []);
@@ -1082,13 +1098,11 @@ const SpatialLayerDialogComponent = observer(() => {
         }
         const snapshot = solo.snapshot;
         mutateStack((s) => {
-            for (const [id, visible] of Object.entries(snapshot)) {
-                patchRenderStackEntry(s, id, { visible });
-            }
+            restoreSoloVisibilitySnapshot(s, snapshot, chart.layerFailures);
         });
         setSolo(null);
         // Leave expand/collapse alone — Solo must not change the tree open state.
-    }, [mutateStack, solo]);
+    }, [chart.layerFailures, mutateStack, solo]);
 
     /** Drop Solo highlight without restoring the snapshot (user changed visibility themselves). */
     const dismissSoloHighlight = useCallback(() => {
@@ -1331,9 +1345,7 @@ const SpatialLayerDialogComponent = observer(() => {
             if (solo) {
                 const prior = solo.snapshot;
                 mutateStack((s) => {
-                    for (const [id, visible] of Object.entries(prior)) {
-                        patchRenderStackEntry(s, id, { visible });
-                    }
+                    restoreSoloVisibilitySnapshot(s, prior, chart.layerFailures);
                 });
                 setSolo(null);
             }
@@ -1358,7 +1370,7 @@ const SpatialLayerDialogComponent = observer(() => {
             setEntriesVisible([id], true);
             setSelectedEntryId(id);
         },
-        [mutateStack, setEntriesVisible, solo, stack],
+        [chart.layerFailures, mutateStack, setEntriesVisible, solo, stack],
     );
 
     if (!stack?.entries.length) {
