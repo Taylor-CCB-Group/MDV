@@ -1107,9 +1107,20 @@ const SpatialLayerDialogComponent = observer(() => {
         [exitSolo, setEntriesVisible, solo, stack],
     );
 
-    const onToggleProps = useCallback((entryId: string) => {
-        setExpandedEntryId((current) => (current === entryId ? null : entryId));
-    }, []);
+    const onToggleProps = useCallback(
+        (entryId: string) => {
+            const collapsing = expandedEntryId === entryId;
+            if (collapsing) {
+                setExpandedEntryId(null);
+                return;
+            }
+            // Opening settings: show the layer so histograms / canvas match what the user is editing.
+            if (solo && solo.focusId !== entryId) setSolo(null);
+            setEntriesVisible([entryId], true);
+            setExpandedEntryId(entryId);
+        },
+        [expandedEntryId, setEntriesVisible, solo],
+    );
 
     const sensors = useSensors(
         useSensor(PointerSensor, {
