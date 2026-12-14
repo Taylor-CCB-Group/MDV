@@ -3,7 +3,7 @@ import BaseChart from "@/charts/BaseChart";
 import ChartManager from "@/charts/ChartManager";
 
 // a chart type with no other config entries that name columns
-BaseChart.types.required_columns_test = {} as (typeof BaseChart.types)[string];
+BaseChart.types.required_columns_test = { class: BaseChart, name: "required columns test" };
 
 /** The columns ChartManager loads before it makes a chart from a saved config. */
 const required = (config: Record<string, unknown>): unknown[] =>
