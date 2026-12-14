@@ -136,7 +136,6 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
                     size="small"
                     sx={{ minWidth: 120, flex: 1 }}
                     value={selectValue}
-                    label={isDirty ? "Custom" : undefined}
                     slotProps={{
                         htmlInput: { "aria-label": "Channel display preset" },
                         select: { displayEmpty: true },
@@ -157,7 +156,9 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
                     }}
                 >
                     <MenuItem value="">
-                        <em>{presets.length === 0 ? "No presets yet" : "Preset…"}</em>
+                        <em>
+                            {presets.length === 0 ? "No presets yet" : isDirty ? "Custom" : "Preset…"}
+                        </em>
                     </MenuItem>
                     {presets.map((preset) => (
                         <MenuItem
