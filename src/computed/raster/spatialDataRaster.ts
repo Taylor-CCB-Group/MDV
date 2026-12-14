@@ -46,6 +46,11 @@ export type ImageInput = {
     channels: readonly (string | undefined)[];
     /** Pyramid levels: 0 is full resolution. */
     levelCount: number;
+    /**
+     * The size of each axis other than x, y and c (`z`, `t`), by name. Channels are read at plane
+     * 0 of each, so a reader that needs the whole image refuses one with several planes.
+     */
+    planes: Readonly<Record<string, number>>;
     /** Level-0 array coordinates (x = column, y = row) → the analysis frame, column-major 4×4. */
     toAnalysis: readonly number[];
     /** Unit of the analysis frame, as `AnalysisFrame.unit` gives it. */
@@ -98,6 +103,15 @@ function channelCount(levels: readonly PixelSourceLike[]) {
     return c < 0 ? 1 : base.shape[c];
 }
 
+/** The size of each axis other than x, y and c. */
+function planesOf(levels: readonly PixelSourceLike[]): Record<string, number> {
+    const base = levels[0];
+    if (!base) throw new Error("Raster has no levels");
+    return Object.fromEntries(
+        base.labels.flatMap((l, i) => (["x", "y", "c"].includes(l.toLowerCase()) ? [] : [[l, base.shape[i]]])),
+    );
+}
+
 type Loaded = { levels: readonly PixelSourceLike[]; channels: Map<number, TiledRaster> };
 
 /**
@@ -144,6 +158,7 @@ export class RasterSources {
             elementKind: kind,
             channels: Array.from({ length: count }, (_, i) => omero[i]?.label),
             levelCount: loaded.levels.length,
+            planes: planesOf(loaded.levels),
             ...rasterFrame(element, cs),
             channel: (index) => {
                 let r = loaded.channels.get(index);

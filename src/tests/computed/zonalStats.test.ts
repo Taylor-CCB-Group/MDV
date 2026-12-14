@@ -114,6 +114,7 @@ function imageIn(
         element?: string;
         elementKind?: "images" | "labels";
         pyramid?: (r: TiledRaster) => TiledRaster;
+        planes?: Record<string, number>;
     } = {},
 ): ResolvedInputs[string] {
     const rasters = Object.values(channels).map((f) => (o.pyramid ?? ((r) => r))(raster(f)));
@@ -122,6 +123,7 @@ function imageIn(
         elementKind: o.elementKind ?? "images",
         channels: Object.keys(channels),
         levelCount: rasters[0].ms.levelCount,
+        planes: o.planes ?? {},
         toAnalysis,
         unit: o.unit ?? "global units (unit unstated)",
         channel: (i) => {
@@ -329,6 +331,25 @@ describe("zonal statistics op", () => {
         expect(() =>
             ZonalStatsParamsSchema.parse({ images: { a: { channels: ["c"] }, b: { channels: ["c"] } } }),
         ).toThrow(/exactly one image/);
+    });
+
+    test("an image or mask with several z or t planes is refused, not read at its first", async () => {
+        const flat = imageIn({ c: (x) => x }, { planes: { t: 1, z: 1 } });
+        const stack = imageIn({ c: (x) => x }, { planes: { t: 1, z: 4 } });
+        const tissue = imageIn({ t: () => 1 }, { element: "tissue", planes: { t: 3 } });
+        const ok = await zonalStatsRun(ctx(), { regions: patches(), img: flat }, read({ channels: ["c"] }), cpuZonal);
+        expect(ok.size).toBe(2);
+        await expect(
+            zonalStatsRun(ctx(), { regions: patches(), img: stack }, read({ channels: ["c"] }), cpuZonal),
+        ).rejects.toThrow(/img has 4 z planes/);
+        await expect(
+            zonalStatsRun(
+                ctx(),
+                { regions: patches(), img: flat, tissue },
+                read({ channels: ["c"], mask: "tissue" }),
+                cpuZonal,
+            ),
+        ).rejects.toThrow(/tissue has 3 t planes/);
     });
 
     test("an image in another unit than the patches is refused", async () => {

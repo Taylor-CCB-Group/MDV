@@ -170,6 +170,18 @@ export function regionPolygons(quads: Float32Array, toAnalysis: readonly number[
 const sameMatrix = (a: readonly number[], b: readonly number[]) =>
     a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
 
+/**
+ * Throws if `image` has several planes of an axis other than x, y and c: its channels would be
+ * read at the first plane only. Reading planes is a read option to come.
+ */
+function checkOnePlane(image: ImageInput) {
+    for (const [axis, n] of Object.entries(image.planes)) {
+        if (n > 1) {
+            throw new Error(`${image.element} has ${n} ${axis} planes: zonal statistics read 2D images only, for now`);
+        }
+    }
+}
+
 /** Throws unless `other` lies on `image`'s grid at `level`: the same pixels and tiles, placed alike. */
 function checkSameGrid(image: ImageInput, other: ImageInput, level: number, what: string) {
     if (level >= other.levelCount) {
@@ -207,6 +219,7 @@ export async function zonalStatsRun(
     const image = imageInput(inputs, port);
     const second = Object.keys(inputs).find((p) => p !== port && p !== read.mask && inputs[p].kind === "image");
     if (second) throw new Error(`Zonal statistics read one image; "${second}" is a second`);
+    checkOnePlane(image);
     const level = params.level;
     if (level >= image.levelCount) {
         throw new Error(`${image.element} has ${image.levelCount} level(s); there is no level ${level}`);
@@ -220,6 +233,7 @@ export async function zonalStatsRun(
     if (read.mask) {
         const m = inputs[read.mask];
         if (m?.kind !== "image") throw new Error(`The mask "${read.mask}" is not an image input`);
+        checkOnePlane(m);
         checkSameGrid(image, m, level, "The mask");
         mask = m.channels.map((_, i) => m.channel(i));
     }
