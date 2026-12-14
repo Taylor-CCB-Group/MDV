@@ -25,7 +25,11 @@ import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 
 import { getCombinedScatterTooltip } from "@/lib/scatterTooltip";
 import { GatedOrthographicController } from "@/lib/viewGestureGate";
-import { useComputedElementLayers, useFrameToChartMatrix } from "@/react/spatialdata/computed_element_layers";
+import {
+    useComputedElementLayers,
+    useFrameToChartMatrix,
+    useRegionComputedLayers,
+} from "@/react/spatialdata/computed_element_layers";
 import {
     type DeckErrorHandlers,
     resolveDeckBackend,
@@ -386,11 +390,14 @@ const SpatialRegionGridFromRenderStack = observer(function SpatialRegionGridFrom
     host,
     layerInputs,
     pointsLayer,
+    computedLayers,
 }: {
     host: SpatialRegionGridHost;
     layerInputs: RenderStackLayerInputs;
     /** The render stack's points layer, as the adapter resolves it (see `SpatialRegionGrid`). */
     pointsLayer: Layer | undefined;
+    /** The computed layers, by region (see `useRegionComputedLayers`). */
+    computedLayers: ReadonlyMap<string, Layer[]>;
 }) {
     const config = useConfig<SpatialDataMdvReactConfig>();
     const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
@@ -408,6 +415,7 @@ const SpatialRegionGridFromRenderStack = observer(function SpatialRegionGridFrom
             renderStack={stackStructure}
             vivPassthrough={vivPassthrough}
             pointsLayer={pointsLayer}
+            computedLayers={computedLayers}
         />
     );
 });
@@ -658,6 +666,14 @@ const SpatialDataViewer = observer(
             chartManager.computed,
             chartManager,
             frameToChart,
+        );
+        // a grid by region draws each computed element in its own region's cell, through that frame
+        const regionComputedLayers = useRegionComputedLayers(
+            config.renderStack,
+            chartManager.computed,
+            chartManager,
+            chart.dataStore,
+            selectionProps.modelMatrix,
         );
         const hostLayerResolver = useMemo(
             () => createMdvHostLayerResolver(deckOverlaySources, computedLayers),
@@ -989,6 +1005,7 @@ const SpatialDataViewer = observer(
                                         host={regionGrid}
                                         layerInputs={regionGridLayerInputs}
                                         pointsLayer={stackPointsLayer}
+                                        computedLayers={regionComputedLayers}
                                     />
                                 ) : (
                                     <SpatialCanvasFromRenderStack

@@ -114,6 +114,7 @@ const RegionCellLayers = observer(function RegionCellLayers({
     registerHover,
     onFeatureHover,
     pointsLayer,
+    computedLayers,
     onReadError,
 }: {
     cell: SpatialRegionCell;
@@ -132,6 +133,8 @@ const RegionCellLayers = observer(function RegionCellLayers({
     onFeatureHover: SpatialRegionGridHost["onFeatureHover"];
     /** The region's data points, as the render stack's points entry (see `subsetPointsLayer`). */
     pointsLayer: Layer | undefined;
+    /** The computed layers over this region, placed through its frame (`useRegionComputedLayers`). */
+    computedLayers: readonly Layer[] | undefined;
     /** Why the region's store could not be read, or null once it can. */
     onReadError: (regionKey: string, message: string | null) => void;
 }) {
@@ -173,13 +176,13 @@ const RegionCellLayers = observer(function RegionCellLayers({
         () => vivImageLayers(renderer.vivLayerProps, { viewId, viewportId: viewId }),
         [renderer.vivLayerProps, viewId],
     );
-    // the points go through the stack like the region's own layers, so their group's opacity and
-    // blending apply as in the single view
+    // the points and computed layers go through the stack like the region's own layers, so their
+    // group's opacity and blending, and their order, apply as in the single view
     const cellLayers = useMemo(() => {
-        const deckLayers = pointsLayer ? [...renderer.deckLayers, pointsLayer] : renderer.deckLayers;
+        const deckLayers = [...renderer.deckLayers, ...(computedLayers ?? []), ...(pointsLayer ? [pointsLayer] : [])];
         const { shared } = composeStackLayers(deckLayers, images, renderStack, renderer.layerOrder);
         return shared.map((layer) => inCell(viewId, layer));
-    }, [renderer.deckLayers, pointsLayer, images, renderStack, renderer.layerOrder, viewId]);
+    }, [renderer.deckLayers, computedLayers, pointsLayer, images, renderStack, renderer.layerOrder, viewId]);
 
     useEffect(() => onLayers(viewId, cellLayers), [onLayers, viewId, cellLayers]);
     useEffect(() => () => onLayers(viewId, null), [onLayers, viewId]);
@@ -245,7 +248,8 @@ const RegionCellLayers = observer(function RegionCellLayers({
 /**
  * The SpatialData chart with a cell per region. Every cell draws its region's SpatialData with the
  * chart's render stack, as a template (each layer names an element, found in each region's store),
- * and the region's data points. Each cell is framed on its own region and pans and zooms alone.
+ * the region's data points, and the computed layers over that region (a patch grid over a region
+ * draws in its cell only). Each cell is framed on its own region and pans and zooms alone.
  * Only the cells in view load and draw anything.
  *
  * Not yet in cells: selection tools, gates, density and filtered-out (grey) points.
@@ -256,6 +260,7 @@ export default observer(function SpatialRegionGrid({
     renderStack,
     vivPassthrough,
     pointsLayer,
+    computedLayers,
 }: {
     host: SpatialRegionGridHost;
     /** The render stack's SpatialData layers, as for the single view, without the MDV overlays. */
@@ -267,6 +272,8 @@ export default observer(function SpatialRegionGrid({
      * its entry's id and inherited opacity); absent while the points are hidden.
      */
     pointsLayer: Layer | undefined;
+    /** The render stack's computed layers, by the region whose cell draws them. */
+    computedLayers: ReadonlyMap<string, Layer[]>;
 }) {
     const chartId = useChartID();
     const chart = useChart<SpatialDataMdvReactConfig, SpatialDataMdvReact>();
@@ -485,6 +492,7 @@ export default observer(function SpatialRegionGrid({
                         registerHover={registerHover}
                         onFeatureHover={host.onFeatureHover}
                         pointsLayer={regionPoints.get(cell.key)}
+                        computedLayers={computedLayers.get(cell.key)}
                         onReadError={onReadError}
                     />
                 );
