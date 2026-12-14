@@ -66,7 +66,7 @@ export function useFrameToChartMatrix(
 }
 
 /** Rows that pass the store's filters. */
-function passingRows(store: DataStore): Uint32Array {
+function passingRows(store: ComputedLayerStore): Uint32Array {
     const out = new Uint32Array(store.filterSize);
     let n = 0;
     for (let i = 0; i < store.size; i++) if (store.filterArray[i] === 0) out[n++] = i;
@@ -156,6 +156,12 @@ export function useRegionComputedLayers(
     );
 }
 
+/** What a computed layer reads of its table's store. */
+export type ComputedLayerStore = Pick<
+    DataStore,
+    "size" | "filterSize" | "filterArray" | "columnIndex" | "getColorFunction"
+>;
+
 /** What one computed layer draws, read from its render stack entry, node and table. */
 export type ComputedLayerInput = {
     /** The entry's host layer id, as `createMdvHostLayerResolver` looks it up. */
@@ -163,7 +169,7 @@ export type ComputedLayerInput = {
     /** The region the element is in (`output.coordinates.region`), if it names one. */
     region: string | undefined;
     /** The element's table, once its rows match the geometry. */
-    store: DataStore | undefined;
+    store: ComputedLayerStore | undefined;
     geometry: Float32Array | undefined;
     opacity: number;
     colorBy: string;
@@ -191,7 +197,7 @@ export function computedLayersByRegion(
 }
 
 /** The region a computed element is in: its output's coordinates, else none. */
-export function computedElementRegion(spec: ComputedNodeSpec | undefined): string | undefined {
+export function computedElementRegion(spec: Pick<ComputedNodeSpec, "output"> | undefined): string | undefined {
     return spec?.output.kind === "element" ? spec.output.coordinates.region : undefined;
 }
 

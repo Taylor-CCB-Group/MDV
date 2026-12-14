@@ -1,9 +1,9 @@
+import type { Layer } from "@deck.gl/core";
 import { Matrix4 } from "@math.gl/core";
 import { describe, expect, test } from "vitest";
-import type { ComputedNodeSpec } from "@/computed/computedSpec";
-import type DataStore from "@/datastore/DataStore";
 import {
     type ComputedLayerInput,
+    type ComputedLayerStore,
     computedElementRegion,
     computedLayersByRegion,
     frameToChartMatrix,
@@ -32,13 +32,14 @@ describe("computed element layers", () => {
 
     test("a grid draws each element in its own region's cell, through that region's frame", () => {
         // a table of two patches, both passing its filter
-        const store = {
+        const store: ComputedLayerStore = {
             size: 2,
             filterSize: 2,
-            filterArray: new Uint8Array(2),
+            filterArray: new Uint8Array(new SharedArrayBuffer(2)),
             columnIndex: {},
             getColorFunction: () => () => [0, 0, 0],
-        } as unknown as DataStore;
+        };
+        const matrix = (layer: Layer | undefined) => Array.from(layer?.props.modelMatrix ?? []);
         const geometry = new Float32Array(16);
         const input = (id: string, region: string | undefined): ComputedLayerInput => ({
             id,
@@ -71,26 +72,18 @@ describe("computed element layers", () => {
         const [a] = byRegion.get("A") ?? [];
         // ids stay the render stack entry's, so the stack orders the layer in each cell
         expect(byRegion.get("A")?.map((l) => l.id)).toEqual(["computed:a"]);
-        expect(Array.from(a.props.modelMatrix as Matrix4)).toEqual(Array.from(frameToChartMatrix(frameA, dataToWorld)));
+        expect(matrix(a)).toEqual(Array.from(frameToChartMatrix(frameA, dataToWorld)));
         const [b] = byRegion.get("B") ?? [];
         // 100 µm along x in B's frame is the data origin, which the scatter puts at the world origin
-        expect(new Matrix4(b.props.modelMatrix as Matrix4).transformAsPoint([100, 0, 0])).toEqual([0, 0, 0]);
+        expect(new Matrix4(matrix(b)).transformAsPoint([100, 0, 0])).toEqual([0, 0, 0]);
     });
 
     test("an element's region is its output's coordinates region", () => {
-        const element = {
-            output: {
-                kind: "element",
-                elementType: "shapes",
-                name: "p",
-                coordinates: { datasource: "cells", region: "S1" },
-                table: { name: "p", key: "patch_id", columns: [] },
-            },
-        } as unknown as ComputedNodeSpec;
-        expect(computedElementRegion(element)).toBe("S1");
-        expect(
-            computedElementRegion({ output: { kind: "datasource" } } as unknown as ComputedNodeSpec),
-        ).toBeUndefined();
+        const table = { name: "p", key: "patch_id", columns: [] };
+        const coordinates = { datasource: "cells", region: "S1" };
+        const element = { kind: "element" as const, elementType: "shapes" as const, name: "p", coordinates, table };
+        expect(computedElementRegion({ output: element })).toBe("S1");
+        expect(computedElementRegion({ output: { kind: "datasource", ...table } })).toBeUndefined();
         expect(computedElementRegion(undefined)).toBeUndefined();
     });
 });
