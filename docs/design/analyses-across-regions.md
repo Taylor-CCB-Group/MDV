@@ -212,6 +212,42 @@ Consequences:
 - **Join by key stays.** Each writer's chunk is matched to the base's rows on `patch_id`, which
   is already unique across regions.
 
+## Beyond two dimensions
+
+A stat isn't one column. Zonal statistics give several summaries per channel (median, IQR, mean,
+min, max, support fraction), and the screen gives ρ, p and n per feature. So per-region results are
+really n-dimensional:
+
+| Output | Its axes |
+|---|---|
+| Zonal statistics, one region | patch × channel × summary |
+| Zonal statistics, summarised per region | region × channel × summary |
+| Anchor screen | region × feature × {ρ, p, n} |
+
+MDV's tables are two-dimensional, so today the extra axes are flattened:
+
+- **into column names**: `<port>_<channel>_<stat>` is a patch × channel × summary array with its
+  index written as a string;
+- **into subgroups**: the regions-as-`var` view (Q3 B) would have one rows-as-columns subgroup per
+  summary (`median|R|i`, `iqr|R|i`), so the subgroup stands in for the third axis, as AnnData's
+  layers do for `X`.
+
+**Proper `ndarray` support is later work.** It would mean:
+- an output kind with named dimensions and labelled coordinates, like xarray;
+- tables that are two-dimensional views of it: a melt (the paper's long table), two axes picked as
+  rows and columns, and the rest as subgroups or filters.
+
+It touches ADR-0024's column types, the `value` output (cross-PCF is already a tensor),
+intraspatial's port kinds, and storage, where zarr arrays are n-dimensional and would be chunked
+along the region axis (Q4).
+
+**For now (recommended):** keep the flattening, but do it **in one place**. Each op says what axes
+its result has, for each region (`deriveOutputs`, D2, is where this goes upstream). Column names,
+subgroups and the long table's columns are produced from that by a single MDV function. Then:
+- the region axis stays the chunking axis everywhere;
+- views don't each parse `<port>_<channel>_<stat>` strings;
+- an `ndarray` output later replaces one function rather than the views.
+
 ## Scale
 
 The project this is for will have more than 100 samples. In the long term, collections reach tens
@@ -328,5 +364,7 @@ registering a transform.
   an op that turns A's chunks into B's columns, or a param of the writer. It's needed for the
   sample-level tables in the paper.
 - **The pull threshold:** a fixed number of regions, an estimate of the time, or both.
+- **`ndarray` outputs:** when, and whether the axes an op declares belong in the upstream
+  descriptor (`deriveOutputs`) or in an MDV output kind first.
 - **Glossary.** If A is chosen, **Partition** (or "per region") and **Gather** join
   `GLOSSARY.md`'s computed-graph terms.
