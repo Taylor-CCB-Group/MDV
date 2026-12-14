@@ -59,11 +59,22 @@ expose a one-click **Solo** on leaf rows that temporarily hides siblings.
 | **Default seed policy** | Prefer “list all, enable a sensible default set” over “seed one image and hide the rest”. Defaults can still prefer first image + data points visible. |
 | **Don’t debounce cosmetic writes** | Same rule as production image channels (`AGENTS.md`): contrast/tone/histogram stay immediate if this UI is wired for real. |
 
+## QuPath / multiplex tropes
+
+Common display patterns from QuPath (and napari/ImageJ): named **channel display presets**
+(Settings dropdown), bulk show/hide + Solo, Auto/Reset contrast, digit-key toggles, typed
+min/max, grayscale isolate, channel probe strip.
+
+**Shipped:** chart-level `imageChannelPresets` — save/load marker-keyed snapshots (colors,
+contrast, visibility, tone) from the image channel list Settings bar. Shared across image
+layers on the same chart when omero labels match.
+
 ## Competitors for a second look
 
 - **Vitessce** — coordinated views and layer configs as JSON; good for multi-view sync ideas.
 - **napari** — layer list with inline opacity/visibility; strong mental model for scientists who already use it.
 - **CELLxGENE Explorer** — gene search and embedding ↔ spatial linking.
+- **QuPath** — Brightness/Contrast Settings presets; channel viewer; digit toggles.
 
 ## Suggested trial order after the POC
 

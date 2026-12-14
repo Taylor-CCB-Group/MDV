@@ -31,6 +31,7 @@ import {
 import { getSingleSelectionStats } from "./avivatorish/utils";
 import { PopoverPicker } from "./ColorPicker";
 import HistogramWidget, { type HistogramLayer, type HistogramScaleType } from "./HistogramWidget";
+import ChannelPresetsBar from "./spatialLayers/ChannelPresetsBar";
 import { useSpatialImagePanelContext } from "./spatialLayers/ImageLayerPanel";
 
 const DEFAULT_BRIGHTNESS_CONTRAST = 0.5;
@@ -804,6 +805,7 @@ export const VivChannelList = () => {
     const ids = spatial ? spatial.channelIds : storeIds;
     return (
         <div className="w-full space-y-2 bg-[hsl(var(--background))] p-2">
+            {spatial ? <ChannelPresetsBar /> : null}
             {ids.map((id, i) => (
                 <ChannelController key={id} index={i} />
             ))}
