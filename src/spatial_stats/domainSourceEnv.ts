@@ -1,5 +1,4 @@
-import type BaseChart from "@/charts/BaseChart";
-import type { BaseConfig } from "@/charts/BaseChart";
+import type { ChartHost } from "@/charts/chartHost";
 import type DataStore from "@/datastore/DataStore";
 import { getOrCreateGateManager } from "@/react/gates/useGateManager";
 import type { DomainSource } from "./domainSource";
@@ -18,11 +17,11 @@ function regionSourceFor(dataStore: DataStore, region?: string) {
     return s;
 }
 
-/** The live app's sources for `dataStore`: every chart that might host a selection, and its gates. */
-export function domainSourceEnv(dataStore: DataStore): DomainSourceEnv {
-    const charts = Object.values(window.mdv.chartManager.charts).map((c: { chart: BaseChart<BaseConfig> }) => ({
-        dataStore: c.chart.dataStore,
-        config: c.chart.config,
+/** The live app's sources for `dataStore`: every chart `host` shows that might hold a selection, and its gates. */
+export function domainSourceEnv(dataStore: DataStore, host: ChartHost): DomainSourceEnv {
+    const charts = host.charts.all().map((chart) => ({
+        dataStore: chart.dataStore,
+        config: chart.config,
     }));
     return {
         dataStore,

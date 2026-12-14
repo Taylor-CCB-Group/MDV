@@ -40,7 +40,7 @@
     "src/links/link_utils.ts": 2,
     "src/modules/project_bootstrap.tsx": 1,
     "src/modules/ProjectContext.tsx": 1,
-    "src/react/chartLinkHooks.ts": 4,
+    "src/react/chartLinkHooks.ts": 2,
     "src/react/components/avivatorish/hooks.ts": 3,
     "src/react/components/avivatorish/MDVivViewer.tsx": 1,
     "src/react/components/avivatorish/state.tsx": 14,

@@ -1,0 +1,42 @@
+import type BaseChart from "./BaseChart";
+
+/** Any chart: chart classes are invariant in their config, so a specific chart isn't a `BaseChart<BaseConfig>`. */
+export type AnyChart = BaseChart<any>;
+
+/**
+ * What a chart needs from whatever shows it: the old pane runtime (`ChartManager`), the workspace
+ * runtime, or later a host that embeds one chart outside MDV.
+ *
+ * Charts ask their host (`chart.host`, or `useChartHost()` in React) instead of reaching for
+ * `window.mdv.chartManager`. Members are added as chart code moves over, one need at a time; see
+ * "What a chart needs from its host" in `docs/design/workspace/chartmanager-audit.md`.
+ */
+export interface ChartHost {
+    /** The charts this host shows. */
+    readonly charts: {
+        get(id: string): AnyChart | undefined;
+        all(): AnyChart[];
+    };
+    /** The links between this host's charts, as saved with the view. */
+    readonly links: readonly unknown[];
+}
+
+function chartManager() {
+    const cm = window.mdv?.chartManager;
+    if (!cm) throw new Error("ChartManager is not available yet.");
+    return cm;
+}
+
+/**
+ * The host every chart has unless given another: the old runtime's `ChartManager`, read when asked
+ * rather than when the chart is built, as the code it replaces did.
+ */
+export const chartManagerHost: ChartHost = {
+    charts: {
+        get: (id) => chartManager().getChart(id) ?? undefined,
+        all: () => Object.values(chartManager().charts).map(({ chart }) => chart),
+    },
+    get links() {
+        return window.mdv?.chartManager?.viewData?.links ?? [];
+    },
+};

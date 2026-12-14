@@ -37,6 +37,18 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
         }
     });
 
+    test("chart code moved to the chart host does not reach for ChartManager again", () => {
+        // grows as each need moves to ChartHost (docs/design/workspace/chartmanager-audit.md, step 2b)
+        const movedFiles = ["src/spatial_stats/domainSourceEnv.ts", "src/spatial_stats/CrossPcfChartComponent.tsx"];
+        for (const rel of movedFiles) {
+            const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, rel), "utf8"));
+            expect(code, `${rel} must use its chart's host, not window.mdv.chartManager`).not.toMatch(
+                /\bmdv\.chartManager\b/,
+            );
+            expect(code, `${rel} must use useChartHost(), not useChartManager()`).not.toMatch(/\buseChartManager\s*\(/);
+        }
+    });
+
     test("src/react/spatialdata/perf.ts is the sole spatial perf flag and timer mechanism", () => {
         const spatialFiles = walkFiles(
             path.join(REPO_ROOT, "src/react/spatialdata"),

@@ -1,3 +1,4 @@
+import { chartManagerHost } from "@/charts/chartHost";
 import { loadColumn } from "@/dataloaders/DataLoaderUtil";
 import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
@@ -45,7 +46,7 @@ export const appInputEnv: InputEnv = {
         observeDerivedRegistrations();
         return window.mdv.chartManager.getDataSource(name);
     },
-    domainEnv: domainSourceEnv,
+    domainEnv: (dataStore) => domainSourceEnv(dataStore, chartManagerHost),
     loadColumn: (dataStore, field) => loadColumn(dataStore.name, field),
     resolveFrame: resolveAnalysisFrame,
     raster,
