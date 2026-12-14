@@ -95,10 +95,7 @@ export function captureChannelDisplayPreset(
 }
 
 /** How many preset rows resolve to markers on this image. */
-export function countResolvablePresetRows(
-    preset: ChannelDisplayPreset,
-    channelNames: readonly string[],
-): number {
+export function countResolvablePresetRows(preset: ChannelDisplayPreset, channelNames: readonly string[]): number {
     let n = 0;
     for (const row of preset.rows) {
         if (channelNames.includes(row.marker)) n += 1;
@@ -111,10 +108,7 @@ export function presetIsCompatible(preset: ChannelDisplayPreset, channelNames: r
 }
 
 /** True when two presets' display rows match (ignores name / signature). */
-export function presetRowsEqual(
-    a: readonly ChannelDisplayPresetRow[],
-    b: readonly ChannelDisplayPresetRow[],
-): boolean {
+export function presetRowsEqual(a: readonly ChannelDisplayPresetRow[], b: readonly ChannelDisplayPresetRow[]): boolean {
     if (a.length !== b.length) return false;
     return a.every((row, i) => {
         const other = b[i];

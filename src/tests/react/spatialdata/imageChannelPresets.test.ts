@@ -12,7 +12,10 @@ const channelNames = ["DAPI", "CD8", "CD107", "ATP1A1"];
 
 const captureInput = {
     channelNames,
-    selections: [{ z: 0, c: 0, t: 0 }, { z: 0, c: 2, t: 0 }],
+    selections: [
+        { z: 0, c: 0, t: 0 },
+        { z: 0, c: 2, t: 0 },
+    ],
     colors: [
         [0, 0, 255],
         [255, 0, 0],
@@ -39,8 +42,9 @@ describe("image channel display presets", () => {
     test("apply remaps markers to this image's channel indices", () => {
         const preset = captureChannelDisplayPreset("immune", captureInput);
         expect(preset).not.toBeNull();
+        if (!preset) return;
         const otherNames = ["CD107", "Something", "DAPI"];
-        const applied = applyChannelDisplayPreset(preset!, otherNames, "layer-1", { z: 1, c: 0, t: 0 });
+        const applied = applyChannelDisplayPreset(preset, otherNames, "layer-1", { z: 1, c: 0, t: 0 });
         expect(applied).not.toBeNull();
         expect(applied?.appliedMarkers).toEqual(["DAPI", "CD107"]);
         expect(applied?.channels.selections?.map((s) => s.c)).toEqual([2, 0]);
@@ -50,7 +54,9 @@ describe("image channel display presets", () => {
     });
 
     test("apply skips missing markers and fails when none resolve", () => {
-        const preset = captureChannelDisplayPreset("nuclear", captureInput)!;
+        const preset = captureChannelDisplayPreset("nuclear", captureInput);
+        expect(preset).not.toBeNull();
+        if (!preset) return;
         const partial = applyChannelDisplayPreset(preset, ["CD107"], "layer-1");
         expect(partial?.appliedMarkers).toEqual(["CD107"]);
         expect(partial?.missingMarkers).toEqual(["DAPI"]);
@@ -62,8 +68,11 @@ describe("image channel display presets", () => {
     });
 
     test("upsert replaces by name; remove filters", () => {
-        const a = captureChannelDisplayPreset("a", captureInput)!;
-        const b = captureChannelDisplayPreset("b", captureInput)!;
+        const a = captureChannelDisplayPreset("a", captureInput);
+        const b = captureChannelDisplayPreset("b", captureInput);
+        expect(a).not.toBeNull();
+        expect(b).not.toBeNull();
+        if (!a || !b) return;
         let list = upsertChannelDisplayPreset([], a);
         list = upsertChannelDisplayPreset(list, b);
         expect(list.map((p) => p.name)).toEqual(["a", "b"]);
@@ -71,11 +80,16 @@ describe("image channel display presets", () => {
         const a2 = captureChannelDisplayPreset("a", {
             ...captureInput,
             channelsVisible: [false, true],
-        })!;
+        });
+        expect(a2).not.toBeNull();
+        if (!a2) return;
         list = upsertChannelDisplayPreset(list, a2);
         expect(list).toHaveLength(2);
         expect(list[0]?.rows[0]?.visible).toBe(false);
-        expect(presetRowsEqual(list[0]!.rows, a.rows)).toBe(false);
+        const firstRows = list[0]?.rows;
+        expect(firstRows).toBeDefined();
+        if (!firstRows) return;
+        expect(presetRowsEqual(firstRows, a.rows)).toBe(false);
 
         list = removeChannelDisplayPreset(list, "a");
         expect(list.map((p) => p.name)).toEqual(["b"]);

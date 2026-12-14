@@ -150,8 +150,7 @@ const ROW_BLEND_SLOT_CLASS = "box-border flex h-[30px] w-[30px] shrink-0 items-c
 const ROW_SLIDER_SLOT_CLASS = "box-border w-20 shrink-0 px-1";
 const ROW_REMOVE_SLOT_CLASS = "box-border flex h-[30px] w-[30px] shrink-0 items-center justify-center";
 const ROW_CHECK_SLOT_CLASS = "box-border flex h-[30px] w-[30px] shrink-0 items-center justify-center";
-const rowLeadingPad = (nested: boolean, depth: number) =>
-    ROW_PAD_LEFT_PX + (nested ? 20 : 0) + depth * TREE_INDENT_PX;
+const rowLeadingPad = (nested: boolean, depth: number) => ROW_PAD_LEFT_PX + (nested ? 20 : 0) + depth * TREE_INDENT_PX;
 
 /** Dialog-only solo: hide every other stack entry, then restore on exit. */
 type SoloState = { focusId: string; snapshot: Record<string, boolean> };
@@ -240,9 +239,7 @@ function LayerStatusChip({ label, tone }: { label: string; tone: "error" | "solo
             ? "text-red-700 border-red-600/40 dark:text-red-400"
             : "text-blue-700 border-blue-600/45 dark:text-blue-300";
     return (
-        <span
-            className={`shrink-0 rounded border px-1 py-px font-mono text-[10px] leading-none ${toneClass}`}
-        >
+        <span className={`shrink-0 rounded border px-1 py-px font-mono text-[10px] leading-none ${toneClass}`}>
             {label}
         </span>
     );
@@ -659,8 +656,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
                   return siblings.length < 2 ? key : `${key} (${siblings.indexOf(entry) + 1})`;
               })())
             : name;
-    const typeClass =
-        entry.kind === "spatial" ? entry.source.elementType : entry.kind === "group" ? "group" : "";
+    const typeClass = entry.kind === "spatial" ? entry.source.elementType : entry.kind === "group" ? "group" : "";
     const computedNodeId = entry.kind === "host" ? nodeIdFromComputedHostLayerId(entry.source.hostLayerId) : null;
     const table =
         entry.kind === "spatial"
@@ -690,9 +686,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
         <div
             ref={setNodeRef}
             style={style}
-            className={
-                soloDimmed && !soloFocus ? "opacity-80" : rowInactive ? "opacity-60" : undefined
-            }
+            className={soloDimmed && !soloFocus ? "opacity-80" : rowInactive ? "opacity-60" : undefined}
         >
             <div
                 style={{ paddingLeft: padLeft }}
@@ -814,9 +808,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
                     {typeClass}
                 </span>
                 <span className={ROW_BLEND_SLOT_CLASS}>
-                    {hasCompositing(entry.kind, entryId) ? (
-                        <CompositingButton entryId={entryId} name={name} />
-                    ) : null}
+                    {hasCompositing(entry.kind, entryId) ? <CompositingButton entryId={entryId} name={name} /> : null}
                 </span>
                 {onSolo ? (
                     <Button
@@ -1472,9 +1464,7 @@ const SpatialLayerDialogComponent = observer(() => {
     const filterActive = Boolean(filterQuery);
     const treeRows = flattenLayerTree(spatialEntries, collapsedGroups, drag?.activeId ?? null);
     const projected =
-        drag && !filterActive
-            ? projectLayerTreeDrop(treeRows, drag.activeId, drag.overId, drag.depthOffset)
-            : null;
+        drag && !filterActive ? projectLayerTreeDrop(treeRows, drag.activeId, drag.overId, drag.depthOffset) : null;
     const onDragEnd = (event: DragEndEvent) => {
         const state = drag;
         setDrag(null);
@@ -1501,7 +1491,9 @@ const SpatialLayerDialogComponent = observer(() => {
     );
 
     const missingSpatial =
-        spatialData && coordinateSystem ? listSpatialElementsMissingFromStack(spatialData, coordinateSystem, stack) : [];
+        spatialData && coordinateSystem
+            ? listSpatialElementsMissingFromStack(spatialData, coordinateSystem, stack)
+            : [];
     const filteredMissing = missingSpatial.filter(
         (item) => matchesFilter(item.elementKey) || matchesFilter(`${item.elementType}: ${item.elementKey}`),
     );
@@ -1532,10 +1524,7 @@ const SpatialLayerDialogComponent = observer(() => {
             .map((row) => (row.isGroup ? { ...row, expanded: true } : row));
     })();
 
-    const countEffectivelyShownSpatial = (
-        entries: typeof spatialEntries,
-        ancestorsVisible: boolean,
-    ): number => {
+    const countEffectivelyShownSpatial = (entries: typeof spatialEntries, ancestorsVisible: boolean): number => {
         let n = 0;
         for (const entry of entries) {
             const visible = ancestorsVisible && entry.visible;
@@ -1720,8 +1709,7 @@ const SpatialLayerDialogComponent = observer(() => {
                                     const childMatch = row.children.some((deckId) => {
                                         const entry = findRenderStackEntry(stack, deckHostLayerId(deckId));
                                         return (
-                                            entry != null &&
-                                            matchesFilter(renderStackEntryDisplayName(entry, stack))
+                                            entry != null && matchesFilter(renderStackEntryDisplayName(entry, stack))
                                         );
                                     });
                                     if (!labelMatch && !childMatch) return null;

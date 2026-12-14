@@ -6,8 +6,8 @@ import type { SpatialDataMdvReactConfig } from "@/react/components/SpatialDataMD
 import { useConfig, useViewManager } from "@/react/hooks";
 import {
     applyChannelDisplayPreset,
-    captureChannelDisplayPreset,
     type ChannelDisplayPreset,
+    captureChannelDisplayPreset,
     presetIsCompatible,
     presetRowsEqual,
     removeChannelDisplayPreset,
@@ -31,9 +31,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
         void viewManager
             .saveView()
             .then(() => setStatus(okMessage))
-            .catch(() =>
-                setStatus(`${okMessage} — use Save view if it does not survive reload`),
-            );
+            .catch(() => setStatus(`${okMessage} — use Save view if it does not survive reload`));
     };
 
     // Plain snapshot: MUI selects mishandle MobX observable arrays as option lists.
@@ -104,9 +102,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
         });
         setSelectedName(preset.name);
         setDraftName(preset.name);
-        persistView(
-            `Saved “${preset.name}” (${preset.rows.length} channel${preset.rows.length === 1 ? "" : "s"})`,
-        );
+        persistView(`Saved “${preset.name}” (${preset.rows.length} channel${preset.rows.length === 1 ? "" : "s"})`);
     };
 
     const deletePreset = () => {
@@ -156,9 +152,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
                     }}
                 >
                     <MenuItem value="">
-                        <em>
-                            {presets.length === 0 ? "No presets yet" : isDirty ? "Custom" : "Preset…"}
-                        </em>
+                        <em>{presets.length === 0 ? "No presets yet" : isDirty ? "Custom" : "Preset…"}</em>
                     </MenuItem>
                     {presets.map((preset) => (
                         <MenuItem

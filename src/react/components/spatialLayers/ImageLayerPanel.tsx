@@ -181,9 +181,7 @@ const ImageLayerPanelReady = observer(function ImageLayerPanelReady({
         (c?: number) => {
             const current = hookStateRef.current;
             const nextC =
-                typeof c === "number"
-                    ? c
-                    : pickDefaultSelectionForAdd(current.selections, layerContext.channelNames);
+                typeof c === "number" ? c : pickDefaultSelectionForAdd(current.selections, layerContext.channelNames);
             const base = current.selections[0] ?? {};
             addChannel();
             setChannels({

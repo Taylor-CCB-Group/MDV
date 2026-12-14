@@ -645,7 +645,8 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
             const committed = this.soloCommittedVisibility;
             if (committed) {
                 for (const entry of walkRenderStackEntries(stack.entries)) {
-                    if (Object.hasOwn(committed, entry.id)) entry.visible = committed[entry.id]!;
+                    const visible = committed[entry.id];
+                    if (visible !== undefined) entry.visible = visible;
                 }
             }
             config.renderStack = stack;
