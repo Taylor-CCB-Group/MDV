@@ -46,6 +46,7 @@ import {
     onColorFieldRemoved,
     onColorFieldsDataChanged,
     setUpColorFields,
+    withLegacyColorBy,
 } from "../colorFields";
 import { ChartProvider } from "../context";
 import { getDensitySettings } from "../contour_state";
@@ -634,7 +635,7 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
             config.region_selector = undefined;
             config.selected_regions = undefined;
         }
-        return config;
+        return withLegacyColorBy(config);
     }
 }
 
