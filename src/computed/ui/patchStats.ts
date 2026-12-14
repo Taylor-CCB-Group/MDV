@@ -335,8 +335,13 @@ export function screenNodeSpec(
     if (unknown.length) throw new Error(`The zonal statistics do not make ${unknown.join(", ")}`);
     // what the panel does not show is kept as the screen was made
     const kept = existing ? AnchorScreenParamsSchema.safeParse(existing.params) : undefined;
-    // its grouping as it was, whatever it reads; the table's "sample" only for a new screen
+    // its grouping as it was, through its edge; the table's "sample" only for a new screen
     const keptSamples = existing?.inputs.samples;
+    if (keptSamples && (keptSamples.kind !== "node" || !keptSamples.port)) {
+        throw new Error(
+            "This screen groups samples by a column it does not read through an edge (an earlier MDV made it): remove the screen and show it again",
+        );
+    }
     const sampleNode = existing ? undefined : producer("sample");
     const built = anchorScreenNodeSpec({
         id: existing?.id ?? uniqueName(`${name}_node`, (n) => runtime.spec(n) !== undefined),

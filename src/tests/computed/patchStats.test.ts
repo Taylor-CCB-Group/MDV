@@ -347,11 +347,17 @@ describe("patch statistics edits", () => {
         const again = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
         expect(again.spec.inputs.samples).toEqual(byCells);
 
-        // a grouping read from another datasource is kept whole, not re-pointed at the zonal table
-        const elsewhere = { kind: "column" as const, datasource: "cells", field: "sample" };
-        runtime.replaceNode({ ...spec, inputs: { ...spec.inputs, samples: elsewhere } });
-        const other = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
-        expect(other.spec.inputs.samples).toEqual(elsewhere);
+        // a grouping read by name, from a stored column or (an earlier MDV) the patch table, cannot
+        // run: the update is refused, not carried into the new screen
+        for (const byName of [
+            { kind: "column" as const, datasource: "cells", field: "sample" },
+            { kind: "column" as const, datasource: "cells_patches", field: "sample" },
+        ]) {
+            runtime.replaceNode({ ...spec, inputs: { ...spec.inputs, samples: byName } });
+            expect(() => screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false)).toThrow(
+                /remove the screen/,
+            );
+        }
 
         const { samples: _, ...ungrouped } = spec.inputs;
         runtime.replaceNode({ ...spec, inputs: ungrouped });
