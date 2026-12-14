@@ -121,7 +121,12 @@ describe("gpuFilteringEnabled", () => {
 describe("GpuRangeFilterClient on a device that reports errors", () => {
     /** A stand-in GPUDevice: records uploads and submits, and pops `scopeError` from its error scopes. */
     function fakeDevice(limits: { maxStorageBufferBindingSize: number; maxBufferSize: number }) {
-        const state = { uploads: 0, submits: 0, scopeError: null as { message: string } | null, depth: 0 };
+        const state: { uploads: number; submits: number; scopeError: { message: string } | null; depth: number } = {
+            uploads: 0,
+            submits: 0,
+            scopeError: null,
+            depth: 0,
+        };
         const buffer = () => ({
             size: 0,
             destroy() {},

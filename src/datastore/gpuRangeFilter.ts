@@ -1,6 +1,6 @@
 import { streamCompactGpu } from "intraspatial/gpu/scan/streamCompact";
 import { gpuFilteringSetting } from "@/lib/browserSettings";
-import type { FilterSpec, NumericArray, PolyFilterSpec, ScreenPolyFilterSpec } from "./rangeFilterEval";
+import type { FilterSpec, NumericArray } from "./rangeFilterEval";
 
 /**
  * Evaluates RangeDimension filter specs with WebGPU compute, as a sibling of `RangeFilterClient`
@@ -33,7 +33,7 @@ import type { FilterSpec, NumericArray, PolyFilterSpec, ScreenPolyFilterSpec } f
  * `override` (tests, benchmarks) forces it on or off regardless of the setting and of WebGPU
  * being present.
  */
-export const gpuFiltering = { minRows: 100_000, override: null as boolean | null };
+export const gpuFiltering: { minRows: number; override: boolean | null } = { minRows: 100_000, override: null };
 
 /** Set once no WebGPU device could be had, so later requests go straight to the workers. */
 let deviceUnavailable = false;
@@ -338,7 +338,7 @@ export class GpuRangeFilterClient {
         }
         const errors = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
         const error = errors.find((e) => e !== null);
-        if (thrown === undefined && !error) return result as GPUBuffer;
+        if (thrown === undefined && !error && result) return result;
         result?.destroy();
         // a column whose upload failed would fail again: drop it so the next request uploads again
         for (const data of this.uploaded) this.invalidate(data);
@@ -404,7 +404,7 @@ export class GpuRangeFilterClient {
                     [5, this.points(flat)],
                 );
                 if (spec.kind === "poly") {
-                    const region = (spec as PolyFilterSpec).region;
+                    const region = spec.region;
                     if (region?.data) {
                         f[22] = region.index;
                         ui[23] = 1;
@@ -413,8 +413,8 @@ export class GpuRangeFilterClient {
                         bindings.push([6, this.dummy]);
                     }
                 } else {
-                    f.set(Array.from((spec as ScreenPolyFilterSpec).matrix), 0);
-                    bindings.push([4, this.column((spec as ScreenPolyFilterSpec).data3, size)]);
+                    f.set(Array.from(spec.matrix), 0);
+                    bindings.push([4, this.column(spec.data3, size)]);
                 }
                 break;
             }
