@@ -14,6 +14,7 @@ import type {
     Storage,
     StorageCopyObjectArgs,
     StorageDeleteBatchArgs,
+    StorageDeleteObjectsResult,
     StorageGetModifiedResult,
     StorageGetObjectConditionalArgs,
     StorageGetObjectRangeArgs,
@@ -28,20 +29,54 @@ import type {
 const REPO_KEY = "repo";
 
 type CustomBackend = Parameters<typeof Storage.newCustom>[0];
-type Bytes = Uint8Array;
+type Bytes = Uint8Array<ArrayBuffer>;
+
+/*
+ * What the binding actually passes and accepts. Its declared types describe the Node build: they
+ * omit the leading error argument every callback receives (see the package's
+ * fetch-storage-backend.mjs), and say `Buffer` where any `Uint8Array` works.
+ */
+type ObjectResponse = Omit<StorageGetObjectResponse, "data"> & { data: Uint8Array };
+type ModifiedResult = Omit<StorageGetModifiedResult, "data"> & { data?: Uint8Array };
+type PutObjectArgs = Omit<StoragePutObjectArgs, "data"> & { data: Uint8Array };
+type ProxyBackend = {
+    canWrite: () => Promise<boolean>;
+    getObjectRange: (err: unknown, args: StorageGetObjectRangeArgs) => Promise<ObjectResponse>;
+    getObjectConditional: (err: unknown, args: StorageGetObjectConditionalArgs) => Promise<ModifiedResult>;
+    putObject: (err: unknown, args: PutObjectArgs) => Promise<StorageVersionedUpdateResult>;
+    copyObject: (err: unknown, args: StorageCopyObjectArgs) => Promise<StorageVersionedUpdateResult>;
+    listObjects: (err: unknown, prefix: string) => Promise<StorageListInfo[]>;
+    deleteBatch: (err: unknown, args: StorageDeleteBatchArgs) => Promise<StorageDeleteObjectsResult>;
+    getObjectLastModified: (err: unknown, path: string) => Promise<Date>;
+};
 
 export type ProxyStorageOptions = {
     /** Replaces the global `fetch`, e.g. to add credentials or for tests. */
     fetch?: typeof fetch;
 };
 
-type ListResponse = { objects: { id: string; modified: number; size: number }[] };
+type ListedObject = { id: string; modified: number; size: number };
+
+function isListedObject(value: unknown): value is ListedObject {
+    if (typeof value !== "object" || value === null) return false;
+    const o: Record<string, unknown> = { ...value };
+    return typeof o.id === "string" && typeof o.modified === "number" && typeof o.size === "number";
+}
+
+/** The `objects` of a list response, or an error if the body isn't one. */
+function listedObjects(body: unknown, url: string): ListedObject[] {
+    const objects = typeof body === "object" && body !== null && "objects" in body ? body.objects : undefined;
+    if (!Array.isArray(objects) || !objects.every(isListedObject)) {
+        throw new Error(`Unexpected list response from ${url}`);
+    }
+    return objects;
+}
 
 const notOnLatest: StorageVersionedUpdateResult = { kind: "not_on_latest_version" };
 
 /** The proxy's ETag for some bytes: `"sha256-<hex>"`, as the server computes it. */
 export async function contentEtag(data: Bytes): Promise<string> {
-    const digest = await crypto.subtle.digest("SHA-256", data as BufferSource);
+    const digest = await crypto.subtle.digest("SHA-256", data);
     const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
     return `"sha256-${hex}"`;
 }
@@ -100,13 +135,13 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
         return etag === expected ? { kind: "updated", newVersion: { etag } } : notOnLatest;
     }
 
-    const backend = {
+    const backend: ProxyBackend = {
         canWrite: async () => true,
 
         getObjectRange: async (
             _err: unknown,
             { path, rangeStart, rangeEnd }: StorageGetObjectRangeArgs,
-        ): Promise<StorageGetObjectResponse> => {
+        ): Promise<ObjectResponse> => {
             const url = urlOf(path);
             const headers: Record<string, string> = {};
             if (rangeStart != null && rangeEnd != null) {
@@ -118,7 +153,7 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
             if (!response.ok) return failed(response, url);
             const data = new Uint8Array(await response.arrayBuffer());
             return {
-                data: data as StorageGetObjectResponse["data"],
+                data,
                 version: { etag: response.headers.get("etag") ?? undefined },
             };
         },
@@ -126,7 +161,7 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
         getObjectConditional: async (
             _err: unknown,
             { path, previousVersion }: StorageGetObjectConditionalArgs,
-        ): Promise<StorageGetModifiedResult> => {
+        ): Promise<ModifiedResult> => {
             const url = urlOf(path);
             const headers: Record<string, string> = {};
             if (previousVersion?.etag) headers["If-None-Match"] = previousVersion.etag;
@@ -136,14 +171,14 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
             const data = new Uint8Array(await response.arrayBuffer());
             return {
                 kind: "modified",
-                data: data as StorageGetModifiedResult["data"],
+                data,
                 newVersion: { etag: response.headers.get("etag") ?? undefined },
             };
         },
 
         putObject: async (
             _err: unknown,
-            { path, data, contentType, previousVersion }: StoragePutObjectArgs,
+            { path, data, contentType, previousVersion }: PutObjectArgs,
         ): Promise<StorageVersionedUpdateResult> => {
             const url = urlOf(path);
             const body = new Uint8Array(data);
@@ -189,8 +224,7 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
             const url = `${base}?prefix=${encodeURIComponent(prefix.replace(/\/+$/, ""))}`;
             const response = await doFetch(url, { cache: "no-store" });
             if (!response.ok) return failed(response, url);
-            const { objects } = (await response.json()) as ListResponse;
-            return objects.map((o) => ({ id: o.id, createdAt: new Date(o.modified * 1000), sizeBytes: o.size }));
+            return listedObjects(await response.json(), url).map((o) => ({ id: o.id, createdAt: new Date(o.modified * 1000), sizeBytes: o.size }));
         },
 
         deleteBatch: async (_err: unknown, { prefix, batch }: StorageDeleteBatchArgs) => {
@@ -216,7 +250,6 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
             return new Date(lastModified);
         },
     };
-    // The binding calls each callback error-first, as `(err, args)`; its declared types omit the
-    // leading argument (see the package's fetch-storage-backend.mjs).
+    // The one place the declared types and the real calling convention meet (see ProxyBackend).
     return backend as unknown as CustomBackend;
 }

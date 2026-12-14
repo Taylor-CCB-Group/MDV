@@ -102,7 +102,7 @@ async function startServer(projectDir, logName) {
             `127.0.0.1:${port}`,
             "--chdir",
             here,
-            "proxy_app:app",
+            "app:app",
         ],
         { env: { ...process.env, MDV_RACE_PROJECT: projectDir }, stdio: ["ignore", log, log] },
     );
