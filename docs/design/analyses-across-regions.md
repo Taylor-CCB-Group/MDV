@@ -166,7 +166,7 @@ What pulls what:
 | Who | Pulls |
 |---|---|
 | A spatial chart showing region R with a computed layer | R's geometry (the row-making node) and, for colour, R's chunk of the column it colours by, so only the node that writes that column |
-| A grid by region with a computed layer | The same, for each cell **in view** (cells already load only when in view). Grid cells don't draw computed layers yet; see Prototype findings |
+| A grid by region with a computed layer | The same, for each cell **in view** (cells already load only when in view). Today each element draws in its own region's cell only; see Prototype findings |
 | A table, histogram or scatter on a long table (Q3 A) | Each in-scope region's chunk of each column it shows, and only those columns. In scope: every region, narrowed by the samples table |
 | A chart on a regions-as-`var` table (Q3 B) | The regions whose columns it shows: those picked in the samples table |
 | A filter on a long table's region column | Narrows its pulls to the regions that pass. The region column needs no compute, because its values come from the partition |
@@ -412,10 +412,12 @@ a simulated zonal cost.
   see a per-sample layer across samples, and a region selector turns one into a pick of samples.
   But `SpatialRegionGrid` gives each cell only the render stack's SpatialData layers and the points
   ("without the MDV overlays"), so a `computed:` host entry reaches no cell, and the layer vanishes
-  as soon as a chart becomes a grid. The same node drew in a single view. Before R1 ships a layer
-  across samples, each cell needs its region's computed layers: the cell's region pulls the
-  (node, region) pair, placed through that region's frame. Since every cell in view pulls,
-  scrolling a grid of 96 samples is the case decision 4's per-view budget must count.
+  as soon as a chart becomes a grid. Fixed on `claude-pjt/grid-computed-layers` (off main): each
+  computed element draws in the cell of its own region (`output.coordinates.region`), placed
+  through that region's frame and ordered by the stack. That is what a node for one region can
+  give. With R1, a cell's region pulls the (node, region) pair instead, so one layer fills every
+  cell. Since every cell in view pulls, scrolling a grid of 96 samples is the case decision 4's
+  per-view budget must count.
 - **Frames and images can disagree on units** (found on cg). Its SpatialData stores state no unit.
   The cells' frame takes µm from the datasource's `regions.scale` fallback (0.325 µm per pixel),
   but an image input has no such fallback and stays in unitless "global units". Zonal statistics
