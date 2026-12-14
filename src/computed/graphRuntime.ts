@@ -99,6 +99,12 @@ export class ComputedGraphRuntime {
         return this.byId.get(id);
     }
 
+    /** The op node `id` runs, if this runtime has it; read without observing the node. */
+    opOf(id: string): AnyComputedOp | undefined {
+        const spec = this.spec(id);
+        return spec && this.ops(spec.op);
+    }
+
     /**
      * Replace the graph with a stored one. A graph from a newer MDV, or one that does not check,
      * is not used: the runtime keeps an empty graph and says why in `loadError`.

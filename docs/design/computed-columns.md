@@ -392,6 +392,15 @@ new h5 write path is added for this.
 
 ## Provenance a user can see and edit
 
+**Now:** the **graph view** (#784 variant A, spec #810) is the read-only provenance view. It's a
+panel over the bottom of the view, in the legacy UI and the v2 workspace, opened by "Show in
+graph" on a computed layer's row, in its settings and in a derived table's menu bar, and by a
+launcher tab. It draws sources (host refs) → nodes → derived tables with their edges, and its
+inspector shows each node's op and version, inputs, params read through the op's zod schema
+(`paramFields`) and state, without pulling anything (`graphView.ts`, `ui/GraphViewPanel.tsx`).
+Value edits in its inspector come with V4 (#796); the rest of this section is the longer-term
+design.
+
 Users do not get a node editor. They get a **provenance panel**, opened from:
 
 - the column header menu ("How was this computed?");
@@ -920,8 +929,8 @@ Each step is useful alone:
      and the minimum supported fraction; "Show screen" picks an anchor and features and opens the
      screen's table in the view. Removing the patch layer removes the stats and screen nodes that
      read it, unless a view still shows their tables. This UI (`ui/PatchStatsPanel.tsx`,
-     `ui/patchStats.ts`) is interim: a read-only graph view with per-node inspectors replaces it
-     (map #777).
+     `ui/patchStats.ts`) is interim: the read-only graph view (#810) now shows the chain, and its
+     inspector takes over these controls when it gains value edits (V4, map #777).
    - **Parity on Leap034** (project `Leap034_v2_aoi`, in the browser): on SIMBA's own 387
      collagen-level patches (from `Leap034_patch_regions.csv`), collagen median, Cu and Zn p50 match
      SIMBA's tables within 6e-8 relative (the CSV's rounding) and the acquired fraction exactly, in

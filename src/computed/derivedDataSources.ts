@@ -12,6 +12,7 @@ import {
 } from "./derivedTable";
 import { specKey } from "./executor";
 import type { ComputedGraphRuntime } from "./graphRuntime";
+import { GraphViewState } from "./graphViewState";
 
 /** Where derived datasources are registered: ChartManager, or a fake in tests. */
 export type DerivedDataSourceHost = {
@@ -462,6 +463,8 @@ export class ProjectComputed {
     });
     /** What the current view holds, released when the next view no longer uses it. */
     private readonly viewHolds = new Map<string, () => void>();
+    /** The graph view's open state and selection: what "Show in graph" sets. */
+    readonly graphView = new GraphViewState();
 
     constructor(
         readonly runtime: ComputedGraphRuntime,

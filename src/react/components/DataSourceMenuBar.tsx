@@ -148,6 +148,14 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
                     onClick={() => new PatchGridDialog(dataStore)}
                 />
             )}
+            {dataSource.derived && computed?.isDerived(name) && (
+                <MenuIcon
+                    icon="fas fa-project-diagram"
+                    tooltip="Show in computed graph"
+                    tooltipPosition="bottom"
+                    onClick={() => computed.graphView.show({ table: name })}
+                />
+            )}
             <div className="mdv-ds-menu-info">
                 <span className={isEditable ? "mdv-ds-name mdv-ds-name--editable" : "mdv-ds-name"}>
                     {/* the tooltip carries the full name, which is truncated when space is short */}

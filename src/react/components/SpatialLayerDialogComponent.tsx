@@ -11,6 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
@@ -630,6 +631,20 @@ const LayerTreeRow = observer(function LayerTreeRow({
                     title="Ungroup: keep the layers, remove the group"
                 >
                     <LayersClearIcon fontSize="small" />
+                </IconButton>
+            )}
+            {computedNodeId && chartManager.computed && (
+                <IconButton
+                    size="small"
+                    sx={{ flexShrink: 0 }}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        chartManager.computed?.graphView.show({ node: computedNodeId });
+                    }}
+                    aria-label="show in graph"
+                    title="Show in computed graph"
+                >
+                    <AccountTreeOutlinedIcon fontSize="small" />
                 </IconButton>
             )}
             {(entry.kind === "spatial" || computed) && isRemovableRenderStackEntry(entry) && (

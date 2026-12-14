@@ -1,0 +1,218 @@
+import {
+    type ColumnSpec,
+    type ComputedNodeSpec,
+    type DerivedDataSource,
+    evaluationOrder,
+    type InputRef,
+    outputTable,
+} from "./computedSpec";
+import type { DerivedDataSourceBinding } from "./derivedDataSources";
+import type { ComputedGraphRuntime } from "./graphRuntime";
+import type { AnyComputedOp, RunProgress } from "./ops";
+import { type ParamField, paramFields } from "./paramFields";
+
+export type GraphViewNode = {
+    kind: "node";
+    key: string;
+    spec: ComputedNodeSpec;
+    /** The op the node runs, if this MDV has it. */
+    op: AnyComputedOp | undefined;
+    params: ParamField[];
+    /** Its inputs by name, each with the key of the item it comes from. */
+    inputs: { name: string; ref: InputRef; from: string }[];
+    /** The op version the node was saved with, when it is older than the one this MDV runs. */
+    olderVersion?: number;
+    state: NodeState;
+};
+
+/**
+ * Why a node is or isn't computing. Only a node something pulls computes (a view holding its
+ * table, a layer drawing it), so most nodes in most views are `notPulled`.
+ */
+export type NodeState =
+    /** No run, or a run nothing observes; `kept` when it still holds its last result. */
+    | { kind: "notPulled"; kept: boolean }
+    /** Pulled, but not started: its inputs are not bound yet. */
+    | { kind: "waiting" }
+    /** `stale`: the result on screen is for older params or inputs, and stays until this run ends. */
+    | { kind: "running"; progress?: RunProgress; stale: boolean }
+    | { kind: "done" }
+    | { kind: "failed"; error: string; stale: boolean }
+    | { kind: "cantRun"; reason: "missingOp" | "newerVersion" | "invalidParams"; message: string };
+
+/** A derived datasource (or an element's table), as the nodes writing it declare it. */
+export type GraphViewTable = {
+    kind: "table";
+    key: string;
+    name: string;
+    /** The column whose values identify a row. */
+    keyColumn: string;
+    columns: (ColumnSpec & { node: string })[];
+    /** The nodes writing it; the one making the key column makes its rows. */
+    writers: string[];
+    /** Set while something holds the table (a view, a layer): whether it's ready, and its rows once it is. */
+    binding?: { status: DerivedDataSourceBinding["status"]; error?: string; rows?: number };
+};
+
+/** Something outside the graph that nodes read: a datasource, an image or labels element, or shapes. */
+export type GraphViewSourceItem = {
+    kind: "source";
+    key: string;
+    source: "datasource" | "image" | "shapes";
+    title: string;
+    /** The region of a SpatialData element. */
+    region?: string;
+    /** Each input that reads it. */
+    reads: { node: string; input: string; ref: InputRef }[];
+};
+
+export type GraphViewItem = GraphViewNode | GraphViewTable | GraphViewSourceItem;
+
+/** An arrow from one item to another, labelled with the input it feeds (`input#port` for a port), or `writes`. */
+export type GraphViewEdge = { from: string; to: string; label: string };
+
+export type GraphViewModel = {
+    /** Why the stored graph couldn't be used, if it couldn't; the graph is then empty. */
+    loadError?: string;
+    sources: GraphViewSourceItem[];
+    nodes: GraphViewNode[];
+    tables: GraphViewTable[];
+    edges: GraphViewEdge[];
+    /** Every item by key. */
+    byKey: Map<string, GraphViewItem>;
+};
+
+/** What the model reads: the project's computed graph runtime and its derived-datasource bindings. */
+export type GraphViewSource = {
+    runtime: ComputedGraphRuntime;
+    binding(name: string): DerivedDataSourceBinding | undefined;
+};
+
+export const nodeKey = (id: string) => `node:${id}`;
+export const tableKey = (name: string) => `table:${name}`;
+const part = encodeURIComponent;
+
+/** The item a host ref reads: a derived table it names, or a source. */
+function refItem(
+    ref: Exclude<InputRef, { kind: "node" }>,
+    derived: Map<string, DerivedDataSource>,
+): { key: string; source?: Omit<GraphViewSourceItem, "key" | "reads" | "kind"> } {
+    switch (ref.kind) {
+        case "image":
+        case "raster":
+            return {
+                key: `source:image:${part(ref.region)}/${part(ref.element)}`,
+                source: { source: "image", title: ref.element, region: ref.region },
+            };
+        case "regions":
+            return {
+                key: `source:shapes:${part(ref.region)}/${part(ref.element)}`,
+                source: { source: "shapes", title: ref.element, region: ref.region },
+            };
+        default:
+            if (derived.has(ref.datasource)) return { key: tableKey(ref.datasource) };
+            return {
+                key: `source:datasource:${part(ref.datasource)}`,
+                source: { source: "datasource", title: ref.datasource },
+            };
+    }
+}
+
+function nodeState(
+    runtime: ComputedGraphRuntime,
+    spec: ComputedNodeSpec,
+    op: AnyComputedOp | undefined,
+    paramsError: string | undefined,
+): NodeState {
+    if (!op)
+        return {
+            kind: "cantRun",
+            reason: "missingOp",
+            message: `"${spec.op}" is not available in this version of MDV`,
+        };
+    if (spec.opVersion > op.version) {
+        return {
+            kind: "cantRun",
+            reason: "newerVersion",
+            message: `"${spec.op}" version ${spec.opVersion} was made by a newer MDV (this one has ${op.version})`,
+        };
+    }
+    if (paramsError) return { kind: "cantRun", reason: "invalidParams", message: paramsError };
+    const run = runtime.run(spec.id);
+    if (!run || !runtime.isObserved(spec.id)) return { kind: "notPulled", kept: run?.result !== undefined };
+    switch (run.status) {
+        case "idle":
+            return { kind: "waiting" };
+        case "running":
+            return run.progress
+                ? { kind: "running", progress: run.progress, stale: run.stale }
+                : { kind: "running", stale: run.stale };
+        case "done":
+            return { kind: "done" };
+        case "error":
+            return { kind: "failed", error: run.error ?? "Failed", stale: run.stale };
+    }
+}
+
+/**
+ * The graph view's model: `docs/design/computed-columns.md` § Provenance. Read from an observer:
+ * it reads the runtime's observable graph and runs, but never observes a node, so seeing a node
+ * here does not pull it.
+ */
+export function graphViewModel(project: GraphViewSource): GraphViewModel {
+    const { runtime } = project;
+    const derived = runtime.derived;
+    const sources = new Map<string, GraphViewSourceItem>();
+    const edges: GraphViewEdge[] = [];
+    const nodes = evaluationOrder(runtime.graph.nodes).map((spec): GraphViewNode => {
+        const key = nodeKey(spec.id);
+        const op = runtime.opOf(spec.id);
+        const { fields, error } = paramFields(op?.params, spec.params);
+        const inputs = Object.entries(spec.inputs).map(([name, ref]) => {
+            if (ref.kind === "node") {
+                const from = nodeKey(ref.node);
+                edges.push({ from, to: key, label: ref.port ? `${name}#${ref.port}` : name });
+                return { name, ref, from };
+            }
+            const item = refItem(ref, derived);
+            if (item.source) {
+                const source = sources.get(item.key) ?? { kind: "source", key: item.key, ...item.source, reads: [] };
+                source.reads.push({ node: spec.id, input: name, ref });
+                sources.set(item.key, source);
+            }
+            edges.push({ from: item.key, to: key, label: name });
+            return { name, ref, from: item.key };
+        });
+        const table = outputTable(spec);
+        if (table) edges.push({ from: key, to: tableKey(table.name), label: "writes" });
+        return {
+            kind: "node",
+            key,
+            spec,
+            op,
+            params: fields,
+            inputs,
+            olderVersion: op && spec.opVersion < op.version ? spec.opVersion : undefined,
+            state: nodeState(runtime, spec, op, error),
+        };
+    });
+    const tables = [...derived.values()].map((ds): GraphViewTable => {
+        const b = project.binding(ds.name);
+        return {
+            kind: "table",
+            key: tableKey(ds.name),
+            name: ds.name,
+            keyColumn: ds.key,
+            columns: ds.columns,
+            writers: ds.nodes,
+            binding: b && {
+                status: b.status,
+                ...(b.error === undefined ? {} : { error: b.error }),
+                rows: b.applied?.size,
+            },
+        };
+    });
+    const sourceList = [...sources.values()];
+    const byKey = new Map<string, GraphViewItem>([...sourceList, ...nodes, ...tables].map((i) => [i.key, i]));
+    return { loadError: runtime.loadError, sources: sourceList, nodes, tables, edges, byKey };
+}

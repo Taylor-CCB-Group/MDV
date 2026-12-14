@@ -1,0 +1,142 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, test } from "vitest";
+import { z } from "zod";
+import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
+import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
+import { ComputedGraphRuntime } from "@/computed/graphRuntime";
+import type { InputEnv } from "@/computed/inputs";
+import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import { GraphViewPanel } from "@/computed/ui/GraphViewPanel";
+
+/**
+ * The graph view panel, from the project's `graphView` state: "Show in graph" opens it with an
+ * item selected, the inspector shows that item, and its links select the items they name.
+ */
+
+const grid = defineOp({
+    id: "grid",
+    version: 2,
+    params: z.object({ size: z.number().positive(), minCells: z.number().int().default(1) }),
+    run: { main: async () => ({ size: 0, columns: {} }) },
+});
+const stats = defineOp({
+    id: "stats",
+    version: 1,
+    params: z.object({ level: z.number().int().default(0) }),
+    run: { main: async () => ({ size: 0, columns: {} }) },
+});
+const ops = new Map<string, AnyComputedOp>([grid, stats].map((op) => [op.id, op]));
+
+const gridNode = (params: Record<string, unknown> = { size: 300 }): ComputedNodeSpec => ({
+    id: "patches_1",
+    op: "grid",
+    opVersion: 2,
+    inputs: { cells: { kind: "rows", datasource: "cells", rows: "all" } },
+    params,
+    output: {
+        kind: "datasource",
+        name: "patches",
+        key: "patch_id",
+        columns: [{ field: "patch_id", datatype: "unique" }],
+    },
+});
+const statsNode: ComputedNodeSpec = {
+    id: "stats_1",
+    op: "stats",
+    opVersion: 1,
+    inputs: { regions: { kind: "node", node: "patches_1" }, imc: { kind: "image", region: "r1", element: "imc" } },
+    params: {},
+    output: {
+        kind: "datasource",
+        name: "patches",
+        key: "patch_id",
+        columns: [{ field: "imc_cu_median", datatype: "double" }],
+    },
+};
+
+const host: DerivedDataSourceHost = {
+    derivedDataStore: () => undefined,
+    addDerivedDataSource: () => {},
+    replaceDataStore: async () => {},
+    removeDerivedDataSource: () => {},
+};
+const env = {
+    dataStore: () => undefined,
+    domainEnv: () => {
+        throw new Error("not used");
+    },
+    loadColumn: async () => {
+        throw new Error("not used");
+    },
+    resolveFrame: async () => {
+        throw new Error("not used");
+    },
+} as unknown as InputEnv;
+
+let project: ProjectComputed | undefined;
+afterEach(() => project?.dispose());
+
+function setup(graph: unknown) {
+    const runtime = new ComputedGraphRuntime(env, (id) => ops.get(id));
+    runtime.load(graph);
+    project = new ProjectComputed(runtime, host);
+    render(<GraphViewPanel project={project} />);
+    return project;
+}
+
+const graphOf = (...nodes: ComputedNodeSpec[]) => ({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
+const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
+
+describe("GraphViewPanel", () => {
+    test("Show in graph opens the panel on a node, and the inspector shows its op, inputs and params", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        expect(screen.queryByRole("region", { name: "Computed graph" })).toBeNull();
+        act(() => p.graphView.show({ node: "stats_1" }));
+        expect(screen.getByRole("region", { name: "Computed graph" })).toBeTruthy();
+        const panel = within(inspector());
+        expect(panel.getByRole("heading", { name: "stats_1" })).toBeTruthy();
+        expect(panel.getByText("stats v1")).toBeTruthy();
+        expect(panel.getByText("regions")).toBeTruthy();
+        expect(panel.getByRole("button", { name: "patches_1" })).toBeTruthy();
+        // the image source the `imc` input reads
+        expect(panel.getByRole("button", { name: "imc" })).toBeTruthy();
+        expect(panel.getByText("level")).toBeTruthy();
+        expect(panel.getByText(/not pulled/i)).toBeTruthy();
+    });
+
+    test("the launcher opens the panel", () => {
+        setup(graphOf(gridNode()));
+        fireEvent.click(screen.getByRole("button", { name: "Computed graph" }));
+        expect(screen.getByRole("region", { name: "Computed graph" })).toBeTruthy();
+    });
+
+    test("an input's link in the inspector selects the node it comes from", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        fireEvent.click(within(inspector()).getByRole("button", { name: "patches_1" }));
+        expect(within(inspector()).getByRole("heading", { name: "patches_1" })).toBeTruthy();
+        expect(within(inspector()).getByText("grid v2")).toBeTruthy();
+    });
+
+    test("a node that can't run says why", () => {
+        const p = setup(graphOf(gridNode({ size: -1 })));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        expect(within(inspector()).getByText(/can't run/i)).toBeTruthy();
+        expect(within(inspector()).getByText(/size:/)).toBeTruthy();
+    });
+
+    test("Show in graph on a table shows its key and which node makes each column", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ table: "patches" }));
+        const panel = within(inspector());
+        expect(panel.getByRole("heading", { name: "patches" })).toBeTruthy();
+        expect(panel.getByText("imc_cu_median")).toBeTruthy();
+        expect(panel.getByRole("button", { name: "stats_1" })).toBeTruthy();
+    });
+
+    test("a graph that couldn't be loaded is reported in the panel", () => {
+        const p = setup({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1, nodes: [] });
+        act(() => p.graphView.setOpen(true));
+        expect(screen.getByRole("alert").textContent).toMatch(/newer MDV/);
+    });
+});

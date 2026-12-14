@@ -1,3 +1,4 @@
+import type { ProjectComputed } from "@/computed/derivedDataSources";
 /** PROTOTYPE — what the workspace needs from the runtime that owns its charts and data. */
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
 import type { DataSourceSummary, InspectorRuntime } from "@/react/inspector/types";
@@ -65,4 +66,6 @@ export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
     addView(): void;
     getTheme(): "dark" | "light";
     toggleTheme(): "dark" | "light";
+    /** The project's computed graph, for the graph view over the canvas; none when the host has no graph. */
+    readonly computed: ProjectComputed | undefined;
 }

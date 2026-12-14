@@ -11,6 +11,7 @@ import type { ReplaceableDataSource } from "@/charts/dataStoreReplacement";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
 import { forkChartCopyLayers } from "@/computed/forkNodes";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
@@ -383,6 +384,10 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     addView() {
         this.cm.viewManager.checkAndAddView();
+    }
+
+    get computed(): ProjectComputed | undefined {
+        return this.cm.computed;
     }
 
     get hasViews(): boolean {

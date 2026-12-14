@@ -1,3 +1,4 @@
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import {
     Alert,
     Button,
@@ -159,6 +160,16 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                 />
             </div>
             {error && <Alert severity="error">{error}</Alert>}
+            <div>
+                <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<AccountTreeOutlinedIcon />}
+                    onClick={() => computed.graphView.show({ node: nodeId })}
+                >
+                    Show in computed graph
+                </Button>
+            </div>
             <PatchStatsPanel
                 computed={computed}
                 patchNode={nodeId}
