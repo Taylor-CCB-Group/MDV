@@ -27,7 +27,7 @@ import {
 } from "./columnMetadataUtils";
 import { getColumnByteLength, viewColumnStorage } from "./columnTypes";
 import { writeFilteredIndices } from "./filteredIndexEval";
-import { gpuFilteredIndices, gpuFiltering, gpuFilteringEnabled } from "./gpuRangeFilter";
+import { forgetResidentColumn, gpuFilteredIndices, gpuFiltering, gpuFilteringEnabled } from "./gpuRangeFilter";
 
 /** The code that fills a multitext row's unused slots. */
 const MULTITEXT_ABSENT = 65535;
@@ -365,6 +365,11 @@ class DataStore {
      * the backend for example
      */
     dataChanged(columns, is_dirty = true) {
+        // GPU copies of these columns are stale, whichever dimensions (if any) still use them
+        for (const c of columns) {
+            const data = this.columnIndex[c]?.data;
+            if (data) forgetResidentColumn(data);
+        }
         let hasFiltered = false;
         const pending = [];
         for (const d of this.dimensions) {

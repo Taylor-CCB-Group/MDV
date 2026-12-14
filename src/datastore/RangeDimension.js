@@ -10,6 +10,10 @@ class RangeDimension extends Dimension {
     constructor(parent) {
         super(parent);
         this.worker = new Worker(new URL("./binWorker.js?v=1", import.meta.url));
+        /** Counts filter requests, cancels and destroy, so a late GPU fallback can tell it is out of date. */
+        this._requestSeq = 0;
+        /** Arrays passed in place of column names while building the current spec. */
+        this._transient = new Set();
     }
 
     filterSquare(args, columns) {
@@ -86,7 +90,10 @@ class RangeDimension extends Dimension {
 
     /** filterSquare and filterPoly accept typed arrays in place of column names (e.g. screen positions) */
     _columnData(column) {
-        return typeof column === "string" ? this.parent.columnIndex[column].data : column;
+        if (typeof column === "string") return this.parent.columnIndex[column].data;
+        // not a store column: its owner may rewrite it without dataChanged, so the GPU must not reuse a copy
+        this._transient.add(column);
+        return column;
     }
 
     /**
@@ -96,6 +103,9 @@ class RangeDimension extends Dimension {
      * @param {number} [asyncMinRows] the row count from which to use the worker
      */
     _commitSpec(spec, asyncMinRows = RangeDimension.asyncFilterMinRows) {
+        const transient = this._transient;
+        this._transient = new Set();
+        const seq = ++this._requestSeq;
         const size = this.parent.size;
         if (size < asyncMinRows) {
             const mask = new Uint8Array(size);
@@ -103,7 +113,7 @@ class RangeDimension extends Dimension {
             return this.commitFilter(mask);
         }
         if (gpuFilteringEnabled() && gpuCanEvaluate(spec)) {
-            return this.commitFilter(this._evaluateOnGpu(spec, size));
+            return this.commitFilter(this._evaluateOnGpu(spec, size, transient, seq));
         }
         return this.commitFilter(this._evaluateOnWorker(spec, size));
     }
@@ -115,34 +125,29 @@ class RangeDimension extends Dimension {
         return this._filterClient.evaluate(spec, size);
     }
 
-    /** The GPU path (see `gpuFilteringEnabled` in gpuRangeFilter.ts); falls back to the worker. */
-    async _evaluateOnGpu(spec, size) {
+    /**
+     * The GPU path (see `gpuFilteringEnabled` in gpuRangeFilter.ts); falls back to the worker, unless
+     * a newer request, a cancel or `destroy` came since (request `seq`): a stale request sent to the
+     * worker then could displace the newer one queued there, or start a worker after cleanup.
+     */
+    async _evaluateOnGpu(spec, size, transient, seq) {
         this._gpuClient ??= GpuRangeFilterClient.create().catch(() => null);
         const gpu = await this._gpuClient;
-        if (!gpu) return this._evaluateOnWorker(spec, size);
+        const fallBack = () => (seq === this._requestSeq ? this._evaluateOnWorker(spec, size) : null);
+        if (!gpu) return fallBack();
         try {
-            return await gpu.evaluate(spec, size);
+            return await gpu.evaluate(spec, size, transient);
         } catch (e) {
             console.warn("GPU range filter failed; filtering on the worker instead", e);
-            return this._evaluateOnWorker(spec, size);
+            return fallBack();
         }
     }
 
     cancelPendingFilter() {
+        this._requestSeq++;
         super.cancelPendingFilter();
         this._filterClient?.cancelQueued();
         this._gpuClient?.then((gpu) => gpu?.cancelQueued());
-    }
-
-    reFilterOnDataChanged(columns) {
-        // resident GPU copies of edited columns are stale
-        if (this._gpuClient) {
-            const data = columns.map((c) => this.parent.columnIndex[c]?.data).filter(Boolean);
-            this._gpuClient.then((gpu) => {
-                for (const d of data) gpu?.invalidate(d);
-            });
-        }
-        return super.reFilterOnDataChanged(columns);
     }
 
     getBins(callback, column, config = {}) {
@@ -169,6 +174,7 @@ class RangeDimension extends Dimension {
     }
 
     destroy() {
+        this._requestSeq++;
         super.destroy();
         this.worker.terminate();
         this._filterClient?.terminate();

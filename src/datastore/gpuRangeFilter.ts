@@ -17,8 +17,9 @@ import type { FilterSpec, NumericArray } from "./rangeFilterEval";
  *   f32 <= max). For f32 data that gives the same result as the f64 comparison.
  * - `poly` / `screenPoly` arithmetic is f32 rather than f64, so rows within rounding error of an
  *   edge can land on the other side (1–2 rows in 10M in testing).
- * - Resident columns are cached by array identity: data mutated in place is not re-uploaded
- *   until `invalidate(array)` is called.
+ * - Resident columns are cached by array identity. DataStore calls {@link forgetResidentColumn}
+ *   when a column changes; arrays a chart passes in itself (not store columns) are named in
+ *   `evaluate`'s `transient` and uploaded again on every request, since their owner may rewrite them.
  */
 
 /**
@@ -91,6 +92,7 @@ export class GpuFilterUnsupported extends Error {}
 type Job = {
     spec: FilterSpec;
     size: number;
+    transient: ReadonlySet<NumericArray>;
     resolve: (mask: Uint8Array | null) => void;
     reject: (error: unknown) => void;
 };
@@ -209,6 +211,16 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw
 /** Resident columns, shared by every client (they all use the one filter device). */
 const residentColumns = new WeakMap<NumericArray, { buffer: GPUBuffer; rows: number }>();
 
+/**
+ * Forgets the resident copy of `data`, e.g. after it was edited in place. DataStore calls this for
+ * every changed column, whether or not a filter currently uses it, so a later filter can't reuse a
+ * stale copy.
+ */
+export function forgetResidentColumn(data: NumericArray) {
+    residentColumns.get(data)?.buffer.destroy();
+    residentColumns.delete(data);
+}
+
 let devicePromise: Promise<GPUDevice | null> | null = null;
 
 /** A device of our own for now; phase 2 would share deck's so columns can be shared too. */
@@ -247,6 +259,8 @@ export class GpuRangeFilterClient {
     private queued: Job | null = null;
     /** Columns uploaded by the current request, dropped again if it fails. */
     private uploaded: NumericArray[] = [];
+    /** The current request's arrays to upload again rather than reuse. */
+    private transient: ReadonlySet<NumericArray> = new Set();
 
     private constructor(readonly device: GPUDevice) {
         this.uniform = device.createBuffer({
@@ -262,10 +276,18 @@ export class GpuRangeFilterClient {
         return device ? new GpuRangeFilterClient(device) : null;
     }
 
-    /** Resolves to an include mask for rows `[0, size)`, or `null` if superseded first. */
-    evaluate(spec: FilterSpec, size: number): Promise<Uint8Array | null> {
+    /**
+     * Resolves to an include mask for rows `[0, size)`, or `null` if superseded first. Arrays in
+     * `transient` are uploaded again rather than reused: their owner may rewrite them without telling
+     * the store.
+     */
+    evaluate(
+        spec: FilterSpec,
+        size: number,
+        transient: ReadonlySet<NumericArray> = new Set(),
+    ): Promise<Uint8Array | null> {
         return new Promise((resolve, reject) => {
-            const job: Job = { spec, size, resolve, reject };
+            const job: Job = { spec, size, transient, resolve, reject };
             if (this.inFlight) {
                 this.queued?.resolve(null);
                 this.queued = job;
@@ -281,10 +303,9 @@ export class GpuRangeFilterClient {
         this.queued = null;
     }
 
-    /** Forgets the resident copy of `data`, e.g. after it was edited in place. */
+    /** Forgets the resident copy of `data`; see {@link forgetResidentColumn}. */
     invalidate(data: NumericArray) {
-        residentColumns.get(data)?.buffer.destroy();
-        residentColumns.delete(data);
+        forgetResidentColumn(data);
     }
 
     destroy() {
@@ -297,6 +318,7 @@ export class GpuRangeFilterClient {
 
     private async run(job: Job) {
         this.inFlight = job;
+        this.transient = job.transient;
         try {
             job.resolve(await this.evaluateNow(job.spec, job.size));
         } catch (e) {
@@ -470,18 +492,26 @@ export class GpuRangeFilterClient {
 
     private column(data: NumericArray, size: number): GPUBuffer {
         const cached = residentColumns.get(data);
-        // a column that grew in place (DataStore.updateSize) is uploaded again
-        if (cached && cached.rows >= size) return cached.buffer;
-        cached?.buffer.destroy();
-        const values =
+        const values = () =>
             data instanceof Float32Array
                 ? data.subarray(0, size)
                 : Float32Array.from({ length: size }, (_, i) => data[i]);
+        // a column that grew in place (DataStore.updateSize) is uploaded again
+        if (cached && cached.rows >= size) {
+            if (this.transient.has(data)) {
+                const v = values();
+                this.device.queue.writeBuffer(cached.buffer, 0, v.buffer, v.byteOffset, v.byteLength);
+                this.uploaded.push(data);
+            }
+            return cached.buffer;
+        }
+        cached?.buffer.destroy();
+        const v = values();
         const buffer = this.device.createBuffer({
             size: Math.max(16, Math.ceil(size / 4) * 16),
             usage: Usage.STORAGE | Usage.COPY_DST,
         });
-        this.device.queue.writeBuffer(buffer, 0, values.buffer, values.byteOffset, values.byteLength);
+        this.device.queue.writeBuffer(buffer, 0, v.buffer, v.byteOffset, v.byteLength);
         residentColumns.set(data, { buffer, rows: size });
         this.uploaded.push(data);
         return buffer;

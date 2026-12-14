@@ -88,6 +88,50 @@ describe("gpuFiltering without WebGPU", () => {
         worker.runNext();
         expect(Array.from(await indices)).toEqual([2, 3, 4]);
     });
+
+    /** A GPU client whose first request fails only when the test says so; later ones keep every row. */
+    function stalledGpuClient() {
+        let fail: (e: Error) => void = () => {};
+        let calls = 0;
+        const client = {
+            evaluate: (_spec: unknown, size: number) => {
+                calls++;
+                if (calls === 1) return new Promise<Uint8Array>((_, reject) => (fail = reject));
+                return Promise.resolve(new Uint8Array(Math.ceil(size / 4) * 4).fill(1));
+            },
+            cancelQueued() {},
+            destroy() {},
+        };
+        return { client, calls: () => calls, fail: () => fail(new Error("device error")) };
+    }
+
+    test("a GPU request that fails after a newer one started does not go to the worker", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const ds = createStore(6, [{ field: "x", datatype: "double", data: [0, 1, 2, 3, 4, 5] }]);
+        const dim = ds.getDimension("range_dimension");
+        const stalled = stalledGpuClient();
+        Object.assign(dim, { _gpuClient: Promise.resolve(stalled.client) });
+        const first = dim.filter("filterRange", ["x"], { min: 1.5, max: 4 });
+        await expect(dim.filter("filterRange", ["x"], { min: 0, max: 5 })).resolves.toBe(true);
+        stalled.fail();
+        await expect(first).resolves.toBe(false);
+        expect(workers.rangeFilterWorkers).toHaveLength(0);
+    });
+
+    test("a GPU request that fails after destroy does not start a worker", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const ds = createStore(6, [{ field: "x", datatype: "double", data: [0, 1, 2, 3, 4, 5] }]);
+        const dim = ds.getDimension("range_dimension");
+        const stalled = stalledGpuClient();
+        Object.assign(dim, { _gpuClient: Promise.resolve(stalled.client) });
+        // after destroy nothing reports back, so give the fallback time to run instead of awaiting the filter
+        void dim.filter("filterRange", ["x"], { min: 1.5, max: 4 });
+        await vi.waitFor(() => expect(stalled.calls()).toBe(1));
+        dim.destroy();
+        stalled.fail();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(workers.rangeFilterWorkers).toHaveLength(0);
+    });
 });
 
 describe("gpuFilteringEnabled", () => {
@@ -204,6 +248,27 @@ describe("GpuRangeFilterClient on a device that reports errors", () => {
         expect(state.depth).toBe(0);
         state.scopeError = null;
         await expect(client.evaluate(spec(data), 100)).resolves.toBeInstanceOf(Uint8Array);
+        expect(state.uploads).toBe(2);
+    });
+
+    test("uploads arrays named transient again on every request, and reuses the rest", async () => {
+        const { client, state } = await load({ maxStorageBufferBindingSize: 1 << 20, maxBufferSize: 1 << 20 });
+        const column = new Float32Array(100);
+        await client.evaluate(spec(column), 100);
+        await client.evaluate(spec(column), 100);
+        expect(state.uploads).toBe(1);
+        const chartOwned = new Float32Array(100);
+        await client.evaluate(spec(chartOwned), 100, new Set([chartOwned]));
+        await client.evaluate(spec(chartOwned), 100, new Set([chartOwned]));
+        expect(state.uploads).toBe(3);
+    });
+
+    test("forgetResidentColumn drops a copy without going through a client", async () => {
+        const { client, state, mod } = await load({ maxStorageBufferBindingSize: 1 << 20, maxBufferSize: 1 << 20 });
+        const column = new Float32Array(100);
+        await client.evaluate(spec(column), 100);
+        mod.forgetResidentColumn(column);
+        await client.evaluate(spec(column), 100);
         expect(state.uploads).toBe(2);
     });
 
