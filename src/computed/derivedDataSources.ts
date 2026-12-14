@@ -270,7 +270,6 @@ export class DerivedDataSourceBinding {
                     }
                     const spec = this.runtime.spec(base);
                     if (!spec?.partition) return undefined; // no longer partitioned: re-bound by its holder
-                    const at = specKey(spec);
                     const runs = new Map(current.nodes.map((id) => [id, new Map(this.runtime.sampleRuns(id))]));
                     const samples: [string, Map<string, unknown>][] = [];
                     const keys: string[] = [];
@@ -287,6 +286,15 @@ export class DerivedDataSourceBinding {
                             return st === "running" || (st === "idle" && this.runtime.isObserved(id, sample));
                         });
                         const kept = this.settledSamples.get(sample);
+                        // any writer covering the sample whose result is not for its current spec
+                        const outdated = current.nodes.some((id) => {
+                            const spec = this.runtime.spec(id);
+                            if (spec?.partition?.only && !spec.partition.only.includes(sample)) return false;
+                            const run = runs.get(id)?.get(sample);
+                            if (!spec || !run) return true;
+                            if (run.status === "error") return false;
+                            return run.result === undefined || run.stale || run.resultSpec !== specKey(spec);
+                        });
                         const keep = () => {
                             if (!kept) return;
                             next.set(sample, kept);
@@ -302,9 +310,9 @@ export class DerivedDataSourceBinding {
                             errors.push(`${sample}: ${baseRun.error ?? "failed"}`);
                             continue;
                         }
-                        // computed before an edit, and nothing pulls it now: its old rows stay if
-                        // the table had them, marked out of date, else it waits to be pulled
-                        if (!live && baseRun.resultSpec !== at) {
+                        // computed before an edit, and nothing pulls it now: the rows the table had
+                        // stay, marked out of date; a binding made since takes them from the runs
+                        if (!live && outdated && kept) {
                             keep();
                             continue;
                         }
@@ -323,7 +331,7 @@ export class DerivedDataSourceBinding {
                         const key = parts.join(",");
                         next.set(sample, { key, results });
                         samples.push([sample, results]);
-                        const old = baseRun.stale || baseRun.resultSpec !== at;
+                        const old = outdated;
                         if (old) stale.push(sample);
                         keys.push(`${sample}=${key}${old ? "~" : ""}`);
                     }
@@ -340,7 +348,13 @@ export class DerivedDataSourceBinding {
                 },
                 {
                     fireImmediately: true,
-                    equals: (a, b) => a === b || (isSettled(a) && isSettled(b) && a.key === b.key),
+                    // a failure, or one cleared, changes no rows but must still be reported
+                    equals: (a, b) =>
+                        a === b ||
+                        (isSettled(a) &&
+                            isSettled(b) &&
+                            a.key === b.key &&
+                            a.errors.join("\0") === b.errors.join("\0")),
                 },
             ),
         );
@@ -527,13 +541,29 @@ export class ProjectComputed {
      * covers the sample, so its rows arrive with all their columns. Nothing else pulls a sample.
      */
     pull(name: string, sample: string): () => void {
-        const ds = this.runtime.derived.get(name);
-        const releases = (ds?.nodes ?? []).flatMap((id) => {
-            const only = this.runtime.spec(id)?.partition?.only;
-            return only && !only.includes(sample) ? [] : [this.runtime.observe(id, sample)];
-        });
+        // the writers as they are while it is held: one added (statistics), removed, or whose
+        // scope changes is observed or released as it happens
+        const held = new Map<string, () => void>();
+        const stop = reaction(
+            () =>
+                (this.runtime.derived.get(name)?.nodes ?? []).filter((id) => {
+                    const only = this.runtime.spec(id)?.partition?.only;
+                    return !only || only.includes(sample);
+                }),
+            (writers) => {
+                for (const id of writers) if (!held.has(id)) held.set(id, this.runtime.observe(id, sample));
+                for (const [id, release] of held) {
+                    if (writers.includes(id)) continue;
+                    release();
+                    held.delete(id);
+                }
+            },
+            { fireImmediately: true, equals: comparer.structural },
+        );
         return () => {
-            for (const release of releases.splice(0)) release();
+            stop();
+            for (const release of held.values()) release();
+            held.clear();
         };
     }
 

@@ -17,6 +17,7 @@ import { useRegionComputedLayers, useSamplePulls, wantedSamples } from "@/react/
 import type { DeckDevice } from "@/react/spatialdata/deck_backend";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
 import { regionsAfterClick, regionsAfterKey, selectedRegions } from "@/react/spatialdata/region_selection";
+import { resolveCachedHostDeckLayers } from "@/react/spatialdata/render_stack_adapter";
 import { type AssociatedLayerInputs, useAssociatedShapesLayerInputs } from "@/react/spatialdata/table_association";
 import { useRegionSelectorKeys } from "@/react/spatialdata/useRegionSelectorKeys";
 import SpatialLayer from "@/webgl/SpatialLayer";
@@ -182,7 +183,15 @@ const RegionCellLayers = observer(function RegionCellLayers({
     // the points go through the stack like the region's own layers, so their group's opacity and
     // blending apply as in the single view
     const cellLayers = useMemo(() => {
-        const deckLayers = [...renderer.deckLayers, ...(computedLayers ?? []), ...(pointsLayer ? [pointsLayer] : [])];
+        // computed layers through the stack, as in the single view: hidden ones drop out, and a
+        // group's opacity applies
+        const computed = computedLayers?.length
+            ? resolveCachedHostDeckLayers(
+                  renderStack,
+                  (entry) => computedLayers.find((l) => l.id === entry.source.hostLayerId) ?? null,
+              )
+            : [];
+        const deckLayers = [...renderer.deckLayers, ...computed, ...(pointsLayer ? [pointsLayer] : [])];
         const { shared } = composeStackLayers(deckLayers, images, renderStack, renderer.layerOrder);
         return shared.map((layer) => inCell(viewId, layer));
     }, [renderer.deckLayers, computedLayers, pointsLayer, images, renderStack, renderer.layerOrder, viewId]);

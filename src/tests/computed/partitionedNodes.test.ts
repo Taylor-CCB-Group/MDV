@@ -416,6 +416,46 @@ describe("a partitioned table", () => {
         release();
     });
 
+    test("a binding made after an edit takes the rows computed before it, marked out of date", async () => {
+        const { project, runtime, host } = setup(sumNode());
+        const first = project.acquire("sums");
+        await first.binding.ready;
+        const pullA = project.pull("sums", "A");
+        await until(() => first.binding.appliedSamples.has("A"));
+        pullA();
+        first.release();
+        runtime.setParams("sum", { scale: 2 });
+        const { binding, release } = project.acquire("sums");
+        await binding.ready;
+        await until(() => binding.appliedSamples.has("A"));
+        expect(column(host.stores.get("sums"), "sum")).toEqual([6]);
+        expect(binding.staleSamples.has("A")).toBe(true);
+        release();
+    });
+
+    test("a sample that fails is reported, even when no sample has rows yet", async () => {
+        const { project } = setup(sumNode());
+        const { binding, release } = project.acquire("sums");
+        await binding.ready;
+        const pullZ = project.pull("sums", "Z");
+        await until(() => binding.status === "error");
+        expect(binding.error).toContain("Z");
+        pullZ();
+        release();
+    });
+
+    test("a writer added while a sample is held computes for it", async () => {
+        const { project, runtime, host } = setup(sumNode());
+        const { binding, release } = project.acquire("sums");
+        await binding.ready;
+        const pullA = project.pull("sums", "A");
+        await until(() => binding.appliedSamples.has("A"));
+        runtime.addNode(doubleNode());
+        await until(() => column(host.stores.get("sums"), "double")[0] === 12);
+        pullA();
+        release();
+    });
+
     test("keeps the old rows of a sample nothing pulls after an edit, marked out of date", async () => {
         const { project, runtime, host } = setup(sumNode());
         const { binding, release } = project.acquire("sums");
@@ -512,6 +552,16 @@ describe("a view's pulls", () => {
         await settled(runtime, "slow", "C");
         expect(gate.most).toBe(2);
         expect(pulls.ask).toBeUndefined();
+        pulls.dispose();
+    });
+
+    test("a failed measurement leaves another sample to measure", async () => {
+        const { project, runtime } = setup(sumNode());
+        const pulls = new SamplePulls(project);
+        pulls.set([{ table: "sums", samples: ["Z", "A", "B"] }]);
+        await settled(runtime, "sum", "Z");
+        expect(runtime.run("sum", "Z")?.status).toBe("error");
+        await until(() => runtime.run("sum", "A")?.status === "done" && runtime.run("sum", "B")?.status === "done");
         pulls.dispose();
     });
 

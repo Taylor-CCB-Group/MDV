@@ -1,7 +1,6 @@
 import type { Layer } from "@deck.gl/core";
 import { Matrix4 } from "@math.gl/core";
-import type { RenderStack, RenderStackHostEntry } from "@spatialdata/layers";
-import { walkRenderStackEntries } from "@spatialdata/layers";
+import type { RenderStack, RenderStackEntry, RenderStackHostEntry } from "@spatialdata/layers";
 import { PolygonLayer } from "deck.gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { outputTable } from "@/computed/computedSpec";
@@ -158,14 +157,20 @@ const rangesKey = (ranges: ReadonlyMap<string, Range>) => [...ranges.values()].m
 
 type ComputedEntry = { entry: RenderStackHostEntry; nodeId: string };
 
-function computedEntries(stack: RenderStack | undefined): ComputedEntry[] {
+/** The computed entries of a stack; with `visibleOnly`, not those hidden or in a hidden group. */
+function computedEntries(stack: RenderStack | undefined, visibleOnly = false): ComputedEntry[] {
     if (!stack) return [];
     const out: ComputedEntry[] = [];
-    for (const entry of walkRenderStackEntries(stack.entries)) {
-        if (entry.kind !== "host") continue;
-        const nodeId = nodeIdFromComputedHostLayerId(entry.source.hostLayerId);
-        if (nodeId) out.push({ entry, nodeId });
-    }
+    const walk = (entries: readonly RenderStackEntry[]) => {
+        for (const entry of entries) {
+            if (visibleOnly && !entry.visible) continue;
+            if (entry.kind === "group") walk(entry.children);
+            if (entry.kind !== "host") continue;
+            const nodeId = nodeIdFromComputedHostLayerId(entry.source.hostLayerId);
+            if (nodeId) out.push({ entry, nodeId });
+        }
+    };
+    walk(stack.entries);
     return out;
 }
 
@@ -201,8 +206,12 @@ type EntryTable = {
     partition: string | undefined;
 };
 
-function entryTables(stack: RenderStack | undefined, computed: ProjectComputed | undefined): EntryTable[] {
-    return computedEntries(stack).map(({ entry, nodeId }) => {
+function entryTables(
+    stack: RenderStack | undefined,
+    computed: ProjectComputed | undefined,
+    visibleOnly = false,
+): EntryTable[] {
+    return computedEntries(stack, visibleOnly).map(({ entry, nodeId }) => {
         const spec = computed?.runtime.spec(nodeId);
         return { entry, table: spec ? outputTable(spec)?.name : undefined, partition: spec?.partition?.datasource };
     });
@@ -343,7 +352,8 @@ export function wantedSamples(
     sampleFor: (datasource: string, region: string) => string | undefined,
 ): WantedSamples[] {
     const byTable = new Map<string, string[]>();
-    for (const { table, partition } of entryTables(stack, computed)) {
+    // a hidden layer shows no sample, so pulls none
+    for (const { table, partition } of entryTables(stack, computed, true)) {
         if (!table || partition === undefined || byTable.has(table)) continue;
         const samples = regions.flatMap((r) => {
             const s = sampleFor(partition, r);

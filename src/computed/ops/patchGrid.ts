@@ -81,6 +81,12 @@ export type PatchGridNodeOptions = {
     size: number;
     stride?: number;
     minCells?: number;
+    /**
+     * An unpartitioned grid's fixed frame and element coordinates, by region: kept from a grid
+     * saved before partitions so an edit doesn't change its frame. Ignored for a partitioned grid.
+     */
+    frameRegion?: string;
+    coordinatesRegion?: string;
     /** Kept when a node is rebuilt from its spec; no editor sets these yet. */
     resolution?: number;
     live?: ComputedNodeSpec["live"];
@@ -98,7 +104,11 @@ export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
         inputs: {
             x: { kind: "column", datasource: o.cells, field: o.x },
             y: { kind: "column", datasource: o.cells, field: o.y },
-            frame: { kind: "frame", datasource: o.cells },
+            frame: {
+                kind: "frame",
+                datasource: o.cells,
+                ...(!partition && o.frameRegion !== undefined ? { region: o.frameRegion } : {}),
+            },
         },
         params: {
             size: o.size,
@@ -112,7 +122,10 @@ export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
             kind: "element",
             elementType: "shapes",
             name: o.name,
-            coordinates: { datasource: o.cells },
+            coordinates: {
+                datasource: o.cells,
+                ...(!partition && o.coordinatesRegion !== undefined ? { region: o.coordinatesRegion } : {}),
+            },
             table: { name: o.name, key: "patch_id", columns: [...PATCH_COLUMNS] },
         },
     };

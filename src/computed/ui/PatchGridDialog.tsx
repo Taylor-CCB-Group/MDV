@@ -88,18 +88,17 @@ type Props = {
 export const PatchGridDialogComponent = observer(({ computed, cells, dataSource, onClose }: Props) => {
     const [editing, setEditing] = useState(dataSource);
     const existing = editing ? optionsOf(computed, editing) : undefined;
-    // the sample a partitioned grid computes while the dialog is open: one, of however many
-    const [region, setRegion] = useState(existing?.partition?.only?.[0] ?? cells?.regions[0] ?? "");
-    const [size, setSize] = useState(existing?.size ?? 300);
-    const [minCells, setMinCells] = useState(existing?.minCells ?? 10);
-    const [creating, setCreating] = useState(false);
-    const [error, setError] = useState<string>();
-
     const cm = window.mdv.chartManager;
     // editing a patch table: its source's regions, so another can be chosen
     const sourceStore = existing ? cm.dsIndex[existing.cells]?.dataStore : undefined;
     const source = cells ?? (sourceStore ? cellsOf(sourceStore) : undefined);
     const regions = existing?.partition?.only ?? source?.regions ?? [];
+    // the sample a partitioned grid computes while the dialog is open: one, of however many
+    const [region, setRegion] = useState(regions[0] ?? "");
+    const [size, setSize] = useState(existing?.size ?? 300);
+    const [minCells, setMinCells] = useState(existing?.minCells ?? 10);
+    const [creating, setCreating] = useState(false);
+    const [error, setError] = useState<string>();
     const partitioned = existing ? existing.partition !== undefined : !!cells && cellsPartition(cells) !== undefined;
     // a create still computing when the dialog closes is abandoned, not added to the view;
     // set on mount too, as StrictMode runs the cleanup once before mounting again

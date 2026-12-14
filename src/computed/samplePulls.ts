@@ -111,13 +111,25 @@ export class SamplePulls {
         for (const [k, approval] of grants) this.granted.set(k, approval);
     }
 
-    /** The partitioned writers of a table, with what they compute now and which samples they cover. */
+    /**
+     * What pulling a sample of a table runs: its partitioned writers and the partitioned nodes
+     * upstream of them, each with what it computes now and which samples it covers. A sample is
+     * free only if all of them are current for it, and its cost is all of theirs.
+     */
     private writers(table: string) {
-        const ds = this.computed.runtime.derived.get(table);
-        return (ds?.nodes ?? []).flatMap((id) => {
-            const spec = this.computed.runtime.spec(id);
-            return spec?.partition ? [{ id, at: specKey(spec), only: spec.partition.only }] : [];
-        });
+        const runtime = this.computed.runtime;
+        const seen = new Set<string>();
+        const out: { id: string; at: string; only: readonly string[] | undefined }[] = [];
+        const visit = (id: string) => {
+            if (seen.has(id)) return;
+            seen.add(id);
+            const spec = runtime.spec(id);
+            if (!spec?.partition) return;
+            out.push({ id, at: specKey(spec), only: spec.partition.only });
+            for (const input of Object.values(spec.inputs)) if (input.kind === "node") visit(input.node);
+        };
+        for (const id of runtime.derived.get(table)?.nodes ?? []) visit(id);
+        return out;
     }
 
     private plan(): Plan {
@@ -131,6 +143,8 @@ export class SamplePulls {
         let estimateMs = 0;
         const asking: string[] = [];
         let declinedAll = true;
+        // the budget is the view's, across its tables
+        let admittedMs = 0;
         for (const { table, samples } of this.wanted) {
             const writers = this.writers(table);
             if (writers.length === 0) continue;
@@ -147,7 +161,11 @@ export class SamplePulls {
                     continue;
                 }
                 if (this.granted.get(key) === approval) {
-                    queue.push({ key, computing: runs.some((r) => r?.status === "running") });
+                    const computing = runs.some((r) => r?.status === "running");
+                    // failed for these params: still pulled, so its error shows, but no longer in
+                    // the way of the others (a failed measurement leaves another to measure)
+                    if (!computing && runs.some((r) => r?.status === "error")) free.push(key);
+                    else queue.push({ key, computing });
                     continue;
                 }
                 ungranted.push(sample);
@@ -177,7 +195,8 @@ export class SamplePulls {
             }
             const perSample = estimates.reduce<number>((a, e) => a + (e ?? 0), 0);
             const total = (perSample * ungranted.length) / Math.max(1, Math.min(this.concurrency, ungranted.length));
-            if (total <= this.limitMs) {
+            if (admittedMs + total <= this.limitMs) {
+                admittedMs += total;
                 grantAll();
                 continue;
             }

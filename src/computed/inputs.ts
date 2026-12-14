@@ -158,14 +158,19 @@ function bindRows(ref: Extract<InputRef, { kind: "rows" }>, env: InputEnv, spec?
     return { load: async () => ({ kind: "rows", key, all: false, indices: Uint32Array.from(pass) }) };
 }
 
-/** One sample's rows of a datasource, by the value of its region field: cached per loaded column. */
-const sampleRowsCache = new WeakMap<object, Map<string, Uint32Array>>();
+/**
+ * One sample's rows of a datasource, by the value of its region field: cached per loaded column,
+ * at its version (an edit to region values writes the same array).
+ */
+const sampleRowsCache = new WeakMap<object, { version: number; bySample: Map<string, Uint32Array> }>();
 
 async function sampleRows(env: InputEnv, ds: DataStore, sample: string): Promise<Uint32Array> {
     const field = ds.regions?.region_field;
     if (!field) throw new Error(`Datasource "${ds.name}" has no region field to run per sample over`);
     const column = await env.loadColumn(ds, field);
-    let bySample = sampleRowsCache.get(column.data);
+    const version = ds.columnVersion(field);
+    const cached = sampleRowsCache.get(column.data);
+    let bySample = cached?.version === version ? cached.bySample : undefined;
     if (!bySample) {
         // every sample's rows in one pass over the codes: the next sample's pull is free
         const values = column.values ?? [];
@@ -178,7 +183,7 @@ async function sampleRows(env: InputEnv, ds: DataStore, sample: string): Promise
             lists[code][fill[code]++] = i;
         }
         bySample = new Map(values.map((v, code) => [String(v), lists[code]]));
-        sampleRowsCache.set(column.data, bySample);
+        sampleRowsCache.set(column.data, { version, bySample });
     }
     const rows = bySample.get(sample);
     if (!rows) throw new Error(`Datasource "${ds.name}" has no sample "${sample}"`);

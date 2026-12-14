@@ -197,6 +197,10 @@ export function addZonalChannel(
         channel: a.channel,
         ...(level ? { level } : {}),
     };
+    const scope = patches.partition?.only;
+    if (scope && !scope.includes(a.region)) {
+        throw new Error(`The patches cover only ${scope.join(", ")}: statistics can't read ${a.region}'s images`);
+    }
     const support = supportRefs(add);
     const frame = patches.inputs.frame;
     const e: ZonalEdit = existing ?? {

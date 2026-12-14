@@ -79,7 +79,8 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
     const spec = computed.runtime.spec(nodeId);
     const table = spec && outputTable(spec);
     if (!spec || spec.op !== patchGridOp.id || !table) return undefined;
-    const { x, y } = spec.inputs;
+    const { x, y, frame } = spec.inputs;
+    const coordinates = spec.output.kind === "element" ? spec.output.coordinates : undefined;
     const params = PatchGridParamsSchema.safeParse(spec.params);
     if (x?.kind !== "column" || y?.kind !== "column" || !params.success) return undefined;
     if (typeof x.field !== "string" || typeof y.field !== "string") return undefined;
@@ -90,6 +91,8 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
         x: x.field,
         y: y.field,
         partition: spec.partition,
+        frameRegion: frame?.kind === "frame" ? frame.region : undefined,
+        coordinatesRegion: coordinates?.region,
         size: params.data.size,
         stride: params.data.stride,
         minCells: params.data.minCells,
