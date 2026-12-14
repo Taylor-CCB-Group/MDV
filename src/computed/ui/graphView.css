@@ -400,3 +400,44 @@
     --gv-soft: var(--lab-accent-soft);
     font-family: inherit;
 }
+
+/* param editors (V4) */
+.gv-editor {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.gv-input {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--gv-text) 30%, transparent);
+    border-radius: 4px;
+    padding: 1px 4px;
+    max-width: 12em;
+}
+.gv-checklist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+.gv-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+.gv-help {
+    font-size: 0.9em;
+}
+.gv-field-error {
+    color: #b91c1c;
+    font-size: 0.9em;
+}
+.gv-image-read {
+    display: grid;
+    gap: 6px;
+    padding-top: 4px;
+}

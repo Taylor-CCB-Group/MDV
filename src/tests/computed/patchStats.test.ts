@@ -14,12 +14,8 @@ import {
     addZonalChannel,
     earlierZonalNodes,
     removeScreen,
-    removeZonalChannel,
     screenNodeFor,
     screenNodeSpec,
-    setAcquiredArea,
-    setMinSupportFraction,
-    setZonalLevel,
     setZonalMask,
     zonalEdit,
     zonalNodesFor,
@@ -75,18 +71,6 @@ const nodeOf = (runtime: ComputedGraphRuntime, element = "imc_processed") => {
     if (!e) throw new Error(`no node reading ${element}`);
     return e;
 };
-
-/** A screen over the grid's statistics, added. */
-function addScreen(runtime: ComputedGraphRuntime, anchor: string, features: string[]) {
-    const { spec } = screenNodeSpec(
-        runtime,
-        "grid",
-        { anchor, features, filtered: false, permutations: 9 },
-        () => false,
-    );
-    runtime.addNode(spec);
-    return spec;
-}
 
 describe("patch statistics edits", () => {
     test("statistics over a grid partitioned by sample read each sample's own images", () => {
@@ -181,33 +165,19 @@ describe("patch statistics edits", () => {
         expect(zonalNodesFor(runtime, "grid")).toHaveLength(1);
     });
 
-    test("removing a channel edits its node; the last one is left to the caller", () => {
-        const runtime = setup();
-        addZonalChannel(runtime, "grid", collagen);
-        addZonalChannel(runtime, "grid", imc("Ki-67"));
-        const { id } = nodeOf(runtime);
-        expect(removeZonalChannel(runtime, id, "Collagen I")).toBeUndefined();
-        expect(nodeOf(runtime).channels).toEqual(["Ki-67"]);
-        expect(removeZonalChannel(runtime, id, "Ki-67")?.id).toBe(id);
-    });
-
-    test("acquired area, the mask and the level are edits of one node", () => {
+    test("the mask is picked per node: an image input on a port named after it", () => {
         const runtime = setup();
         addZonalChannel(runtime, "grid", collagen);
         addZonalChannel(runtime, "grid", la("Cu"));
         const { id } = nodeOf(runtime);
-        setAcquiredArea(runtime, id, false);
         setZonalMask(runtime, id, "imc_roi_label_map");
-        setZonalLevel(runtime, id, 2);
-        const e = nodeOf(runtime);
-        expect(e).toMatchObject({ acquiredArea: false, level: 2 });
         expect(runtime.spec(id)?.inputs.imc_roi_label_map).toEqual({
             kind: "image",
             element: "imc_roi_label_map",
         });
         expect(runtime.spec(id)?.params.images).toMatchObject({ imc_processed: { mask: "imc_roi_label_map" } });
         // the other image's node is untouched
-        expect(nodeOf(runtime, "laicpmsi_processed")).toMatchObject({ acquiredArea: true, level: 0 });
+        expect(nodeOf(runtime, "laicpmsi_processed").mask).toBeUndefined();
         setZonalMask(runtime, id, undefined);
         expect(Object.keys(runtime.spec(id)?.inputs ?? {}).sort()).toEqual(["frame", "imc_processed", "regions"]);
         expect(() => setZonalMask(runtime, id, "imc_processed")).toThrow(/the image itself/);
@@ -225,20 +195,7 @@ describe("patch statistics edits", () => {
         });
     });
 
-    test("a coarse level names the columns as a coarse preview; full resolution clears it", () => {
-        const runtime = setup();
-        addZonalChannel(runtime, "grid", collagen);
-        const { id } = nodeOf(runtime);
-        const median = () =>
-            runtime.derived.get("cells_patches")?.columns.find((c) => c.field === "imc_processed_collagen_i_median");
-        setZonalLevel(runtime, id, 2);
-        expect(median()?.name).toBe("imc_processed_collagen_i_median (coarse preview, pyramid level 2)");
-        expect(runtime.spec(id)?.label).toMatch(/coarse preview/);
-        setZonalLevel(runtime, id, 0);
-        expect(median()?.name).toBeUndefined();
-    });
-
-    test("edits keep the settings the panel does not edit", () => {
+    test("adding a channel and picking a mask keep the settings the strip does not edit", () => {
         const runtime = setup();
         runtime.addNode(
             zonalStatsNodeSpec({
@@ -254,18 +211,19 @@ describe("patch statistics edits", () => {
                 partition: { kind: "samples", datasource: "cells", only: ["R"] },
             }),
         );
-        setMinSupportFraction(runtime, "z", 0.5);
-        setZonalLevel(runtime, "z", 1);
         addZonalChannel(runtime, "grid", { region: "R", element: "la", channel: "Zn" });
+        setZonalMask(runtime, "z", "la_mask");
         expect(runtime.spec("z")?.params).toMatchObject({
-            images: { la: { channels: ["Cu", "Fe", "Zn"], support: { Cu: ["Fe"] }, valid: { Cu: "positive" } } },
+            images: {
+                la: {
+                    channels: ["Cu", "Fe", "Zn"],
+                    support: { Cu: ["Fe"] },
+                    valid: { Cu: "positive" },
+                    mask: "la_mask",
+                },
+            },
             bins: 256,
-            minSupportFraction: 0.5,
-            level: 1,
         });
-        // removing Cu drops what was set for it
-        removeZonalChannel(runtime, "z", "Cu");
-        expect(runtime.spec("z")?.params.images).toEqual({ la: { channels: ["Fe", "Zn"], acquiredArea: true } });
     });
 
     test("a screen may take its anchor from one image's node and its features from another's", () => {
@@ -328,43 +286,6 @@ describe("patch statistics edits", () => {
         expect(again.isNew).toBe(false);
         expect(again.spec.id).toBe(spec.id);
         expect(again.spec.inputs.table).toEqual({ kind: "node", node: imcNode });
-    });
-
-    test("a channel a screen reads, as anchor or feature, cannot be removed", () => {
-        const runtime = setup();
-        for (const name of ["Collagen I", "Ki-67", "SMA"]) addZonalChannel(runtime, "grid", imc(name));
-        addZonalChannel(runtime, "grid", la("Cu"));
-        addZonalChannel(runtime, "grid", la("Fe"));
-        addScreen(runtime, "laicpmsi_processed_cu_median", ["imc_processed_ki_67_median"]);
-        const imcNode = nodeOf(runtime).id;
-        const laNode = nodeOf(runtime, "laicpmsi_processed").id;
-        expect(() => removeZonalChannel(runtime, imcNode, "Ki-67")).toThrow(/screen \S+ reads/);
-        expect(() => removeZonalChannel(runtime, laNode, "Cu")).toThrow(/screen \S+ reads/);
-        expect(removeZonalChannel(runtime, imcNode, "SMA")).toBeUndefined();
-        expect(removeZonalChannel(runtime, laNode, "Fe")).toBeUndefined();
-    });
-
-    test("a channel any screen reads cannot be removed, not only the screen the panel edits", () => {
-        const runtime = setup();
-        addZonalChannel(runtime, "grid", collagen);
-        addZonalChannel(runtime, "grid", imc("Ki-67"));
-        addZonalChannel(runtime, "grid", la("Cu"));
-        addZonalChannel(runtime, "grid", la("Fe"));
-        const first = addScreen(runtime, "imc_processed_collagen_i_median", ["imc_processed_ki_67_median"]);
-        const imcNode = nodeOf(runtime).id;
-        const laNode = nodeOf(runtime, "laicpmsi_processed").id;
-        runtime.addNode({
-            ...first,
-            id: "second_screen",
-            inputs: {
-                table: { kind: "node", node: laNode },
-                anchor: { kind: "node", node: imcNode, port: "imc_processed_collagen_i_median" },
-            },
-            params: { ...first.params, features: ["laicpmsi_processed_cu_median"] },
-            output: { kind: "datasource", name: "second_screen", key: "row", columns: [] },
-        });
-        expect(() => removeZonalChannel(runtime, laNode, "Cu")).toThrow(/second_screen reads/);
-        expect(removeZonalChannel(runtime, laNode, "Fe")).toBeUndefined();
     });
 
     test("adding to a node keeps the image port it was saved with", () => {

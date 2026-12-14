@@ -1,3 +1,4 @@
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import DeleteIcon from "@mui/icons-material/Delete";
 import {
     Alert,
@@ -8,11 +9,8 @@ import {
     FormControlLabel,
     IconButton,
     InputLabel,
-    LinearProgress,
-    ListItemText,
     MenuItem,
     Select,
-    TextField,
     Typography,
 } from "@mui/material";
 import { rasterLevelsFromTree } from "@spatialdata/core";
@@ -28,19 +26,15 @@ import type { ProjectComputed } from "../derivedDataSources";
 import type { ChannelRef } from "../ops/zonalStats";
 import { appViewSource } from "../pruneNodes";
 import { type RasterElementLike, rasterFrame } from "../raster/spatialDataRaster";
-import { AcquiredAreaToggle, ChannelChecklist, ImagePicker, LevelPicker, MaskPicker } from "./ImageReadPickers";
+import { ChannelChecklist, ImagePicker, MaskPicker } from "./ImageReadPickers";
 import { type ElementGrid, levelLabel, type StoreImages } from "./imageReadOptions";
 import {
     addZonalChannel,
     earlierZonalNodes,
     removeScreen,
-    removeZonalChannel,
     screenChoice,
     screenNodeFor,
     screenNodeSpec,
-    setAcquiredArea,
-    setMinSupportFraction,
-    setZonalLevel,
     setZonalMask,
     type ZonalEdit,
     zonalEdit,
@@ -154,12 +148,28 @@ function describeNode(e: ZonalEdit) {
     }`;
 }
 
+/** A button opening the computed graph on a node, where its params are edited. */
+function EditInGraph({ computed, node, children }: { computed: ProjectComputed; node: string; children: ReactNode }) {
+    return (
+        <Button
+            size="small"
+            variant="outlined"
+            startIcon={<AccountTreeOutlinedIcon />}
+            onClick={() => computed.graphView.show({ node })}
+        >
+            {children}
+        </Button>
+    );
+}
+
 /**
- * Statistics of image channels per patch (a `zonalStats` node per image, each writing to the
- * patch table, so its columns can colour the layer), and the anchor screen over them (an
- * `anchorScreen` node whose table opens in the view). All recompute live as the patch grid changes.
+ * What makes and connects a patch grid's statistics: a `zonalStats` node per image (each writing
+ * to the patch table, so its columns can colour the layer), each image's mask, and the anchor
+ * screen over them (an `anchorScreen` node whose table opens in the view). Their params (channels,
+ * statistics, resolution, acquired area, features, shuffles) are edited in the computed graph's
+ * inspector, which each action here opens on the node it made.
  */
-export const PatchStatsPanel = observer(function PatchStatsPanel({
+export const PatchStatsStrip = observer(function PatchStatsStrip({
     computed,
     patchNode,
     cells,
@@ -171,7 +181,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     cells: string;
     /** The sample (a region of `cells`) whose images the statistics read, if the chart shows one. */
     region?: string;
-    /** Colour the layer by a column, as a channel is added. */
+    /** Colour the layer by a column, as the first statistics are added. */
     onColorBy(field: string): void;
 }) {
     const cm = useChartManager();
@@ -198,7 +208,6 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
 
     const image = store?.images.find((i) => i.name === element);
     const node = nodes.find((e) => (e.image.region ?? storeRegion) === storeRegion && e.image.element === element);
-    const run = node ? runtime.run(node.id, node.partition ? runSample : undefined) : undefined;
 
     const attempt = (f: () => void) => {
         try {
@@ -228,39 +237,30 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
         });
     };
 
-    const toggle = (ref: ChannelRef, on: boolean) =>
+    // the first channel of an image makes its node; more are picked in the computed graph
+    const addFirst = (ref: ChannelRef, on: boolean) =>
         attempt(() => {
-            if (!storeRegion || !image) return;
-            if (on) {
-                // a new channel is read at the node's level: an image without it would fail the node
-                if (node && node.level >= image.levels) {
-                    throw new Error(
-                        `${image.name} has ${image.levels} pyramid level(s): pick a finer resolution first`,
-                    );
-                }
-                const prefix = addZonalChannel(runtime, patchNode, {
-                    region: storeRegion,
-                    element: image.name,
-                    channel: ref,
-                });
-                // the first channel colours the layer; later ones leave the choice alone
-                if (nodes.length === 0) onColorBy(`${prefix}_median`);
-                return;
-            }
-            if (!node) return;
-            const last = removeZonalChannel(runtime, node.id, ref);
-            // the node goes with its last channel; another node reading it refuses
-            if (last && computed.removeNodes([node.id]).length === 0) {
-                throw new Error(`${node.id} is still read by another node`);
-            }
+            if (!on || !storeRegion || !image || node) return;
+            const prefix = addZonalChannel(runtime, patchNode, {
+                region: storeRegion,
+                element: image.name,
+                channel: ref,
+            });
+            // the first statistics colour the layer; later ones leave the choice alone
+            if (nodes.length === 0) onColorBy(`${prefix}_median`);
+            const made = zonalNodesFor(runtime, patchNode)
+                .map(zonalEdit)
+                .find((e) => e?.image.region === storeRegion && e.image.element === image.name);
+            if (made) computed.graphView.show({ node: made.id });
         });
 
     return (
         <div className="grid gap-2">
             <Typography variant="subtitle2">Statistics per patch</Typography>
             <Typography variant="caption" color="text.secondary">
-                Median, IQR and supported fraction of image channels in each patch (zonal statistics on the GPU, exact
-                quantiles). They become columns of the patch table, to colour the layer or screen against an anchor.
+                Median, IQR and supported fraction of an image's channels in each patch (zonal statistics on the GPU),
+                as columns of the patch table. Add an image here; pick its channels, statistics and resolution in the
+                computed graph.
             </Typography>
             {storeError && <Alert severity="warning">{storeError}</Alert>}
             {earlier.map((n) => (
@@ -301,76 +301,34 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                 </div>
             )}
             {store && earlier.length === 0 && (
-                <>
-                    <div className="grid grid-cols-2 gap-2">
-                        <ImagePicker id={`${patchNode}-image`} store={store} value={element} onChange={setElement} />
+                <div className="grid grid-cols-2 gap-2">
+                    <ImagePicker id={`${patchNode}-image`} store={store} value={element} onChange={setElement} />
+                    {node ? (
+                        <MaskPicker
+                            id={`${patchNode}-mask`}
+                            store={store}
+                            image={node.image.element}
+                            value={node.mask?.element}
+                            onChange={(m) => attempt(() => setZonalMask(runtime, node.id, m))}
+                        />
+                    ) : (
                         <ChannelChecklist
                             id={`${patchNode}-channels`}
                             labels={image?.channels ?? []}
-                            value={node?.channels ?? []}
-                            onToggle={toggle}
+                            value={[]}
+                            onToggle={addFirst}
                             disabled={!image}
                         />
-                    </div>
-                    {node && (
-                        <>
-                            <AcquiredAreaToggle
-                                value={node.acquiredArea}
-                                onChange={(on) => attempt(() => setAcquiredArea(runtime, node.id, on))}
-                            />
-                            <div className="grid grid-cols-2 gap-2">
-                                <MaskPicker
-                                    id={`${patchNode}-mask`}
-                                    store={store}
-                                    image={node.image.element}
-                                    value={node.mask?.element}
-                                    onChange={(m) => attempt(() => setZonalMask(runtime, node.id, m))}
-                                />
-                                <LevelPicker
-                                    id={`${patchNode}-level`}
-                                    levelCounts={image ? [image.levels] : [1]}
-                                    value={node.level}
-                                    onChange={(l) => attempt(() => setZonalLevel(runtime, node.id, l))}
-                                />
-                            </div>
-                            <TextField
-                                label="Leave a patch empty when less of it is supported (%)"
-                                type="number"
-                                size="small"
-                                // as saved, not rounded: the op compares against this exact fraction
-                                value={Number((node.minSupportFraction * 100).toPrecision(12))}
-                                slotProps={{ htmlInput: { min: 0, max: 100 } }}
-                                helperText="Where the acquired area, a mask or support channels limit the pixels: SIMBA uses 50"
-                                onChange={(e) => {
-                                    const v = Number.parseFloat(e.target.value);
-                                    if (!Number.isFinite(v) || v < 0 || v > 100) return;
-                                    attempt(() => setMinSupportFraction(runtime, node.id, v / 100));
-                                }}
-                            />
-                        </>
                     )}
-                </>
-            )}
-            {node && node.level > 0 && (
-                <Alert severity="info">
-                    Coarse preview: {node.image.element} is read at {levelLabel(node.level)}. Its columns say so until
-                    it is read at full resolution.
-                </Alert>
-            )}
-            {run?.status === "running" && (
-                <div>
-                    <Typography variant="caption" color="text.secondary">
-                        Computing statistics
-                        {run.progress &&
-                            ` · ${run.progress.phase ?? ""} pass, tile ${run.progress.done} of ${run.progress.total}`}
-                    </Typography>
-                    <LinearProgress
-                        variant={run.progress ? "determinate" : "indeterminate"}
-                        value={run.progress ? (100 * run.progress.done) / Math.max(1, run.progress.total) : undefined}
-                    />
                 </div>
             )}
-            {run?.status === "error" && <Alert severity="error">{run.error}</Alert>}
+            {node && (
+                <div>
+                    <EditInGraph computed={computed} node={node.id}>
+                        Edit {node.image.element}'s statistics in the graph
+                    </EditInGraph>
+                </div>
+            )}
             {error && <Alert severity="error">{error}</Alert>}
             {nodes.length > 0 && (
                 <ScreenControls
@@ -383,9 +341,6 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
         </div>
     );
 });
-
-/** The most shuffles the anchor screen op takes. */
-const MAX_PERMUTATIONS = 100_000;
 
 /** The statistics columns a zonal node adds, for the anchor and feature pickers. */
 function statColumns(computed: ProjectComputed, zonalNode: string): string[] {
@@ -416,19 +371,18 @@ const ScreenControls = observer(function ScreenControls({
     const savedTable = existing?.inputs.table?.kind === "node" ? existing.inputs.table.node : undefined;
     const [anchor, setAnchor] = useState(saved?.anchor ?? medians[0] ?? "");
     const [featuresFrom, setFeaturesFrom] = useState(savedTable);
-    const [features, setFeatures] = useState<string[]>(saved?.features ?? []);
     const [filtered, setFiltered] = useState(saved?.filtered ?? false);
-    const [permutations, setPermutations] = useState(saved?.permutations ?? 999);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>();
-    // choices of columns since removed fall away: until chosen, the anchor is the first median
-    // and the features every other median
+    // choices of columns since removed fall away: until chosen, the anchor is the first median.
+    // The features are the screen's own (edited in the computed graph) where they are this
+    // image's columns, else every other median
     const anchorNow = columns.includes(anchor) ? anchor : (medians[0] ?? "");
     // until chosen, the features come from the first image with a median other than the anchor
     const hasFeature = (id: string) => statColumns(computed, id).some((m) => m.endsWith("_median") && m !== anchorNow);
     const fromNode = nodes.find((n) => n.id === featuresFrom) ?? nodes.find((n) => hasFeature(n.id)) ?? nodes[0];
     const featureColumns = fromNode ? statColumns(computed, fromNode.id) : [];
-    const picked = features.filter((f) => f !== anchorNow && featureColumns.includes(f));
+    const picked = (saved?.features ?? []).filter((f) => f !== anchorNow && featureColumns.includes(f));
     const chosen = picked.length ? picked : featureColumns.filter((m) => m.endsWith("_median") && m !== anchorNow);
     const table = existing && outputTable(existing)?.name;
     const run = existing ? runtime.run(existing.id, sample) : undefined;
@@ -445,11 +399,13 @@ const ScreenControls = observer(function ScreenControls({
             const { spec, isNew } = screenNodeSpec(
                 runtime,
                 patchNode,
-                { anchor: anchorNow, features: chosen, filtered, permutations },
+                { anchor: anchorNow, features: chosen, filtered, permutations: saved?.permutations ?? 999 },
                 (n) => !!cm.dsIndex[n] || computed.isDerived(n),
             );
             const name = outputTable(spec)?.name;
             if (!name) return;
+            // its features, shuffles and the rest are edited there
+            computed.graphView.show({ node: spec.id });
             const view = cm.viewManager.current_view;
             if (!isNew) {
                 runtime.replaceNode(spec);
@@ -483,7 +439,7 @@ const ScreenControls = observer(function ScreenControls({
             <Typography variant="subtitle2">Anchor screen</Typography>
             <Typography variant="caption" color="text.secondary">
                 Spearman ρ of an anchor column against each feature over the patches, per sample, with p from shuffling
-                the anchor ({permutations} times; SIMBA's continuous anchor).
+                the anchor (SIMBA's continuous anchor). Its features and shuffles are edited in the computed graph.
             </Typography>
             <Labeled id={`${patchNode}-anchor`} label="Anchor">
                 <Select
@@ -505,10 +461,7 @@ const ScreenControls = observer(function ScreenControls({
                         labelId={`${patchNode}-features-from`}
                         label="Features from"
                         value={fromNode?.id ?? ""}
-                        onChange={(e) => {
-                            setFeaturesFrom(e.target.value);
-                            setFeatures([]);
-                        }}
+                        onChange={(e) => setFeaturesFrom(e.target.value)}
                     >
                         {nodes.map((n) => (
                             <MenuItem key={n.id} value={n.id}>
@@ -518,39 +471,6 @@ const ScreenControls = observer(function ScreenControls({
                     </Select>
                 </Labeled>
             )}
-            <Labeled id={`${patchNode}-features`} label="Features">
-                <Select
-                    labelId={`${patchNode}-features`}
-                    label="Features"
-                    multiple
-                    value={chosen}
-                    onChange={(e) => {
-                        const v = e.target.value;
-                        setFeatures(typeof v === "string" ? v.split(",") : v);
-                    }}
-                    renderValue={(v) => `${v.length} columns`}
-                >
-                    {featureColumns
-                        .filter((c) => c !== anchorNow)
-                        .map((c) => (
-                            <MenuItem key={c} value={c}>
-                                <Checkbox size="small" checked={chosen.includes(c)} />
-                                <ListItemText primary={c} />
-                            </MenuItem>
-                        ))}
-                </Select>
-            </Labeled>
-            <TextField
-                label="Shuffles per sample"
-                type="number"
-                size="small"
-                value={permutations}
-                slotProps={{ htmlInput: { min: 0, max: MAX_PERMUTATIONS } }}
-                onChange={(e) => {
-                    const v = Number.parseInt(e.target.value, 10);
-                    if (Number.isFinite(v) && v >= 0 && v <= MAX_PERMUTATIONS) setPermutations(v);
-                }}
-            />
             <FormControlLabel
                 control={<Checkbox size="small" checked={filtered} onChange={(e) => setFiltered(e.target.checked)} />}
                 label="Only the patches the table's filter passes (reruns as it changes)"
@@ -583,6 +503,13 @@ const ScreenControls = observer(function ScreenControls({
                     </IconButton>
                 )}
             </div>
+            {existing && (
+                <div>
+                    <EditInGraph computed={computed} node={existing.id}>
+                        Edit the screen in the graph
+                    </EditInGraph>
+                </div>
+            )}
             {run?.status === "error" && <Alert severity="error">{run.error}</Alert>}
             {error && <Alert severity="error">{error}</Alert>}
         </div>

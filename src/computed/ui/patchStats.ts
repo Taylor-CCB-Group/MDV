@@ -14,7 +14,6 @@ import {
     RESERVED_PORTS,
     type ZonalStat,
     ZonalStatsParamsSchema,
-    zonalStatsColumns,
     zonalStatsNodeSpec,
     zonalStatsOp,
 } from "../ops/zonalStats";
@@ -119,7 +118,7 @@ function rebuild(e: ZonalEdit): ComputedNodeSpec {
     });
 }
 
-/** Edit zonal node `zonalNode` through its parts; nothing happens if it is not one the panel reads. */
+/** Edit zonal node `zonalNode` through its parts; nothing happens if it is not one this MDV reads. */
 function edit(runtime: ComputedGraphRuntime, zonalNode: string, change: (e: ZonalEdit) => ZonalEdit) {
     const spec = runtime.spec(zonalNode);
     const e = spec && zonalEdit(spec);
@@ -210,59 +209,6 @@ export function addZonalChannel(
         }),
     );
     return prefix;
-}
-
-/** The columns of the patch grid's zonal statistics that its screen reads. */
-/** The columns each screen over the patch grid reads, by screen: every screen, not only the panel's. */
-function readByScreens(runtime: ComputedGraphRuntime, patchNode: string): Map<string, Set<string>> {
-    const zonal = new Set(zonalNodesFor(runtime, patchNode).map((n) => n.id));
-    const read = new Map<string, Set<string>>();
-    for (const n of runtime.graph.nodes) {
-        if (n.op !== anchorScreenOp.name) continue;
-        const overGrid = Object.values(n.inputs).some((i) => i.kind === "node" && zonal.has(i.node));
-        const choice = overGrid ? screenChoice(n) : undefined;
-        if (choice) read.set(n.id, new Set([choice.anchor, ...choice.features]));
-    }
-    return read;
-}
-
-/**
- * Remove a channel. A channel the screen reads, as anchor or feature, is refused: change the
- * screen first. For the last channel nothing changes here, and the spec is returned for the
- * caller to remove the node.
- */
-export function removeZonalChannel(
-    runtime: ComputedGraphRuntime,
-    zonalNode: string,
-    channel: ChannelRef,
-): ComputedNodeSpec | undefined {
-    const spec = runtime.spec(zonalNode);
-    const e = spec && zonalEdit(spec);
-    if (!e?.channels.includes(channel)) return undefined;
-    const fields = zonalStatsColumns(e.port, [channel], e.stats).map((c) => c.field);
-    for (const [screen, read] of readByScreens(runtime, e.regionsNode)) {
-        const used = fields.filter((f) => read.has(f));
-        if (used.length) throw new Error(`The anchor screen ${screen} reads ${used.join(", ")}: change it first`);
-    }
-    const remaining = e.channels.filter((c) => c !== channel);
-    if (remaining.length === 0) return spec;
-    runtime.replaceNode(rebuild({ ...e, channels: remaining }));
-    return undefined;
-}
-
-/** Leave a patch's statistics empty when less than `fraction` of it is supported. */
-export function setMinSupportFraction(runtime: ComputedGraphRuntime, zonalNode: string, fraction: number) {
-    edit(runtime, zonalNode, (e) => ({ ...e, minSupportFraction: fraction }));
-}
-
-/** Read a zonal node's image at pyramid `level`: 0 is full resolution, above it a coarse preview. */
-export function setZonalLevel(runtime: ComputedGraphRuntime, zonalNode: string, level: number) {
-    edit(runtime, zonalNode, (e) => ({ ...e, level }));
-}
-
-/** Count a pixel only where any of the image's channels is non-zero, or everywhere. */
-export function setAcquiredArea(runtime: ComputedGraphRuntime, zonalNode: string, on: boolean) {
-    edit(runtime, zonalNode, (e) => ({ ...e, acquiredArea: on }));
 }
 
 /** Count a pixel only where `element` (of the image's store) is non-zero; undefined for no mask. */

@@ -15,7 +15,7 @@ import { observer } from "mobx-react-lite";
 import { type ReactNode, useState } from "react";
 import { type PatchGridNodeOptions, patchGridNodeSpec } from "@/computed/ops/patchGrid";
 import { appViewSource } from "@/computed/pruneNodes";
-import { PatchStatsPanel } from "@/computed/ui/PatchStatsPanel";
+import { PatchStatsStrip } from "@/computed/ui/PatchStatsStrip";
 import {
     PatchGridParamFields,
     patchGridOptions,
@@ -175,7 +175,7 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                     Show in computed graph
                 </Button>
             </div>
-            <PatchStatsPanel
+            <PatchStatsStrip
                 computed={computed}
                 patchNode={nodeId}
                 cells={options.cells}
