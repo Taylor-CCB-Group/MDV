@@ -425,8 +425,8 @@ a simulated zonal cost.
   images and rasters alike. (0.325 µm is cg's real pixel size: the fallback is right, the image
   just never got it.) Fixed for this case on `claude-pjt/image-unit-fallback` (stacked on #809): an
   image whose system states no unit is read in the unit of its region's frame, since the viewer
-  draws both in that system. Still open: a frame made µm by the `micrometresPerUnit` chart setting,
-  which images don't see.
+  draws both in that system. Not reachable today, but the same question: a frame made µm by the
+  cross-PCF chart's `micrometresPerUnit` setting, if a node ever read an image with one.
 
 ## Open questions
 
