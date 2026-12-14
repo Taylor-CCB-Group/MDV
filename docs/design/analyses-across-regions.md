@@ -59,7 +59,7 @@ every region's zonal statistics just because it exists.
 
 | | Shape | For | Against |
 |---|---|---|---|
-| **A. A `partition` slot on the node** (recommended) | `partition: { kind: "regions", datasource: "imc_cells", only?: string[] }` | One place, explicit, easy to diff. The value is a kind-tagged host ref like the inputs, so intraspatial sees only "run per partition value". `only` lets an analysis cover some samples, and migration uses it (below). | Changes the node container, so it has to be proposed upstream as part of the container increment ADR-0026 leaves open. |
+| **A. A `partition` slot on the node** (recommended) | `partition: { kind: "regions", datasource: "imc_cells", only?: string[] }` | One place, explicit, easy to diff. The value is a kind-tagged host ref like the inputs, so intraspatial sees only "run per partition value". `only` lets an analysis cover some samples, and migration uses it (below). At scale it becomes a selection on the regions table (Q3). | Changes the node container, so it has to be proposed upstream as part of the container increment ADR-0026 leaves open. |
 | B. A partition input port | `inputs.over: { kind: "regions", datasource }`, plus the rule "a node with this input runs per member" | No change to the container. | Hides how the node runs inside one input. The descriptor would need a port kind meaning "fan out", which is the same upstream request under another name. |
 | C. Implicit, from inputs | Every region-aware ref without a `region` is resolved per region | Nothing new to store. | Ambiguous: a spec doesn't say whether it runs per region or pooled. Pooling is meaningless for spatial inputs, whose coordinates are per region. |
 | D. A template token | `region: "$region"` in each ref | Easy to read. | String templating inside host refs, repeated in every ref. |
@@ -130,8 +130,9 @@ What pulls what:
 | Who | Pulls |
 |---|---|
 | A spatial chart showing region R with a computed layer | R's geometry (the row-making node) and, for colour, R's chunk of the column it colours by, so only the node that writes that column |
-| A table, histogram or scatter on the derived table | Every region's chunk of each column it shows, and only those columns |
-| A filter on the table's region column | Narrows the above to the regions that pass. The region column needs no compute, because its values come from the partition |
+| A table, histogram or scatter on a long table (Q3 A) | Each in-scope region's chunk of each column it shows, and only those columns. In scope: every region, narrowed by the regions table |
+| A chart on a regions-as-`var` table (Q3 B) | The regions whose columns it shows: those picked in the regions table |
+| A filter on a long table's region column | Narrows its pulls to the regions that pass. The region column needs no compute, because its values come from the partition |
 | A gathering node (pooled screen, summary across samples) | Every region of its upstream |
 | A partitioned anchor screen pulled for R | Patches for R and the zonal columns it reads, for R |
 
@@ -149,26 +150,56 @@ digest of the per-region keys in region order.
 A region that fails reports on its own. Its rows' values stay empty, and the layer or table shows
 which regions failed and why.
 
-## Q3. What a partly computed table is to `DataStore`
+## Q3. What a partly computed result is to MDV's tables
 
-| | What changes | Rows, filters, highlights | Cost |
+**The unit that's computed and cached is one region's result** (Q2). Tables are views over those
+results, so the question is which views, and what each shows before every region is in. Outputs
+come in two shapes, and they want different answers.
+
+- **Region-level outputs:** one value per region for each stat or feature. Examples are the anchor
+  screen's ρ and p for each sample, and per-region summaries (median collagen over a region's
+  patches, number of patches). Their rows (features, stats) don't depend on the region.
+- **Within-region outputs:** rows that belong to one region, such as patches or cells. The patch
+  table is one, and so are per-cell derived columns.
+
+### The regions table
+
+Both views need the regions to be a table of their own: one row per region of the partition's
+datasource. It is **declared** from `regions.all_regions`, so it needs no compute. Where the project
+has a stored per-sample table (adenoma's `stats` keyed by `sampleID`), it joins to it for sample
+metadata such as condition or patient. It also carries a status column for each analysis:
+computed, computing, failed or not pulled. It is the partition made visible:
+
+- picking, filtering or highlighting regions there is how a user chooses which regions a view
+  covers, as genes are chosen for rows-as-columns now;
+- at scale, Q1's `only` becomes a selection on it (a `rows` ref, by gate) instead of a list. A list
+  stays for the small case and for migration.
+
+### Options
+
+| | What it is | Rows, filters, highlights | Cost |
 |---|---|---|---|
-| **A. Fixed rows, lazy columns by region chunk ("like `X`")** (recommended) | The row-making node runs for every region whenever the table is held, which is cheap for a patch grid over cells. Rows are ordered by region, so each region is a contiguous row range: a chunk along the rows. The expensive writers (zonal statistics) fill **their columns' chunks** when pulled. Until then, a chunk holds missing values. | Size is fixed, so row indices, filters and keyed highlights work as today. The store is replaced only when the rows change (patch size), as today. | `DataStore` gains **partly loaded columns**: per column, which chunks are filled, and a `data_changed` per chunk. Charts treat missing values as they do NaN today, and show a "computing R" status. Column requests through the host (#815) become the pull. |
-| B. Grow as regions arrive | Append each pulled region's rows (`addDataToStore`) | Rows depend on pull order, and a recompute of a region in the middle isn't an append. Most charts don't handle `data_added`. | Builds on experimental code, and every chart has to handle growth. |
-| C. One store per region behind one name | `collagen_patches@R` | A chart over all regions needs a union, which is the problem again. | Multiplies datasources, close to the rejected one-chain-per-region. |
-| D. Placeholder rows with counts guessed in advance | — | Wrong until computed. | No source for the counts. |
-| E. Region as `var` (wide) | One column per region, `rho|Leap034`, loaded like rows-as-columns | For outputs whose rows don't depend on region (screen features, histogram bins). Loses "filter by region column". | Useful as a view of the screen. Not a general answer. |
+| **A. Long table, fixed rows, lazy column chunks** | Rows are known for every region in scope before anything expensive runs: declared from params and the partition (the screen's sample × feature), or cheap (a patch grid over cells, ms per region). Rows are ordered by region, so a region is a contiguous row range, a chunk. Expensive writers (zonal statistics) fill **their columns' chunks** when pulled. Until then, a chunk holds missing values. | Size is fixed, so row indices, filters and keyed highlights work as today. The store is replaced only when the rows change (patch size). | `DataStore` gains **partly loaded columns**: per column, which chunks are filled, and a `data_changed` per chunk. Column requests through the host (#815) become the pull. |
+| **B. Regions as `var`** (your idea) | A table whose rows are the stats or features, with a rows-as-columns link to the regions table. Each region is a column per subgroup (`rho|Leap034|i`, `p|Leap034|i`). Picking regions in the regions table exposes their columns (`observableFields` already follows the linked table's filter and highlight). Loading a column pulls that region's run. | Rows are fixed and declared. Filtering by region is done in the regions table, which is where it belongs here. | A derived table's column loader is the graph: `loadColumn` on `rho|R|i` pulls R. Existing rows-as-columns pickers, heatmaps and dot plots work on it. |
+| C. Grow as regions arrive | Append each pulled region's rows (`addDataToStore`) | Rows depend on pull order, and a recompute of a region in the middle isn't an append. Most charts don't handle `data_added`. | Builds on experimental code, and every chart has to handle growth. |
+| D. One store per region behind one name | `collagen_patches@R` | A chart over all regions needs a union, which is the problem again. | Multiplies datasources, close to the rejected one-chain-per-region. |
+| E. Placeholder rows with counts guessed in advance | — | Wrong until computed. | No source for the counts. |
 
-**Recommendation: A.** It turns the question around: rows are what you can declare cheaply, and
-values are what you pull. Where row counts come from before a region's values are computed:
+**Recommendation: B for region-level outputs, A for within-region outputs. Both read the same
+per-region results and are scoped by the same regions table.**
 
-- **Declared from params and the partition**, with no compute: the anchor screen (sample ×
-  feature), or a per-region histogram (region × bin). This is the row-set equivalent of "outputs
-  declared before running".
-- **Computed for every region, because it's cheap**: a patch grid over cells.
-- **Open:** a row-making node that isn't cheap, such as a patch grid with a raster footprint, a
+- **B scales the way genes do.** Nothing computes until regions are picked, so 30k regions is like
+  30k genes, and a heatmap of ρ (features × the picked samples) is an existing chart.
+- **The paper's tables are a long view of B's results.** "sample, feature, modality, ρ, p", one row
+  per picked region × feature, has rows declared from params and the picked regions, so it is
+  A over region-level outputs. Melting B's columns gives those rows. Both views exist because both
+  are useful: the matrix to compare samples, the long table to sort, filter and report.
+- **A stays for patches and cells**, whose rows can't be shared across regions. "In scope" means
+  every region today. At a scale where making rows for every region costs too much, it means the
+  regions picked in the regions table (see Scale).
+- **Open: a row-making node that isn't cheap**, such as a patch grid with a raster footprint, a
   segmentation or wand regions. Either its rows appear per region when pulled, growing at chunk
-  boundaries (B, limited to these), or a cheap first pass gives the rows. Nothing needs this until
+  boundaries (C, limited to these), or a cheap first pass gives the rows. Nothing needs this until
   SIMBA's raster footprint lands.
 
 Consequences:
@@ -180,6 +211,39 @@ Consequences:
   zonal median needs only that zonal node, for the regions on screen.
 - **Join by key stays.** Each writer's chunk is matched to the base's rows on `patch_id`, which
   is already unique across regions.
+
+## Scale
+
+The project this is for will have more than 100 samples. In the long term, collections reach tens
+of thousands of slides (the 30k-slide TCGA viewer on Icechunk). That isn't for now, but the shapes
+chosen now shouldn't rule it out.
+
+**At 100+ regions (this project's data):**
+
+- **Making rows for every region is fine.** 100 patch grids at a few ms each.
+- **Pulling every region's zonal statistics isn't.** At ~7 s per region at full resolution, a
+  table that silently pulled every region would mean more than ten minutes of GPU. So:
+  - a view pulls only regions in its scope (B's picked columns; A's chunks, narrowed by the regions
+    table);
+  - a pull above a threshold, or a gathering node over many regions, asks first, with an estimate;
+  - **a coarse preview first, then refine:** every region in scope at a coarse level quickly, each
+    marked provisional, then full resolution for the regions on screen.
+- **The status is summarised, not one chip per region:** "84 of 120 computed, 2 failed", with the
+  detail in the regions table's status column.
+- **Caches are budgeted by bytes, not entry count.** The per-op LRU's 64 entries would hold less
+  than one table's regions.
+- **Materialising comes sooner.** 100+ regions of full-resolution statistics shouldn't be
+  recomputed every time the project opens. Step 7's per-region chunks in Icechunk (Q4) matter for
+  this project, not just in principle.
+
+**Shapes that keep tens of thousands open:**
+
+- per-region keys and per-region chunks in storage;
+- the region set as a table, chosen by selection (B and the regions table), not a JSON list;
+- no step that has to enumerate every region for each pull, for each node or when the project
+  opens. Under A, making rows for every region is the one such step, so at that scale A's scope
+  becomes the picked regions;
+- a gathering node over every region is a batch job then, not a pull. Out of scope here.
 
 ## Q4. Per-unit storage (S1, S2) and the graph shared with intraspatial
 
@@ -228,15 +292,20 @@ What each open PR meets later:
 
 **Proposed increments** (each to `/to-spec` once chosen):
 
-1. **R1. Per-region runs.** The `partition` slot, `observe(id, region)`, per-region keys and cache,
-   graph schema version 2 with the transform, patch grid version 2, and zonal and screen
-   partitioned. The layer pulls its chart's region, so switching regions works. Until R2, a table
-   pulls every region and is shown when they're all in.
-2. **R2. Partly loaded columns** (Q3 A). A per-chunk filled state in `DataStore`, pulls through the
-   host's column loading (#815), and a per-region status on layers and tables.
-3. **R3. Gathering nodes and `only` editing.** A pooled screen across samples, and choosing samples
-   in the inspector.
-4. **Upstream:** the partition slot and the separable-op flag, proposed on intraspatial for the
+1. **R1. Per-region runs and the regions table.** The `partition` slot, `observe(id, region)`,
+   per-region keys and a cache budgeted by bytes, graph schema version 2 with the transform, patch
+   grid version 2, and zonal and screen partitioned. A declared regions table with a status column.
+   The layer pulls its chart's region, so switching regions works. Until R2 and R3, a table pulls
+   every region in scope, asks first above a threshold, and appears when they're all in.
+2. **R2. Region-level outputs as regions-as-`var`** (Q3 B). The anchor screen's ρ, p and n as
+   subgroups linked rows-as-columns to the regions table, the graph as their column loader, and the
+   paper's long screen table as a view over the picked regions. This is the first thing the 100+
+   sample project needs: screening across samples.
+3. **R3. Partly loaded columns** (Q3 A). A per-chunk filled state in `DataStore`, pulls through the
+   host's column loading (#815), and a coarse preview first, then refine, across regions.
+4. **R4. Gathering nodes and scope as a selection.** A pooled screen across samples (asking first
+   over many regions), and `only` as a gate on the regions table.
+5. **Upstream:** the partition slot and the separable-op flag, proposed on intraspatial for the
    node-container increment.
 
 R1 can follow V2 directly. It touches the runtime and the ops, not S1's or S2's files, apart from
@@ -252,5 +321,12 @@ registering a transform.
   SpatialData file, as `matchingRegion` does now. It needs a real two-modality case to settle.
 - **What a table shows for regions not yet computed** (Q3 A): empty cells with a status per
   region, or rows dimmed. This is best settled with a prototype.
+- **Where the regions table's rows come from** when a project has no per-sample table: only
+  `all_regions` keys and their store and coordinate system, or sample metadata read from each
+  SpatialData store's tables (#555).
+- **Region-level summaries of a within-region output** (median collagen over a region's patches):
+  an op that turns A's chunks into B's columns, or a param of the writer. It's needed for the
+  sample-level tables in the paper.
+- **The pull threshold:** a fixed number of regions, an estimate of the time, or both.
 - **Glossary.** If A is chosen, **Partition** (or "per region") and **Gather** join
   `GLOSSARY.md`'s computed-graph terms.
