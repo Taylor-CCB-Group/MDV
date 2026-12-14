@@ -14,12 +14,26 @@ export const AnchorScreenParamsSchema = z.object({
      */
     features: z.array(z.string()).meta({ label: "Features", widget: "columns" }),
     /** The table's key column, which every edge's result carries: rows are matched on it. */
-    regionKey: z.string().default("patch_id"),
+    regionKey: z
+        .string()
+        .default("patch_id")
+        .meta({ label: "Region key", tags: ["wiring"] }),
     /** Anchor shuffles per sample; 0 gives ρ only. SIMBA's default is 999. */
-    permutations: z.number().int().nonnegative().max(100_000).default(999),
+    permutations: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(100_000)
+        .default(999)
+        .meta({ label: "Shuffles per sample", help: "0 gives ρ only; SIMBA uses 999" }),
     /** Fewest regions with both values finite for a ρ. */
-    minFinite: z.number().int().min(2).default(3),
-    seed: z.number().int().default(0),
+    minFinite: z
+        .number()
+        .int()
+        .min(2)
+        .default(3)
+        .meta({ label: "Fewest finite pairs", help: "Patches with both values finite, for a ρ" }),
+    seed: z.number().int().default(0).meta({ label: "Shuffle seed" }),
 });
 export type AnchorScreenParams = z.infer<typeof AnchorScreenParamsSchema>;
 

@@ -43,9 +43,9 @@ export type ChannelRef = z.infer<typeof ChannelRefSchema>;
  */
 export const ImageReadSchema = z.object({
     /** Channels to report, each as `<image port>_<channel>_<stat>` columns. */
-    channels: z.array(ChannelRefSchema).min(1),
+    channels: z.array(ChannelRefSchema).min(1).meta({ label: "Channels", help: "Picked by OME label" }),
     /** Count a pixel only where any of the image's channels is non-zero: where it was acquired. */
-    acquiredArea: z.boolean().default(true),
+    acquiredArea: z.boolean().default(true).meta({ label: "Only where acquired" }),
     /**
      * The input port of a mask, a labels element or another image: count a pixel only where any
      * of the mask's channels is non-zero ("label ≠ 0", or that image's acquired area). A mask not
@@ -70,18 +70,34 @@ export const ZonalStatsParamsSchema = z.object({
         .meta({ label: "Image", widget: "imageRead" }),
     /** The pyramid level every image of the node is read at: 0 is full resolution, above it a coarse preview. */
     level: z.number().int().nonnegative().default(0).meta({ label: "Resolution", widget: "pyramidLevel" }),
-    stats: z.array(z.enum(ZONAL_STATS)).min(1).default(["median", "iqr", "supportFraction"]),
+    stats: z
+        .array(z.enum(ZONAL_STATS))
+        .min(1)
+        .default(["median", "iqr", "supportFraction"])
+        .meta({ label: "Statistics", help: "Each becomes a column per channel" }),
     /**
      * A channel counted only somewhere (acquired area, mask or support) leaves a patch's
      * statistics empty (NaN) when less than this fraction of the patch is supported: SIMBA drops
      * metal statistics of patches under half tissue. Counts and the fraction itself are kept.
      */
-    minSupportFraction: z.number().min(0).max(1).default(0),
+    minSupportFraction: z.number().min(0).max(1).default(0).meta({
+        label: "Minimum support",
+        help: "Leave a patch's statistics empty when less of it is supported (SIMBA: 0.5)",
+        step: 0.05,
+    }),
     /** Exact quantiles (a second pass), as SIMBA's `np.median`; else binned. */
-    exact: z.boolean().default(true),
-    bins: z.number().int().positive().default(1024),
+    exact: z.boolean().default(true).meta({ label: "Exact quantiles", help: "A second pass, as np.median" }),
+    bins: z
+        .number()
+        .int()
+        .positive()
+        .default(1024)
+        .meta({ label: "Bins", help: "Histogram bins for binned quantiles" }),
     /** The regions' key column, copied to each row so the table joins on it. */
-    regionKey: z.string().default("patch_id"),
+    regionKey: z
+        .string()
+        .default("patch_id")
+        .meta({ label: "Region key", tags: ["wiring"] }),
 });
 export type ZonalStatsParams = z.infer<typeof ZonalStatsParamsSchema>;
 

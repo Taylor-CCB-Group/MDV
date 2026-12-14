@@ -9,12 +9,15 @@ import type { DomainSourceRef } from "@/spatial_stats/domainSourceRef";
 
 export const CrossPcfParamsSchema = z.object({
     /** In the frame's unit. */
-    rMax: z.number().positive(),
-    nBins: z.number().int().positive(),
+    rMax: z.number().positive().meta({ label: "Largest radius", help: "In the frame's unit" }),
+    nBins: z.number().int().positive().meta({ label: "Bins" }),
     /** Clip each anchor's annulus to the domain: exact near the boundary. */
-    edgeCorrected: z.boolean(),
+    edgeCorrected: z.boolean().meta({ label: "Edge correction" }),
     /** Restrict cells to this region's rows (with a `regionColumn` input). */
-    region: z.string().optional(),
+    region: z
+        .string()
+        .optional()
+        .meta({ label: "Region", tags: ["wiring"] }),
 });
 export type CrossPcfNodeParams = z.infer<typeof CrossPcfParamsSchema>;
 
