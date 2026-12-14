@@ -1,9 +1,32 @@
 # Analyses that span every region, computed per region
 
-Status: design for review (2026-12-14). Nothing here is decided until the user picks among the
-options. Builds on [computed-columns.md](computed-columns.md),
+Status: design (2026-12-14). Confirmed so far: the decisions below. The rest are recommendations
+until a prototype or a spec settles them. Builds on [computed-columns.md](computed-columns.md),
 [workspace/datasource-model.md](workspace/datasource-model.md) and the plan in
 Taylor-CCB-Group/MDV#796 (map #777).
+
+## Decisions (confirmed 2026-12-14)
+
+1. **Partition by sample, not by a datasource's region key.** A sample is a SpatialData store plus
+   coordinate system: where images and frames are found, and what IMC cells, ST spots and
+   LA-ICP-MS share (their region keys differ, as in `Leap034.zarr_imc_cell_shapes` and
+   `Leap034.zarr_st_day_a_roi_label_map`). Each datasource's region is matched to its sample by
+   file and coordinate system, as `matchingRegion` does now. A node says
+   `partition: { kind: "samples", only?: … }`. A project whose samples aren't spatial (cg_run13,
+   adenoma: a sample column) partitions by that column's values, as a second kind. Below, "region"
+   in the runtime's terms means this sample.
+2. **The samples table is a host datasource, not a computed node.** It comes from the project's
+   sample metadata through `ProjectData` (the `spatial` origin), and nodes refer to it only by host
+   ref. A node edge from every analysis to one shared node would join every analysis into one
+   connected component and undo S2's storage per analysis. Per-analysis status is a view over it.
+3. **The paper's long tables have fixed rows: every sample × feature.** They're declared from
+   params and the sample list, so they need no compute (120 × 50 is 6k rows, 30k × 50 is 1.5M).
+   Values fill in as samples are pulled. Picking in the samples table filters the long table
+   through a link and never rebuilds it. The samples-as-`var` matrix and the long table read the
+   same per-sample results.
+4. **Nothing pulls beyond what is on screen or picked without asking.** Pulling more than N
+   uncached samples shows an estimate and a "compute all" button. N starts at about 10 samples or
+   about a minute of estimated GPU time (to tune).
 
 ## Problem
 
@@ -59,7 +82,7 @@ every region's zonal statistics just because it exists.
 
 | | Shape | For | Against |
 |---|---|---|---|
-| **A. A `partition` slot on the node** (recommended) | `partition: { kind: "regions", datasource: "imc_cells", only?: string[] }` | One place, explicit, easy to diff. The value is a kind-tagged host ref like the inputs, so intraspatial sees only "run per partition value". `only` lets an analysis cover some samples, and migration uses it (below). At scale it becomes a selection on the regions table (Q3). | Changes the node container, so it has to be proposed upstream as part of the container increment ADR-0026 leaves open. |
+| **A. A `partition` slot on the node** (chosen) | `partition: { kind: "samples", only?: string[] }` (decision 1) | One place, explicit, easy to diff. The value is a kind-tagged host ref like the inputs, so intraspatial sees only "run per partition value". `only` lets an analysis cover some samples, and migration uses it (below). At scale it becomes a selection on the samples table (Q3). | Changes the node container, so it has to be proposed upstream as part of the container increment ADR-0026 leaves open. |
 | B. A partition input port | `inputs.over: { kind: "regions", datasource }`, plus the rule "a node with this input runs per member" | No change to the container. | Hides how the node runs inside one input. The descriptor would need a port kind meaning "fan out", which is the same upstream request under another name. |
 | C. Implicit, from inputs | Every region-aware ref without a `region` is resolved per region | Nothing new to store. | Ambiguous: a spec doesn't say whether it runs per region or pooled. Pooling is meaningless for spatial inputs, whose coordinates are per region. |
 | D. A template token | `region: "$region"` in each ref | Easy to read. | String templating inside host refs, repeated in every ref. |
@@ -111,8 +134,8 @@ A load transform, in the zod-transform pattern that `legacyCharts.ts` is moving 
 graph (or, after S2, each analysis) is read. The graph `schemaVersion` goes to 2, so older runtimes
 report "made by a newer MDV" rather than failing on an unknown field:
 
-- **A patch grid** with `region: R` becomes `partition: { kind: "regions", datasource: cells,
-  only: [R] }`. It drops `regionColumn`, the `region` param and the `region` on its frame and
+- **A patch grid** with `region: R` becomes `partition: { kind: "samples", only: [the sample of
+  R] }`. It drops `regionColumn`, the `region` param and the `region` on its frame and
   coordinates. Its results are unchanged, and the user can widen `only` to every region.
 - **A zonal node** whose `regions` edge leads to that grid takes the same partition. An `image` ref
   whose `region` is R drops it. One whose region differs keeps it, as a fixed region.
@@ -130,8 +153,8 @@ What pulls what:
 | Who | Pulls |
 |---|---|
 | A spatial chart showing region R with a computed layer | R's geometry (the row-making node) and, for colour, R's chunk of the column it colours by, so only the node that writes that column |
-| A table, histogram or scatter on a long table (Q3 A) | Each in-scope region's chunk of each column it shows, and only those columns. In scope: every region, narrowed by the regions table |
-| A chart on a regions-as-`var` table (Q3 B) | The regions whose columns it shows: those picked in the regions table |
+| A table, histogram or scatter on a long table (Q3 A) | Each in-scope region's chunk of each column it shows, and only those columns. In scope: every region, narrowed by the samples table |
+| A chart on a regions-as-`var` table (Q3 B) | The regions whose columns it shows: those picked in the samples table |
 | A filter on a long table's region column | Narrows its pulls to the regions that pass. The region column needs no compute, because its values come from the partition |
 | A gathering node (pooled screen, summary across samples) | Every region of its upstream |
 | A partitioned anchor screen pulled for R | Patches for R and the zonal columns it reads, for R |
@@ -146,6 +169,9 @@ params and that region's input keys. So:
 
 Where something needs one key for the node (provenance, a whole-table materialisation), it is the
 digest of the per-region keys in region order.
+
+Decision 4 applies to every row above: a pull of more than N uncached samples asks first, with an
+estimate.
 
 A region that fails reports on its own. Its rows' values stay empty, and the layer or table shows
 which regions failed and why.
@@ -162,10 +188,12 @@ come in two shapes, and they want different answers.
 - **Within-region outputs:** rows that belong to one region, such as patches or cells. The patch
   table is one, and so are per-cell derived columns.
 
-### The regions table
+### The samples table (decision 2)
 
-Both views need the regions to be a table of their own: one row per region of the partition's
-datasource. It is **declared** from `regions.all_regions`, so it needs no compute. Where the project
+Both views need the samples to be a table of their own: one row per sample (decision 1). It is a
+**host datasource** from the project's sample metadata (`regions.all_regions` of every spatial
+datasource, matched by store and coordinate system), so it needs no compute, and it is not a node
+(decision 2). Where the project
 has a stored per-sample table (adenoma's `stats` keyed by `sampleID`), it joins to it for sample
 metadata such as condition or patient. It also carries a status column for each analysis:
 computed, computing, failed or not pulled. It is the partition made visible:
@@ -180,13 +208,13 @@ computed, computing, failed or not pulled. It is the partition made visible:
 | | What it is | Rows, filters, highlights | Cost |
 |---|---|---|---|
 | **A. Long table, fixed rows, lazy column chunks** | Rows are known for every region in scope before anything expensive runs: declared from params and the partition (the screen's sample × feature), or cheap (a patch grid over cells, ms per region). Rows are ordered by region, so a region is a contiguous row range, a chunk. Expensive writers (zonal statistics) fill **their columns' chunks** when pulled. Until then, a chunk holds missing values. | Size is fixed, so row indices, filters and keyed highlights work as today. The store is replaced only when the rows change (patch size). | `DataStore` gains **partly loaded columns**: per column, which chunks are filled, and a `data_changed` per chunk. Column requests through the host (#815) become the pull. |
-| **B. Regions as `var`** (your idea) | A table whose rows are the stats or features, with a rows-as-columns link to the regions table. Each region is a column per subgroup (`rho|Leap034|i`, `p|Leap034|i`). Picking regions in the regions table exposes their columns (`observableFields` already follows the linked table's filter and highlight). Loading a column pulls that region's run. | Rows are fixed and declared. Filtering by region is done in the regions table, which is where it belongs here. | A derived table's column loader is the graph: `loadColumn` on `rho|R|i` pulls R. Existing rows-as-columns pickers, heatmaps and dot plots work on it. |
+| **B. Samples as `var`** (the user's idea) | A table whose rows are the stats or features, with a rows-as-columns link to the samples table. Each region is a column per subgroup (`rho|Leap034|i`, `p|Leap034|i`). Picking regions in the samples table exposes their columns (`observableFields` already follows the linked table's filter and highlight). Loading a column pulls that region's run. | Rows are fixed and declared. Filtering by region is done in the samples table, which is where it belongs here. | A derived table's column loader is the graph: `loadColumn` on `rho|R|i` pulls R. Existing rows-as-columns pickers, heatmaps and dot plots work on it. |
 | C. Grow as regions arrive | Append each pulled region's rows (`addDataToStore`) | Rows depend on pull order, and a recompute of a region in the middle isn't an append. Most charts don't handle `data_added`. | Builds on experimental code, and every chart has to handle growth. |
 | D. One store per region behind one name | `collagen_patches@R` | A chart over all regions needs a union, which is the problem again. | Multiplies datasources, close to the rejected one-chain-per-region. |
 | E. Placeholder rows with counts guessed in advance | — | Wrong until computed. | No source for the counts. |
 
 **Recommendation: B for region-level outputs, A for within-region outputs. Both read the same
-per-region results and are scoped by the same regions table.**
+per-region results and are scoped by the same samples table.**
 
 - **B scales the way genes do.** Nothing computes until regions are picked, so 30k regions is like
   30k genes, and a heatmap of ρ (features × the picked samples) is an existing chart.
@@ -196,7 +224,7 @@ per-region results and are scoped by the same regions table.**
   are useful: the matrix to compare samples, the long table to sort, filter and report.
 - **A stays for patches and cells**, whose rows can't be shared across regions. "In scope" means
   every region today. At a scale where making rows for every region costs too much, it means the
-  regions picked in the regions table (see Scale).
+  regions picked in the samples table (see Scale).
 - **Open: a row-making node that isn't cheap**, such as a patch grid with a raster footprint, a
   segmentation or wand regions. Either its rows appear per region when pulled, growing at chunk
   boundaries (C, limited to these), or a cheap first pass gives the rows. Nothing needs this until
@@ -265,7 +293,7 @@ chosen now shouldn't rule it out.
   - **a coarse preview first, then refine:** every region in scope at a coarse level quickly, each
     marked provisional, then full resolution for the regions on screen.
 - **The status is summarised, not one chip per region:** "84 of 120 computed, 2 failed", with the
-  detail in the regions table's status column.
+  detail in the samples table's status column.
 - **Caches are budgeted by bytes, not entry count.** The per-op LRU's 64 entries would hold less
   than one table's regions.
 - **Materialising comes sooner.** 100+ regions of full-resolution statistics shouldn't be
@@ -275,7 +303,7 @@ chosen now shouldn't rule it out.
 **Shapes that keep tens of thousands open:**
 
 - per-region keys and per-region chunks in storage;
-- the region set as a table, chosen by selection (B and the regions table), not a JSON list;
+- the region set as a table, chosen by selection (B and the samples table), not a JSON list;
 - no step that has to enumerate every region for each pull, for each node or when the project
   opens. Under A, making rows for every region is the one such step, so at that scale A's scope
   becomes the picked regions;
@@ -328,19 +356,19 @@ What each open PR meets later:
 
 **Proposed increments** (each to `/to-spec` once chosen):
 
-1. **R1. Per-region runs and the regions table.** The `partition` slot, `observe(id, region)`,
+1. **R1. Per-region runs and the samples table.** The `partition` slot, `observe(id, region)`,
    per-region keys and a cache budgeted by bytes, graph schema version 2 with the transform, patch
-   grid version 2, and zonal and screen partitioned. A declared regions table with a status column.
+   grid version 2, and zonal and screen partitioned. A declared samples table with a status column.
    The layer pulls its chart's region, so switching regions works. Until R2 and R3, a table pulls
    every region in scope, asks first above a threshold, and appears when they're all in.
 2. **R2. Region-level outputs as regions-as-`var`** (Q3 B). The anchor screen's ρ, p and n as
-   subgroups linked rows-as-columns to the regions table, the graph as their column loader, and the
+   subgroups linked rows-as-columns to the samples table, the graph as their column loader, and the
    paper's long screen table as a view over the picked regions. This is the first thing the 100+
    sample project needs: screening across samples.
 3. **R3. Partly loaded columns** (Q3 A). A per-chunk filled state in `DataStore`, pulls through the
    host's column loading (#815), and a coarse preview first, then refine, across regions.
 4. **R4. Gathering nodes and scope as a selection.** A pooled screen across samples (asking first
-   over many regions), and `only` as a gate on the regions table.
+   over many regions), and `only` as a gate on the samples table.
 5. **Upstream:** the partition slot and the separable-op flag, proposed on intraspatial for the
    node-container increment.
 
@@ -352,12 +380,12 @@ registering a transform.
 - **Expensive row-makers** (Q3): grow at chunk boundaries, or a cheap first pass?
 - **Per-region element names** (Q1): is the exact name enough for the projects we have now? The
   kings_* projects would need `byRegion`.
-- **Which datasource defines the regions** when an analysis reads several, such as IMC cells and
-  ST spots for one sample. Probably the partition names one datasource, and others are matched by
-  SpatialData file, as `matchingRegion` does now. It needs a real two-modality case to settle.
+- **A sample with several regions of one datasource** (two IMC ROIs in one coordinate system):
+  are they one sample, or does the sample split by region key? Decision 1 says one sample. Check it
+  against a real case before R1 is specced.
 - **What a table shows for regions not yet computed** (Q3 A): empty cells with a status per
   region, or rows dimmed. This is best settled with a prototype.
-- **Where the regions table's rows come from** when a project has no per-sample table: only
+- **Where the samples table's rows come from** when a project has no per-sample table: only
   `all_regions` keys and their store and coordinate system, or sample metadata read from each
   SpatialData store's tables (#555).
 - **Region-level summaries of a within-region output** (median collagen over a region's patches):
