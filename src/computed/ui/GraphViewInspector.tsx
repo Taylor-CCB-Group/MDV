@@ -197,8 +197,8 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                 </div>
             )}
             <div className={`gv-status gv-${badge.tone}`}>{stateText(node.state)}</div>
-            <section>
-                <h4>Inputs</h4>
+            <details open className="gv-section">
+                <summary>Inputs</summary>
                 {node.inputs.length ? (
                     <ul className="gv-links">
                         {node.inputs.map((input) => (
@@ -213,13 +213,13 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                 ) : (
                     <div className="gv-muted">None</div>
                 )}
-            </section>
-            <section>
-                <h4>Params</h4>
+            </details>
+            <details open className="gv-section">
+                <summary>Params</summary>
                 <ParamList fields={node.params} />
-            </section>
-            <section>
-                <h4>Output</h4>
+            </details>
+            <details open className="gv-section">
+                <summary>Output</summary>
                 {table ? (
                     <div>
                         writes <Link model={model} itemKey={table} onSelect={onSelect} />
@@ -229,7 +229,7 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                         {spec.output.kind === "value" ? `a ${spec.output.type} value` : spec.output.kind}
                     </div>
                 )}
-            </section>
+            </details>
         </>
     );
 }
@@ -260,8 +260,8 @@ function TableInspector({
                 Derived table · key <span className="gv-mono">{table.keyColumn}</span>
             </div>
             <div className={`gv-status gv-${tone}`}>{tableStatus(table)}</div>
-            <section>
-                <h4>Columns</h4>
+            <details open className="gv-section">
+                <summary>Columns</summary>
                 <ul className="gv-links">
                     {table.columns.map((c) => (
                         <li key={c.field}>
@@ -271,7 +271,7 @@ function TableInspector({
                         </li>
                     ))}
                 </ul>
-            </section>
+            </details>
         </>
     );
 }
@@ -298,8 +298,8 @@ function SourceInspector({
                 {SOURCE_KIND[source.source]}
                 {source.region && ` in ${source.region}`}
             </div>
-            <section>
-                <h4>Read by</h4>
+            <details open className="gv-section">
+                <summary>Read by</summary>
                 <ul className="gv-links">
                     {source.reads.map((r) => (
                         <li key={`${r.node}\0${r.input}`}>
@@ -309,7 +309,7 @@ function SourceInspector({
                         </li>
                     ))}
                 </ul>
-            </section>
+            </details>
         </>
     );
 }

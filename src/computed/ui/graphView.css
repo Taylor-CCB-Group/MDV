@@ -189,46 +189,54 @@
 .gv-board {
     position: relative;
     flex: 1;
-    overflow: auto;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(160px, 1fr));
-    gap: 56px;
-    padding: 10px 20px 24px;
-    align-items: start;
+    min-width: 0;
 }
-.gv-edges {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
+.gv-chain {
+    font: inherit;
+    color: var(--gv-text);
+    background: var(--gv-bg);
+    border: 1px solid var(--gv-line);
+    border-radius: 6px;
+    padding: 2px 6px;
+    max-width: 40ch;
+}
+
+/* React Flow: its base styles, in our colours */
+.gv-board .react-flow__node {
+    padding: 0;
+    border: 0;
+    background: none;
+    width: 220px;
+}
+.gv-handle {
+    opacity: 0;
     pointer-events: none;
-    overflow: visible;
 }
-.gv-e path {
-    fill: none;
+.gv-board .react-flow__edge-path {
     stroke: var(--gv-muted);
     stroke-width: 1.5;
 }
-.gv-e text {
-    font-size: 10px;
-    fill: var(--gv-muted);
-    text-anchor: middle;
-    paint-order: stroke;
-    stroke: var(--gv-panel);
-    stroke-width: 3px;
-}
-.gv-e-writes path {
+.gv-board .gv-e-writes .react-flow__edge-path {
     stroke: var(--gv-table);
     stroke-width: 2;
 }
-.gv-col {
-    display: grid;
-    min-width: 0;
-    gap: 10px;
-    position: relative;
-    z-index: 1;
+.gv-board .react-flow__edge-text {
+    font-size: 10px;
+    fill: var(--gv-muted);
+}
+.gv-board .react-flow__edge-textbg {
+    fill: var(--gv-panel);
+}
+.gv-board .react-flow__attribution {
+    background: transparent;
+    font-size: 9px;
+    opacity: 0.6;
+}
+.gv-board .react-flow__attribution a {
+    color: var(--gv-muted);
 }
 .gv-card {
+    width: 220px;
     text-align: left;
     font: inherit;
     color: inherit;
@@ -275,14 +283,15 @@
     margin: 0;
     font-size: 16px;
 }
-.gv-inspector h4 {
-    margin: 8px 0 2px;
+.gv-inspector summary {
+    cursor: pointer;
+    margin: 6px 0 2px;
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--gv-muted);
 }
-.gv-inspector section {
+.gv-inspector .gv-section {
     border-top: 1px solid var(--gv-line);
     padding-top: 4px;
 }

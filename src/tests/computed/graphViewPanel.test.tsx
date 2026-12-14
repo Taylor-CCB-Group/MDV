@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
@@ -27,15 +27,19 @@ const stats = defineOp({
 });
 const ops = new Map<string, AnyComputedOp>([grid, stats].map((op) => [op.id, op]));
 
-const gridNode = (params: Record<string, unknown> = { size: 300 }): ComputedNodeSpec => ({
-    id: "patches_1",
+const gridNode = (
+    params: Record<string, unknown> = { size: 300 },
+    id = "patches_1",
+    table = "patches",
+): ComputedNodeSpec => ({
+    id,
     op: "grid",
     opVersion: 2,
     inputs: { cells: { kind: "rows", datasource: "cells", rows: "all" } },
     params,
     output: {
         kind: "datasource",
-        name: "patches",
+        name: table,
         key: "patch_id",
         columns: [{ field: "patch_id", datatype: "unique" }],
     },
@@ -73,6 +77,29 @@ const env = {
     },
 } as unknown as InputEnv;
 
+// React Flow measures its viewport and nodes; jsdom has none of these (as React Flow's testing guide sets up)
+beforeAll(() => {
+    vi.stubGlobal(
+        "ResizeObserver",
+        class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+    vi.stubGlobal(
+        "DOMMatrixReadOnly",
+        class {
+            m22: number;
+            constructor(transform?: string) {
+                const scale = transform?.match(/scale\(([1-9.])\)/)?.[1];
+                this.m22 = scale === undefined ? 1 : +scale;
+            }
+        },
+    );
+});
+afterAll(() => vi.unstubAllGlobals());
+
 let project: ProjectComputed | undefined;
 afterEach(() => project?.dispose());
 
@@ -86,6 +113,8 @@ function setup(graph: unknown) {
 
 const graphOf = (...nodes: ComputedNodeSpec[]) => ({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
 const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
+const board = () => screen.getByTestId("graph-view-board");
+const chainPicker = () => screen.getByRole("combobox", { name: "Chain" }) as HTMLSelectElement;
 
 describe("GraphViewPanel", () => {
     test("Show in graph opens the panel on a node, and the inspector shows its op, inputs and params", () => {
@@ -138,5 +167,33 @@ describe("GraphViewPanel", () => {
         const p = setup({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1, nodes: [] });
         act(() => p.graphView.setOpen(true));
         expect(screen.getByRole("alert").textContent).toMatch(/newer MDV/);
+    });
+
+    test("Show in graph draws only the chain of the item it shows", () => {
+        const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        expect(within(board()).getByText("stats_1")).toBeTruthy();
+        expect(within(board()).queryByText("patches_2")).toBeNull();
+        expect(chainPicker().selectedOptions[0].textContent).toBe("patches");
+    });
+
+    test("the chain picker draws another chain, or all of them", () => {
+        const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        fireEvent.change(chainPicker(), { target: { value: "chain:patches_2" } });
+        expect(within(board()).getByText("patches_2")).toBeTruthy();
+        expect(within(board()).queryByText("stats_1")).toBeNull();
+        fireEvent.change(chainPicker(), { target: { value: "all" } });
+        expect(within(board()).getByText("stats_1")).toBeTruthy();
+        expect(within(board()).getByText("patches_2")).toBeTruthy();
+    });
+
+    test("the inspector's sections fold", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        const params = within(inspector()).getByText("Params").closest("details");
+        expect(params?.open).toBe(true);
+        fireEvent.click(within(inspector()).getByText("Params"));
+        expect(params?.open).toBe(false);
     });
 });

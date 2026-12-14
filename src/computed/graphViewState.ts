@@ -22,6 +22,11 @@ export class GraphViewState {
     open = false;
     /** The selected item's model key. */
     selected: string | undefined = undefined;
+    /**
+     * The chain drawn: a chain's key, `"all"`, or undefined to draw the selected item's chain
+     * (what "Show in graph" asks for).
+     */
+    chain: string | undefined = undefined;
     maximised = false;
     height = DEFAULT_GRAPH_VIEW_HEIGHT;
 
@@ -29,19 +34,24 @@ export class GraphViewState {
         makeObservable(this, {
             open: observable,
             selected: observable,
+            chain: observable,
             maximised: observable,
             height: observable,
             show: action,
             setOpen: action,
-            select: action,
+            selectChain: action,
             setMaximised: action,
             setHeight: action,
         });
     }
 
-    /** Open the view with `item` selected. */
-    show(item: GraphViewItemRef) {
+    /**
+     * Open the view with `item` selected, drawing `chain`: by default the item's own chain.
+     * Pass the chain on screen to select a source that several chains read without leaving it.
+     */
+    show(item: GraphViewItemRef, chain?: string) {
         this.selected = itemKey(item);
+        this.chain = chain;
         this.open = true;
     }
 
@@ -49,8 +59,10 @@ export class GraphViewState {
         this.open = open;
     }
 
-    select(item: GraphViewItemRef | undefined) {
-        this.selected = item && itemKey(item);
+    /** Draw another chain, or `"all"`, with nothing selected. */
+    selectChain(chain: string) {
+        this.chain = chain;
+        this.selected = undefined;
     }
 
     setMaximised(maximised: boolean) {

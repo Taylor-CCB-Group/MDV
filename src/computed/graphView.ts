@@ -71,6 +71,20 @@ export type GraphViewItem = GraphViewNode | GraphViewTable | GraphViewSourceItem
 /** An arrow from one item to another, labelled with the input it feeds (`input#port` for a port), or `writes`. */
 export type GraphViewEdge = { from: string; to: string; label: string };
 
+/**
+ * Nodes joined by edges, or by a derived table one writes and another writes or reads: roughly an
+ * **Analysis**. Reading the same source doesn't join chains, or every node over one cells table
+ * would be one chain.
+ */
+export type GraphViewChain = {
+    key: string;
+    /** Its tables, or its nodes when it makes none. */
+    title: string;
+    /** Node ids, in evaluation order. */
+    nodes: string[];
+    tables: string[];
+};
+
 export type GraphViewModel = {
     /** Why the stored graph couldn't be used, if it couldn't; the graph is then empty. */
     loadError?: string;
@@ -78,8 +92,12 @@ export type GraphViewModel = {
     nodes: GraphViewNode[];
     tables: GraphViewTable[];
     edges: GraphViewEdge[];
-    /** Every item by key. */
+    /** Every item in the project by key, also in one chain's view. */
     byKey: Map<string, GraphViewItem>;
+    /** The project's chains, by their first node in evaluation order. */
+    chains: GraphViewChain[];
+    /** The chain of each node and table, and of each source read by one chain only. */
+    chainOf: Map<string, string>;
 };
 
 /** What the model reads: the project's computed graph runtime and its derived-datasource bindings. */
@@ -214,5 +232,64 @@ export function graphViewModel(project: GraphViewSource): GraphViewModel {
     });
     const sourceList = [...sources.values()];
     const byKey = new Map<string, GraphViewItem>([...sourceList, ...nodes, ...tables].map((i) => [i.key, i]));
-    return { loadError: runtime.loadError, sources: sourceList, nodes, tables, edges, byKey };
+    const { chains, chainOf } = findChains(nodes, tables, sourceList);
+    return { loadError: runtime.loadError, sources: sourceList, nodes, tables, edges, byKey, chains, chainOf };
+}
+
+function findChains(nodes: GraphViewNode[], tables: GraphViewTable[], sources: GraphViewSourceItem[]) {
+    // union-find over item keys: node edges, and nodes with the tables they write or read
+    const parent = new Map<string, string>();
+    const root = (k: string): string => {
+        const p = parent.get(k) ?? k;
+        if (p === k) return k;
+        const r = root(p);
+        parent.set(k, r);
+        return r;
+    };
+    const join = (a: string, b: string) => parent.set(root(a), root(b));
+    for (const node of nodes) {
+        root(node.key);
+        for (const input of node.inputs) if (!input.from.startsWith("source:")) join(node.key, input.from);
+    }
+    for (const table of tables) for (const w of table.writers) join(tableKey(table.name), nodeKey(w));
+    const byRoot = new Map<string, GraphViewChain>();
+    const chainOf = new Map<string, string>();
+    for (const node of nodes) {
+        const r = root(node.key);
+        let chain = byRoot.get(r);
+        if (!chain) {
+            chain = { key: `chain:${node.spec.id}`, title: "", nodes: [], tables: [] };
+            byRoot.set(r, chain);
+        }
+        chain.nodes.push(node.spec.id);
+        chainOf.set(node.key, chain.key);
+    }
+    for (const table of tables) {
+        const chain = byRoot.get(root(tableKey(table.name)));
+        if (!chain) continue;
+        chain.tables.push(table.name);
+        chainOf.set(table.key, chain.key);
+    }
+    for (const source of sources) {
+        const of = new Set(source.reads.map((r) => chainOf.get(nodeKey(r.node))));
+        const [only] = of;
+        if (of.size === 1 && only) chainOf.set(source.key, only);
+    }
+    const chains = [...byRoot.values()];
+    for (const chain of chains) chain.title = (chain.tables.length ? chain.tables : chain.nodes).join(", ");
+    return { chains, chainOf };
+}
+
+/** The part of the model one chain draws: its nodes and tables, the sources they read, and the edges among them. */
+export function chainView(model: GraphViewModel, chain: string): GraphViewModel {
+    const c = model.chains.find((x) => x.key === chain);
+    if (!c) return model;
+    const nodes = model.nodes.filter((n) => c.nodes.includes(n.spec.id));
+    const tables = model.tables.filter((t) => c.tables.includes(t.name));
+    const read = new Set(nodes.flatMap((n) => n.inputs.map((i) => i.from)));
+    const sources = model.sources.filter((s) => read.has(s.key));
+    const kept = new Set<string>([...nodes, ...tables, ...sources].map((i) => i.key));
+    const edges = model.edges.filter((e) => kept.has(e.from) && kept.has(e.to));
+    // `byKey` stays whole: the inspector links to items in other chains (a shared source's readers)
+    return { ...model, sources, nodes, tables, edges };
 }

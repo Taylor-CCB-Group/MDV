@@ -4,7 +4,7 @@ import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
-import { graphViewModel } from "@/computed/graphView";
+import { chainView, graphViewModel } from "@/computed/graphView";
 import type { InputEnv } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
 import type DataStore from "@/datastore/DataStore";
@@ -107,7 +107,11 @@ function env(ds: DataStore): InputEnv {
     };
 }
 
-const tilesNode = (id = "grid", params: Record<string, unknown> = { size: 300 }): ComputedNodeSpec => ({
+const tilesNode = (
+    id = "grid",
+    params: Record<string, unknown> = { size: 300 },
+    table = "patches",
+): ComputedNodeSpec => ({
     id,
     op: "tiles",
     opVersion: 2,
@@ -118,7 +122,7 @@ const tilesNode = (id = "grid", params: Record<string, unknown> = { size: 300 })
     params,
     output: {
         kind: "datasource",
-        name: "patches",
+        name: table,
         key: "patch_id",
         columns: [{ field: "patch_id", datatype: "unique" }],
     },
@@ -386,5 +390,43 @@ describe("graphViewModel", () => {
         const m = graphViewModel({ runtime, binding: () => undefined });
         expect(m.loadError).toMatch(/newer MDV/);
         expect(m.nodes).toEqual([]);
+    });
+
+    test("nodes joined by edges or by the tables they write form one chain, named by its tables", () => {
+        const { model } = setup(tilesNode(), statsNode, screenNode, tilesNode("grid2", { size: 100 }, "patches_2"));
+        expect(model().chains.map((c) => [c.title, c.nodes, c.tables])).toEqual([
+            ["patches, screen", ["grid", "stats", "screen"], ["patches", "screen"]],
+            ["patches_2", ["grid2"], ["patches_2"]],
+        ]);
+    });
+
+    test("reading the same source doesn't join chains", () => {
+        const { model } = setup(tilesNode(), tilesNode("grid2", { size: 100 }, "patches_2"));
+        expect(model().chains).toHaveLength(2);
+    });
+
+    test("one chain's view keeps its nodes, tables and sources, and the edges between them", () => {
+        const { model } = setup(tilesNode(), statsNode, tilesNode("grid2", { size: 100 }, "patches_2"));
+        const m = model();
+        const second = chainView(m, m.chains[1].key);
+        expect(second.nodes.map((n) => n.spec.id)).toEqual(["grid2"]);
+        expect(second.tables.map((t) => t.name)).toEqual(["patches_2"]);
+        expect(second.sources.map((s) => s.key)).toEqual(["source:datasource:cells"]);
+        expect(second.edges.map((e) => `${e.from} -> ${e.to}`).sort()).toEqual([
+            "node:grid2 -> table:patches_2",
+            "source:datasource:cells -> node:grid2",
+            "source:datasource:cells -> node:grid2",
+        ]);
+        // a shared source still lists every node that reads it, in any chain
+        expect(second.sources[0].reads.map((r) => r.node)).toEqual(["grid", "grid", "grid2", "grid2"]);
+    });
+
+    test("each node and table knows its chain; a source read by several chains has none", () => {
+        const { model } = setup(tilesNode(), statsNode, tilesNode("grid2", { size: 100 }, "patches_2"));
+        const m = model();
+        expect(m.chainOf.get("node:stats")).toBe(m.chains[0].key);
+        expect(m.chainOf.get("table:patches_2")).toBe(m.chains[1].key);
+        expect(m.chainOf.get("source:datasource:cells")).toBeUndefined();
+        expect(m.chainOf.get("source:image:r1/imc")).toBe(m.chains[0].key);
     });
 });
