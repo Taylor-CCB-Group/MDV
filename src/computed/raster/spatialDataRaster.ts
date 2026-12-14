@@ -55,6 +55,11 @@ export type ImageInput = {
     toAnalysis: readonly number[];
     /** Unit of the analysis frame, as `AnalysisFrame.unit` gives it. */
     unit: string;
+    /**
+     * The coordinate system `toAnalysis` maps into, as an identity (its store and name): two
+     * elements line up by their transformations only within one.
+     */
+    space: string;
     /** Channel `index` as a pyramid; every channel has the same levels and tiles. */
     channel(index: number): TiledRaster;
 };
@@ -174,6 +179,7 @@ export class RasterSources {
             channels: Array.from({ length: count }, (_, i) => omero[i]?.label),
             levelCount: loaded.levels.length,
             planes: planesOf(loaded.levels),
+            space: JSON.stringify([url, cs]),
             ...rasterFrame(element, cs, unstatedUnit),
             channel: (index) => {
                 let r = loaded.channels.get(index);

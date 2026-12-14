@@ -117,6 +117,8 @@ function imageIn(
         planes?: Record<string, number>;
         /** Where its pixels sit; default the shared `toAnalysis`. */
         toAnalysis?: number[];
+        /** The coordinate system `toAnalysis` maps into; default the shared one. */
+        space?: string;
     } = {},
 ): ResolvedInputs[string] {
     const rasters = Object.values(channels).map((f) => (o.pyramid ?? ((r) => r))(raster(f)));
@@ -127,6 +129,7 @@ function imageIn(
         levelCount: rasters[0].ms.levelCount,
         planes: o.planes ?? {},
         toAnalysis: o.toAnalysis ?? toAnalysis,
+        space: o.space ?? "store/global",
         unit: o.unit ?? "global units (unit unstated)",
         channel: (i) => {
             const r = rasters[i];
@@ -303,6 +306,64 @@ describe("zonal statistics op", () => {
         expect(num(t, "img_cu_supported")).toEqual([8, 8]);
         // Cu = column + 1 over columns 0–1, then 4–5
         expect(num(t, "img_cu_median")).toEqual([1.5, 5.5]);
+    });
+
+    test("a mask in another coordinate system or unit is refused, not placed", async () => {
+        const run = (tissue: ResolvedInputs[string]) =>
+            zonalStatsRun(
+                ctx(),
+                { regions: patches(), img: imageIn({ Cu: (x) => x }), tissue },
+                read({ channels: ["Cu"], mask: "tissue" }),
+                cpuZonal,
+            );
+        await expect(run(imageIn({ t: () => 1 }, { element: "tissue", space: "other/global" }))).rejects.toThrow(
+            /tissue is not in img's coordinate system/,
+        );
+        await expect(run(imageIn({ t: () => 1 }, { element: "tissue", unit: "µm" }))).rejects.toThrow(
+            /tissue is in µm, but img is in/,
+        );
+    });
+
+    test("a placed mask reads only the mask chunks under pixel centres, a few at a time", async () => {
+        // mask pixels an eighth of the image's: one 4 × 4 image tile spans 8 × 8 mask chunks, but
+        // its 16 pixel centres fall in 16 of them
+        let inFlight = 0;
+        let most = 0;
+        let reads = 0;
+        const big: TiledRaster = {
+            ms: { ...raster(() => 1).ms, voxelDims0: [64, 64, 1] },
+            loader: {
+                async getChunk(id) {
+                    reads++;
+                    most = Math.max(most, ++inFlight);
+                    await new Promise((r) => setTimeout(r, 1));
+                    inFlight--;
+                    const data = new Float32Array(16).fill(1);
+                    return { id, dims: [4, 4, 1], element: { kind: "scalar" }, dtype: "f32", data };
+                },
+            },
+        };
+        const fine = Array.from(new Matrix4().translate([10, 0, 0]).scale([0.25, 0.25, 1]));
+        const tissueIn = imageIn({ t: () => 1 }, { element: "tissue", toAnalysis: fine });
+        if (tissueIn.kind !== "image") throw new Error("not an image");
+        let seen: ZonalTiledOptions | undefined;
+        const capture: ZonalFn = async (opts) => {
+            seen = opts;
+            throw new Error("captured");
+        };
+        const inputs: ResolvedInputs = {
+            regions: patches(),
+            img: imageIn({ c: () => 1 }),
+            tissue: { ...tissueIn, channel: () => big },
+        };
+        const params = read({ channels: ["c"], mask: "tissue", acquiredArea: false });
+        await expect(zonalStatsRun(ctx(), inputs, params, capture)).rejects.toThrow("captured");
+        const support = seen?.channels[0].support;
+        const [placed]: readonly TiledRaster[] = support === undefined ? [] : [support].flat();
+        const tile = await placed.loader.getChunk({ level: 0, x: 0, y: 0, z: 0 });
+        expect(Array.from(tile.data ?? [])).toEqual(new Array(16).fill(1));
+        expect(reads).toBe(16);
+        expect(most).toBeLessThanOrEqual(8);
     });
 
     test("a mask shifted by half its pixel is sampled at the image pixels' centres", async () => {
@@ -583,6 +644,42 @@ describe("zonal statistics op", () => {
         });
 
     const twice: LevelTransform = { scale: [2, 2, 1], translation: [0, 0, 0] };
+
+    test("a mask level is chosen by both axes: none coarser than the image's pixels in either", async () => {
+        // mask pixels half the image's; its level 1 is 2× in x but 8× in y, too coarse in y
+        const levels: number[] = [];
+        const tall: LevelTransform = { scale: [2, 8, 1], translation: [0, 0, 0] };
+        const recorded = (r: TiledRaster): TiledRaster => {
+            const p = pyramid(tall)(r);
+            return {
+                ...p,
+                loader: {
+                    getChunk: (id, o) => {
+                        levels.push(id.level);
+                        return p.loader.getChunk(id, o);
+                    },
+                },
+            };
+        };
+        const half = Array.from(new Matrix4().translate([10, 0, 0]).scale([1, 1, 1]));
+        let seen: ZonalTiledOptions | undefined;
+        const capture: ZonalFn = async (opts) => {
+            seen = opts;
+            throw new Error("captured");
+        };
+        const inputs: ResolvedInputs = {
+            regions: patches(),
+            img: imageIn({ c: () => 1 }),
+            tissue: imageIn({ t: () => 1 }, { element: "tissue", toAnalysis: half, pyramid: recorded }),
+        };
+        const params = read({ channels: ["c"], mask: "tissue", acquiredArea: false });
+        await expect(zonalStatsRun(ctx(), inputs, params, capture)).rejects.toThrow("captured");
+        const support = seen?.channels[0].support;
+        const [placed]: readonly TiledRaster[] = support === undefined ? [] : [support].flat();
+        await placed.loader.getChunk({ level: 0, x: 0, y: 0, z: 0 });
+        expect(levels.length).toBeGreaterThan(0);
+        expect(new Set(levels)).toEqual(new Set([0]));
+    });
 
     test("a run at a coarse level hands intraspatial the regions in level-0 array coordinates", async () => {
         let seen: ZonalTiledOptions | undefined;

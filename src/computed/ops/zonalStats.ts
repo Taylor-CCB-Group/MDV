@@ -253,6 +253,15 @@ export async function zonalStatsRun(
         const m = inputs[read.mask];
         if (m?.kind !== "image") throw new Error(`The mask "${read.mask}" is not an image input`);
         checkOnePlane(m);
+        // matrices into two systems, or two units, do not compose: placing needs one frame
+        if (m.space !== image.space) {
+            throw new Error(
+                `The mask ${m.element} is not in ${image.element}'s coordinate system: it cannot be placed`,
+            );
+        }
+        if (m.unit !== image.unit) {
+            throw new Error(`The mask ${m.element} is in ${m.unit}, but ${image.element} is in ${image.unit}`);
+        }
         // elements of one coordinate system line up by their transformations: a mask on the
         // image's pixels is read as it is, any other is placed onto them
         const every = m.channels.map((_, i) => i);
