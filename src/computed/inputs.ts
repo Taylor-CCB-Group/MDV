@@ -6,7 +6,7 @@ import type { DomainSource } from "@/spatial_stats/domainSource";
 import { type DomainSourceEnv, resolveDomainSourceRef } from "@/spatial_stats/domainSourceRef";
 import type { ComputedNodeSpec, DerivedDataSource, InputRef } from "./computedSpec";
 import { digest, stableJSON } from "./digest";
-import type { RasterInput } from "./raster/spatialDataRaster";
+import type { ImageInput } from "./raster/spatialDataRaster";
 
 /** An input read for a run, with the key that stands for its content. */
 export type ResolvedInput =
@@ -21,8 +21,8 @@ export type ResolvedInput =
      */
     | { kind: "rows"; key: string; all: true }
     | { kind: "rows"; key: string; all: false; indices?: Uint32Array; keys?: ReadonlySet<string> }
-    /** One channel of a SpatialData image or labels element, as a tiled pyramid. */
-    | ({ kind: "raster"; key: string } & RasterInput)
+    /** A SpatialData image or labels element: its channels as tiled pyramids, and where they sit. */
+    | ({ kind: "image"; key: string } & ImageInput)
     /** Another node's result; `port`, when the edge names one, is the output column it wants. */
     | { kind: "node"; key: string; node: string; port?: string; value: unknown };
 export type ResolvedInputs = Record<string, ResolvedInput>;
@@ -44,10 +44,11 @@ export type InputEnv = {
     loadColumn(dataStore: DataStore, field: string): Promise<LoadedDataColumn<DataType>>;
     resolveFrame(dataStore: DataStore, region?: string): Promise<AnalysisFrame>;
     /**
-     * A SpatialData raster, by region key and element. Synchronous for its key (the store's path,
-     * the element, channel and level: source stores are never written, ADR-0023); `load` opens it.
+     * A SpatialData image or labels element, by region key and element. Synchronous for its key
+     * (the store's path, the coordinate system and the element: source stores are never written,
+     * ADR-0023); `load` opens it. Which channels and level are read are the node's params.
      */
-    raster?(ref: RasterRef): { key: string; load(signal: AbortSignal): Promise<RasterInput> };
+    image?(ref: ImageRef): { key: string; load(signal: AbortSignal): Promise<ImageInput> };
     /**
      * A derived datasource of the graph, by name. A `rows` input on one selects by its key; a
      * `column` or `columns` input naming one is refused, since node-made columns are read
@@ -66,7 +67,7 @@ export type InputEnv = {
     sample?: string;
 };
 
-export type RasterRef = Extract<InputRef, { kind: "raster" }>;
+export type ImageRef = Extract<InputRef, { kind: "image" }>;
 
 /** What a `node` input reads of the node it names: observable, so binding re-runs when it settles. */
 export type UpstreamNode = {
@@ -273,11 +274,16 @@ export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec)
                 },
             };
         }
-        case "raster": {
-            if (!env.raster) throw new Error("Computed inputs: rasters are not available here");
-            const source = env.raster(ref);
+        case "raster":
+            // one channel per input, as zonal statistics read before image inputs
+            throw new Error(
+                "Computed inputs: single-channel raster inputs are no longer read; this node was made by an earlier MDV: remove it and add it again",
+            );
+        case "image": {
+            if (!env.image) throw new Error("Computed inputs: images are not available here");
+            const source = env.image(ref);
             return {
-                load: async (signal) => ({ kind: "raster", key: source.key, ...(await source.load(signal)) }),
+                load: async (signal) => ({ kind: "image", key: source.key, ...(await source.load(signal)) }),
             };
         }
         case "node": {
@@ -344,9 +350,9 @@ export function frameInput(inputs: ResolvedInputs, port: string) {
     return i.frame;
 }
 
-export function rasterInput(inputs: ResolvedInputs, port: string) {
+export function imageInput(inputs: ResolvedInputs, port: string) {
     const i = inputs[port];
-    if (i?.kind !== "raster") throw wrongInput(inputs, port, "raster");
+    if (i?.kind !== "image") throw wrongInput(inputs, port, "image");
     return i;
 }
 

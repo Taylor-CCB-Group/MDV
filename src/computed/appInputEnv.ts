@@ -6,10 +6,10 @@ import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
 import { domainSourceEnv } from "@/spatial_stats/domainSourceEnv";
 import { observeDerivedRegistrations } from "./derivedDataSources";
 import { stableJSON } from "./digest";
-import type { InputEnv, RasterRef } from "./inputs";
+import type { ImageRef, InputEnv } from "./inputs";
 import { RasterSources } from "./raster/spatialDataRaster";
 
-/** Rasters read for computed nodes; tiles stay cached per source between runs. */
+/** Images read for computed nodes; tiles stay cached per channel between runs. */
 const rasterSources = new RasterSources(async (store) => {
     const { loadOmeZarrMultiscalesFromStore } = await import("zarrextra");
     return loadOmeZarrMultiscalesFromStore(store);
@@ -26,15 +26,15 @@ function regionStore(region: string): { url: string; cs: string } {
     throw new Error(`No SpatialData region "${region}"`);
 }
 
-function raster(ref: RasterRef) {
+function image(ref: ImageRef) {
     const { url, cs } = regionStore(ref.region);
     return {
-        // the store is never written (ADR-0023): its path, element, channel and level name the data;
-        // the coordinate system places it, so a raster in another one is another input
-        key: `raster:${stableJSON([url, cs, ref.element, ref.channel, ref.level ?? 0])}`,
+        // the store is never written (ADR-0023): its path and element name the data; the coordinate
+        // system places it, so an image in another one is another input. Channels and level are params.
+        key: `image:${stableJSON([url, cs, ref.element])}`,
         load: async () => {
             const sdata = await sharedSpatialDataReader().read(url).promise;
-            return rasterSources.resolve(sdata, url, cs, ref);
+            return rasterSources.image(sdata, url, cs, ref.element);
         },
     };
 }
@@ -49,5 +49,5 @@ export const appInputEnv: InputEnv = {
     domainEnv: (dataStore) => domainSourceEnv(dataStore, chartManagerHost),
     loadColumn: (dataStore, field) => loadColumn(dataStore.name, field),
     resolveFrame: resolveAnalysisFrame,
-    raster,
+    image,
 };

@@ -34,17 +34,24 @@ export type SpatialDataRasters = {
     labels?: Record<string, RasterElementLike>;
 };
 
-/** A raster input, resolved: one channel of one element, and where its pixels sit. */
-export type RasterInput = {
-    raster: TiledRaster;
+/**
+ * An image input, resolved: an image or labels element, the facts it declares (its channels,
+ * levels and placement), and its channels as `TiledRaster`s. What to read of it is the reading
+ * node's choice, not part of the input.
+ */
+export type ImageInput = {
     element: string;
     elementKind: "images" | "labels";
-    channel: { index: number; name: string };
-    level: number;
+    /** Each channel's OME label, or undefined where it has none. A labels element has one channel. */
+    channels: readonly (string | undefined)[];
+    /** Pyramid levels: 0 is full resolution. */
+    levelCount: number;
     /** Level-0 array coordinates (x = column, y = row) → the analysis frame, column-major 4×4. */
     toAnalysis: readonly number[];
     /** Unit of the analysis frame, as `AnalysisFrame.unit` gives it. */
     unit: string;
+    /** Channel `index` as a pyramid; every channel has the same levels and tiles. */
+    channel(index: number): TiledRaster;
 };
 
 /** The element `name`, among the store's images, then its labels. */
@@ -57,19 +64,6 @@ export function rasterElement(
     const labels = sdata.labels?.[name];
     if (labels) return { element: labels, kind: "labels" };
     throw new Error(`No image or labels element "${name}" in the SpatialData store`);
-}
-
-/** A channel by its omero label or index. Labels have one channel, 0. */
-export function rasterChannel(
-    element: RasterElementLike,
-    kind: "images" | "labels",
-    channel: string | number,
-): { index: number; name: string } {
-    const labels = kind === "images" ? (element.channels ?? []).map((c, i) => c.label ?? String(i)) : [];
-    if (typeof channel === "number") return { index: channel, name: labels[channel] ?? String(channel) };
-    const index = labels.indexOf(channel);
-    if (index < 0) throw new Error(`No channel "${channel}"; the channels are ${labels.join(", ") || "unnamed"}`);
-    return { index, name: channel };
 }
 
 /**
@@ -96,75 +90,73 @@ export function rasterFrame(element: RasterElementLike, cs: string): { toAnalysi
 /** Loads an element's pyramid: zarrextra's `loadOmeZarrMultiscalesFromStore` in the app. */
 export type LoadLevels = (store: ZarrStore) => Promise<readonly PixelSourceLike[]>;
 
+/** An image's channel count: its `c` axis, or 1 without one. */
+function channelCount(levels: readonly PixelSourceLike[]) {
+    const base = levels[0];
+    if (!base) throw new Error("Raster has no levels");
+    const c = base.labels.findIndex((l) => l.toLowerCase() === "c");
+    return c < 0 ? 1 : base.shape[c];
+}
+
+type Loaded = { levels: readonly PixelSourceLike[]; channels: Map<number, TiledRaster> };
+
 /**
- * Rasters by source, each with a tile cache of its own that lives as long as the source does
- * here, so recomputes (and a zonal pass's several passes) decode a tile once. Least recently used
- * sources are dropped beyond `maxSources`.
+ * Images by source (store and element). Each channel is a `TiledRaster` with a tile cache of its
+ * own, and an image's channels live as long as the image does here, so recomputes (and a zonal
+ * pass's several passes) decode a tile once, and reading every channel for the acquired area
+ * cannot push the image's own channels out. Least recently used images are dropped beyond
+ * `maxSources`.
  */
 export class RasterSources {
-    private readonly levels = new WeakMap<object, Promise<readonly PixelSourceLike[]>>();
-    private readonly rasters = new Map<string, Promise<TiledRaster>>();
+    private readonly images = new Map<string, Promise<Loaded>>();
 
     constructor(
         private readonly loadLevels: LoadLevels,
         readonly maxSources = 8,
     ) {}
 
-    /** One channel of `element` (in the store at `url`) as a `TiledRaster`, with its frame in `cs`. */
-    async resolve(
-        sdata: SpatialDataRasters,
-        url: string,
-        cs: string,
-        ref: { element: string; channel: string | number; level?: number },
-    ): Promise<RasterInput> {
-        const { element, kind } = rasterElement(sdata, ref.element);
-        const channel = rasterChannel(element, kind, ref.channel);
-        const level = ref.level ?? 0;
-        const id = JSON.stringify([url, ref.element, channel.index]);
-        let raster = this.rasters.get(id);
-        if (raster) {
-            this.rasters.delete(id);
+    /** The image or labels element `name` (in the store at `url`), with its frame in `cs`. */
+    async image(sdata: SpatialDataRasters, url: string, cs: string, name: string): Promise<ImageInput> {
+        const { element, kind } = rasterElement(sdata, name);
+        const id = JSON.stringify([url, name]);
+        let loading = this.images.get(id);
+        if (loading) {
+            this.images.delete(id);
         } else {
-            raster = this.levelsOf(element).then((levels) =>
-                // intraspatial places a coarse level by what its multiscales declare, when they do
-                pixelSourceRaster(levels, {
-                    channel: channel.index,
-                    levelTransforms: levelTransformsFromNgff(element.attrs),
-                }),
-            );
-            raster.catch(() => this.rasters.delete(id));
-        }
-        this.rasters.set(id, raster);
-        for (const [k] of this.rasters) {
-            if (this.rasters.size <= this.maxSources) break;
-            this.rasters.delete(k);
-        }
-        const tiled = await raster;
-        if (level >= tiled.ms.levelCount) {
-            throw new Error(`"${ref.element}" has ${tiled.ms.levelCount} levels; there is no level ${level}`);
-        }
-        return {
-            raster: tiled,
-            element: ref.element,
-            elementKind: kind,
-            channel,
-            level,
-            ...rasterFrame(element, cs),
-        };
-    }
-
-    private levelsOf(element: RasterElementLike) {
-        let p = this.levels.get(element);
-        if (!p) {
             // the element's store is memoised by sd.js, so the viewer's chunk cache is shared
-            const loading = this.loadLevels(element.getStore());
+            loading = this.loadLevels(element.getStore()).then((levels) => ({ levels, channels: new Map() }));
             // a failed load is not kept: the next run tries again
-            loading.catch(() => {
-                if (this.levels.get(element) === loading) this.levels.delete(element);
+            const failed = loading;
+            failed.catch(() => {
+                if (this.images.get(id) === failed) this.images.delete(id);
             });
-            this.levels.set(element, loading);
-            p = loading;
         }
-        return p;
+        this.images.set(id, loading);
+        for (const [k] of this.images) {
+            if (this.images.size <= this.maxSources) break;
+            this.images.delete(k);
+        }
+        const loaded = await loading;
+        const count = channelCount(loaded.levels);
+        const omero = kind === "images" ? (element.channels ?? []) : [];
+        return {
+            element: name,
+            elementKind: kind,
+            channels: Array.from({ length: count }, (_, i) => omero[i]?.label),
+            levelCount: loaded.levels.length,
+            ...rasterFrame(element, cs),
+            channel: (index) => {
+                let r = loaded.channels.get(index);
+                if (!r) {
+                    // intraspatial places a coarse level by what its multiscales declare, when they do
+                    r = pixelSourceRaster(loaded.levels, {
+                        channel: index,
+                        levelTransforms: levelTransformsFromNgff(element.attrs),
+                    });
+                    loaded.channels.set(index, r);
+                }
+                return r;
+            },
+        };
     }
 }
