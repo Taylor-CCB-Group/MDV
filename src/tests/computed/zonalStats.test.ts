@@ -608,8 +608,9 @@ describe("zonal statistics op", () => {
         await expect(zonalStatsRun(ctx(), inputs, params, capture)).rejects.toThrow("captured");
         // one support raster, on the image's grid at the level read
         const support = seen?.channels[0].support;
-        expect(Array.isArray(support) && support.length).toBe(1);
-        const placed = (support as TiledRaster[])[0];
+        const supports: readonly TiledRaster[] = support === undefined ? [] : [support].flat();
+        expect(supports).toHaveLength(1);
+        const placed = supports[0];
         expect(image.kind === "image" && placed.ms).toBe(image.kind === "image" && image.channel(0).ms);
         const tile = await placed.loader.getChunk({ level: 1, x: 0, y: 0, z: 0 });
         expect(tile.dims).toEqual([4, 4, 1]);
