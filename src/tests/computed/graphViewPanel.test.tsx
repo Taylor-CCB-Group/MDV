@@ -581,23 +581,79 @@ describe("Editing a node's params in the inspector", () => {
         expect(screen.queryByRole("option", { name: /pyramid level 3/ })).toBeNull();
     });
 
-    test("an anchor screen's features are ticked from the columns its table edge reads", () => {
+    /** A screen over a zonal node of three channels and two statistics. */
+    function screenSetup(features: string[]) {
+        const zonal = zonalStatsNodeSpec({
+            id: "zonal_2",
+            regionsNode: "patches_1",
+            table: "patches",
+            key: "patch_id",
+            image: { region: "r1", element: "imc" },
+            channels: ["CD3", "CD8", "Ki-67"],
+            stats: ["median", "iqr"],
+        });
         const screenNode = anchorScreenNodeSpec({
             id: "screen_1",
             table: "patches",
             key: "patch_id",
-            tableNode: "zonal_1",
+            tableNode: "zonal_2",
             name: "patches_screen",
-            anchor: { node: "zonal_1", field: "imc_cd3_median" },
-            features: ["imc_cd8_median"],
+            anchor: { node: "zonal_2", field: "imc_cd3_median" },
+            features,
             filtered: false,
             permutations: 9,
         });
-        const p = setup(graphOf(gridNode(), zonalNode, screenNode));
+        const p = setup(graphOf(gridNode(), zonal, screenNode));
         act(() => p.graphView.show({ node: "screen_1" }));
-        const features = within(params().getByRole("group", { name: "Features" }));
-        expect(features.getByRole("checkbox", { name: "imc_cd8_median" })).toHaveProperty("checked", true);
-        fireEvent.click(features.getByRole("checkbox", { name: "imc_cd3_median" }));
-        expect(paramsOf(p, "screen_1")?.features).toEqual(["imc_cd8_median", "imc_cd3_median"]);
+        const group = (name: string) => within(params().getByRole("group", { name }));
+        return { p, group };
+    }
+
+    test("an anchor screen's features are picked by statistic, for every channel picked", () => {
+        const { p, group } = screenSetup(["imc_cd8_median", "imc_ki_67_median"]);
+        const stats = group("Features: statistics");
+        const channels = group("Features: channels");
+        expect(stats.getByRole("checkbox", { name: "median" })).toHaveProperty("checked", true);
+        expect(stats.getByRole("checkbox", { name: "iqr" })).toHaveProperty("checked", false);
+        expect(channels.getByRole("checkbox", { name: "imc_cd3" })).toHaveProperty("checked", false);
+        expect(channels.getByRole("checkbox", { name: "imc_ki_67" })).toHaveProperty("checked", true);
+        fireEvent.click(stats.getByRole("checkbox", { name: "iqr" }));
+        expect(paramsOf(p, "screen_1")?.features).toEqual([
+            "imc_cd8_median",
+            "imc_cd8_iqr",
+            "imc_ki_67_median",
+            "imc_ki_67_iqr",
+        ]);
+        fireEvent.click(channels.getByRole("checkbox", { name: "imc_ki_67" }));
+        expect(paramsOf(p, "screen_1")?.features).toEqual(["imc_cd8_median", "imc_cd8_iqr"]);
+    });
+
+    test("a statistic only some channels' features have shows as partly picked, and picking it fills it in", () => {
+        const { p, group } = screenSetup(["imc_cd8_median", "imc_cd8_iqr", "imc_ki_67_median"]);
+        const iqr = group("Features: statistics").getByRole("checkbox", { name: "iqr" });
+        expect(iqr).toHaveProperty("indeterminate", true);
+        fireEvent.click(iqr);
+        expect(paramsOf(p, "screen_1")?.features).toEqual([
+            "imc_cd8_median",
+            "imc_cd8_iqr",
+            "imc_ki_67_median",
+            "imc_ki_67_iqr",
+        ]);
+    });
+
+    test("the anchor's own column isn't offered, so every other median reads as all medians", () => {
+        const { group } = screenSetup(["imc_cd8_median", "imc_ki_67_median"]);
+        expect(group("Features: statistics").getByRole("checkbox", { name: "median" })).toHaveProperty(
+            "indeterminate",
+            false,
+        );
+        expect(group("Features: each column").queryByRole("checkbox", { name: "imc_cd3_median" })).toBeNull();
+        expect(group("Features: each column").getByRole("checkbox", { name: "imc_cd3_iqr" })).toBeTruthy();
+    });
+
+    test("single columns can still be picked one by one", () => {
+        const { p, group } = screenSetup(["imc_cd8_median"]);
+        fireEvent.click(group("Features: each column").getByRole("checkbox", { name: "imc_ki_67_iqr" }));
+        expect(paramsOf(p, "screen_1")?.features).toEqual(["imc_cd8_median", "imc_ki_67_iqr"]);
     });
 });

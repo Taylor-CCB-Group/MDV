@@ -144,15 +144,141 @@ const EnumListEditor: Editor = ({ field, label, apply }) => (
     <Checklist label={label} options={field.options ?? []} value={asList(field.value)} onChange={apply} />
 );
 
-/** `columns`: columns of the tables the node reads whole, through `node` edges with no port. */
+/** A checkbox that is ticked, unticked, or partly ticked (`"some"`). */
+function TriCheck({ label, state, onChange }: { label: string; state: boolean | "some"; onChange(on: boolean): void }) {
+    return (
+        <label className="gv-check">
+            <input
+                type="checkbox"
+                checked={state === true}
+                ref={(el) => {
+                    if (el) el.indeterminate = state === "some";
+                }}
+                onChange={(e) => onChange(e.target.checked)}
+            />
+            <span className="gv-mono">{label}</span>
+        </label>
+    );
+}
+
+/** A column as `<group>_<statistic>`: zonal statistics' `<image>_<channel>_<stat>`, say. */
+const splitColumn = (c: string) => {
+    const at = c.lastIndexOf("_");
+    return { group: c.slice(0, at), stat: c.slice(at + 1) };
+};
+
+const unique = (xs: string[]) => [...new Set(xs)];
+
+/**
+ * Columns picked by statistic and by group (a channel, for zonal statistics), the picked
+ * columns being every picked group's picked statistics; each column can still be picked alone.
+ * A statistic only some picked groups have is partly ticked; ticking it fills it in.
+ */
+function GroupedColumns({
+    label,
+    columns,
+    value,
+    onChange,
+}: {
+    label: string;
+    columns: string[];
+    value: string[];
+    onChange(next: string[]): void;
+}) {
+    const split = columns.map((c) => ({ c, ...splitColumn(c) }));
+    const groups = unique(split.map((x) => x.group));
+    const stats = unique(split.map((x) => x.stat));
+    const picked = new Set(value);
+    const pickedGroups = new Set(split.filter((x) => picked.has(x.c)).map((x) => x.group));
+    const pickedStats = new Set(split.filter((x) => picked.has(x.c)).map((x) => x.stat));
+    // kept in the table's order; a column no longer offered stays at the end until unticked
+    const ordered = (next: Set<string>) => [
+        ...columns.filter((c) => next.has(c)),
+        ...value.filter((v) => !columns.includes(v) && next.has(v)),
+    ];
+    const state = (cells: string[]): boolean | "some" => {
+        const n = cells.filter((c) => picked.has(c)).length;
+        return n === 0 ? false : n === cells.length ? true : "some";
+    };
+    const set = (cells: string[], on: boolean) => {
+        const next = new Set(value);
+        for (const c of cells) {
+            if (on) next.add(c);
+            else next.delete(c);
+        }
+        onChange(ordered(next));
+    };
+    // a statistic for the groups picked, or for every group when none is
+    const ofStat = (stat: string) =>
+        split.filter((x) => x.stat === stat && (!pickedGroups.size || pickedGroups.has(x.group))).map((x) => x.c);
+    const ofGroup = (group: string) =>
+        split.filter((x) => x.group === group && (!pickedStats.size || pickedStats.has(x.stat))).map((x) => x.c);
+    const missing = value.filter((v) => !columns.includes(v));
+    return (
+        <div className="gv-grouped">
+            <fieldset className="gv-checklist" aria-label={`${label}: statistics`}>
+                {stats.map((stat) => (
+                    <TriCheck
+                        key={stat}
+                        label={stat}
+                        state={pickedGroups.size ? state(ofStat(stat)) : false}
+                        onChange={(on) =>
+                            set(on ? ofStat(stat) : split.filter((x) => x.stat === stat).map((x) => x.c), on)
+                        }
+                    />
+                ))}
+            </fieldset>
+            <fieldset className="gv-checklist" aria-label={`${label}: channels`}>
+                {groups.map((group) => (
+                    <TriCheck
+                        key={group}
+                        label={group}
+                        state={pickedStats.size ? state(ofGroup(group)) : false}
+                        onChange={(on) =>
+                            set(on ? ofGroup(group) : split.filter((x) => x.group === group).map((x) => x.c), on)
+                        }
+                    />
+                ))}
+            </fieldset>
+            <details className="gv-each">
+                <summary>
+                    Each column ({value.length} of {columns.length})
+                </summary>
+                <Checklist
+                    label={`${label}: each column`}
+                    options={[...columns, ...missing]}
+                    value={value}
+                    onChange={(next) => onChange(next.filter((v) => typeof v === "string"))}
+                />
+            </details>
+        </div>
+    );
+}
+
+/**
+ * `columns`: columns of the tables the node reads whole, through `node` edges with no port,
+ * less those it already reads through a port edge (an anchor screen's anchor). Columns named
+ * `<group>_<statistic>` are picked by statistic and group.
+ */
 const ColumnsWidget: Editor = ({ field, label, spec, runtime, apply }) => {
-    const columns = Object.values(spec.inputs).flatMap((ref) => {
-        const from = ref.kind === "node" && !ref.port ? runtime.spec(ref.node) : undefined;
-        return (from && outputTable(from)?.columns.map((c) => c.field)) ?? [];
-    });
-    const value = asList(field.value);
+    const byPort = new Set(
+        Object.values(spec.inputs).flatMap((ref) => (ref.kind === "node" && ref.port ? [ref.port] : [])),
+    );
+    const columns = Object.values(spec.inputs)
+        .flatMap((ref) => {
+            const from = ref.kind === "node" && !ref.port ? runtime.spec(ref.node) : undefined;
+            return (from && outputTable(from)?.columns.map((c) => c.field)) ?? [];
+        })
+        .filter((c) => !byPort.has(c));
+    const value = asList(field.value).filter((v) => typeof v === "string");
+    const split = columns.map(splitColumn);
+    const grouped =
+        columns.length > 1 &&
+        split.every((x) => x.group && x.stat) &&
+        unique(split.map((x) => x.group)).length < columns.length;
+    if (grouped) return <GroupedColumns label={label} columns={columns} value={value} onChange={apply} />;
     // a column chosen before but no longer offered stays listed, so it can be unticked
-    const missing = value.filter((v): v is string => typeof v === "string" && !columns.includes(v));
+    const missing = value.filter((v) => !columns.includes(v));
     return <Checklist label={label} options={[...columns, ...missing]} value={value} onChange={apply} />;
 };
 

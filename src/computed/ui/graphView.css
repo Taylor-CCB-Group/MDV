@@ -373,7 +373,8 @@
 .gv-entries {
     margin: 0;
     display: grid;
-    grid-template-columns: max-content 1fr;
+    /* the value column shrinks to the pane: wide editors (selects, long labels) wrap or clip, not overflow */
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
     gap: 2px 10px;
 }
 .gv-params > div,
@@ -386,7 +387,11 @@
 .gv-params dd,
 .gv-entries dd {
     margin: 0;
+    min-width: 0;
     word-break: break-all;
+}
+.gv-params dt {
+    overflow-wrap: anywhere;
 }
 
 /* in the v2 workspace: its tokens, light and dark */
@@ -440,4 +445,23 @@
     display: grid;
     gap: 6px;
     padding-top: 4px;
+    min-width: 0;
+    word-break: normal;
+}
+.gv-image-read .MuiFormControlLabel-root {
+    margin-right: 0;
+}
+.gv-grouped {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+.gv-grouped .gv-checklist + .gv-checklist {
+    border-top: 1px dashed var(--gv-line);
+    padding-top: 4px;
+}
+.gv-each summary {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 12px;
 }
