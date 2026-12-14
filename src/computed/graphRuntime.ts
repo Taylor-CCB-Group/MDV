@@ -9,7 +9,7 @@ import {
     parseComputedGraph,
 } from "./computedSpec";
 import { ComputedNodeRun } from "./executor";
-import type { InputEnv } from "./inputs";
+import type { ImageRef, InputEnv } from "./inputs";
 import { getOp, missingOp } from "./opRegistry";
 import type { AnyComputedOp } from "./ops";
 
@@ -125,6 +125,19 @@ export class ComputedGraphRuntime {
                     : `The computed graph is invalid: ${parsed.error.message}`;
         }
         return parsed;
+    }
+
+    /**
+     * What an image source declares (its channels' labels and its levels), read through the same
+     * env its readers use, for the pickers that edit what a node reads of it.
+     */
+    async describeImage(
+        ref: ImageRef,
+        signal = new AbortController().signal,
+    ): Promise<{ channels: readonly (string | undefined)[]; levelCount: number }> {
+        if (!this.env.image) throw new Error("Images are not available here");
+        const { channels, levelCount } = await this.env.image(ref).load(signal);
+        return { channels, levelCount };
     }
 
     /** The graph as stored: plain JSON. */

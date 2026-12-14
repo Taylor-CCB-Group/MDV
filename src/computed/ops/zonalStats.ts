@@ -66,9 +66,10 @@ export const ZonalStatsParamsSchema = z.object({
     /** By image port. One image a node, until port groups (xinaesthete/intraspatial#98). */
     images: z
         .record(z.string().min(1), ImageReadSchema)
-        .refine((r) => Object.keys(r).length === 1, "Zonal statistics read exactly one image"),
+        .refine((r) => Object.keys(r).length === 1, "Zonal statistics read exactly one image")
+        .meta({ label: "Image", widget: "imageRead" }),
     /** The pyramid level every image of the node is read at: 0 is full resolution, above it a coarse preview. */
-    level: z.number().int().nonnegative().default(0),
+    level: z.number().int().nonnegative().default(0).meta({ label: "Resolution", widget: "pyramidLevel" }),
     stats: z.array(z.enum(ZONAL_STATS)).min(1).default(["median", "iqr", "supportFraction"]),
     /**
      * A channel counted only somewhere (acquired area, mask or support) leaves a patch's
@@ -463,6 +464,36 @@ export function zonalStatsColumns(
     );
 }
 
+/** A zonal node's label, unless someone writes another. */
+export const zonalStatsLabel = (element: string, channels: readonly ChannelRef[], level: number) =>
+    `Zonal statistics of ${element}: ${channels.join(", ")}${level ? " (coarse preview)" : ""}`;
+
+/** The default label of a zonal node with these params, reading `inputs` for its image's element. */
+function defaultLabel(params: ZonalStatsParams, inputs: ComputedNodeSpec["inputs"]): string | undefined {
+    const { port, read } = imageRead(params);
+    const image = inputs[port];
+    return image?.kind === "image" ? zonalStatsLabel(image.element, read.channels, params.level) : undefined;
+}
+
+/**
+ * A zonal node's output and label once its params change: its columns follow its channels, stats
+ * and level; its table and key stay. A label someone wrote is kept. (MDV's until the op
+ * descriptor's `deriveOutputs` takes over: D2.)
+ */
+export function zonalStatsOutput(
+    spec: ComputedNodeSpec,
+    params: ZonalStatsParams,
+): Pick<ComputedNodeSpec, "output" | "label"> {
+    if (spec.output.kind !== "datasource") return { output: spec.output, label: spec.label };
+    const old = ZonalStatsParamsSchema.safeParse(spec.params);
+    const wasDefault = !spec.label || (old.success && spec.label === defaultLabel(old.data, spec.inputs));
+    const { port, read } = imageRead(params);
+    return {
+        output: { ...spec.output, columns: zonalStatsColumns(port, read.channels, params.stats, params.level) },
+        label: wasDefault ? (defaultLabel(params, spec.inputs) ?? spec.label) : spec.label,
+    };
+}
+
 /** A zonal-stats node writing columns to the regions node's table, joined on its key. */
 export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
     const stats = o.stats ?? ["median", "iqr", "supportFraction"];
@@ -480,7 +511,7 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
     const valid = o.valid ?? {};
     return {
         id: o.id,
-        label: `Zonal statistics of ${o.image.element}: ${o.channels.join(", ")}${level ? " (coarse preview)" : ""}`,
+        label: zonalStatsLabel(o.image.element, o.channels, level),
         op: zonalStatsOp.name,
         opVersion: zonalStatsOp.version,
         inputs: {

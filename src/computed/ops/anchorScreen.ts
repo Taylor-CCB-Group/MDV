@@ -12,7 +12,7 @@ export const AnchorScreenParamsSchema = z.object({
      * The feature columns, read from the `table` edge's result. A column group as a param until
      * port groups land (xinaesthete/intraspatial#98), when it becomes a port of the edge.
      */
-    features: z.array(z.string()),
+    features: z.array(z.string()).meta({ label: "Features", widget: "columns" }),
     /** The table's key column, which every edge's result carries: rows are matched on it. */
     regionKey: z.string().default("patch_id"),
     /** Anchor shuffles per sample; 0 gives ρ only. SIMBA's default is 999. */

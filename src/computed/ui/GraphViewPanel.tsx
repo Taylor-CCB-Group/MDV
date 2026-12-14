@@ -246,7 +246,12 @@ const OpenPanel = observer(function OpenPanel({ project }: { project: ProjectCom
                     </ReactFlowProvider>
                 </div>
                 <aside className="gv-inspector-pane" aria-label="Inspector">
-                    <GraphViewInspector model={all} item={selected} onSelect={(item) => show(refKey(item))} />
+                    <GraphViewInspector
+                        model={all}
+                        item={selected}
+                        onSelect={(item) => show(refKey(item))}
+                        runtime={project.runtime}
+                    />
                 </aside>
             </div>
         </section>

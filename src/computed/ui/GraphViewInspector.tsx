@@ -1,6 +1,7 @@
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { InputRef, Partition } from "../computedSpec";
+import type { ComputedGraphRuntime } from "../graphRuntime";
 import type {
     GraphViewItem,
     GraphViewModel,
@@ -11,7 +12,9 @@ import type {
     SampleState,
 } from "../graphView";
 import type { GraphViewItemRef } from "../graphViewState";
+import { nodeEditRefusal } from "../nodeEdits";
 import type { ParamField, ParamKind } from "../paramFields";
+import { EditableParams } from "./ParamEditors";
 
 type Select = (item: GraphViewItemRef) => void;
 
@@ -295,7 +298,23 @@ function Link({ model, itemKey, onSelect }: { model: GraphViewModel; itemKey: st
     );
 }
 
-function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node: GraphViewNode; onSelect: Select }) {
+/** A field drawn read-only, by the renderer for its kind. */
+const readOnlyField = (field: ParamField) => {
+    const Render = readOnlyParamRenderers[field.kind];
+    return <Render field={field} />;
+};
+
+function NodeInspector({
+    model,
+    node,
+    onSelect,
+    runtime,
+}: {
+    model: GraphViewModel;
+    node: GraphViewNode;
+    onSelect: Select;
+    runtime?: ComputedGraphRuntime;
+}) {
     const { spec, op } = node;
     const table = model.edges.find((e) => e.from === node.key && e.label === "writes")?.to;
     const badge = stateBadge(node.state);
@@ -361,7 +380,17 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
             </details>
             <details open className="gv-section">
                 <summary>Params</summary>
-                <ParamList fields={node.params} />
+                {runtime && !nodeEditRefusal(runtime, spec.id) ? (
+                    <EditableParams
+                        key={spec.id}
+                        runtime={runtime}
+                        spec={spec}
+                        fields={node.params}
+                        readOnly={readOnlyField}
+                    />
+                ) : (
+                    <ParamList fields={node.params} />
+                )}
             </details>
             <details open className="gv-section">
                 <summary>Output</summary>
@@ -465,10 +494,13 @@ export const GraphViewInspector = observer(function GraphViewInspector({
     model,
     item,
     onSelect,
+    runtime,
 }: {
     model: GraphViewModel;
     item: GraphViewItem | undefined;
     onSelect: Select;
+    /** Given, the inspector edits the params of nodes this MDV can run; else it only shows them. */
+    runtime?: ComputedGraphRuntime;
 }) {
     if (!item) {
         return (
@@ -479,7 +511,7 @@ export const GraphViewInspector = observer(function GraphViewInspector({
     }
     return (
         <div className="gv-inspector">
-            {item.kind === "node" && <NodeInspector model={model} node={item} onSelect={onSelect} />}
+            {item.kind === "node" && <NodeInspector model={model} node={item} onSelect={onSelect} runtime={runtime} />}
             {item.kind === "table" && <TableInspector model={model} table={item} onSelect={onSelect} />}
             {item.kind === "source" && <SourceInspector model={model} source={item} onSelect={onSelect} />}
         </div>

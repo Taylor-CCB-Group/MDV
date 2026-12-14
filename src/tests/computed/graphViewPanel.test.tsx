@@ -6,6 +6,8 @@ import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedD
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import type { AnyComputedOp } from "@/computed/ops";
+import { anchorScreenNodeSpec, anchorScreenOp } from "@/computed/ops/anchorScreen";
+import { zonalStatsNodeSpec, zonalStatsOp } from "@/computed/ops/zonalStats";
 import { GraphViewPanel } from "@/computed/ui/GraphViewPanel";
 import CardHeader from "@/react/chartCard/CardHeader";
 import type { CardRuntime } from "@/react/chartCard/types";
@@ -43,7 +45,27 @@ const sampled = testOp({
     params: z.object({}),
     run: { main: async (ctx) => ({ size: 1, columns: { id: [ctx.sample ?? ""] } }) },
 });
-const ops = new Map<string, AnyComputedOp>([grid, stats, sampled].map((op) => [op.name, op]));
+
+/** An op whose params carry `.meta()`, one of each kind the inspector edits. */
+const tune = testOp({
+    name: "tune",
+    version: 1,
+    params: z.object({
+        size: z.number().positive().meta({ label: "Patch size", units: "µm", help: "Side of a patch" }),
+        mode: z.enum(["fast", "exact"]).default("fast"),
+        exact: z.boolean().default(true),
+        stats: z
+            .array(z.enum(["median", "iqr", "mean"]))
+            .min(1)
+            .default(["median"]),
+        regionKey: z
+            .string()
+            .default("patch_id")
+            .meta({ tags: ["wiring"] }),
+    }),
+    run: { main: async () => ({ size: 0, columns: {} }) },
+});
+const ops = new Map<string, AnyComputedOp>([grid, stats, sampled, tune, zonalStatsOp, anchorScreenOp].map((op) => [op.name, op]));
 
 const sampledNode = (only?: string[]): ComputedNodeSpec => ({
     id: "sampled_1",
@@ -100,6 +122,20 @@ const env: InputEnv = {
     domainEnv: notUsed,
     loadColumn: notUsed,
     resolveFrame: notUsed,
+    // what the image pickers read of an image source: its channel labels and levels
+    image: (ref) => ({
+        key: `image:${ref.element}`,
+        load: async () => ({
+            element: ref.element,
+            elementKind: "images",
+            channels: ["CD3", "CD8", "Ki-67"],
+            levelCount: 3,
+            planes: {},
+            toAnalysis: [],
+            unit: "µm",
+            channel: notUsed,
+        }),
+    }),
 };
 
 // React Flow measures its viewport and nodes; jsdom has none of these (as React Flow's testing guide sets up)
@@ -449,5 +485,119 @@ describe("Show in graph from the header of a chart on a derived table, in the wo
         fireEvent.click(screen.getByRole("button", { name: "More actions for Patches" }));
         fireEvent.click(screen.getByRole("menuitem", { name: "Show in computed graph" }));
         expect(p.graphView.selected).toBe("table:patches");
+    });
+});
+
+describe("Editing a node's params in the inspector", () => {
+    const tuneNode = (params: Record<string, unknown> = { size: 300 }, opVersion = 1): ComputedNodeSpec => ({
+        ...gridNode(params, "tune_1", "tuned"),
+        op: "tune",
+        opVersion,
+    });
+    const paramsOf = (p: ProjectComputed, id: string) => p.runtime.spec(id)?.params;
+    const params = () => within(within(inspector()).getByText("Params").closest("details") ?? inspector());
+
+    test("a typed number applies on Enter, labelled and with units from its .meta()", () => {
+        const p = setup(graphOf(tuneNode()));
+        act(() => p.graphView.show({ node: "tune_1" }));
+        const size = params().getByRole("spinbutton", { name: "Patch size" });
+        expect(params().getByText("µm")).toBeTruthy();
+        expect(params().getByText("Side of a patch")).toBeTruthy();
+        fireEvent.change(size, { target: { value: "250" } });
+        expect(paramsOf(p, "tune_1")?.size).toBe(300);
+        fireEvent.keyDown(size, { key: "Enter" });
+        expect(paramsOf(p, "tune_1")?.size).toBe(250);
+        fireEvent.change(size, { target: { value: "200" } });
+        fireEvent.blur(size);
+        expect(paramsOf(p, "tune_1")?.size).toBe(200);
+    });
+
+    test("booleans, enums and lists of enum options apply at once", () => {
+        const p = setup(graphOf(tuneNode()));
+        act(() => p.graphView.show({ node: "tune_1" }));
+        fireEvent.click(params().getByRole("checkbox", { name: "exact" }));
+        expect(paramsOf(p, "tune_1")?.exact).toBe(false);
+        fireEvent.change(params().getByRole("combobox", { name: "mode" }), { target: { value: "exact" } });
+        expect(paramsOf(p, "tune_1")?.mode).toBe("exact");
+        fireEvent.click(params().getByRole("checkbox", { name: "iqr" }));
+        expect(paramsOf(p, "tune_1")?.stats).toEqual(["median", "iqr"]);
+    });
+
+    test("a refused edit leaves the node as it was and says why beside the field", () => {
+        const p = setup(graphOf(tuneNode()));
+        act(() => p.graphView.show({ node: "tune_1" }));
+        const size = params().getByRole("spinbutton", { name: "Patch size" });
+        fireEvent.change(size, { target: { value: "-5" } });
+        fireEvent.keyDown(size, { key: "Enter" });
+        expect(paramsOf(p, "tune_1")?.size).toBe(300);
+        expect(params().getByRole("alert").textContent).toMatch(/size/);
+        // the last stat can't be unticked: the schema wants one
+        fireEvent.click(params().getByRole("checkbox", { name: "median" }));
+        expect(paramsOf(p, "tune_1")?.stats).toBeUndefined();
+    });
+
+    test("fields tagged wiring are shown, not edited; a node saved by an older op version is read-only", () => {
+        const p = setup(
+            graphOf(tuneNode(), { ...tuneNode(), id: "old_1", opVersion: 0, output: { kind: "value", type: "n" } }),
+        );
+        act(() => p.graphView.show({ node: "tune_1" }));
+        expect(params().getByText("regionKey")).toBeTruthy();
+        expect(params().queryByRole("textbox", { name: "regionKey" })).toBeNull();
+        act(() => p.graphView.show({ node: "old_1" }));
+        expect(params().queryByRole("spinbutton")).toBeNull();
+    });
+
+    const zonalNode = zonalStatsNodeSpec({
+        id: "zonal_1",
+        regionsNode: "patches_1",
+        table: "patches",
+        key: "patch_id",
+        image: { region: "r1", element: "imc" },
+        channels: ["CD3", "CD8"],
+        stats: ["median"],
+    });
+
+    test("zonal statistics' channels are picked by OME label, and its table gains their columns", async () => {
+        const p = setup(graphOf(gridNode(), zonalNode));
+        act(() => p.graphView.show({ node: "zonal_1" }));
+        const channels = await params().findByRole("combobox", { name: "Channels" });
+        fireEvent.mouseDown(channels);
+        fireEvent.click(await screen.findByRole("option", { name: "Ki-67" }));
+        // the menu stays open for more ticks until it's closed
+        fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+        expect(p.runtime.derived.get("patches")?.columns.map((c) => c.field)).toContain("imc_ki_67_median");
+        fireEvent.click(params().getByRole("checkbox", { name: /acquired/ }));
+        expect(paramsOf(p, "zonal_1")?.images).toMatchObject({
+            imc: { channels: ["CD3", "CD8", "Ki-67"], acquiredArea: false },
+        });
+    });
+
+    test("zonal statistics' resolution is picked from the image's levels", async () => {
+        const p = setup(graphOf(gridNode(), zonalNode));
+        act(() => p.graphView.show({ node: "zonal_1" }));
+        fireEvent.mouseDown(await params().findByRole("combobox", { name: "Resolution" }));
+        fireEvent.click(await screen.findByRole("option", { name: /pyramid level 2/ }));
+        expect(paramsOf(p, "zonal_1")?.level).toBe(2);
+        expect(screen.queryByRole("option", { name: /pyramid level 3/ })).toBeNull();
+    });
+
+    test("an anchor screen's features are ticked from the columns its table edge reads", () => {
+        const screenNode = anchorScreenNodeSpec({
+            id: "screen_1",
+            table: "patches",
+            key: "patch_id",
+            tableNode: "zonal_1",
+            name: "patches_screen",
+            anchor: { node: "zonal_1", field: "imc_cd3_median" },
+            features: ["imc_cd8_median"],
+            filtered: false,
+            permutations: 9,
+        });
+        const p = setup(graphOf(gridNode(), zonalNode, screenNode));
+        act(() => p.graphView.show({ node: "screen_1" }));
+        const features = within(params().getByRole("group", { name: "Features" }));
+        expect(features.getByRole("checkbox", { name: "imc_cd8_median" })).toHaveProperty("checked", true);
+        fireEvent.click(features.getByRole("checkbox", { name: "imc_cd3_median" }));
+        expect(paramsOf(p, "screen_1")?.features).toEqual(["imc_cd8_median", "imc_cd3_median"]);
     });
 });
