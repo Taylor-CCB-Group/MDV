@@ -1,7 +1,23 @@
-import { Checkbox, FormControl, FormControlLabel, InputLabel, ListItemText, MenuItem, Select } from "@mui/material";
+import {
+    Checkbox,
+    FormControl,
+    FormControlLabel,
+    InputLabel,
+    ListItemText,
+    ListSubheader,
+    MenuItem,
+    Select,
+} from "@mui/material";
 import type { ReactNode } from "react";
 import type { ChannelRef } from "../ops/zonalStats";
-import { channelOptions, levelLabel, levelOptions, type StoreImages } from "./imageReadOptions";
+import {
+    channelOptions,
+    levelLabel,
+    levelOptions,
+    type MaskOption,
+    maskOptions,
+    type StoreImages,
+} from "./imageReadOptions";
 
 /**
  * Pickers for what a node reads of an image source: the image, its channels, the read options
@@ -105,19 +121,43 @@ export function AcquiredAreaToggle({ value, onChange }: { value: boolean; onChan
     );
 }
 
-/** The mask read option: none, or a labels element of the store. */
+/**
+ * The mask read option: none, a labels element ("label ≠ 0") or another image of the store (any
+ * channel ≠ 0: its acquired area). A mask not on the image's pixels says it is placed by its
+ * transformation.
+ */
 export function MaskPicker({
     id,
     store,
+    image,
     value,
     onChange,
 }: {
     id: string;
     store: StoreImages;
+    /** The image the node reads, which is not offered as its own mask. */
+    image: string;
     value: string | undefined;
     onChange(element: string | undefined): void;
 }) {
-    const listed = value === undefined || store.labels.some((l) => l.name === value);
+    const options = maskOptions(store, image);
+    const listed = value === undefined || options.some((o) => o.name === value);
+    const title = (o: MaskOption) =>
+        o.kind === "labels" ? `Where ${o.name} ≠ 0` : `Where any channel of ${o.name} ≠ 0`;
+    const item = (o: MaskOption) => (
+        <MenuItem key={o.name} value={o.name}>
+            <ListItemText
+                primary={title(o)}
+                secondary={
+                    [o.kind === "images" ? "its acquired area" : "", o.placed ? "placed by its transformation" : ""]
+                        .filter(Boolean)
+                        .join(" · ") || undefined
+                }
+            />
+        </MenuItem>
+    );
+    const labels = options.filter((o) => o.kind === "labels");
+    const images = options.filter((o) => o.kind === "images");
     return (
         <Labeled id={id} label="Mask">
             <Select
@@ -126,20 +166,23 @@ export function MaskPicker({
                 value={value ?? ""}
                 displayEmpty
                 onChange={(e) => onChange(e.target.value || undefined)}
+                renderValue={(v) => {
+                    const o = options.find((x) => x.name === v);
+                    return !v ? "No mask" : o ? title(o) : `Where ${v} ≠ 0`;
+                }}
             >
                 <MenuItem value="">No mask</MenuItem>
-                {store.labels.map((l) => (
-                    <MenuItem key={l.name} value={l.name}>
-                        Where {l.name} ≠ 0
-                    </MenuItem>
-                ))}
+                {labels.length > 0 && <ListSubheader>Labels elements</ListSubheader>}
+                {labels.map(item)}
+                {images.length > 0 && <ListSubheader>Other images</ListSubheader>}
+                {images.map(item)}
                 {!listed && <MenuItem value={value}>Where {value} ≠ 0</MenuItem>}
             </Select>
         </Labeled>
     );
 }
 
-/** The pyramid level a node reads at: the levels its image and mask both have. */
+/** The pyramid level a node reads at: the levels its image has. */
 export function LevelPicker({
     id,
     levelCounts,

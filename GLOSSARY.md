@@ -49,7 +49,7 @@ Where an image holds measured pixels: wherever any of its channels is non-zero. 
 _Avoid_: support (for this rule), valid area
 
 **Mask**:
-A second image, often a tissue labels image, that limits where a node reads an **Image source**: only where the mask is non-zero. It is a **Read option** given as an extra input.
+A second image, often a tissue labels image or another image's **Acquired area**, that limits where a node reads an **Image source**: only where any of the mask's channels is non-zero. It is a **Read option** given as an extra input, and lines up with the image by its transformation in their shared coordinate system, not by sharing its pixels.
 _Avoid_: support (for the mask), tissue (for masks in general)
 
 **Coarse preview**:
