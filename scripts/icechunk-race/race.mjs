@@ -40,6 +40,8 @@ const { values: args } = parseArgs({
 });
 const workers = Number(args.workers);
 const commitsEach = Number(args.commits);
+if (!Number.isInteger(workers) || workers < 2) fail("--workers must be an integer of at least 2");
+if (!Number.isInteger(commitsEach) || commitsEach < 1) fail("--commits must be an integer of at least 1");
 
 initSync({ module: readFileSync(new URL(import.meta.resolve("@earthmover/icechunk/web/icechunk_js_bg.wasm"))) });
 
@@ -113,25 +115,43 @@ async function startServer(projectDir, logName) {
     return `http://127.0.0.1:${port}`;
 }
 
-function runWorker(url, id, commits) {
-    return new Promise((resolveRun, rejectRun) => {
-        const child = spawn(process.execPath, [join(here, "worker.mjs"), url, String(id), String(commits)], {
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-        children.push(child);
-        let out = "";
-        let err = "";
-        child.stdout.on("data", (d) => {
-            out += d;
-        });
-        child.stderr.on("data", (d) => {
-            err += d;
-        });
+/**
+ * Starts a worker, which opens the repository and waits. `ready` settles once it has;
+ * `go()` releases its first commit; `result` is its counts.
+ */
+function startWorker(url, id, commits) {
+    const child = spawn(process.execPath, [join(here, "worker.mjs"), url, String(id), String(commits)], {
+        stdio: ["pipe", "pipe", "pipe"],
+    });
+    children.push(child);
+    let out = "";
+    let err = "";
+    let markReady;
+    const ready = new Promise((r) => {
+        markReady = r;
+    });
+    child.stdout.on("data", (d) => {
+        out += d;
+        if (out.startsWith("ready\n")) markReady();
+    });
+    child.stderr.on("data", (d) => {
+        err += d;
+    });
+    const result = new Promise((resolveRun, rejectRun) => {
         child.on("exit", (code) => {
             if (code === 0) resolveRun(JSON.parse(out.trim().split("\n").pop()));
             else rejectRun(new Error(`worker ${id} exited with ${code}\n${err}`));
         });
     });
+    // A worker that dies before it's ready rejects `ready` too.
+    return { ready: Promise.race([ready, result.then(() => {})]), go: () => child.stdin.end("go\n"), result };
+}
+
+async function runWorker(url, id, commits) {
+    const worker = startWorker(url, id, commits);
+    await worker.ready;
+    worker.go();
+    return worker.result;
 }
 
 /** Forwards to `upstream`, but drops the response to the first successful PUT of `repo`. */
@@ -215,18 +235,22 @@ async function main() {
     await setup.store.set("data/c/0", chunkBytes);
     await setup.commit("setup");
 
-    // The race.
-    const started = Date.now();
-    const results = await Promise.all(
-        Array.from({ length: workers }, (_, i) => runWorker(repoUrl(servers[i % servers.length]), i, commitsEach)),
+    // The race: every worker opens the repository first, then all start committing at once.
+    const racers = Array.from({ length: workers }, (_, i) =>
+        startWorker(repoUrl(servers[i % servers.length]), i, commitsEach),
     );
+    await Promise.all(racers.map((w) => w.ready));
+    const started = Date.now();
+    for (const w of racers) w.go();
+    const results = await Promise.all(racers.map((w) => w.result));
     const conflicts = results.reduce((n, r) => n + r.conflicts, 0);
     const rebases = results.reduce((n, r) => n + r.rebases, 0);
     console.log(
         `${workers} workers × ${commitsEach} commits in ${Date.now() - started} ms ` +
             `(${conflicts} conflicts, ${rebases} rebases)`,
     );
-    if (conflicts === 0) console.warn("warning: no conflicts, so the writers never actually raced");
+    // Without a conflict the writers never raced, and the checks below would prove nothing.
+    if (conflicts === 0) fail("no conflicts, so the writers never actually raced");
 
     // A lost response to a successful `repo` write.
     const forwarder = await droppingForwarder(servers[0]);

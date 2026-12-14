@@ -27,6 +27,10 @@ import type {
 
 /** The one object Icechunk updates conditionally. */
 const REPO_KEY = "repo";
+/** Where each `repo` update first backs up the `repo` it replaces. */
+const BACKUP_PREFIX = "overwritten";
+/** How many of the newest backups lost-response recovery looks through. */
+const RECOVERY_BACKUPS = 16;
 
 type CustomBackend = Parameters<typeof Storage.newCustom>[0];
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -39,7 +43,7 @@ type Bytes = Uint8Array<ArrayBuffer>;
 type ObjectResponse = Omit<StorageGetObjectResponse, "data"> & { data: Uint8Array };
 type ModifiedResult = Omit<StorageGetModifiedResult, "data"> & { data?: Uint8Array };
 type PutObjectArgs = Omit<StoragePutObjectArgs, "data"> & { data: Uint8Array };
-type ProxyBackend = {
+export type ProxyBackend = {
     canWrite: () => Promise<boolean>;
     getObjectRange: (err: unknown, args: StorageGetObjectRangeArgs) => Promise<ObjectResponse>;
     getObjectConditional: (err: unknown, args: StorageGetObjectConditionalArgs) => Promise<ModifiedResult>;
@@ -99,6 +103,12 @@ function preconditionHeaders(previousVersion: StorageVersionInfo | undefined): R
  * (for example `/project/<id>/repository`).
  */
 export function createProxyStorageBackend(baseUrl: string, options: ProxyStorageOptions = {}): CustomBackend {
+    // The one place the declared types and the real calling convention meet (see ProxyBackend).
+    return createProxyBackend(baseUrl, options) as unknown as CustomBackend;
+}
+
+/** The same callbacks, typed as the binding actually calls them. */
+export function createProxyBackend(baseUrl: string, options: ProxyStorageOptions = {}): ProxyBackend {
     const base = baseUrl.replace(/\/+$/, "");
     const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
     const urlOf = (path: string) => `${base}/${path}`;
@@ -116,11 +126,19 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
         return { kind: "updated", newVersion: { etag: response.headers.get("etag") ?? undefined } };
     }
 
+    async function list(prefix: string): Promise<ListedObject[]> {
+        const url = `${base}?prefix=${encodeURIComponent(prefix.replace(/\/+$/, ""))}`;
+        const response = await doFetch(url, { cache: "no-store" });
+        if (!response.ok) return failed(response, url);
+        return listedObjects(await response.json(), url);
+    }
+
     /**
-     * A `repo` write whose response was lost may or may not have landed. Re-read `repo`:
-     * if it holds exactly the bytes we sent, our write won. Anything else is reported as a
-     * failed precondition, so Icechunk re-reads `repo` and either retries or reports a
-     * conflict. A conditional write is never retried blindly.
+     * A `repo` write whose response was lost may or may not have landed. Re-read `repo`: if it
+     * holds exactly the bytes we sent, our write won. If another commit has replaced it since,
+     * that commit first backed up the `repo` it replaced, so look for our bytes among the newest
+     * backups. Anything else is reported as a failed precondition, so Icechunk re-reads `repo`
+     * and either retries or reports a conflict. A conditional write is never retried blindly.
      */
     async function recoverRepoPut(sent: Bytes, cause: unknown): Promise<StorageVersionedUpdateResult> {
         let response: Response;
@@ -130,9 +148,21 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
             throw cause;
         }
         if (!response.ok) return notOnLatest;
-        const etag = response.headers.get("etag");
         const expected = await contentEtag(sent);
-        return etag === expected ? { kind: "updated", newVersion: { etag } } : notOnLatest;
+        const landed: StorageVersionedUpdateResult = { kind: "updated", newVersion: { etag: expected } };
+        if (response.headers.get("etag") === expected) return landed;
+        return (await isBackedUp(expected)) ? landed : notOnLatest;
+    }
+
+    /** Whether one of the newest `repo` backups holds the bytes with this ETag. */
+    async function isBackedUp(etag: string): Promise<boolean> {
+        const newest = (await list(BACKUP_PREFIX)).sort((a, b) => b.modified - a.modified).slice(0, RECOVERY_BACKUPS);
+        for (const backup of newest) {
+            const response = await doFetch(urlOf(`${BACKUP_PREFIX}/${backup.id}`), { cache: "no-store" });
+            if (!response.ok) continue;
+            if ((await contentEtag(new Uint8Array(await response.arrayBuffer()))) === etag) return true;
+        }
+        return false;
     }
 
     const backend: ProxyBackend = {
@@ -221,10 +251,7 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
         },
 
         listObjects: async (_err: unknown, prefix: string): Promise<StorageListInfo[]> => {
-            const url = `${base}?prefix=${encodeURIComponent(prefix.replace(/\/+$/, ""))}`;
-            const response = await doFetch(url, { cache: "no-store" });
-            if (!response.ok) return failed(response, url);
-            return listedObjects(await response.json(), url).map((o) => ({
+            return (await list(prefix)).map((o) => ({
                 id: o.id,
                 createdAt: new Date(o.modified * 1000),
                 sizeBytes: o.size,
@@ -254,6 +281,5 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
             return new Date(lastModified);
         },
     };
-    // The one place the declared types and the real calling convention meet (see ProxyBackend).
-    return backend as unknown as CustomBackend;
+    return backend;
 }

@@ -3,8 +3,10 @@
 //
 //   node worker.mjs <repository url> <worker id> <commits>
 //
-// Prints one JSON line: {worker, commits, conflicts, rebases}. Exits non-zero on any
-// error other than a commit conflict.
+// Prints `ready` once the repository is open, then waits for a line on stdin before its
+// first commit, so every worker starts at once. Then prints one JSON line:
+// {worker, commits, conflicts, rebases}. Exits non-zero on any error other than a commit
+// conflict.
 import { readFileSync } from "node:fs";
 import { initSync, Repository, Storage } from "@earthmover/icechunk/web/init";
 import { createProxyStorageBackend } from "../../src/repository/proxyStorage.ts";
@@ -20,6 +22,8 @@ const groupJson = (attributes) =>
 const isConflict = (e) => /conflict|rebase/i.test(String(e?.message ?? e));
 
 const repo = await Repository.open(Storage.newCustom(createProxyStorageBackend(url)));
+console.log("ready");
+await new Promise((go) => process.stdin.once("data", go));
 let conflicts = 0;
 let rebases = 0;
 
