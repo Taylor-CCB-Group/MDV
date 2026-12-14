@@ -36,7 +36,12 @@ import {
     Typography,
 } from "@mui/material";
 import type { ElementIssue } from "@spatialdata/core";
-import { findRenderStackEntry, type RenderStackSpatialElementType, walkRenderStackEntries } from "@spatialdata/layers";
+import {
+    findRenderStackEntry,
+    type RenderStack,
+    type RenderStackSpatialElementType,
+    walkRenderStackEntries,
+} from "@spatialdata/layers";
 import type { LayerConfig } from "@spatialdata/vis";
 import { action } from "mobx";
 import { observer } from "mobx-react-lite";
@@ -48,6 +53,7 @@ import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import { addPatchGridNode } from "@/computed/ui/patchGridLayer";
 import { dataQualityNotesSetting } from "@/lib/browserSettings";
 import type { ColumnTypes } from "@/react/colorFields";
+import { renderStackAncestors } from "@/react/spatialdata/blend_modes";
 import { DEFAULT_COMPUTED_OPACITY } from "@/react/spatialdata/computed_element_layers";
 import {
     DECK_OVERLAY_VISIBILITY_FOLLOWERS,
@@ -164,6 +170,57 @@ function restoreSoloVisibilitySnapshot(
             visible: Boolean(visible) && !failedEntryIds.has(id),
         });
     }
+}
+
+/**
+ * Ids that stay in the Solo keep-set: the focus, its ancestor groups (so nested
+ * focus can draw), and when the focus is a group, every entry in its subtree.
+ */
+function soloKeepVisibleIds(stack: RenderStack, focusId: string): Set<string> {
+    const keep = new Set<string>([focusId]);
+    for (const ancestor of renderStackAncestors(stack, focusId) ?? []) {
+        keep.add(ancestor.id);
+    }
+    const focus = findRenderStackEntry(stack, focusId);
+    if (focus?.kind === "group") {
+        for (const entry of walkRenderStackEntries(focus.children)) {
+            keep.add(entry.id);
+        }
+    }
+    return keep;
+}
+
+/** Hide everything outside the Solo keep-set; force focus + ancestors on; restore subtree from snapshot. */
+function applySoloVisibility(
+    stack: RenderStack,
+    focusId: string,
+    snapshot: Record<string, boolean>,
+    setEntriesVisible: (entryIds: string[], visible: boolean) => void,
+) {
+    const keep = soloKeepVisibleIds(stack, focusId);
+    const ancestors = new Set((renderStackAncestors(stack, focusId) ?? []).map((entry) => entry.id));
+    const hideIds: string[] = [];
+    const showForced: string[] = [];
+    const showPreserved: string[] = [];
+    const hidePreserved: string[] = [];
+
+    for (const entry of walkRenderStackEntries(stack.entries)) {
+        if (!keep.has(entry.id)) {
+            hideIds.push(entry.id);
+            continue;
+        }
+        if (entry.id === focusId || ancestors.has(entry.id)) {
+            showForced.push(entry.id);
+            continue;
+        }
+        if (snapshot[entry.id]) showPreserved.push(entry.id);
+        else hidePreserved.push(entry.id);
+    }
+
+    if (hideIds.length) setEntriesVisible(hideIds, false);
+    if (showForced.length) setEntriesVisible(showForced, true);
+    if (showPreserved.length) setEntriesVisible(showPreserved, true);
+    if (hidePreserved.length) setEntriesVisible(hidePreserved, false);
 }
 
 function isLayerConfigOfType<TType extends LayerConfig["type"]>(
@@ -1135,12 +1192,8 @@ const SpatialLayerDialogComponent = observer(() => {
                     snapshot[entry.id] = entry.visible;
                 }
             }
-            const hideIds = Array.from(walkRenderStackEntries(stack.entries), (entry) => entry.id).filter(
-                (id) => id !== entryId,
-            );
             setSolo({ focusId: entryId, snapshot });
-            if (hideIds.length) setEntriesVisible(hideIds, false);
-            setEntriesVisible([entryId], true);
+            applySoloVisibility(stack, entryId, snapshot, setEntriesVisible);
             setSelectedEntryId(entryId);
         },
         [exitSolo, setEntriesVisible, solo, stack],
@@ -1371,10 +1424,8 @@ const SpatialLayerDialogComponent = observer(() => {
             for (const entry of walkRenderStackEntries(stack.entries)) {
                 snapshot[entry.id] = entry.visible;
             }
-            const hideIds = Object.keys(snapshot).filter((entryId) => entryId !== id);
             setSolo({ focusId: id, snapshot });
-            if (hideIds.length) setEntriesVisible(hideIds, false);
-            setEntriesVisible([id], true);
+            applySoloVisibility(stack, id, snapshot, setEntriesVisible);
             setSelectedEntryId(id);
         },
         [chart.layerFailures, mutateStack, setEntriesVisible, solo, stack],
