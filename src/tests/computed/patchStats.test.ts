@@ -139,7 +139,7 @@ describe("patch statistics edits", () => {
         expect(zonalEdit(zonalNodesFor(runtime, "grid")[0])?.channels[0].raster.level).toBeUndefined();
     });
 
-    test("a screen over the statistics is a valid node, reading the table by name through its edge", () => {
+    test("a screen over the statistics is a valid node, reading the table's columns through edges", () => {
         const runtime = setup();
         addZonalChannel(runtime, "grid", collagen);
         addZonalChannel(runtime, "grid", {
@@ -161,12 +161,14 @@ describe("patch statistics edits", () => {
             () => false,
         );
         expect(isNew).toBe(true);
-        runtime.addNode(spec); // checked: its reads of cells_patches are covered by its edge
-        expect(spec.inputs.features).toEqual({
-            kind: "columns",
-            datasource: "cells_patches",
-            fields: ["imc_processed_ki_67_median"],
+        runtime.addNode(spec); // checked: each port is a column its node outputs
+        expect(spec.inputs).toEqual({
+            table: { kind: "node", node: zonal },
+            anchor: { kind: "node", node: zonal, port: "imc_processed_collagen_i_median" },
+            samples: { kind: "node", node: "grid", port: "sample" },
+            rows: { kind: "rows", datasource: "cells_patches", rows: "filtered" },
         });
+        expect(spec.params).toMatchObject({ features: ["imc_processed_ki_67_median"], regionKey: "patch_id" });
         expect(spec.output).toMatchObject({ name: "cells_patches_screen", key: "row" });
         const again = screenNodeSpec(
             runtime,
@@ -306,7 +308,16 @@ describe("patch statistics edits", () => {
         const { spec } = screenNodeSpec(runtime, zonal, choice, () => false);
         runtime.addNode({ ...spec, params: { ...spec.params, seed: 17, minFinite: 6 } });
         const again = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
-        expect(again.spec.params).toEqual({ permutations: 9, seed: 17, minFinite: 6 });
+        expect(again.spec.params).toEqual({
+            features: ["imc_processed_ki_67_median"],
+            regionKey: "patch_id",
+            permutations: 9,
+            seed: 17,
+            minFinite: 6,
+        });
+        expect(() =>
+            screenNodeSpec(runtime, zonal, { ...choice, features: ["imc_processed_sma_median"] }, () => false),
+        ).toThrow(/imc_processed_sma_median/);
         expect(() => screenNodeSpec(runtime, zonal, { ...choice, permutations: 100_001 }, () => false)).toThrow(
             /not valid/,
         );
@@ -330,17 +341,23 @@ describe("patch statistics edits", () => {
             permutations: 99,
         };
         const { spec } = screenNodeSpec(runtime, zonal, choice, () => false);
-        expect(spec.inputs.samples).toMatchObject({ kind: "column", field: "sample" });
-        const byCells = { kind: "column" as const, datasource: "cells_patches", field: "n_cells" };
+        expect(spec.inputs.samples).toEqual({ kind: "node", node: "grid", port: "sample" });
+        const byCells = { kind: "node" as const, node: "grid", port: "n_cells" };
         runtime.addNode({ ...spec, inputs: { ...spec.inputs, samples: byCells } });
         const again = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
         expect(again.spec.inputs.samples).toEqual(byCells);
 
-        // a grouping read from another datasource is kept whole, not re-pointed at the zonal table
-        const elsewhere = { kind: "column" as const, datasource: "cells", field: "sample" };
-        runtime.replaceNode({ ...spec, inputs: { ...spec.inputs, samples: elsewhere } });
-        const other = screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false);
-        expect(other.spec.inputs.samples).toEqual(elsewhere);
+        // a grouping read by name, from a stored column or (an earlier MDV) the patch table, cannot
+        // run: the update is refused, not carried into the new screen
+        for (const byName of [
+            { kind: "column" as const, datasource: "cells", field: "sample" },
+            { kind: "column" as const, datasource: "cells_patches", field: "sample" },
+        ]) {
+            runtime.replaceNode({ ...spec, inputs: { ...spec.inputs, samples: byName } });
+            expect(() => screenNodeSpec(runtime, zonal, { ...choice, permutations: 9 }, () => false)).toThrow(
+                /remove the screen/,
+            );
+        }
 
         const { samples: _, ...ungrouped } = spec.inputs;
         runtime.replaceNode({ ...spec, inputs: ungrouped });
