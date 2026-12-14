@@ -1,3 +1,4 @@
+import { isPortGroup, OTHER_CATEGORY, type PortDecl } from "intraspatial/graph/descriptor";
 import type { z } from "zod";
 import {
     type ColumnSpec,
@@ -11,7 +12,7 @@ import {
 import type { DerivedDataSourceBinding } from "./derivedDataSources";
 import type { ComputedNodeRun } from "./executor";
 import type { ComputedGraphRuntime } from "./graphRuntime";
-import type { AnyComputedOp, RunProgress } from "./ops";
+import type { AnyComputedOp, PortKind, RunProgress } from "./ops";
 import { type ParamField, paramFields } from "./paramFields";
 
 export type GraphViewNode = {
@@ -20,9 +21,14 @@ export type GraphViewNode = {
     spec: ComputedNodeSpec;
     /** The op the node runs, if this MDV has it. */
     op: AnyComputedOp | undefined;
+    /** Its op's category, or `Other` when the op gives none or this MDV doesn't have it. */
+    category: string;
     params: ParamField[];
-    /** Its inputs by name, each with the key of the item it comes from. */
-    inputs: { name: string; ref: InputRef; from: string }[];
+    /**
+     * Its inputs by name, each with the key of the item it comes from, and the port its op
+     * declares for it, if any (zonal statistics' image inputs have none until port groups).
+     */
+    inputs: { name: string; ref: InputRef; from: string; port?: PortDecl<PortKind> }[];
     /** The op version the node was saved with, when it is older than the one this MDV runs. */
     olderVersion?: number;
     state: NodeState;
@@ -231,11 +237,13 @@ export function graphViewModel(project: GraphViewSource): GraphViewModel {
         const key = nodeKey(spec.id);
         const op = runtime.opOf(spec.id);
         const { fields, error } = paramFields(op?.params, spec.params);
+        const ports = new Map(op?.inputs.flatMap((d) => (isPortGroup(d) ? [] : [[d.name, d] as const])));
         const inputs = Object.entries(spec.inputs).map(([name, ref]) => {
+            const port = ports.get(name);
             if (ref.kind === "node") {
                 const from = nodeKey(ref.node);
                 edges.push({ from, to: key, label: ref.port ? `${name}#${ref.port}` : name });
-                return { name, ref, from };
+                return { name, ref, from, port };
             }
             const item = refItem(ref, derived, spec.partition);
             if (item.source) {
@@ -244,7 +252,7 @@ export function graphViewModel(project: GraphViewSource): GraphViewModel {
                 sources.set(item.key, source);
             }
             edges.push({ from: item.key, to: key, label: name });
-            return { name, ref, from: item.key };
+            return { name, ref, from: item.key, port };
         });
         const table = outputTable(spec);
         if (table) edges.push({ from: key, to: tableKey(table.name), label: "writes" });
@@ -253,6 +261,7 @@ export function graphViewModel(project: GraphViewSource): GraphViewModel {
             key,
             spec,
             op,
+            category: op?.category ?? OTHER_CATEGORY,
             params: fields,
             inputs,
             olderVersion: op && spec.opVersion < op.version ? spec.opVersion : undefined,

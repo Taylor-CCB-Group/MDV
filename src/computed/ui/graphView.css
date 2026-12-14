@@ -249,6 +249,48 @@
 .gv-board .react-flow__attribution a {
     color: var(--gv-muted);
 }
+/* An op's category: a chip on node cards and in the inspector's header. */
+.gv-category {
+    justify-self: start;
+    font-size: 10.5px;
+    color: var(--gv-accent);
+    border: 1px solid color-mix(in srgb, var(--gv-accent) 35%, transparent);
+    border-radius: 999px;
+    padding: 0 6px;
+}
+.gv-op {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 2px 0;
+}
+.gv-op-label {
+    font-weight: 600;
+}
+.gv-prose {
+    margin: 4px 0;
+    line-height: 1.4;
+}
+.gv-prose code {
+    font-size: 11px;
+    background: var(--gv-soft);
+    border-radius: 4px;
+    padding: 0 3px;
+}
+.gv-math {
+    display: block;
+    overflow-x: auto;
+    margin: 6px 0;
+}
+.gv-port-label {
+    font-weight: 500;
+}
+.gv-port-help {
+    font-size: 11.5px;
+    margin: 0 0 4px 4px;
+}
+
 .gv-card {
     width: 220px;
     text-align: left;

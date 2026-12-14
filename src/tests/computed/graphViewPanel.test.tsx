@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
@@ -22,6 +22,11 @@ import { testOp } from "./testOp";
 const grid = testOp({
     name: "grid",
     version: 2,
+    label: "Patch grid",
+    describe: "Square patches over cells.",
+    category: "Image & grid",
+    help: { detail: "Keeps the patches with at least `minCells` cells.", math: "n_{\\text{cells}} \\ge m" },
+    inputs: [{ name: "cells", kind: "rows", label: "Cells", describe: "The cells to grid." }],
     params: z.object({ size: z.number().positive(), minCells: z.number().int().default(1) }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
@@ -160,6 +165,51 @@ describe("GraphViewPanel", () => {
         expect(panel.getByRole("button", { name: "imc" })).toBeTruthy();
         expect(panel.getByText("level")).toBeTruthy();
         expect(panel.getByText(/not pulled/i)).toBeTruthy();
+    });
+
+    test("a node's card shows its op's label and category", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        const card = within(board()).getByText("patches_1").closest(".gv-card");
+        if (!(card instanceof HTMLElement)) throw new Error("no card");
+        expect(within(card).getByText("Patch grid v2")).toBeTruthy();
+        expect(within(card).getByText("Image & grid")).toBeTruthy();
+    });
+
+    test("the inspector's header shows the op's label, category and description, with its help folded", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        const panel = within(inspector());
+        expect(panel.getByText("Patch grid")).toBeTruthy();
+        expect(panel.getByText("Image & grid")).toBeTruthy();
+        expect(panel.getByText("grid v2")).toBeTruthy();
+        expect(panel.getByText("Square patches over cells.")).toBeTruthy();
+        const help = panel.getByText("Help").closest("details");
+        expect(help?.open).toBe(false);
+        expect(within(help ?? document.body).getByText("minCells").tagName).toBe("CODE");
+    });
+
+    test("help written as maths shows its LaTeX source, then the rendered maths", async () => {
+        const p = setup(graphOf(gridNode()));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        expect(within(inspector()).getByText("n_{\\text{cells}} \\ge m")).toBeTruthy();
+        await waitFor(() => expect(inspector().querySelector(".katex")).not.toBeNull());
+        // the source is gone, but for KaTeX's own MathML annotation of it
+        expect(within(inspector()).queryByText("n_{\\text{cells}} \\ge m", { selector: "code" })).toBeNull();
+    });
+
+    test("an input row shows the label and description of the port its op declares", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        expect(within(inspector()).getByText("Cells")).toBeTruthy();
+        expect(within(inspector()).getByText("The cells to grid.")).toBeTruthy();
+    });
+
+    test("a node whose op this MDV doesn't have is filed under Other", () => {
+        const p = setup(graphOf({ ...gridNode(), op: "fromTheFuture" }));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        expect(within(inspector()).getByText("Other")).toBeTruthy();
+        expect(within(inspector()).getByText(/can't run/i)).toBeTruthy();
     });
 
     test("the launcher opens the panel", () => {

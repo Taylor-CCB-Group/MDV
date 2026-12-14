@@ -22,6 +22,9 @@ import { testOp } from "./testOp";
 const tiles = testOp({
     name: "tiles",
     version: 2,
+    label: "Tiles",
+    category: "Image & grid",
+    inputs: [{ name: "x", kind: "column", label: "x position", describe: "The cells' x." }],
     params: z.object({
         size: z.number().positive(),
         minCells: z.number().int().nonnegative().default(1),
@@ -282,6 +285,26 @@ describe("graphViewModel", () => {
             ["extra", "string", "x"],
         ]);
         expect(node.state).toMatchObject({ kind: "cantRun", reason: "missingOp" });
+    });
+
+    test("each node's category is its op's, and Other when its op has none or is missing", () => {
+        const { model } = setup(tilesNode(), slowNode(), {
+            ...tilesNode("lost", { size: 1 }, "lost"),
+            op: "fromTheFuture",
+        });
+        const category = (id: string) => model().nodes.find((n) => n.spec.id === id)?.category;
+        expect(category("grid")).toBe("Image & grid");
+        expect(category("slow")).toBe("Other");
+        expect(category("lost")).toBe("Other");
+    });
+
+    test("an input its op declares carries the port's label and description; others carry none", () => {
+        const { model } = setup(tilesNode());
+        const inputs = model().nodes[0].inputs;
+        expect(inputs.map((i) => [i.name, i.port?.label, i.port?.describe])).toEqual([
+            ["cells", undefined, undefined],
+            ["x", "x position", "The cells' x."],
+        ]);
     });
 
     test("a node saved by a newer version of its op can't run", () => {

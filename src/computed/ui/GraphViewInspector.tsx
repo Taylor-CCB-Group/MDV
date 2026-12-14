@@ -1,5 +1,5 @@
 import { observer } from "mobx-react-lite";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { InputRef, Partition } from "../computedSpec";
 import type {
     GraphViewItem,
@@ -46,6 +46,52 @@ function samplesSummary(samples: { state: SampleState }[]): { text: string; tone
         return { text: `Running · ${count("done")} of ${plural(pulled)} done`, tone: "running" };
     }
     return { text: `Done · ${plural(pulled)}`, tone: "done" };
+}
+
+/** An op's category, as a chip. */
+export function CategoryChip({ category }: { category: string }) {
+    return <span className="gv-category">{category}</span>;
+}
+
+/** Help prose, with `backticked` names (params, inputs) set as code. */
+function Prose({ text }: { text: string }) {
+    return (
+        <p className="gv-prose">
+            {text.split("`").map((part, i) =>
+                // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
+                i % 2 ? <code key={i}>{part}</code> : part,
+            )}
+        </p>
+    );
+}
+
+/**
+ * Display maths from LaTeX, rendered by KaTeX, which is loaded the first time any is shown. Until
+ * then, or if it can't load, the source is shown as it is.
+ */
+function MathBlock({ tex }: { tex: string }) {
+    const target = useRef<HTMLDivElement>(null);
+    const [rendered, setRendered] = useState(false);
+    useEffect(() => {
+        let live = true;
+        setRendered(false);
+        Promise.all([import("katex"), import("katex/dist/katex.min.css")])
+            .then(([{ default: katex }]) => {
+                if (!live || !target.current) return;
+                katex.render(tex, target.current, { displayMode: true, throwOnError: false });
+                setRendered(true);
+            })
+            .catch(() => {});
+        return () => {
+            live = false;
+        };
+    }, [tex]);
+    return (
+        <>
+            <div ref={target} className="gv-math" hidden={!rendered} />
+            {!rendered && <code className="gv-math gv-mono">{tex}</code>}
+        </>
+    );
 }
 
 /** One line for a node's state, short enough for its card. */
@@ -245,9 +291,14 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
         <>
             <h3 className="gv-title">{itemTitle(node)}</h3>
             {spec.label && <div className="gv-muted gv-mono">{spec.id}</div>}
+            <div className="gv-op">
+                {op && <span className="gv-op-label">{op.label}</span>}
+                <CategoryChip category={node.category} />
+            </div>
             <div className="gv-mono">
                 {spec.op} v{spec.opVersion}
             </div>
+            {op?.describe && <p className="gv-prose">{op.describe}</p>}
             {node.olderVersion !== undefined && op && (
                 <div className="gv-muted">
                     Saved with version {node.olderVersion} of its op; this MDV runs version {op.version}.
@@ -270,6 +321,13 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                     ))}
                 </ul>
             )}
+            {(op?.help?.detail || op?.help?.math) && (
+                <details className="gv-section">
+                    <summary>Help</summary>
+                    {op.help.detail && <Prose text={op.help.detail} />}
+                    {op.help.math && <MathBlock tex={op.help.math} />}
+                </details>
+            )}
             <details open className="gv-section">
                 <summary>Inputs</summary>
                 {node.inputs.length ? (
@@ -277,9 +335,15 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                         {node.inputs.map((input) => (
                             <li key={input.name}>
                                 <span className="gv-port">{input.name}</span>
+                                {input.port?.label && input.port.label !== input.name && (
+                                    <span className="gv-port-label"> {input.port.label}</span>
+                                )}
                                 {" ← "}
                                 <Link model={model} itemKey={input.from} onSelect={onSelect} />
                                 <span className="gv-muted"> · {describeRef(input.ref, spec.partition)}</span>
+                                {input.port?.describe && (
+                                    <div className="gv-muted gv-port-help">{input.port.describe}</div>
+                                )}
                             </li>
                         ))}
                     </ul>

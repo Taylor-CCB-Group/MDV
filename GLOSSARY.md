@@ -19,7 +19,7 @@ A kind of operation a **Computed node** can run, such as zonal statistics. Many 
 _Avoid_: operator, function
 
 **Op descriptor**:
-What an **Op** says about itself so a person, the graph view or an agent can understand and configure it without running it: its label, category, help, **Ports** and parameters.
+What an **Op** says about itself so a person, the graph view or an agent can understand and configure it without running it: its label, category, help, **Ports** and parameters. MDV takes the shape from intraspatial, so the two share one vocabulary.
 _Avoid_: op metadata, op spec
 
 **Port**:
