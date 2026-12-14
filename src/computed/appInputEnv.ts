@@ -1,4 +1,5 @@
 import { loadColumn } from "@/dataloaders/DataLoaderUtil";
+import type DataStore from "@/datastore/DataStore";
 import { spatialDataUrlForRegion } from "@/react/spatialdata/shared_spatial_data";
 import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
@@ -15,25 +16,31 @@ const rasterSources = new RasterSources(async (store) => {
 });
 
 /** A region key's SpatialData store and coordinate system, from whichever datasource lists it. */
-function regionStore(region: string): { url: string; cs: string } {
+function regionStore(region: string): { url: string; cs: string; dataStore: DataStore } {
     for (const { dataStore } of window.mdv.chartManager.dataSources) {
         const entry: { spatial?: { coordinate_system?: string } } | undefined =
             dataStore.regions?.all_regions?.[region];
         const url = entry && spatialDataUrlForRegion(entry);
-        if (url) return { url, cs: entry.spatial?.coordinate_system ?? "global" };
+        if (url) return { url, cs: entry.spatial?.coordinate_system ?? "global", dataStore };
     }
     throw new Error(`No SpatialData region "${region}"`);
 }
 
 function image(ref: ImageRef) {
-    const { url, cs } = regionStore(ref.region);
+    const { url, cs, dataStore } = regionStore(ref.region);
     return {
         // the store is never written (ADR-0023): its path and element name the data; the coordinate
         // system places it, so an image in another one is another input. Channels and level are params.
         key: `image:${stableJSON([url, cs, ref.element])}`,
         load: async () => {
-            const sdata = await sharedSpatialDataReader().read(url).promise;
-            return rasterSources.image(sdata, url, cs, ref.element);
+            // a system that states no unit is in the unit of the region's frame (see `rasterFrame`).
+            // Not in this key: the frame, unit included, is in the key of whatever places regions over
+            // the image (a frame input, or the node that made the regions)
+            const [sdata, frame] = await Promise.all([
+                sharedSpatialDataReader().read(url).promise,
+                resolveAnalysisFrame(dataStore, ref.region),
+            ]);
+            return rasterSources.image(sdata, url, cs, ref.element, frame.unit);
         },
     };
 }

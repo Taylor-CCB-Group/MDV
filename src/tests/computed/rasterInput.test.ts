@@ -172,6 +172,42 @@ describe("SpatialData image → TiledRaster", () => {
         );
     });
 
+    test("an image whose coordinate system states no unit is in the unit of its region's frame", async () => {
+        // as cg's stores: the image scaled to µm, but its system's unit left as SpatialData's "unit"
+        const element = (unit: string | undefined): RasterElementLike => ({
+            getStore: () => syntheticStore(1, 4, 4, 4),
+            getTransformation: () => ({
+                ok: true,
+                value: {
+                    toMatrix: () => new Matrix4().scale([0.325, 0.325, 1]),
+                    output: { name: "global", axes: [{ name: "x", unit }] },
+                },
+            }),
+        });
+        const sources = new RasterSources(loadOmeZarrMultiscalesFromStore);
+        const at = (a: { toAnalysis: readonly number[] }) => new Matrix4(a.toAnalysis).transformAsPoint([100, 0, 0])[0];
+        const sdata = { images: { unstated: element("unit"), missing: element(undefined), pixel: element("pixel") } };
+
+        // the viewer draws the region's cells and the store's images in one system, so it is in the
+        // unit the region's frame is in: taken as it is, not scaled again
+        const um = await sources.image(sdata, "store.zarr", "global", "unstated", "µm");
+        expect(um.unit).toBe("µm");
+        expect(at(um)).toBeCloseTo(32.5);
+        const absent = await sources.image(sdata, "store.zarr", "global", "missing", "µm");
+        expect(absent.unit).toBe("µm");
+        const mm = await sources.image(sdata, "store.zarr", "global", "unstated", "millimeter");
+        expect(mm.unit).toBe("µm");
+        expect(at(mm)).toBeCloseTo(32500);
+
+        // a region frame that is no length, or none, leaves it unstated; a stated unit stands
+        for (const regionUnit of [undefined, "data units", "global units (unit unstated)"]) {
+            const a = await sources.image(sdata, "store.zarr", "global", "unstated", regionUnit);
+            expect(a.unit).toBe("global units (unit unstated)");
+            expect(at(a)).toBeCloseTo(32.5);
+        }
+        expect((await sources.image(sdata, "store.zarr", "global", "pixel", "µm")).unit).toBe("global units (pixel)");
+    });
+
     test("an image declares the planes of its axes other than x, y and c", async () => {
         const level = (shape: number[]) => ({
             labels: ["t", "c", "z", "y", "x"],

@@ -76,19 +76,27 @@ export function rasterElement(
  * `cs` after its level-0 dataset transformation, then the system's unit as µm when it states one.
  * The same rule as a region's frame (`spatialDataRegionFrame`), so rasters and the regions drawn
  * over a datasource's cells land in one frame.
+ *
+ * A system that states no unit (SpatialData's "unit" placeholder, or none) is in `unstatedUnit`
+ * when that is a length: the unit of the frame of the region the image is read for. The viewer
+ * draws the region's cells and the store's images in this one system, so it is in that unit
+ * already, and is not scaled again. cg's stores are the case: images scaled to µm by their
+ * transformation, the unit left unstated, and the cells in µm by `regions.scale`.
  */
-export function rasterFrame(element: RasterElementLike, cs: string): { toAnalysis: number[]; unit: string } {
+export function rasterFrame(
+    element: RasterElementLike,
+    cs: string,
+    unstatedUnit?: string,
+): { toAnalysis: number[]; unit: string } {
     const t = element.getTransformation(cs);
     if (!t.ok) throw new Error(`The raster has no transformation to "${cs}"`);
     const m = t.value.toMatrix().clone();
     const dataset = element.getTransformationForLevel?.(0, cs)?.dataset;
     if (dataset) m.multiplyRight(dataset.toMatrix());
     const unit = t.value.output?.axes?.find((a) => a.name === "x")?.unit;
-    const um = micrometresPer(unit);
-    if (um === undefined) {
-        const stated = unit && unit !== "unit" ? unit : "unit unstated";
-        return { toAnalysis: Array.from(m), unit: `${cs} units (${stated})` };
-    }
+    const stated = unit && unit !== "unit" ? unit : undefined;
+    const um = stated ? micrometresPer(stated) : micrometresPer(unstatedUnit);
+    if (um === undefined) return { toAnalysis: Array.from(m), unit: `${cs} units (${stated ?? "unit unstated"})` };
     return { toAnalysis: Array.from(new Matrix4().scale([um, um, um]).multiplyRight(m)), unit: "µm" };
 }
 
@@ -130,7 +138,14 @@ export class RasterSources {
     ) {}
 
     /** The image or labels element `name` (in the store at `url`), with its frame in `cs`. */
-    async image(sdata: SpatialDataRasters, url: string, cs: string, name: string): Promise<ImageInput> {
+    async image(
+        sdata: SpatialDataRasters,
+        url: string,
+        cs: string,
+        name: string,
+        /** The unit of the frame of the region it is read for (see `rasterFrame`). */
+        unstatedUnit?: string,
+    ): Promise<ImageInput> {
         const { element, kind } = rasterElement(sdata, name);
         const id = JSON.stringify([url, name]);
         let loading = this.images.get(id);
@@ -159,7 +174,7 @@ export class RasterSources {
             channels: Array.from({ length: count }, (_, i) => omero[i]?.label),
             levelCount: loaded.levels.length,
             planes: planesOf(loaded.levels),
-            ...rasterFrame(element, cs),
+            ...rasterFrame(element, cs, unstatedUnit),
             channel: (index) => {
                 let r = loaded.channels.get(index);
                 if (!r) {
