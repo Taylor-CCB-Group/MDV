@@ -6,6 +6,7 @@
  *   C "Spatial first": the sample a spatial chart shows is pulled; an across-samples summary fills in.
  * The footer shows the pull state of every sample (who pulls it, its status) and the params.
  */
+import { runInAction } from "mobx";
 import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useState } from "react";
 import type ChartManager from "@/charts/ChartManager";
@@ -94,9 +95,42 @@ const AskBanner = observer(function AskBanner({ a }: { a: SamplesAnalysis }) {
     );
 });
 
+type Picks = [string[], (next: string[] | ((prev: string[]) => string[])) => void, string | undefined];
+
+/**
+ * The picked samples: a region selector chart's `selected_regions` when the view has one (read and
+ * written, so the samples table and the selector are one pick), else this panel's own.
+ */
+function usePicks(cm: ChartManager): Picks {
+    const [own, setOwn] = useState<string[]>([]);
+    const [selector, setSelector] = useState<{ title: string; config: any } | undefined>();
+    const [, tick] = useState(0);
+    useEffect(() => {
+        const read = () => {
+            const found = Object.values<any>(cm.charts).find((c) => c?.chart?.config?.region_selector);
+            const next = found ? { title: found.chart.config.title, config: found.chart.config } : undefined;
+            setSelector((prev) => (prev?.config === next?.config ? prev : next));
+            tick((t) => t + 1);
+        };
+        read();
+        const t = setInterval(read, 400);
+        return () => clearInterval(t);
+    }, [cm]);
+    if (!selector) return [own, setOwn, undefined];
+    const picks: string[] = [...(selector.config.selected_regions ?? [])];
+    const set = (next: string[] | ((prev: string[]) => string[])) => {
+        const value = typeof next === "function" ? next(picks) : next;
+        runInAction(() => {
+            selector.config.selected_regions = value;
+        });
+        tick((t) => t + 1);
+    };
+    return [picks, set, selector.title];
+}
+
 /** A: samples table on the left (the host datasource), matrix features × picked samples on the right. */
-const VariantA = observer(function VariantA({ a }: { a: SamplesAnalysis }) {
-    const [picked, setPicked] = useState<string[]>([]);
+const VariantA = observer(function VariantA({ a, cm }: { a: SamplesAnalysis; cm: ChartManager }) {
+    const [picked, setPicked, source] = usePicks(cm);
     const [measure, setMeasure] = useState<Measure>("rho");
     useEffect(() => {
         a.pull("matrix (A)", picked);
@@ -107,7 +141,12 @@ const VariantA = observer(function VariantA({ a }: { a: SamplesAnalysis }) {
         <div className="sa-variant sa-a">
             <div className="sa-samples">
                 <div className="sa-h">
-                    Samples table <small>(host datasource: one row per sample)</small>
+                    Samples table{" "}
+                    <small>
+                        (host datasource: one row per sample
+                        {source ? `; picks are the region selector "${source}"'s` : "; no region selector in this view"}
+                        )
+                    </small>
                 </div>
                 <div className="sa-actions">
                     <button type="button" onClick={() => setPicked(a.samples.map((s) => s.key))}>
@@ -206,8 +245,8 @@ const VariantA = observer(function VariantA({ a }: { a: SamplesAnalysis }) {
 });
 
 /** B: the paper's long table. Rows fixed at samples × features; picks filter rows, never rebuild them. */
-const VariantB = observer(function VariantB({ a }: { a: SamplesAnalysis }) {
-    const [picked, setPicked] = useState<string[]>([]);
+const VariantB = observer(function VariantB({ a, cm }: { a: SamplesAnalysis; cm: ChartManager }) {
+    const [picked, setPicked, source] = usePicks(cm);
     const [sort, setSort] = useState<"abs" | "sample">("abs");
     const visibleSamples = picked.length ? picked : a.samples.map((s) => s.key);
     const visibleKey = visibleSamples.join("\0");
@@ -240,18 +279,27 @@ const VariantB = observer(function VariantB({ a }: { a: SamplesAnalysis }) {
                 </small>
             </div>
             <div className="sa-actions sa-chips">
-                filter by sample (picks in the samples table):
-                {a.samples.map((s) => (
-                    <button
-                        key={s.key}
-                        type="button"
-                        className={picked.includes(s.key) ? "sa-chip-on" : ""}
-                        onClick={() => toggle(s.key)}
-                        title={s.key}
-                    >
-                        {s.label} <Badge s={a.status.get(s.key)} />
-                    </button>
-                ))}
+                {source ? (
+                    <span>
+                        filtered by the region selector <b>{source}</b>: {picked.length || "none"} picked
+                        {picked.length === 0 ? " (every sample shown)" : ""}
+                    </span>
+                ) : (
+                    <>
+                        filter by sample (picks in the samples table):
+                        {a.samples.map((s) => (
+                            <button
+                                key={s.key}
+                                type="button"
+                                className={picked.includes(s.key) ? "sa-chip-on" : ""}
+                                onClick={() => toggle(s.key)}
+                                title={s.key}
+                            >
+                                {s.label} <Badge s={a.status.get(s.key)} />
+                            </button>
+                        ))}
+                    </>
+                )}
                 <button type="button" onClick={() => setPicked([])}>
                     all
                 </button>
@@ -530,8 +578,8 @@ const SamplesPanel = observer(function SamplesPanel({ cm, initial }: { cm: Chart
                         {analysis?.ready && (
                             <>
                                 <AskBanner a={analysis} />
-                                {variant === "A" && <VariantA a={analysis} />}
-                                {variant === "B" && <VariantB a={analysis} />}
+                                {variant === "A" && <VariantA a={analysis} cm={cm} />}
+                                {variant === "B" && <VariantB a={analysis} cm={cm} />}
                                 {variant === "C" && <VariantC a={analysis} cm={cm} />}
                                 <Footer a={analysis} />
                             </>
