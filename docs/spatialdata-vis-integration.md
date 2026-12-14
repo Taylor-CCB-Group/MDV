@@ -149,8 +149,9 @@ options (name, region, rendering backend) and a button that opens the dialog.
 - **Inline properties.** Expanding a row (chevron or name) opens that layer's controls under
   the row. There is no separate bottom “select a layer” pane.
 - **Full catalog.** Store elements not yet in the stack appear as greyed **available** rows
-  (`listSpatialElementsMissingFromStack`); enabling one inserts a stack entry. Status chips
-  mark `on` / `hidden` / `available` / `error` / `solo`.
+  (`listSpatialElementsMissingFromStack`) with an unchecked visibility checkbox; enabling one
+  inserts a stack entry. Visibility for stack rows is the checkbox (no on/hidden/available
+  chips). Status chips mark only **`solo`** and **`error`**.
 - **Solo.** Dialog-only: hides every other stack entry, with Exit solo restoring visibility.
 - **Filter.** A search box at the top of the dialog filters the catalog by name.
 

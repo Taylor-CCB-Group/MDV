@@ -1,4 +1,4 @@
-import { findRenderStackEntry, type RenderStack } from "@spatialdata/layers";
+import { findRenderStackEntry, type RenderStack, walkRenderStackEntries } from "@spatialdata/layers";
 import type { EntryStatus } from "@spatialdata/vis";
 import { action, comparer, computed, makeObservable, observable, reaction, runInAction, toJS } from "mobx";
 import type { SpatialDataGridConfig } from "@/charts/schemas/ChartConfigSchema";
@@ -212,6 +212,16 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
     /** Render errors that could not be tied to a layer. */
     canvasErrors: CanvasError[] = [];
 
+    /**
+     * Pre-Solo visibility by entry id while the layer dialog has Solo active. Runtime only.
+     * `getConfig` applies this so a view save does not persist the Solo preview.
+     */
+    soloCommittedVisibility: Record<string, boolean> | null = null;
+
+    setSoloCommittedVisibility(snapshot: Record<string, boolean> | null) {
+        this.soloCommittedVisibility = snapshot;
+    }
+
     /** Record a failure and turn the entry off, so the rest of the canvas can draw again. */
     recordLayerFailure(failedId: string, failure: Omit<LayerFailure, "count" | "dismissed">) {
         // The data points' group has no row of its own in the layer dialog: its failure is
@@ -403,6 +413,8 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
             canvasErrors: observable,
             recordLayerFailure: action,
             clearLayerFailure: action,
+            soloCommittedVisibility: observable.ref,
+            setSoloCommittedVisibility: action,
             recordCanvasError: action,
             dismissRenderErrors: action,
             // `.shallow`: a status is replaced whole when sd.js reports a change
@@ -627,7 +639,16 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
             config.viewState = toSerializableSpatialDataViewState(viewer.viewState);
         }
         if (this.config.renderStack) {
-            config.renderStack = this.config.renderStack;
+            // Plain clone: do not hand the live MobX stack to saved state. When Solo is
+            // active, write the committed (pre-Solo) visibility rather than the preview.
+            const stack = toJS(this.config.renderStack) as RenderStack;
+            const committed = this.soloCommittedVisibility;
+            if (committed) {
+                for (const entry of walkRenderStackEntries(stack.entries)) {
+                    if (Object.hasOwn(committed, entry.id)) entry.visible = committed[entry.id]!;
+                }
+            }
+            config.renderStack = stack;
         }
         // regions the datasource no longer has are dropped
         const regions = this.dataStore.regions?.all_regions ?? {};

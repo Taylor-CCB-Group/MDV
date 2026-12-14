@@ -751,7 +751,7 @@ function propsHtml(layer) {
     return `
       <div class="props-grid">
         <div class="field">
-          <label>Channels</label>
+          <span class="label-text">Channels</span>
           <div class="channels">${channels}</div>
         </div>
         <label class="field" style="display:flex;align-items:center;gap:8px">
@@ -765,20 +765,23 @@ function propsHtml(layer) {
     return `
       <div class="props-grid">
         <div class="field">
-          <label>Fill</label>
-          <input type="color" data-act="fill" data-id="${layer.id}" value="${layer.props.fill}" ${!layer.inStack ? "disabled" : ""}/>
+          <label>Fill
+            <input type="color" data-act="fill" data-id="${layer.id}" value="${layer.props.fill}" ${!layer.inStack ? "disabled" : ""}/>
+          </label>
         </div>
         <div class="field">
-          <label>Stroke width</label>
-          <input type="range" min="0" max="4" step="0.5" data-act="stroke" data-id="${layer.id}" value="${layer.props.stroke}" ${!layer.inStack ? "disabled" : ""}/>
+          <label>Stroke width
+            <input type="range" min="0" max="4" step="0.5" data-act="stroke" data-id="${layer.id}" value="${layer.props.stroke}" ${!layer.inStack ? "disabled" : ""}/>
+          </label>
         </div>
         <div class="field">
-          <label>Color by</label>
-          <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
-            <option ${layer.props.colorBy === "(none)" ? "selected" : ""}>(none)</option>
-            <option ${layer.props.colorBy === "cell_type" ? "selected" : ""}>cell_type</option>
-            <option ${layer.props.colorBy === "region" ? "selected" : ""}>region</option>
-          </select>
+          <label>Color by
+            <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
+              <option ${layer.props.colorBy === "(none)" ? "selected" : ""}>(none)</option>
+              <option ${layer.props.colorBy === "cell_type" ? "selected" : ""}>cell_type</option>
+              <option ${layer.props.colorBy === "region" ? "selected" : ""}>region</option>
+            </select>
+          </label>
         </div>
       </div>`;
   }
@@ -786,19 +789,22 @@ function propsHtml(layer) {
     return `
       <div class="props-grid">
         <div class="field">
-          <label>Feature search</label>
-          <input type="text" data-act="feature" data-id="${layer.id}" value="${layer.props.feature}" placeholder="Gene / feature…" ${!layer.inStack ? "disabled" : ""}/>
+          <label>Feature search
+            <input type="text" data-act="feature" data-id="${layer.id}" value="${layer.props.feature}" placeholder="Gene / feature…" ${!layer.inStack ? "disabled" : ""}/>
+          </label>
         </div>
         <div class="field">
-          <label>Point size</label>
-          <input type="range" min="1" max="12" data-act="point-size" data-id="${layer.id}" value="${layer.props.pointSize}" ${!layer.inStack ? "disabled" : ""}/>
+          <label>Point size
+            <input type="range" min="1" max="12" data-act="point-size" data-id="${layer.id}" value="${layer.props.pointSize}" ${!layer.inStack ? "disabled" : ""}/>
+          </label>
         </div>
         <div class="field">
-          <label>Color by</label>
-          <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
-            <option ${layer.props.colorBy === "feature_name" ? "selected" : ""}>feature_name</option>
-            <option ${layer.props.colorBy === "qv" ? "selected" : ""}>qv</option>
-          </select>
+          <label>Color by
+            <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
+              <option ${layer.props.colorBy === "feature_name" ? "selected" : ""}>feature_name</option>
+              <option ${layer.props.colorBy === "qv" ? "selected" : ""}>qv</option>
+            </select>
+          </label>
         </div>
         <p class="hint">Xenium-style: feature search first, generic columns second.</p>
       </div>`;
@@ -811,8 +817,9 @@ function propsHtml(layer) {
           Filled
         </label>
         <div class="field">
-          <label>Outline width</label>
-          <input type="range" min="0" max="4" step="0.5" data-act="outline" data-id="${layer.id}" value="${layer.props.outline}" ${!layer.inStack ? "disabled" : ""}/>
+          <label>Outline width
+            <input type="range" min="0" max="4" step="0.5" data-act="outline" data-id="${layer.id}" value="${layer.props.outline}" ${!layer.inStack ? "disabled" : ""}/>
+          </label>
         </div>
       </div>`;
   }
@@ -820,15 +827,17 @@ function propsHtml(layer) {
   return `
     <div class="props-grid">
       <div class="field">
-        <label>Radius</label>
-        <input type="range" min="1" max="10" data-act="radius" data-id="${layer.id}" value="${layer.props.radius ?? 3}" ${layer.id !== "host-scatter" ? "disabled" : ""}/>
+        <label>Radius
+          <input type="range" min="1" max="10" data-act="radius" data-id="${layer.id}" value="${layer.props.radius ?? 3}" ${layer.id !== "host-scatter" ? "disabled" : ""}/>
+        </label>
       </div>
       <div class="field">
-        <label>Color by</label>
-        <select data-act="host-color" data-id="${layer.id}" ${layer.id !== "host-scatter" ? "disabled" : ""}>
-          <option ${layer.props.colorBy === "leiden" ? "selected" : ""}>leiden</option>
-          <option ${layer.props.colorBy === "sample" ? "selected" : ""}>sample</option>
-        </select>
+        <label>Color by
+          <select data-act="host-color" data-id="${layer.id}" ${layer.id !== "host-scatter" ? "disabled" : ""}>
+            <option ${layer.props.colorBy === "leiden" ? "selected" : ""}>leiden</option>
+            <option ${layer.props.colorBy === "sample" ? "selected" : ""}>sample</option>
+          </select>
+        </label>
       </div>
       <p class="hint">MDV overlays stay above SpatialData layers (fixed section).</p>
     </div>`;

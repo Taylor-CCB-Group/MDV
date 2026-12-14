@@ -799,6 +799,9 @@ function statusBadge(layer) {
   return `<span class="badge ${cls}">${label}</span>`;
 }
 
+/** Bumped on Reset so stale retry/load timeouts cannot rewrite a replacement layer. */
+let layerEpoch = 0;
+
 function enableLayer(layer) {
   if (!layer.inStack) {
     layer.inStack = true;
@@ -807,7 +810,9 @@ function enableLayer(layer) {
     } else {
       layer.status = "loading";
       const id = layer.id;
+      const epoch = layerEpoch;
       setTimeout(() => {
+        if (epoch !== layerEpoch) return;
         const live = findLayer(id);
         if (live && live.status === "loading") live.status = "loaded";
         render();
@@ -822,9 +827,11 @@ function retryLayer(layer) {
   layer.inStack = true;
   layer.visible = true;
   const id = layer.id;
+  const epoch = layerEpoch;
   setTimeout(() => {
+    if (epoch !== layerEpoch) return;
     const live = findLayer(id);
-    if (!live) return;
+    if (!live || live.status !== "loading") return;
     live.status = "loaded";
     render();
   }, 800);
@@ -833,13 +840,19 @@ function retryLayer(layer) {
 function enterSolo(id) {
   const layer = findLayer(id);
   if (!layer) return;
-  if (!layer.inStack) enableLayer(layer);
   if (soloId === id) {
     exitSolo();
     return;
   }
+  // Capture baseline before enable/retry so Exit solo can restore prior visibility.
   if (!soloSnapshot) {
     soloSnapshot = layers.map((l) => ({ id: l.id, visible: l.visible, inStack: l.inStack }));
+  }
+  if (!layer.inStack) {
+    if (layer.status === "error") retryLayer(layer);
+    else enableLayer(layer);
+  } else if (layer.status === "error") {
+    retryLayer(layer);
   }
   soloId = id;
   for (const l of layers) {
@@ -914,7 +927,7 @@ function propsHtml(layer) {
       .join("");
     return `
       <div class="props-grid">
-        <div class="field"><label>Channels</label><div class="channels">${channels}</div></div>
+        <div class="field"><span class="label-text">Channels</span><div class="channels">${channels}</div></div>
         ${layer.status === "loading" ? `<p class="hint">Loading image… histograms appear when ready.</p>` : ""}
         ${!layer.inStack ? `<p class="hint">Enable to load. Expand can also kick off load in a real build.</p>` : ""}
       </div>`;
@@ -922,16 +935,16 @@ function propsHtml(layer) {
   if (layer.kind === "shapes") {
     return `
       <div class="props-grid">
-        <div class="field"><label>Fill</label>
+        <div class="field"><label>Fill
           <input type="color" data-act="fill" data-id="${layer.id}" value="${layer.props.fill}" ${!layer.inStack ? "disabled" : ""}/>
-        </div>
-        <div class="field"><label>Color by</label>
+        </label></div>
+        <div class="field"><label>Color by
           <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
             <option ${layer.props.colorBy === "(none)" ? "selected" : ""}>(none)</option>
             <option ${layer.props.colorBy === "cell_type" ? "selected" : ""}>cell_type</option>
             <option ${layer.props.colorBy === "region" ? "selected" : ""}>region</option>
           </select>
-        </div>
+        </label></div>
       </div>`;
   }
   if (layer.kind === "points") {
@@ -960,26 +973,29 @@ function propsHtml(layer) {
     return `
       <div class="props-grid">
         <div class="field">
-          <label>Feature search</label>
-          <div class="feature-search">
-            <input type="search" data-act="feature-query" data-id="${layer.id}" value="${q}" placeholder="Gene / feature…" autocomplete="off" ${!layer.inStack ? "disabled" : ""}/>
-            ${menu}
-          </div>
+          <label>Feature search
+            <div class="feature-search">
+              <input type="search" data-act="feature-query" data-id="${layer.id}" value="${q}" placeholder="Gene / feature…" autocomplete="off" ${!layer.inStack ? "disabled" : ""}/>
+              ${menu}
+            </div>
+          </label>
         </div>
         <div class="field">
-          <label>Recent</label>
+          <span class="label-text">Recent</span>
           <div class="recent">${recent}</div>
         </div>
         <div class="field">
-          <label>Point size</label>
-          <input type="range" min="1" max="12" data-act="point-size" data-id="${layer.id}" value="${layer.props.pointSize}" ${!layer.inStack ? "disabled" : ""}/>
+          <label>Point size
+            <input type="range" min="1" max="12" data-act="point-size" data-id="${layer.id}" value="${layer.props.pointSize}" ${!layer.inStack ? "disabled" : ""}/>
+          </label>
         </div>
         <div class="field">
-          <label>Color by</label>
-          <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
-            <option ${layer.props.colorBy === "feature_name" ? "selected" : ""}>feature_name</option>
-            <option ${layer.props.colorBy === "qv" ? "selected" : ""}>qv</option>
-          </select>
+          <label>Color by
+            <select data-act="color-by" data-id="${layer.id}" ${!layer.inStack ? "disabled" : ""}>
+              <option ${layer.props.colorBy === "feature_name" ? "selected" : ""}>feature_name</option>
+              <option ${layer.props.colorBy === "qv" ? "selected" : ""}>qv</option>
+            </select>
+          </label>
         </div>
         <p class="hint">Feature search first; generic columns second (Xenium-style).</p>
       </div>`;
@@ -1000,12 +1016,12 @@ function propsHtml(layer) {
   }
   return `
     <div class="props-grid">
-      <div class="field"><label>Color by</label>
+      <div class="field"><label>Color by
         <select data-act="host-color" data-id="${layer.id}" ${layer.id !== "host-scatter" ? "disabled" : ""}>
           <option ${layer.props.colorBy === "leiden" ? "selected" : ""}>leiden</option>
           <option ${layer.props.colorBy === "sample" ? "selected" : ""}>sample</option>
         </select>
-      </div>
+      </label></div>
     </div>`;
 }
 
@@ -1112,12 +1128,14 @@ panelBody.addEventListener("click", (e) => {
   if (act === "expand" && layer) {
     layer.expanded = !layer.expanded;
     if (layer.expanded && !layer.inStack && layer.status === "unloaded") {
-      // lazy expand ⇒ lazy load mock
+      // lazy expand ⇒ lazy load mock (preview only; do not clobber an enabled load)
       layer.status = "loading";
       const lid = layer.id;
+      const epoch = layerEpoch;
       setTimeout(() => {
+        if (epoch !== layerEpoch) return;
         const live = findLayer(lid);
-        if (live && live.status === "loading") live.status = "unloaded";
+        if (live && !live.inStack && live.status === "loading") live.status = "unloaded";
         render();
       }, 600);
     }
@@ -1166,6 +1184,7 @@ panelBody.addEventListener("click", (e) => {
 panelBody.addEventListener("focusin", (e) => {
   const t = e.target;
   if (t instanceof HTMLInputElement && t.getAttribute("data-act") === "feature-query") {
+    if (featureMenuOpen) return;
     featureMenuOpen = true;
     render();
     const input = panelBody.querySelector(`input[data-act="feature-query"][data-id="${t.getAttribute("data-id")}"]`);
@@ -1271,6 +1290,7 @@ btnExitSolo.addEventListener("click", () => {
 });
 
 document.getElementById("btn-reset").addEventListener("click", () => {
+  layerEpoch += 1;
   layers = INITIAL();
   soloId = null;
   soloSnapshot = null;

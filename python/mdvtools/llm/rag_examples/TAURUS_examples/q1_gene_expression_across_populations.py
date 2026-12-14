@@ -37,12 +37,13 @@ This page shows **where a gene is turned on** across cell types in the TAURUS at
 ### How to use it
 
 1. In the **right panel**, type a gene symbol (for example `TNF`) and click it to select.
-2. The **UMAP** colours by that gene — brighter / warmer areas have higher expression.
+2. The **UMAP** colours by the **first matching gene in datasource row order** among those
+   selected — not necessarily the gene you clicked first. Brighter / warmer areas have higher expression.
 3. The **DotPlot** compares expression across major cell types (size ≈ how often it is on; colour ≈ how strong).
 4. The **Heatmap** shows the same genes across finer cell groups.
 5. Optionally use the **cell type filters** on the left to focus on populations of interest.
 
-You can select **up to 10 genes** to compare a small panel or signature at once. The UMAP colours by the first selected gene.
+You can select **up to 10 genes** to compare a small panel or signature at once.
 """
 
 
@@ -88,7 +89,6 @@ def build_view() -> dict[str, Any]:
         position=[0, 540],
     )
     row.set_axis_properties("x", {"label": "", "textSize": 13, "tickfont": 10})
-    row.set_axis_properties("y", {"label": "", "textSize": 13, "tickfont": 10})
 
     # --- UMAP coloured by selected gene ---
     umap = ScatterPlot(

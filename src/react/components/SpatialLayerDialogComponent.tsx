@@ -1064,7 +1064,10 @@ const OverlayGroupRow = observer(function OverlayGroupRow({
     );
 });
 
-function SortableLayerTreeRow(props: {
+function SortableLayerTreeRow({
+    dragDisabled = false,
+    ...props
+}: {
     entryId: string;
     selected: boolean;
     onSelect: (entryId: string) => void;
@@ -1079,14 +1082,16 @@ function SortableLayerTreeRow(props: {
     soloFocus?: boolean;
     soloDimmed?: boolean;
     onUserToggleVisible?: (entryId: string, visible: boolean) => void;
+    dragDisabled?: boolean;
 }) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: props.entryId,
+        disabled: dragDisabled,
     });
     return (
         <LayerTreeRow
             {...props}
-            dragHandle={{ attributes, listeners }}
+            dragHandle={dragDisabled ? undefined : { attributes, listeners }}
             setNodeRef={setNodeRef}
             style={{ transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.5 : 1 }}
         />
@@ -1139,8 +1144,9 @@ const SpatialLayerDialogComponent = observer(() => {
             mutateStackRef.current((s) => {
                 restoreSoloVisibilitySnapshot(s, active.snapshot, layerFailuresRef.current);
             });
+            chart.setSoloCommittedVisibility(null);
         };
-    }, []);
+    }, [chart]);
 
     const filterQuery = catalogFilter.trim().toLowerCase();
     const matchesFilter = useCallback(
@@ -1151,6 +1157,7 @@ const SpatialLayerDialogComponent = observer(() => {
     const exitSolo = useCallback(() => {
         if (!solo) {
             setSolo(null);
+            chart.setSoloCommittedVisibility(null);
             return;
         }
         const snapshot = solo.snapshot;
@@ -1158,22 +1165,25 @@ const SpatialLayerDialogComponent = observer(() => {
             restoreSoloVisibilitySnapshot(s, snapshot, chart.layerFailures);
         });
         setSolo(null);
+        chart.setSoloCommittedVisibility(null);
         // Leave expand/collapse alone — Solo must not change the tree open state.
-    }, [chart.layerFailures, mutateStack, solo]);
+    }, [chart, mutateStack, solo]);
 
     /** Drop Solo highlight without restoring the snapshot (user changed visibility themselves). */
     const dismissSoloHighlight = useCallback(() => {
         setSolo(null);
-    }, []);
+        chart.setSoloCommittedVisibility(null);
+    }, [chart]);
 
     const onUserToggleVisible = useCallback(
         (entryId: string, visible: boolean) => {
             if (solo && (entryId !== solo.focusId || !visible)) {
                 setSolo(null);
+                chart.setSoloCommittedVisibility(null);
             }
             setEntriesVisible([entryId], visible);
         },
-        [setEntriesVisible, solo],
+        [chart, setEntriesVisible, solo],
     );
 
     const onSolo = useCallback(
@@ -1193,10 +1203,11 @@ const SpatialLayerDialogComponent = observer(() => {
                 }
             }
             setSolo({ focusId: entryId, snapshot });
+            chart.setSoloCommittedVisibility(snapshot);
             applySoloVisibility(stack, entryId, snapshot, setEntriesVisible);
             setSelectedEntryId(entryId);
         },
-        [exitSolo, setEntriesVisible, solo, stack],
+        [chart, exitSolo, setEntriesVisible, solo, stack],
     );
 
     const onToggleProps = useCallback(
@@ -1207,11 +1218,14 @@ const SpatialLayerDialogComponent = observer(() => {
                 return;
             }
             // Opening settings: show the layer so histograms / canvas match what the user is editing.
-            if (solo && solo.focusId !== entryId) setSolo(null);
+            if (solo && solo.focusId !== entryId) {
+                setSolo(null);
+                chart.setSoloCommittedVisibility(null);
+            }
             setEntriesVisible([entryId], true);
             setExpandedEntryId(entryId);
         },
-        [expandedEntryId, setEntriesVisible, solo],
+        [chart, expandedEntryId, setEntriesVisible, solo],
     );
 
     const sensors = useSensors(
@@ -1297,6 +1311,8 @@ const SpatialLayerDialogComponent = observer(() => {
 
     const onInsert = useCallback(
         (option: InsertOption, parentId: string | null) => {
+            // Same policy as enabling an available row: a newly added visible layer ends Solo.
+            if (solo) dismissSoloHighlight();
             let id: string | null = null;
             const named = new Set(
                 stack
@@ -1345,7 +1361,7 @@ const SpatialLayerDialogComponent = observer(() => {
                 setExpandedEntryId(id);
             }
         },
-        [chart, chartManager, config, mutateStack, stack],
+        [chart, chartManager, config, dismissSoloHighlight, mutateStack, solo, stack],
     );
     const onAddInto = useCallback((groupId: string, anchor: HTMLElement) => {
         setAddMenu({ anchor, parentId: groupId });
@@ -1408,6 +1424,7 @@ const SpatialLayerDialogComponent = observer(() => {
                     restoreSoloVisibilitySnapshot(s, prior, chart.layerFailures);
                 });
                 setSolo(null);
+                chart.setSoloCommittedVisibility(null);
             }
             let id: string | null = null;
             mutateStack((current) => {
@@ -1425,10 +1442,11 @@ const SpatialLayerDialogComponent = observer(() => {
                 snapshot[entry.id] = entry.visible;
             }
             setSolo({ focusId: id, snapshot });
+            chart.setSoloCommittedVisibility(snapshot);
             applySoloVisibility(stack, id, snapshot, setEntriesVisible);
             setSelectedEntryId(id);
         },
-        [chart.layerFailures, mutateStack, setEntriesVisible, solo, stack],
+        [chart, mutateStack, setEntriesVisible, solo, stack],
     );
 
     if (!stack?.entries.length) {
@@ -1449,12 +1467,18 @@ const SpatialLayerDialogComponent = observer(() => {
             : !isDeckHostLayerId(entry.id),
     );
     // While a group is dragged its children go with it, so they are not rows of their own.
+    // Reordering while a filter is active is disabled — drop projection would see only
+    // filtered rows and can infer the wrong parent from hidden neighbours.
+    const filterActive = Boolean(filterQuery);
     const treeRows = flattenLayerTree(spatialEntries, collapsedGroups, drag?.activeId ?? null);
-    const projected = drag && projectLayerTreeDrop(treeRows, drag.activeId, drag.overId, drag.depthOffset);
+    const projected =
+        drag && !filterActive
+            ? projectLayerTreeDrop(treeRows, drag.activeId, drag.overId, drag.depthOffset)
+            : null;
     const onDragEnd = (event: DragEndEvent) => {
         const state = drag;
         setDrag(null);
-        if (!state || !event.over) return;
+        if (filterActive || !state || !event.over) return;
         // from the release itself: the last move may not have reached `drag` yet
         const depthOffset = Math.round(event.delta.x / TREE_INDENT_PX);
         const drop = projectLayerTreeDrop(treeRows, state.activeId, String(event.over.id), depthOffset);
@@ -1481,17 +1505,52 @@ const SpatialLayerDialogComponent = observer(() => {
     const filteredMissing = missingSpatial.filter(
         (item) => matchesFilter(item.elementKey) || matchesFilter(`${item.elementType}: ${item.elementKey}`),
     );
-    const filteredTreeRows = treeRows.filter((row) => {
-        const entry = findRenderStackEntry(stack, row.id);
-        if (!entry) return false;
-        return matchesFilter(renderStackEntryDisplayName(entry, stack));
-    });
-    const shownSpatialCount = Array.from(walkRenderStackEntries(spatialEntries)).filter(
-        (e) => e.kind === "spatial" && e.visible,
-    ).length;
+
+    // Search walks the full tree (including collapsed groups). Matching rows are shown with
+    // their ancestors; collapsedGroups is not modified.
+    const filteredTreeRows = (() => {
+        if (!filterActive) return treeRows;
+        const fullRows = flattenLayerTree(spatialEntries, new Set(), drag?.activeId ?? null);
+        const nameById = new Map<string, string>();
+        for (const entry of walkRenderStackEntries(spatialEntries)) {
+            nameById.set(entry.id, renderStackEntryDisplayName(entry, stack));
+        }
+        const keep = new Set<string>();
+        const parentById = new Map(fullRows.map((row) => [row.id, row.parentId]));
+        for (const row of fullRows) {
+            const name = nameById.get(row.id) ?? "";
+            if (!matchesFilter(name)) continue;
+            keep.add(row.id);
+            let parentId = parentById.get(row.id) ?? null;
+            while (parentId) {
+                keep.add(parentId);
+                parentId = parentById.get(parentId) ?? null;
+            }
+        }
+        return fullRows
+            .filter((row) => keep.has(row.id))
+            .map((row) => (row.isGroup ? { ...row, expanded: true } : row));
+    })();
+
+    const countEffectivelyShownSpatial = (
+        entries: typeof spatialEntries,
+        ancestorsVisible: boolean,
+    ): number => {
+        let n = 0;
+        for (const entry of entries) {
+            const visible = ancestorsVisible && entry.visible;
+            if (entry.kind === "spatial" && visible) n += 1;
+            if (entry.kind === "group") n += countEffectivelyShownSpatial(entry.children, visible);
+        }
+        return n;
+    };
+    const shownSpatialCount = countEffectivelyShownSpatial(spatialEntries, true);
     const totalSpatialCatalog =
         Array.from(walkRenderStackEntries(spatialEntries)).filter((e) => e.kind === "spatial").length +
         missingSpatial.length;
+    const catalogEmpty = spatialEntries.length === 0 && missingSpatial.length === 0;
+    const filterHidesAll =
+        filterActive && !catalogEmpty && filteredTreeRows.length === 0 && filteredMissing.length === 0;
 
     return (
         <div className="flex flex-col w-full h-full min-h-0">
@@ -1545,17 +1604,22 @@ const SpatialLayerDialogComponent = observer(() => {
                         </IconButton>
                     </div>
                     <Collapse in={!spatialCollapsed}>
-                        {spatialEntries.length === 0 && filteredMissing.length === 0 && (
+                        {catalogEmpty && (
                             <Typography variant="body2" color="text.secondary" className="px-3 py-1">
                                 No SpatialData layers for this region.
+                            </Typography>
+                        )}
+                        {filterHidesAll && (
+                            <Typography variant="body2" color="text.secondary" className="px-3 py-1">
+                                No layers match this filter.
                             </Typography>
                         )}
                         <DndContext
                             sensors={sensors}
                             collisionDetection={closestCenter}
-                            onDragStart={onDragStart}
-                            onDragMove={onDragMove}
-                            onDragOver={onDragOver}
+                            onDragStart={filterActive ? () => undefined : onDragStart}
+                            onDragMove={filterActive ? () => undefined : onDragMove}
+                            onDragOver={filterActive ? () => undefined : onDragOver}
                             onDragEnd={onDragEnd}
                             onDragCancel={onDragCancel}
                         >
@@ -1579,11 +1643,16 @@ const SpatialLayerDialogComponent = observer(() => {
                                         soloFocus={solo?.focusId === row.id}
                                         soloDimmed={solo !== null}
                                         onUserToggleVisible={onUserToggleVisible}
+                                        dragDisabled={filterActive}
                                         expander={
                                             row.isGroup
                                                 ? {
-                                                      expanded: !collapsedGroups.has(row.id),
-                                                      onToggle: () => toggleGroup(row.id),
+                                                      expanded: filterActive
+                                                          ? row.expanded
+                                                          : !collapsedGroups.has(row.id),
+                                                      onToggle: () => {
+                                                          if (!filterActive) toggleGroup(row.id);
+                                                      },
                                                   }
                                                 : undefined
                                         }
@@ -1646,7 +1715,17 @@ const SpatialLayerDialogComponent = observer(() => {
                                         />
                                     );
                                 }
-                                if (filterQuery && !matchesFilter(row.label)) return null;
+                                if (filterQuery) {
+                                    const labelMatch = matchesFilter(row.label);
+                                    const childMatch = row.children.some((deckId) => {
+                                        const entry = findRenderStackEntry(stack, deckHostLayerId(deckId));
+                                        return (
+                                            entry != null &&
+                                            matchesFilter(renderStackEntryDisplayName(entry, stack))
+                                        );
+                                    });
+                                    if (!labelMatch && !childMatch) return null;
+                                }
                                 return (
                                     <OverlayGroupRow
                                         key={row.label}

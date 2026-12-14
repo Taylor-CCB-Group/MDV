@@ -38,6 +38,8 @@ This page compares **how strongly a gene is expressed** across disease groups, b
 ### How to use it
 
 1. In the **right panel**, type a gene symbol (for example `TNF`) and click it to select.
+   Box plots / colouring follow the **first matching gene in datasource row order** among
+   those selected — not necessarily the gene you clicked first.
 2. Compare the **box plots**: Disease (CD / UC / Healthy), Site (biopsy location), and Inflammation.
 3. Use the **DotPlot** or **Heatmap** to compare several genes at once (a small panel or signature).
 4. Optionally filter on the left — for example pick one major cell type first, so disease differences are not mixed across unrelated cells.
@@ -106,7 +108,6 @@ def build_view() -> dict[str, Any]:
         position=[0, 640],
     )
     row_disease.set_axis_properties("x", {"label": "", "textSize": 13, "tickfont": 10})
-    row_disease.set_axis_properties("y", {"label": "", "textSize": 13, "tickfont": 10})
 
     row_site = RowChart(
         title="Cells by biopsy site",
@@ -115,7 +116,6 @@ def build_view() -> dict[str, Any]:
         position=[0, 860],
     )
     row_site.set_axis_properties("x", {"label": "", "textSize": 13, "tickfont": 10})
-    row_site.set_axis_properties("y", {"label": "", "textSize": 13, "tickfont": 10})
 
     box_disease = make_box("Expression by disease", "Disease")
     box_site = make_box("Expression by biopsy site", "Site")

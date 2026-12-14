@@ -39,13 +39,17 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory docs/design/spatial-lay
 7. **Feature search.** Transcripts row: searchable gene list + recent chips (Xenium-style).
 8. **Catalog filter.** Quick filter box above the tree.
 
-## Current pain (production)
+## Previous production pain (pre-inline dialog)
 
-- Only the first image is seeded into `renderStack`; other elements must be discovered
-  via **Add** (`createDefaultRenderStack` in `render_stack_defaults.ts`).
-- Appearance controls live in a separate properties pane gated on `selectedEntryId`.
-- Available-but-not-added elements are invisible in the list, so the catalog of the
-  store is hard to survey.
+These described the dialog **before** the shipped catalog/inline work below. Still useful
+as context for why the prototypes existed:
+
+- Only the first image was seeded into `renderStack`; other elements had to be discovered
+  via **Add** (`createDefaultRenderStack` in `render_stack_defaults.ts`). Default seeding
+  still prefers a small initial set; the dialog now lists the rest as available rows.
+- Appearance controls lived in a separate properties pane gated on `selectedEntryId`.
+- Available-but-not-added elements were invisible in the list, so the catalog of the
+  store was hard to survey.
 
 ## Out of scope for this POC
 
