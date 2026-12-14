@@ -148,6 +148,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     /** Colour the layer by a column, as a channel is added. */
     onColorBy(field: string): void;
 }) {
+    const cm = useChartManager();
     const runtime = computed.runtime;
     const { region: storeRegion, store, error: storeError } = useStoreImages(cells, region);
     const nodes = zonalNodesFor(runtime, patchNode)
@@ -176,6 +177,25 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
         } catch (e) {
             setError(message(e));
         }
+    };
+
+    // the screen whose table edge is this node, if any: it goes with an earlier node, as the node cannot go first
+    const screenOver = (id: string) => {
+        const screen = screenNodeFor(runtime, patchNode);
+        return screen?.inputs.table?.kind === "node" && screen.inputs.table.node === id ? screen : undefined;
+    };
+    const removeEarlier = (id: string) => {
+        const screen = screenOver(id);
+        if (screen) {
+            // only once no view shows the screen, as its own remove button does
+            removeScreenHere(computed, cm, screen, setError, { alsoRemove: [id], unchangedNodes: [id] }).catch((e) =>
+                setError(message(e)),
+            );
+            return;
+        }
+        attempt(() => {
+            if (computed.removeNodes([id]).length === 0) throw new Error(`${id} is still read by another node`);
+        });
     };
 
     const toggle = (ref: ChannelRef, on: boolean) =>
@@ -218,25 +238,13 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                     key={n.id}
                     severity="warning"
                     action={
-                        <Button
-                            size="small"
-                            color="inherit"
-                            onClick={() =>
-                                attempt(() => {
-                                    if (computed.removeNodes([n.id]).length === 0) {
-                                        throw new Error(
-                                            `${n.id} is still read by another node: remove its screen first`,
-                                        );
-                                    }
-                                })
-                            }
-                        >
+                        <Button size="small" color="inherit" onClick={() => removeEarlier(n.id)}>
                             Remove
                         </Button>
                     }
                 >
-                    {n.label ?? n.id} was made by an earlier MDV and cannot run: remove it, then add the statistics
-                    again.
+                    {n.label ?? n.id} was made by an earlier MDV and cannot run: remove it
+                    {screenOver(n.id) ? " and the screen over it" : ""}, then add the statistics again.
                 </Alert>
             ))}
             {nodes.length > 0 && (
