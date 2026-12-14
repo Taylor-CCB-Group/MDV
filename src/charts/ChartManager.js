@@ -1310,10 +1310,9 @@ export class ChartManager {
             }
         }
         const all_views = this.viewManager.all_views ? this.viewManager.all_views : null;
-        // saved to computed_graph.json, beside the datasources list; left out when it may not be written
-        const computed_graph = this.computed.savedGraph();
+        // the computed graph isn't part of the state: it is committed to the project's repository
+        // as analyses before the view is saved (ProjectStateHandler)
         return {
-            ...(computed_graph ? { computed_graph } : {}),
             view: view,
             currentView: this.viewManager.current_view,
             all_views: all_views,

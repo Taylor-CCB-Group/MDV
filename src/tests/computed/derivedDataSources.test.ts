@@ -327,34 +327,6 @@ describe("derived datasources", () => {
         expect(host.stores.get("derived")?.size).toBe(4);
     });
 
-    test("the graph to save: nothing until there is something, then every change, even emptying", () => {
-        const { runtime, project } = setup();
-        expect(project.savedGraph()).toBeUndefined();
-        runtime.addNode(node({ n: 1 }));
-        expect(project.savedGraph()?.nodes.map((n) => n.id)).toEqual(["make_derived"]);
-        runtime.removeNode("make_derived");
-        expect(project.savedGraph()?.nodes).toEqual([]);
-    });
-
-    test("a stored graph this runtime could not read is never saved over", () => {
-        const host = new FakeHost();
-        for (const stored of [{ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1, nodes: [] }, null]) {
-            const runtime = new ComputedGraphRuntime(env(), () => rowsOp);
-            runtime.load(stored);
-            const p = new ProjectComputed(runtime, host, true);
-            expect(runtime.loadError).toBeDefined();
-            runtime.addNode(node({ n: 1 }));
-            expect(p.savedGraph()).toBeUndefined();
-        }
-    });
-
-    test("a stored empty graph is saved as such", () => {
-        const runtime = new ComputedGraphRuntime(env(), () => rowsOp);
-        runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [] });
-        const p = new ProjectComputed(runtime, new FakeHost(), true);
-        expect(p.savedGraph()).toEqual({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [] });
-    });
-
     test("removing a node unregisters the table nothing writes any more, and frees the name", async () => {
         const { runtime, host, project } = setup(node({ n: 2 }));
         const held = project.acquire("derived");

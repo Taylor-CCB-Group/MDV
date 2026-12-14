@@ -480,7 +480,14 @@ export default defineConfig(async (): Promise<UserConfig> => {
             // (An `optimizeDeps.esbuildOptions.sourcemap` lived here for that; under
             // Vite 8 it is deprecated, it warns, and removing it changes no output.)
             // A linked IntraSpatial checkout is excluded for the same reason: its dist changes.
-            exclude: ["@spatialdata/core", "zod", ...linkedSpatialdataNames, ...linkedIntraspatialNames],
+            // Icechunk loads its .wasm itself (repositoryWorker.ts), which pre-bundling would break.
+            exclude: [
+                "@spatialdata/core",
+                "zod",
+                "@earthmover/icechunk",
+                ...linkedSpatialdataNames,
+                ...linkedIntraspatialNames,
+            ],
         },
     } as UserConfig;
 });

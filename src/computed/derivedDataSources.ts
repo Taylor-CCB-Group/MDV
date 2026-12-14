@@ -1,6 +1,7 @@
 import { action, comparer, makeObservable, observable, reaction, runInAction, when } from "mobx";
 import type DataStore from "@/datastore/DataStore";
-import { type ComputedGraph, type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
+import type { AnalysisEntry, AnalysisLoad, AnalysisStore, RevertResult, SaveResult } from "./analysisStore";
+import { type ComputedNodeSpec, type DerivedDataSource, evaluationOrder, outputTable } from "./computedSpec";
 import {
     baseNode,
     concatDerivedTables,
@@ -26,6 +27,15 @@ export type DerivedDataSourceHost = {
 };
 
 export type DerivedStatus = "computing" | "ready" | "error";
+
+/** What the analyses notice shows. */
+export type AnalysisNotices = {
+    analyses: AnalysisEntry[];
+    /** The project has `computed_graph.json` from before analyses, and no analyses. */
+    legacyNotice: boolean;
+    /** Why the analyses couldn't be loaded, if they couldn't. */
+    error?: string;
+};
 
 /**
  * Bumped each time this runtime registers or removes a derived datasource, so a lookup by name can
@@ -463,29 +473,92 @@ export class ProjectComputed {
     /** What the current view holds, released when the next view no longer uses it. */
     private readonly viewHolds = new Map<string, () => void>();
 
+    /** Where the analyses are saved, once attached; undefined in static builds and in tests. */
+    private store: AnalysisStore | undefined;
+    /** Why the analyses couldn't be loaded, if they couldn't: then they aren't saved either. */
+    private storeError: string | undefined;
+    /** How the stored analyses stand, and whether to show the old-file notice: for the notice UI. */
+    analysisNotices: AnalysisNotices = { analyses: [], legacyNotice: false };
+
     constructor(
         readonly runtime: ComputedGraphRuntime,
         private readonly host: DerivedDataSourceHost,
-        /** Whether the project has a stored graph, so an emptied one must be saved to empty it. */
-        private stored = false,
-    ) {}
+    ) {
+        makeObservable<ProjectComputed, "applyNodes">(this, { analysisNotices: observable.ref, applyNodes: action });
+    }
 
     isDerived(name: string) {
         return this.runtime.derived.has(name);
     }
 
     /**
-     * The graph to save with the project, or undefined when nothing should be written:
-     *
-     * - when the stored graph could not be read (made by a newer MDV, or invalid), so saving
-     *   would replace what this runtime does not understand;
-     * - when the project has never had a graph and still has no nodes, so no empty file appears.
+     * Save the analyses to `store` from now on. `load` is how they loaded (its graph is already in
+     * the runtime); `error` says why they couldn't be, in which case nothing is saved.
      */
-    savedGraph(): ComputedGraph | undefined {
-        if (this.runtime.loadError) return undefined;
+    attachAnalyses(store: AnalysisStore | undefined, load: AnalysisLoad, error?: string) {
+        this.store = store;
+        this.storeError = error;
+        runInAction(() => {
+            this.analysisNotices = { analyses: load.analyses, legacyNotice: load.legacyNotice, error };
+        });
+    }
+
+    /** Whether a save would write any analysis. */
+    hasUnsavedAnalyses() {
+        return this.store?.hasChanges(this.runtime.toJSON()) ?? false;
+    }
+
+    /**
+     * Commit the analyses that changed. Undefined when there's nowhere to save them (a static
+     * build) and nothing would be lost; an error when they couldn't be loaded, since a save
+     * could then clash with what's stored.
+     */
+    async saveAnalyses(): Promise<SaveResult | undefined> {
         const graph = this.runtime.toJSON();
-        if (graph.nodes.length > 0) this.stored = true;
-        return this.stored ? graph : undefined;
+        if (this.runtime.loadError || this.storeError) {
+            if (graph.nodes.length === 0) return undefined;
+            return { ok: false, kind: "error", message: this.runtime.loadError ?? this.storeError ?? "" };
+        }
+        if (!this.store) return undefined;
+        const result = await this.store.save(graph);
+        if (result.ok) this.refreshNotices();
+        return result;
+    }
+
+    /** Discard my changes to these analyses and take the stored versions. */
+    async reloadAnalyses(ids: string[]) {
+        if (!this.store) return;
+        const { remove, add } = await this.store.reload(ids);
+        this.applyNodes(remove, add);
+        this.refreshNotices();
+    }
+
+    /** Revert an invalid analysis to its last valid version, and load it. */
+    async revertAnalysis(id: string): Promise<RevertResult | undefined> {
+        if (!this.store) return undefined;
+        const result = await this.store.revert(id);
+        if (result.ok) this.applyNodes([], result.nodes);
+        this.refreshNotices();
+        return result;
+    }
+
+    private refreshNotices() {
+        if (!this.store) return;
+        const analyses = this.store.analyses();
+        runInAction(() => {
+            // the old-file notice stands until the repository has analyses of its own
+            const legacyNotice = this.analysisNotices.legacyNotice && analyses.length === 0;
+            this.analysisNotices = { ...this.analysisNotices, analyses, legacyNotice };
+        });
+    }
+
+    /** Take nodes out of the runtime and put others in, upstream first. */
+    private applyNodes(remove: string[], add: ComputedNodeSpec[]) {
+        for (const id of remove) if (this.runtime.spec(id)) this.runtime.removeNode(id);
+        for (const spec of evaluationOrder(add)) {
+            if (this.runtime.spec(spec.id)) this.runtime.replaceNode(spec);
+            else this.runtime.addNode(spec);
+        }
     }
 
     /**
