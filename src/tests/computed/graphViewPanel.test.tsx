@@ -5,39 +5,40 @@ import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
-import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import type { AnyComputedOp } from "@/computed/ops";
 import { GraphViewPanel } from "@/computed/ui/GraphViewPanel";
 import CardHeader from "@/react/chartCard/CardHeader";
 import type { CardRuntime } from "@/react/chartCard/types";
 import ChartTab from "@/react/inspector/ChartTab";
 import DataTab from "@/react/inspector/DataTab";
 import type { InspectorRuntime } from "@/react/inspector/types";
+import { testOp } from "./testOp";
 
 /**
  * The graph view panel, from the project's `graphView` state: "Show in graph" opens it with an
  * item selected, the inspector shows that item, and its links select the items they name.
  */
 
-const grid = defineOp({
-    id: "grid",
+const grid = testOp({
+    name: "grid",
     version: 2,
     params: z.object({ size: z.number().positive(), minCells: z.number().int().default(1) }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
-const stats = defineOp({
-    id: "stats",
+const stats = testOp({
+    name: "stats",
     version: 1,
     params: z.object({ level: z.number().int().default(0), exact: z.boolean().default(true) }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
-const sampled = defineOp({
-    id: "sampled",
+const sampled = testOp({
+    name: "sampled",
     version: 1,
     perSample: true,
     params: z.object({}),
     run: { main: async (ctx) => ({ size: 1, columns: { id: [ctx.sample ?? ""] } }) },
 });
-const ops = new Map<string, AnyComputedOp>([grid, stats, sampled].map((op) => [op.id, op]));
+const ops = new Map<string, AnyComputedOp>([grid, stats, sampled].map((op) => [op.name, op]));
 
 const sampledNode = (only?: string[]): ComputedNodeSpec => ({
     id: "sampled_1",

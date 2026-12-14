@@ -7,10 +7,11 @@ import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedD
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import { chainView, graphViewModel } from "@/computed/graphView";
 import type { InputEnv } from "@/computed/inputs";
-import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import type { AnyComputedOp } from "@/computed/ops";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore } from "../datastore/dimensionHarness";
+import { testOp } from "./testOp";
 
 /**
  * The graph view's model (`graphViewModel`): the sources, nodes and tables of a project's computed
@@ -18,8 +19,8 @@ import { createStore } from "../datastore/dimensionHarness";
  * state. It reads the runtime; it never pulls a node.
  */
 
-const tiles = defineOp({
-    id: "tiles",
+const tiles = testOp({
+    name: "tiles",
     version: 2,
     params: z.object({
         size: z.number().positive(),
@@ -34,8 +35,8 @@ const gate = {
     fail: false,
     open: () => {},
 };
-const slow = defineOp({
-    id: "slow",
+const slow = testOp({
+    name: "slow",
     version: 1,
     params: z.object({ n: z.number() }),
     run: {
@@ -52,8 +53,8 @@ const slow = defineOp({
 });
 
 /** A two-row table, with no inputs. */
-const made = defineOp({
-    id: "made",
+const made = testOp({
+    name: "made",
     version: 1,
     params: z.object({}),
     run: { main: async () => ({ size: 2, columns: { id: ["a", "b"] } }) },
@@ -87,11 +88,11 @@ class FakeHost implements DerivedDataSourceHost {
 
 /** Ops for a chain's shape only: they're never run. */
 const shapeOnly = (id: string) =>
-    defineOp({ id, version: 1, params: z.object({}), run: { main: async () => ({ size: 0, columns: {} }) } });
+    testOp({ name: id, version: 1, params: z.object({}), run: { main: async () => ({ size: 0, columns: {} }) } });
 
 /** Run per sample: one row named for it, except in sample B, which fails. */
-const sampled = defineOp({
-    id: "sampled",
+const sampled = testOp({
+    name: "sampled",
     version: 1,
     perSample: true,
     params: z.object({}),
@@ -104,7 +105,7 @@ const sampled = defineOp({
 });
 
 const ops = new Map<string, AnyComputedOp>(
-    [tiles, slow, shapeOnly("stats"), shapeOnly("screen"), made, sampled].map((op) => [op.id, op]),
+    [tiles, slow, shapeOnly("stats"), shapeOnly("screen"), made, sampled].map((op) => [op.name, op]),
 );
 
 function env(ds: DataStore): InputEnv {

@@ -35,7 +35,7 @@ import {
 function patchNodeFor(computed: ProjectComputed, name: string) {
     const ds = computed.runtime.derived.get(name);
     const spec = ds?.nodes.length === 1 ? computed.runtime.spec(ds.nodes[0]) : undefined;
-    return spec?.op === patchGridOp.id ? spec : undefined;
+    return spec?.op === patchGridOp.name ? spec : undefined;
 }
 
 /** Options to rebuild the patch-grid node behind a derived datasource. */

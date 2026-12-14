@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import {
     type ColumnSpec,
     type ComputedNodeSpec,
@@ -200,7 +201,7 @@ function nodeState(
     return run ? runState(run, observed) : { kind: "notPulled", kept: false };
 }
 
-function runState(run: ComputedNodeRun<unknown, unknown>, observed: boolean): SampleState {
+function runState(run: ComputedNodeRun<z.ZodObject, unknown>, observed: boolean): SampleState {
     if (!observed) return { kind: "notPulled", kept: run.result !== undefined };
     switch (run.status) {
         case "idle":

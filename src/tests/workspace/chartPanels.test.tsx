@@ -8,10 +8,10 @@ import { COMPUTED_GRAPH_SCHEMA_VERSION } from "@/computed/computedSpec";
 import { ProjectComputed } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
-import { defineOp } from "@/computed/ops";
 import ChartTab from "@/react/inspector/ChartTab";
 import type { ChartPanelView, InspectorRuntime } from "@/react/inspector/types";
 import type { RuntimeEvent } from "@/react/workspace/types";
+import { testOp } from "../computed/testOp";
 
 vi.mock("@/charts/dialogs/AddChartDialogReact", () => ({ default: vi.fn() }));
 vi.mock("@/charts/dialogs/ViewDialogWrapper", () => ({ default: vi.fn() }));
@@ -67,8 +67,8 @@ describe("LegacyChartAdapter chart panels", () => {
 });
 
 describe("LegacyChartAdapter data sources", () => {
-    const grid = defineOp({
-        id: "grid",
+    const grid = testOp({
+        name: "grid",
         version: 1,
         params: z.object({}),
         run: { main: async () => ({ size: 0, columns: {} }) },

@@ -365,15 +365,43 @@ export async function zonalStatsRun(
  * image (an `image` input on the port `images` names), optionally a mask (another `image` input,
  * labels or image, placed by its transformation) and `frame`, the regions' analysis frame, whose unit must match the image's.
  */
-export const zonalStatsOp = defineOp<ZonalStatsParams, DerivedTable>({
-    id: "zonalStats",
-    version: 2,
-    params: ZonalStatsParamsSchema,
-    // a sample's patches over that sample's images
-    perSample: true,
-    sizeOf: (r) => typedArrayBytes(r.columns) + r.size * 32,
-    run: { gpu: (ctx, inputs, params) => zonalStatsRun(ctx, inputs, params) },
-});
+export const zonalStatsOp = defineOp<typeof ZonalStatsParamsSchema, DerivedTable>(
+    {
+        name: "zonalStats",
+        version: 2,
+        label: "Zonal statistics",
+        describe: "Statistics of an image's channels over each region of another node, such as each patch of a grid.",
+        category: "Statistics",
+        help: {
+            detail: "For each region (a patch, say) and each chosen channel of the image, summarises the pixels inside it: median, IQR, mean, min, max, counts, and how much of the region was supported. A pixel counts only where the image was acquired (on by default), inside the mask when there is one, and where the channel's support channels are non-zero, as SIMBA counts metals only on tissue. A region less supported than `minSupportFraction` gets empty statistics, but keeps its counts. Reading above pyramid level 0 is a quick coarse preview: its columns say so. The image and mask inputs are named by the `images` param until port groups replace it. Adds one column per channel and statistic to the regions' table, joined on its key.",
+        },
+        inputs: [
+            {
+                name: "regions",
+                kind: "shapes",
+                label: "Regions",
+                describe: "The node whose regions are summarised (a patch grid), and whose table the columns join.",
+            },
+            {
+                name: "frame",
+                kind: "frame",
+                label: "Analysis frame",
+                describe: "The regions' frame, to check it is in the image's unit.",
+                optional: true,
+            },
+        ],
+        outputs: [
+            { name: "stats", kind: "table", label: "Statistics", describe: "One column per channel and statistic." },
+        ],
+        params: ZonalStatsParamsSchema,
+    },
+    {
+        // a sample's patches over that sample's images
+        perSample: true,
+        sizeOf: (r) => typedArrayBytes(r.columns) + r.size * 32,
+        run: { gpu: (ctx, inputs, params) => zonalStatsRun(ctx, inputs, params) },
+    },
+);
 
 type ImageRef = Extract<InputRef, { kind: "image" }>;
 
@@ -453,7 +481,7 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
     return {
         id: o.id,
         label: `Zonal statistics of ${o.image.element}: ${o.channels.join(", ")}${level ? " (coarse preview)" : ""}`,
-        op: zonalStatsOp.id,
+        op: zonalStatsOp.name,
         opVersion: zonalStatsOp.version,
         inputs: {
             regions: { kind: "node", node: o.regionsNode },

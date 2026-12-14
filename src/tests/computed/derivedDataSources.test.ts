@@ -11,11 +11,12 @@ import {
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
-import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import type { AnyComputedOp } from "@/computed/ops";
 import { pruneComputedNodes, usedByOtherViews } from "@/computed/pruneNodes";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore, stubWorker } from "../datastore/dimensionHarness";
+import { testOp } from "./testOp";
 
 /**
  * Derived datasources: a node's table becomes a registered DataStore; a recompute of the same
@@ -23,8 +24,8 @@ import { createStore, stubWorker } from "../datastore/dimensionHarness";
  */
 
 /** `n` rows: `id` = "r0", "r1", …, `v` = index × scale. Fails when `fail` is set. */
-const rowsOp = defineOp({
-    id: "rows",
+const rowsOp = testOp({
+    name: "rows",
     version: 1,
     params: z.object({ n: z.number().int(), scale: z.number().default(1), fail: z.boolean().optional() }),
     run: {
@@ -62,8 +63,8 @@ const node = (params: { n: number; scale?: number; fail?: boolean }, name = "der
  * Adds `w` = v × factor to the rows of the node it reads, joined on `id`, in reverse order and
  * without the first row unless `all` is set. Fails when `fail` is set.
  */
-const extraOp = defineOp({
-    id: "extra",
+const extraOp = testOp({
+    name: "extra",
     version: 1,
     params: z.object({ factor: z.number().default(1), all: z.boolean().default(false), fail: z.boolean().optional() }),
     run: {
@@ -146,8 +147,8 @@ const until = (fn: () => boolean) =>
 
 function setup(...nodes: ComputedNodeSpec[]) {
     const ops = new Map<string, AnyComputedOp>([
-        [rowsOp.id, rowsOp],
-        [extraOp.id, extraOp],
+        [rowsOp.name, rowsOp],
+        [extraOp.name, extraOp],
     ]);
     // results are cached per op across tests; a fresh cache keeps each test's runs its own
     rowsOp.cache.clear();
