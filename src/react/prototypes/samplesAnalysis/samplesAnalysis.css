@@ -1,0 +1,243 @@
+/* PROTOTYPE (analyses across regions) — throwaway */
+.sa-root {
+    pointer-events: none;
+    font:
+        12px system-ui,
+        sans-serif;
+    color: #222;
+}
+.sa-panel {
+    pointer-events: auto;
+    background: #fbfbfd;
+    border-top: 2px solid #7a5cff;
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.15);
+    max-height: 52vh;
+    display: flex;
+    flex-direction: column;
+}
+.sa-open .sa-panel {
+    height: 52vh;
+}
+.sa-title {
+    padding: 4px 8px;
+    background: #efeaff;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+}
+.sa-title small {
+    color: #555;
+    flex: 1;
+}
+.sa-close {
+    margin-left: auto;
+}
+.sa-variant {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 8px;
+    padding: 6px 8px;
+    overflow: hidden;
+}
+.sa-b {
+    flex-direction: column;
+}
+.sa-samples {
+    width: 40%;
+    overflow: auto;
+}
+.sa-matrix,
+.sa-col {
+    flex: 1;
+    overflow: auto;
+}
+.sa-scroll {
+    flex: 1;
+    overflow: auto;
+}
+.sa-h {
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+.sa-h small {
+    font-weight: normal;
+    color: #666;
+}
+.sa-actions {
+    margin-bottom: 4px;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.sa-chips button {
+    font-size: 11px;
+}
+.sa-chip-on {
+    outline: 2px solid #7a5cff;
+}
+table {
+    border-collapse: collapse;
+}
+td,
+th {
+    border: 1px solid #ddd;
+    padding: 1px 6px;
+    text-align: left;
+    white-space: nowrap;
+}
+th {
+    background: #f0f0f4;
+    position: sticky;
+    top: 0;
+}
+.sa-samples tr {
+    cursor: pointer;
+}
+.sa-picked {
+    background: #f1edff;
+}
+.sa-heat td {
+    text-align: right;
+    min-width: 64px;
+}
+.sa-missing {
+    color: #999;
+    font-style: italic;
+}
+.sa-partial td {
+    color: #555;
+}
+.sa-empty {
+    padding: 12px;
+    color: #666;
+}
+.sa-badge {
+    font-size: 10px;
+    padding: 0 4px;
+    border-radius: 6px;
+    background: #eee;
+    color: #555;
+}
+.sa-done {
+    background: #d8f2dc;
+    color: #185c25;
+}
+.sa-computing {
+    background: #ffe7b3;
+    color: #7a4b00;
+}
+.sa-queued {
+    background: #e3e8ff;
+    color: #2b3f99;
+}
+.sa-waiting-to-ask {
+    background: #ffd6d6;
+    color: #8a1a1a;
+}
+.sa-failed {
+    background: #c00;
+    color: #fff;
+}
+.sa-ask {
+    pointer-events: auto;
+    margin: 4px 8px;
+    padding: 4px 8px;
+    background: #fff4d6;
+    border: 1px solid #e0b84a;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.sa-footer {
+    border-top: 1px solid #ddd;
+    display: flex;
+    gap: 12px;
+    padding: 4px 8px;
+    background: #f6f6fa;
+    max-height: 90px;
+    overflow: auto;
+}
+.sa-state {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 0 10px;
+    flex: 2;
+}
+.sa-state-label {
+    display: inline-block;
+    min-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+}
+.sa-params {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.sa-params label {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+.sa-log {
+    flex: 1;
+    color: #666;
+    font-size: 11px;
+}
+.sa-card {
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 4px 6px;
+    margin-bottom: 6px;
+    background: #fff;
+}
+.sa-bar {
+    display: grid;
+    grid-template-columns: 110px 1fr 60px;
+    gap: 6px;
+    align-items: center;
+}
+.sa-bar-track {
+    height: 8px;
+    background: #f0f0f0;
+    position: relative;
+    display: block;
+}
+.sa-bar-fill {
+    display: block;
+    height: 8px;
+}
+.sa-switcher {
+    pointer-events: auto;
+    position: fixed;
+    bottom: calc(52vh + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: #222;
+    color: #fff;
+    border-radius: 16px;
+    padding: 3px 10px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    z-index: 21;
+}
+.sa-root:not(.sa-open) .sa-switcher {
+    bottom: 40px;
+}
+.sa-switcher button {
+    background: none;
+    color: #fff;
+    border: none;
+    font-size: 16px;
+    cursor: pointer;
+}
+.sa-stale {
+    background: #eee;
+    color: #888;
+    text-decoration: line-through;
+}

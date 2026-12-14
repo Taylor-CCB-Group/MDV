@@ -315,6 +315,13 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                         startLayoutLab(chartManager, labMode),
                     );
                 }
+                // PROTOTYPE (analyses across regions): dev builds only, remove with src/react/prototypes/samplesAnalysis
+                const samplesVariant = new URLSearchParams(window.location.search).get("samples");
+                if (!import.meta.env.PROD && samplesVariant) {
+                    void import("@/react/prototypes/samplesAnalysis").then(({ startSamplesAnalysis, isSamplesVariant }) => {
+                        if (isSamplesVariant(samplesVariant)) startSamplesAnalysis(chartManager, samplesVariant);
+                    });
+                }
                 setInitialised(true);
             })
             .catch((error) => {
