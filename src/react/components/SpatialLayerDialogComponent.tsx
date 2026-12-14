@@ -1126,11 +1126,18 @@ const SpatialLayerDialogComponent = observer(() => {
                 exitSolo();
                 return;
             }
-            const snapshot: Record<string, boolean> = {};
-            for (const entry of walkRenderStackEntries(stack.entries)) {
-                snapshot[entry.id] = entry.visible;
+            // Reuse the pre-Solo baseline when switching focus; a fresh capture would
+            // only see the current Solo visibility (same idea as onSoloAvailable).
+            let snapshot = solo?.snapshot;
+            if (!snapshot) {
+                snapshot = {};
+                for (const entry of walkRenderStackEntries(stack.entries)) {
+                    snapshot[entry.id] = entry.visible;
+                }
             }
-            const hideIds = Object.keys(snapshot).filter((id) => id !== entryId);
+            const hideIds = Array.from(walkRenderStackEntries(stack.entries), (entry) => entry.id).filter(
+                (id) => id !== entryId,
+            );
             setSolo({ focusId: entryId, snapshot });
             if (hideIds.length) setEntriesVisible(hideIds, false);
             setEntriesVisible([entryId], true);
