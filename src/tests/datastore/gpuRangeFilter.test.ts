@@ -132,6 +132,20 @@ describe("gpuFiltering without WebGPU", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
         expect(workers.rangeFilterWorkers).toHaveLength(0);
     });
+
+    test("destroy while the GPU device is being acquired runs neither the GPU nor the worker", async () => {
+        const ds = createStore(6, [{ field: "x", datatype: "double", data: [0, 1, 2, 3, 4, 5] }]);
+        const dim = ds.getDimension("range_dimension");
+        const stalled = stalledGpuClient();
+        let acquired: (client: typeof stalled.client) => void = () => {};
+        Object.assign(dim, { _gpuClient: new Promise((resolve) => (acquired = resolve)) });
+        void dim.filter("filterRange", ["x"], { min: 1.5, max: 4 });
+        dim.destroy();
+        acquired(stalled.client);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(stalled.calls()).toBe(0);
+        expect(workers.rangeFilterWorkers).toHaveLength(0);
+    });
 });
 
 describe("gpuFilteringEnabled", () => {

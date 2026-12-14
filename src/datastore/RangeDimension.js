@@ -14,6 +14,7 @@ class RangeDimension extends Dimension {
         this._requestSeq = 0;
         /** Arrays passed in place of column names while building the current spec. */
         this._transient = new Set();
+        this._destroyed = false;
     }
 
     filterSquare(args, columns) {
@@ -133,6 +134,8 @@ class RangeDimension extends Dimension {
     async _evaluateOnGpu(spec, size, transient, seq) {
         this._gpuClient ??= GpuRangeFilterClient.create().catch(() => null);
         const gpu = await this._gpuClient;
+        // destroyed while the device was being acquired: its client is being destroyed too
+        if (this._destroyed) return null;
         const fallBack = () => (seq === this._requestSeq ? this._evaluateOnWorker(spec, size) : null);
         if (!gpu) return fallBack();
         try {
@@ -174,6 +177,7 @@ class RangeDimension extends Dimension {
     }
 
     destroy() {
+        this._destroyed = true;
         this._requestSeq++;
         super.destroy();
         this.worker.terminate();
