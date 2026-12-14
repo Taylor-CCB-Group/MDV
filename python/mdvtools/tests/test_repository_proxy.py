@@ -12,6 +12,7 @@ from mdvtools.project_router import ProjectBlueprint
 from mdvtools.repository_proxy import RepositoryPaths
 from mdvtools.server import create_app
 from mdvtools.server_extension import MDVServerOptions
+from mdvtools.serverlite import create_app as create_lite_app
 from mdvtools.websocket import mdv_socketio
 
 SNAPSHOT = "snapshots/1CECHNKREP0F1RSTCMT0"
@@ -22,10 +23,15 @@ def sha_etag(data: bytes) -> str:
     return f'"sha256-{hashlib.sha256(data).hexdigest()}"'
 
 
-@pytest.fixture
-def proxy(tmp_path):
+@pytest.fixture(params=["server", "serverlite"])
+def proxy(request, tmp_path):
+    """The proxy as the full server mounts it (under /project/<id>/) and as serverlite does."""
     project = MDVProject(str(tmp_path / "project"))
     project.set_editable(True)
+    if request.param == "serverlite":
+        app = create_lite_app(project)
+        yield app.test_client(), "/repository", project
+        return
     app = Flask(__name__)
     mdv_socketio(app)
     ProjectBlueprint.register_app(app)
@@ -244,7 +250,9 @@ def test_writes_need_an_editable_project(proxy):
 
 
 def test_writes_declare_editable_access_for_the_auth_hook(proxy):
-    _, _, project = proxy
+    _, base, project = proxy
+    if not base.startswith("/project/"):
+        pytest.skip("serverlite has no auth hook")
     bp = ProjectBlueprint.blueprints[project.id]
     by_rule = {}
     for entry in bp.entries:
