@@ -1,5 +1,6 @@
 import {
     Alert,
+    Button,
     FormControl,
     InputLabel,
     MenuItem,
@@ -14,10 +15,11 @@ import { type ReactNode, useState } from "react";
 import { type PatchGridNodeOptions, patchGridNodeSpec } from "@/computed/ops/patchGrid";
 import { PatchStatsPanel } from "@/computed/ui/PatchStatsPanel";
 import {
-    matchingRegion,
+    cellsPartition,
     PatchGridParamFields,
     patchGridOptions,
     patchGridSources,
+    sameSampleRegion,
     useFrameUnit,
 } from "@/computed/ui/patchGridControls";
 import { zonalNodesFor } from "@/computed/ui/patchStats";
@@ -58,7 +60,11 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
     const computed = cm.computed;
     const { entry, patchProps } = useRenderStackEntry(entryId);
     const options = computed ? patchGridOptions(computed, nodeId) : undefined;
-    const unit = useFrameUnit(options?.cells, options?.region);
+    const cellsStore = options ? cm.dsIndex[options.cells]?.dataStore : undefined;
+    // the sample this chart shows, as the grid's cells name it: what it draws, and what new
+    // statistics read the images of
+    const sample = cellsStore && sameSampleRegion(cellsStore, chart.dataStore, chart.config.region);
+    const unit = useFrameUnit(options?.cells, sample ?? undefined);
     const [error, setError] = useState<string>();
 
     if (!computed || !options) {
@@ -91,14 +97,9 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
     const setSource = (e: SelectChangeEvent) => {
         const next = sources.find((s) => s.name === e.target.value);
         if (!next) return;
-        update({
-            cells: next.name,
-            x: next.x,
-            y: next.y,
-            regionField: next.regionField,
-            region: matchingRegion(cm.getDataSource(next.name), chart.dataStore, chart.config.region),
-        });
+        update({ cells: next.name, x: next.x, y: next.y, partition: cellsPartition(next) });
     };
+    const only = options.partition?.only;
 
     return (
         <div className="grid gap-3">
@@ -125,26 +126,28 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                     ))}
                 </Select>
             </Labeled>
-            {source && source.regions.length > 0 && (
-                <Labeled id={`${entryId}-region`} label="Region">
-                    <Select
-                        labelId={`${entryId}-region`}
-                        label="Region"
-                        value={options.region ?? ""}
-                        onChange={(e) => update({ region: e.target.value, regionField: source.regionField })}
-                        disabled={hasStats}
-                    >
-                        {source.regions.map((r) => (
-                            <MenuItem key={r} value={r}>
-                                {r}
-                            </MenuItem>
-                        ))}
-                    </Select>
-                </Labeled>
+            {options.partition && (
+                <Typography variant="caption" color="text.secondary">
+                    {only
+                        ? `Only for ${only.join(", ")}.`
+                        : `Per sample of ${options.cells} (${source?.regions.length ?? "?"}): each sample is computed when a chart shows it.`}
+                    {only && !hasStats && (
+                        <>
+                            {" "}
+                            <Button
+                                size="small"
+                                onClick={() => update({ partition: { kind: "samples", datasource: options.cells } })}
+                            >
+                                Every sample
+                            </Button>
+                        </>
+                    )}
+                </Typography>
             )}
             {hasStats && (
                 <Typography variant="caption" color="text.secondary">
-                    Remove the patch statistics to change the cells or region: they read this region's images.
+                    Remove the patch statistics to change the cells: they read
+                    {only ? ` ${only.join(", ")}'s` : " this sample's"} images.
                 </Typography>
             )}
             <div>
@@ -160,7 +163,7 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                 computed={computed}
                 patchNode={nodeId}
                 cells={options.cells}
-                region={options.region}
+                region={sample}
                 onColorBy={(field) => patchProps({ colorBy: field })}
             />
             <Labeled id={`${entryId}-color-by`} label="Colour by">

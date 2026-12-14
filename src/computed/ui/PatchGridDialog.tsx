@@ -24,6 +24,7 @@ import { type PatchGridNodeOptions, patchGridNodeSpec, patchGridOp } from "../op
 import {
     type Cells,
     cellsOf,
+    cellsPartition,
     PatchGridParamFields,
     patchGridOptions,
     uniqueName,
@@ -87,7 +88,8 @@ type Props = {
 export const PatchGridDialogComponent = observer(({ computed, cells, dataSource, onClose }: Props) => {
     const [editing, setEditing] = useState(dataSource);
     const existing = editing ? optionsOf(computed, editing) : undefined;
-    const [region, setRegion] = useState(existing?.region ?? cells?.regions[0] ?? "");
+    // the sample a partitioned grid computes while the dialog is open: one, of however many
+    const [region, setRegion] = useState(existing?.partition?.only?.[0] ?? cells?.regions[0] ?? "");
     const [size, setSize] = useState(existing?.size ?? 300);
     const [minCells, setMinCells] = useState(existing?.minCells ?? 10);
     const [creating, setCreating] = useState(false);
@@ -97,7 +99,8 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
     // editing a patch table: its source's regions, so another can be chosen
     const sourceStore = existing ? cm.dsIndex[existing.cells]?.dataStore : undefined;
     const source = cells ?? (sourceStore ? cellsOf(sourceStore) : undefined);
-    const regions = source?.regions ?? (existing?.region ? [existing.region] : []);
+    const regions = existing?.partition?.only ?? source?.regions ?? [];
+    const partitioned = existing ? existing.partition !== undefined : !!cells && cellsPartition(cells) !== undefined;
     // a create still computing when the dialog closes is abandoned, not added to the view;
     // set on mount too, as StrictMode runs the cleanup once before mounting again
     const closed = useRef(false);
@@ -109,6 +112,11 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
     }, []);
 
     const unit = useFrameUnit(existing?.cells ?? cells?.name, region || undefined);
+    // the open dialog keeps its sample computed: edits recompute it, and only it
+    useEffect(
+        () => (editing && existing?.partition && region ? computed.pull(editing, region) : undefined),
+        [computed, editing, existing?.partition, region],
+    );
 
     const apply = (patch: { region?: string; size?: number; minCells?: number }) => {
         if (patch.region !== undefined) setRegion(patch.region);
@@ -116,10 +124,10 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
         if (patch.minCells !== undefined) setMinCells(patch.minCells);
         if (!existing) return;
         try {
+            if (patch.size === undefined && patch.minCells === undefined) return;
             computed.runtime.replaceNode(
                 patchGridNodeSpec({
                     ...existing,
-                    region: patch.region ?? existing.region,
                     size: patch.size ?? existing.size,
                     minCells: patch.minCells ?? existing.minCells,
                 }),
@@ -136,18 +144,10 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
         const name = uniqueName(`${cells.name}_patches`, (n) => !!cm.dsIndex[n] || computed.isDerived(n));
         const id = uniqueName(`${name}_grid`, (n) => computed.runtime.spec(n) !== undefined);
         try {
+            const partition = cellsPartition(cells);
             const held = await computed.create(
-                patchGridNodeSpec({
-                    id,
-                    name,
-                    cells: cells.name,
-                    x: cells.x,
-                    y: cells.y,
-                    regionField: cells.regionField,
-                    region: region || undefined,
-                    size,
-                    minCells,
-                }),
+                patchGridNodeSpec({ id, name, cells: cells.name, x: cells.x, y: cells.y, partition, size, minCells }),
+                partition && region ? region : undefined,
             );
             if (closed.current) {
                 held.release();
@@ -164,7 +164,7 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
         }
     };
 
-    const run = existing ? computed.runtime.run(existing.id) : undefined;
+    const run = existing ? computed.runtime.run(existing.id, existing.partition ? region : undefined) : undefined;
     const binding = editing ? computed.binding(editing) : undefined;
     const rows = editing ? cm.dsIndex[editing]?.dataStore.size : undefined;
     const status = run?.error
@@ -172,7 +172,11 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
         : run?.status === "running"
           ? "Computing…"
           : rows !== undefined
-            ? `${rows.toLocaleString()} patches`
+            ? `${rows.toLocaleString()} patches${
+                  existing?.partition && binding
+                      ? ` over ${binding.samplesApplied} of ${regions.length} sample${regions.length === 1 ? "" : "s"} computed so far`
+                      : ""
+              }`
             : "";
 
     return (
@@ -201,12 +205,12 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
                         not its rows: it is computed again when the project opens.
                     </Typography>
                 )}
-                {regions.length > 0 && (
+                {partitioned && regions.length > 0 && (
                     <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-                        <InputLabel id="patch-grid-region">Region</InputLabel>
+                        <InputLabel id="patch-grid-region">Sample</InputLabel>
                         <Select
                             labelId="patch-grid-region"
-                            label="Region"
+                            label="Sample"
                             value={region}
                             onChange={(e) => apply({ region: e.target.value })}
                         >

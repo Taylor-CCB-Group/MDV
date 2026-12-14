@@ -158,17 +158,20 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     computed: ProjectComputed;
     patchNode: string;
     cells: string;
+    /** The sample (a region of `cells`) whose images the statistics read, if the chart shows one. */
     region?: string;
     /** Colour the layer by a column, as a channel is added. */
     onColorBy(field: string): void;
 }) {
     const cm = useChartManager();
     const runtime = computed.runtime;
-    const { region: rasterRegion, rasters, error: rasterError } = useRasters(cells, region);
     const zonal = zonalNodesFor(runtime, patchNode)
         .map(zonalEdit)
         .find((e) => e !== undefined);
-    const run = zonal ? runtime.run(zonal.id) : undefined;
+    // statistics already made read their sample's images; new ones, the chart's sample
+    const sample = zonal?.partition?.only?.[0] ?? region;
+    const { region: rasterRegion, rasters, error: rasterError } = useRasters(cells, sample);
+    const run = zonal ? runtime.run(zonal.id, zonal.partition ? sample : undefined) : undefined;
     const [element, setElement] = useState("");
     const [channel, setChannel] = useState("");
     const [support, setSupport] = useState<SupportChoice>({ kind: "none" });
@@ -412,7 +415,13 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
             )}
             {run?.status === "error" && <Alert severity="error">{run.error}</Alert>}
             {error && <Alert severity="error">{error}</Alert>}
-            {zonal && <ScreenControls computed={computed} zonalNode={zonal.id} />}
+            {zonal && (
+                <ScreenControls
+                    computed={computed}
+                    zonalNode={zonal.id}
+                    sample={zonal.partition ? sample : undefined}
+                />
+            )}
         </div>
     );
 });
@@ -429,9 +438,12 @@ function statColumns(computed: ProjectComputed, zonalNode: string): string[] {
 const ScreenControls = observer(function ScreenControls({
     computed,
     zonalNode,
+    sample,
 }: {
     computed: ProjectComputed;
     zonalNode: string;
+    /** For statistics partitioned by sample: the one they cover, which this panel keeps computed. */
+    sample?: string;
 }) {
     const cm = useChartManager();
     const runtime = computed.runtime;
@@ -451,7 +463,12 @@ const ScreenControls = observer(function ScreenControls({
     const picked = features.filter((f) => f !== anchorNow && columns.includes(f));
     const chosen = picked.length ? picked : medians.filter((m) => m !== anchorNow);
     const table = existing && outputTable(existing)?.name;
-    const run = existing ? runtime.run(existing.id) : undefined;
+    const run = existing ? runtime.run(existing.id, sample) : undefined;
+    // the screen of a partitioned table is computed for its sample while this panel is open
+    useEffect(
+        () => (table && sample !== undefined ? computed.pull(table, sample) : undefined),
+        [computed, table, sample],
+    );
 
     const show = async () => {
         setBusy(true);
@@ -471,7 +488,7 @@ const ScreenControls = observer(function ScreenControls({
                 if (!cm.viewData.dataSources[name]) await cm.viewManager.addDataSourceToView(name, screenCharts(name));
                 return;
             }
-            const held = await computed.create(spec);
+            const held = await computed.create(spec, sample);
             // opened in the view it was asked for in; after a switch the node stays, unshown
             if (cm.viewManager.current_view !== view) {
                 held.release();

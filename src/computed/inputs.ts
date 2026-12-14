@@ -59,6 +59,11 @@ export type InputEnv = {
      * chart evaluates on its own has no edges.
      */
     node?(id: string): UpstreamNode | undefined;
+    /**
+     * The sample a partitioned node's run is for (a region key of its partition's datasource).
+     * Set by the graph runtime on each sample's run; absent for a node that runs once.
+     */
+    sample?: string;
 };
 
 export type RasterRef = Extract<InputRef, { kind: "raster" }>;
@@ -153,6 +158,51 @@ function bindRows(ref: Extract<InputRef, { kind: "rows" }>, env: InputEnv, spec?
     return { load: async () => ({ kind: "rows", key, all: false, indices: Uint32Array.from(pass) }) };
 }
 
+/** One sample's rows of a datasource, by the value of its region field: cached per loaded column. */
+const sampleRowsCache = new WeakMap<object, Map<string, Uint32Array>>();
+
+async function sampleRows(env: InputEnv, ds: DataStore, sample: string): Promise<Uint32Array> {
+    const field = ds.regions?.region_field;
+    if (!field) throw new Error(`Datasource "${ds.name}" has no region field to run per sample over`);
+    const column = await env.loadColumn(ds, field);
+    let bySample = sampleRowsCache.get(column.data);
+    if (!bySample) {
+        // every sample's rows in one pass over the codes: the next sample's pull is free
+        const values = column.values ?? [];
+        const counts = new Uint32Array(values.length);
+        for (let i = 0; i < column.data.length; i++) counts[column.data[i]]++;
+        const lists = Array.from(counts, (n) => new Uint32Array(n));
+        const fill = new Uint32Array(values.length);
+        for (let i = 0; i < column.data.length; i++) {
+            const code = column.data[i];
+            lists[code][fill[code]++] = i;
+        }
+        bySample = new Map(values.map((v, code) => [String(v), lists[code]]));
+        sampleRowsCache.set(column.data, bySample);
+    }
+    const rows = bySample.get(sample);
+    if (!rows) throw new Error(`Datasource "${ds.name}" has no sample "${sample}"`);
+    return rows;
+}
+
+/** A column with only `rows`, in their order. */
+export function takeRows(c: LoadedDataColumn<DataType>, rows: Uint32Array): LoadedDataColumn<DataType> {
+    if (c.datatype === "multitext") throw new Error(`Column "${c.field}": multitext is not read per sample yet`);
+    const width = c.datatype === "unique" ? Number(c.stringLength) : 1;
+    // the same kind of array, then overwritten
+    const data = c.data.slice(0, rows.length * width);
+    if (width === 1) for (let i = 0; i < rows.length; i++) data[i] = c.data[rows[i]];
+    else
+        for (let i = 0; i < rows.length; i++)
+            data.set(c.data.subarray(rows[i] * width, (rows[i] + 1) * width), i * width);
+    return { ...c, data };
+}
+
+/** The sample this input resolves for: a partitioned run's, on the partition's datasource only. */
+function sampleOf(datasource: string, env: InputEnv, spec?: ComputedNodeSpec): string | undefined {
+    return spec?.partition?.datasource === datasource ? env.sample : undefined;
+}
+
 export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec): BoundInput {
     switch (ref.kind) {
         case "column":
@@ -169,25 +219,38 @@ export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec)
             }
             const ds = env.dataStore(ref.datasource);
             const versions = names.map((f) => ds.columnVersion(f));
-            const keyOf = (i: number) => `column:${stableJSON([ds.name, names[i], versions[i]])}`;
+            // a sample's rows: which rows those are follows the region field's version
+            const sample = sampleOf(ref.datasource, env, spec);
+            const regionField = ds.regions?.region_field;
+            const rowsOf = sample !== undefined && regionField ? [sample, ds.columnVersion(regionField)] : [];
+            const keyOf = (i: number) => `column:${stableJSON([ds.name, names[i], versions[i], ...rowsOf])}`;
+            const rows = () => (sample === undefined ? undefined : sampleRows(env, ds, sample));
+            const load = async (f: string, only: Uint32Array | undefined) => {
+                const column = await env.loadColumn(ds, f);
+                return only ? takeRows(column, only) : column;
+            };
             if (ref.kind === "column") {
                 return {
-                    load: async () => ({ kind: "column", key: keyOf(0), column: await env.loadColumn(ds, names[0]) }),
+                    load: async () => ({ kind: "column", key: keyOf(0), column: await load(names[0], await rows()) }),
                 };
             }
             return {
                 load: async () => {
-                    const loaded = await Promise.all(names.map((f) => env.loadColumn(ds, f)));
+                    const only = await rows();
+                    const loaded = await Promise.all(names.map((f) => load(f, only)));
                     return {
                         kind: "columns",
                         key: `columns:${stableJSON(names.map((_, i) => keyOf(i)))}`,
-                        size: ds.size,
+                        size: only?.length ?? ds.size,
                         columns: loaded.map((c, i) => ({ field: names[i], values: columnValues(c) })),
                     };
                 },
             };
         }
         case "rows":
+            if (sampleOf(ref.datasource, env, spec) !== undefined) {
+                throw new Error("Computed inputs: rows of a stored datasource are not read per sample yet");
+            }
             return bindRows(ref, env, spec);
         case "domain": {
             const source = resolveDomainSourceRef(ref.ref, env.domainEnv(env.dataStore(ref.datasource)));
@@ -197,7 +260,7 @@ export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec)
             const ds = env.dataStore(ref.datasource);
             return {
                 load: async () => {
-                    const resolved = await env.resolveFrame(ds, ref.region);
+                    const resolved = await env.resolveFrame(ds, ref.region ?? sampleOf(ref.datasource, env, spec));
                     const um = ref.micrometresPerUnit;
                     const frame =
                         um && resolved.unit !== "µm" ? withPhysicalUnit(resolved, um, "chart setting") : resolved;

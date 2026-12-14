@@ -1,14 +1,16 @@
-import { action, comparer, makeObservable, observable, reaction, runInAction } from "mobx";
+import { action, comparer, makeObservable, observable, reaction, runInAction, when } from "mobx";
 import type DataStore from "@/datastore/DataStore";
 import { type ComputedGraph, type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
 import {
     baseNode,
+    concatDerivedTables,
     type DerivedTable,
     derivedDataStore,
     isDerivedTable,
     joinDerivedTable,
     updateDerivedDataStore,
 } from "./derivedTable";
+import { specKey } from "./executor";
 import type { ComputedGraphRuntime } from "./graphRuntime";
 
 /** Where derived datasources are registered: ChartManager, or a fake in tests. */
@@ -49,7 +51,17 @@ type Settled = {
     ds: DerivedDataSource;
     base: string;
     errors: string[];
+    /**
+     * For a partitioned base, each computed sample's results by node, in sample order; the table
+     * stacks them. `results` is then empty.
+     */
+    samples?: [string, Map<string, unknown>][];
+    /** Samples whose rows are from before an edit: kept on screen until they recompute. */
+    stale?: string[];
 };
+
+/** Where one sample's rows are in a partitioned table, and the base node's result they came from. */
+export type AppliedSample = { offset: number; size: number; result: DerivedTable };
 
 /**
  * Keeps one derived datasource's DataStore in step with the nodes that make it, while bound.
@@ -74,6 +86,13 @@ export class DerivedDataSourceBinding {
      * the store, such as an element's geometry, should read, so the two never disagree.
      */
     applied: DerivedTable | undefined = undefined;
+    /**
+     * A partitioned table's samples, as the registered store holds them (in its order): where each
+     * sample's rows are, and the result that sample's geometry is read from.
+     */
+    appliedSamples: ReadonlyMap<string, AppliedSample> = new Map();
+    /** Samples in `appliedSamples` whose rows are from before the last edit. */
+    staleSamples: ReadonlySet<string> = new Set();
     private readonly readiness = Promise.withResolvers<void>();
     /** Resolves when the store is first registered; rejects if the node fails before that. */
     readonly ready = this.readiness.promise;
@@ -96,6 +115,8 @@ export class DerivedDataSourceBinding {
             status: observable,
             error: observable,
             applied: observable.ref,
+            appliedSamples: observable.ref,
+            staleSamples: observable.ref,
             setStatus: action,
             setApplied: action,
         });
@@ -106,8 +127,14 @@ export class DerivedDataSourceBinding {
         }
     }
 
-    private setApplied(table: DerivedTable) {
+    private setApplied(
+        table: DerivedTable | undefined,
+        samples: ReadonlyMap<string, AppliedSample> = new Map(),
+        stale: ReadonlySet<string> = new Set(),
+    ) {
         this.applied = table;
+        this.appliedSamples = samples;
+        this.staleSamples = stale;
     }
 
     private setStatus(status: DerivedStatus, error?: string) {
@@ -122,9 +149,22 @@ export class DerivedDataSourceBinding {
         this.readiness.reject(new Error(error));
     }
 
+    /** Whether the node making the rows runs per sample. Its table is then the samples pulled so far. */
+    private partitioned(ds: DerivedDataSource): boolean {
+        try {
+            return this.runtime.spec(baseNode(ds))?.partition !== undefined;
+        } catch {
+            return false;
+        }
+    }
+
     private start() {
         const ds = this.runtime.derived.get(this.name);
         if (!ds) throw new Error(`No derived datasource "${this.name}"`);
+        if (this.partitioned(ds)) {
+            this.startSamples();
+            return;
+        }
         // every node writing the table, followed as nodes are added to it or removed
         const observed = new Map<string, () => void>();
         const writers = observable.box(0);
@@ -199,6 +239,110 @@ export class DerivedDataSourceBinding {
         );
     }
 
+    /** Each sample's last settled results, kept while one of its writers recomputes. */
+    private settledSamples = new Map<string, { key: string; results: Map<string, unknown> }>();
+
+    /**
+     * A partitioned table: pulls nothing itself. Its rows are every sample whose base run has a
+     * result for the current spec (or is recomputing for someone, so its old rows stay on screen
+     * until the new ones are in). Each sample is updated once all its writers have settled, so
+     * its rows never mix columns from old and new patches. Rebuilt as samples arrive.
+     */
+    private startSamples() {
+        this.stops.push(
+            reaction(
+                (): Settled | string | undefined => {
+                    const current = this.runtime.derived.get(this.name);
+                    if (!current) return undefined;
+                    let base: string;
+                    try {
+                        base = baseNode(current);
+                    } catch (e) {
+                        return e instanceof Error ? e.message : String(e);
+                    }
+                    const spec = this.runtime.spec(base);
+                    if (!spec?.partition) return undefined; // no longer partitioned: re-bound by its holder
+                    const at = specKey(spec);
+                    const runs = new Map(current.nodes.map((id) => [id, new Map(this.runtime.sampleRuns(id))]));
+                    const samples: [string, Map<string, unknown>][] = [];
+                    const keys: string[] = [];
+                    const errors: string[] = [];
+                    const stale: string[] = [];
+                    const sampleNames = [...(runs.get(base)?.keys() ?? [])].sort();
+                    const next = new Map<string, { key: string; results: Map<string, unknown> }>();
+                    for (const sample of sampleNames) {
+                        const baseRun = runs.get(base)?.get(sample);
+                        if (!baseRun) continue;
+                        const live = this.runtime.isObserved(base, sample);
+                        const settling = current.nodes.some((id) => {
+                            const st = runs.get(id)?.get(sample)?.status;
+                            return st === "running" || (st === "idle" && this.runtime.isObserved(id, sample));
+                        });
+                        const kept = this.settledSamples.get(sample);
+                        const keep = () => {
+                            if (!kept) return;
+                            next.set(sample, kept);
+                            samples.push([sample, kept.results]);
+                            keys.push(`${sample}=${kept.key}~`);
+                            stale.push(sample);
+                        };
+                        if (settling || (baseRun.result === undefined && baseRun.status !== "error")) {
+                            keep();
+                            continue;
+                        }
+                        if (baseRun.status === "error" || baseRun.result === undefined) {
+                            errors.push(`${sample}: ${baseRun.error ?? "failed"}`);
+                            continue;
+                        }
+                        // computed before an edit, and nothing pulls it now: its old rows stay if
+                        // the table had them, marked out of date, else it waits to be pulled
+                        if (!live && baseRun.resultSpec !== at) {
+                            keep();
+                            continue;
+                        }
+                        const results = new Map<string, unknown>();
+                        const parts: string[] = [];
+                        for (const id of current.nodes) {
+                            const run = runs.get(id)?.get(sample);
+                            if (run?.status === "error" && id !== base) errors.push(`${sample} "${id}": ${run.error}`);
+                            if (run?.result === undefined || run.status === "error") {
+                                parts.push(`${id}!`);
+                                continue;
+                            }
+                            results.set(id, run.result);
+                            parts.push(run.key?.key ?? "?");
+                        }
+                        const key = parts.join(",");
+                        next.set(sample, { key, results });
+                        samples.push([sample, results]);
+                        const old = baseRun.stale || baseRun.resultSpec !== at;
+                        if (old) stale.push(sample);
+                        keys.push(`${sample}=${key}${old ? "~" : ""}`);
+                    }
+                    this.settledSamples = next;
+                    return { key: keys.join("|"), results: new Map(), ds: current, base, errors, samples, stale };
+                },
+                (s) => {
+                    if (s === undefined) return;
+                    if (typeof s === "string") {
+                        this.fail(s);
+                        return;
+                    }
+                    this.enqueue(s);
+                },
+                {
+                    fireImmediately: true,
+                    equals: (a, b) => a === b || (isSettled(a) && isSettled(b) && a.key === b.key),
+                },
+            ),
+        );
+    }
+
+    /** How many samples the registered table holds. */
+    get samplesApplied(): number {
+        return this.appliedSamples.size;
+    }
+
     private enqueue(s: Settled) {
         this.latest = s;
         if (this.applying) return;
@@ -231,8 +375,28 @@ export class DerivedDataSourceBinding {
         }
     }
 
-    private async apply({ results, ds, base }: Settled) {
-        const table = joinDerivedTable(ds, results);
+    private async apply({ results, ds, base, samples, stale }: Settled) {
+        let table: DerivedTable;
+        let applied: Map<string, AppliedSample> | undefined;
+        if (samples) {
+            applied = new Map();
+            const parts: DerivedTable[] = [];
+            let offset = 0;
+            for (const [sample, sampleResults] of samples) {
+                const own = sampleResults.get(base);
+                if (!isDerivedTable(own)) continue;
+                const part = joinDerivedTable(ds, sampleResults);
+                applied.set(sample, { offset, size: part.size, result: own });
+                parts.push(part);
+                offset += part.size;
+            }
+            table = concatDerivedTables(
+                parts,
+                ds.columns.map((c) => c.field),
+            );
+        } else {
+            table = joinDerivedTable(ds, results);
+        }
         const store = this.host.derivedDataStore(this.name);
         if (!store) {
             this.host.addDerivedDataSource(derivedDataStore(ds, table));
@@ -241,6 +405,10 @@ export class DerivedDataSourceBinding {
             await this.host.replaceDataStore(this.name, derivedDataStore(ds, table));
         }
         // the base node's own result: what an element's geometry is read from
+        if (applied) {
+            this.setApplied(undefined, applied, new Set(stale));
+            return;
+        }
         const own = results.get(base);
         if (isDerivedTable(own)) this.setApplied(own);
     }
@@ -329,6 +497,39 @@ export class ProjectComputed {
     }
 
     /**
+     * The samples a partitioned table can hold: its base node's `only`, else every region of its
+     * partition's datasource. Undefined for a table that is not partitioned.
+     */
+    samplesOf(name: string, regionsOf: (datasource: string) => readonly string[]): readonly string[] | undefined {
+        const ds = this.runtime.derived.get(name);
+        if (!ds) return undefined;
+        let base: string;
+        try {
+            base = baseNode(ds);
+        } catch {
+            return undefined;
+        }
+        const partition = this.runtime.spec(base)?.partition;
+        if (!partition) return undefined;
+        return partition.only ?? regionsOf(partition.datasource);
+    }
+
+    /**
+     * Compute one sample of a partitioned table until `release`: every node writing it that
+     * covers the sample, so its rows arrive with all their columns. Nothing else pulls a sample.
+     */
+    pull(name: string, sample: string): () => void {
+        const ds = this.runtime.derived.get(name);
+        const releases = (ds?.nodes ?? []).flatMap((id) => {
+            const only = this.runtime.spec(id)?.partition?.only;
+            return only && !only.includes(sample) ? [] : [this.runtime.observe(id, sample)];
+        });
+        return () => {
+            for (const release of releases.splice(0)) release();
+        };
+    }
+
+    /**
      * Before a view's charts are built: compute the derived datasources it uses, so they are
      * registered with their rows, and release those the previous view held that this one does
      * not. One that fails is left unregistered, and the view leaves it out with its charts, as
@@ -393,20 +594,38 @@ export class ProjectComputed {
      * Add a node to the graph and compute the derived datasource (or element table) it outputs.
      * The caller holds it until `release`.
      */
-    async create(spec: ComputedNodeSpec): Promise<{ binding: DerivedDataSourceBinding; release: () => void }> {
+    async create(
+        spec: ComputedNodeSpec,
+        /** For a partitioned node: the sample to compute first, held until `release`. */
+        sample?: string,
+    ): Promise<{ binding: DerivedDataSourceBinding; release: () => void }> {
         const table = outputTable(spec);
         if (!table) throw new Error(`Node "${spec.id}" does not output a table`);
         this.runtime.addNode(spec);
         const held = this.acquire(table.name);
+        const pulled = spec.partition && sample !== undefined ? this.pull(table.name, sample) : undefined;
+        const release = () => {
+            pulled?.();
+            held.release();
+        };
         try {
             await held.binding.ready;
+            if (pulled && sample !== undefined) {
+                // the sample's first result, or its error: a node that never made it is not kept
+                await when(() => {
+                    const run = this.runtime.run(spec.id, sample);
+                    return held.binding.appliedSamples.has(sample) || run?.status === "error";
+                });
+                const run = this.runtime.run(spec.id, sample);
+                if (run?.status === "error") throw new Error(run.error ?? "failed");
+            }
         } catch (e) {
-            held.release();
+            release();
             // a node that never made its table is not kept: a retry starts clean
             this.removeNodes([spec.id]);
             throw e;
         }
-        return held;
+        return { binding: held.binding, release };
     }
 
     dispose() {

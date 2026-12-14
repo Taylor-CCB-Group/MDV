@@ -22,10 +22,15 @@ import { observer } from "mobx-react-lite";
 import { Profiler, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
-
+import { sameSampleRegion } from "@/computed/ui/patchGridControls";
 import { getCombinedScatterTooltip } from "@/lib/scatterTooltip";
 import { GatedOrthographicController } from "@/lib/viewGestureGate";
-import { useComputedElementLayers, useFrameToChartMatrix } from "@/react/spatialdata/computed_element_layers";
+import {
+    useComputedElementLayers,
+    useFrameToChartMatrix,
+    useSamplePulls,
+    wantedSamples,
+} from "@/react/spatialdata/computed_element_layers";
 import {
     type DeckErrorHandlers,
     resolveDeckBackend,
@@ -90,6 +95,7 @@ import SelectionOverlay from "./SelectionOverlay";
 import SpatialCellGrid, { type SpatialCellGridSpec, type SpatialGridHost } from "./SpatialCellGrid";
 import type { SpatialDataMdvReact, SpatialDataMdvReactConfig } from "./SpatialDataMDVReact";
 import SpatialRegionGrid, { type SpatialRegionGridHost } from "./SpatialRegionGrid";
+import { SamplePullsBanner } from "./spatialLayers/SamplePullsBanner";
 import ViewGestureHint from "./ViewGestureHint";
 
 // before any isolated group draws, in the single view or the density grid
@@ -653,12 +659,27 @@ const SpatialDataViewer = observer(
         // computed elements (a patch grid) are in an analysis frame: through this chart's frame to
         // its datasource's positions, then placed as the scatter is
         const frameToChart = useFrameToChartMatrix(chart.dataStore, config.region, selectionProps.modelMatrix);
+        // a node partitioned by sample draws, and pulls, the sample this chart's region shows
+        const sampleFor = useCallback(
+            (datasource: string, region: string | undefined) => {
+                const source = chartManager.dsIndex[datasource]?.dataStore;
+                return source && sameSampleRegion(source, chart.dataStore, region);
+            },
+            [chartManager, chart.dataStore],
+        );
         const computedLayers = useComputedElementLayers(
             config.renderStack,
             chartManager.computed,
             chartManager,
             frameToChart,
+            (datasource) => sampleFor(datasource, config.region),
         );
+        // a grid by region pulls its cells' samples itself (see `SpatialRegionGrid`)
+        const singleViewSamples =
+            isRegionGridShown(config) || config.region === undefined
+                ? []
+                : wantedSamples(config.renderStack, chartManager.computed, [config.region], sampleFor);
+        const singleViewPulls = useSamplePulls(chartManager.computed, singleViewSamples);
         const hostLayerResolver = useMemo(
             () => createMdvHostLayerResolver(deckOverlaySources, computedLayers),
             [deckOverlaySources, computedLayers],
@@ -1009,6 +1030,7 @@ const SpatialDataViewer = observer(
                                 )}
                             </ErrorBoundary>
                         </Profiler>
+                        {!regionGrid && <SamplePullsBanner pulls={singleViewPulls} />}
                     </div>
                 </section>
                 {/* the grid has its own, over its scrolling cells */}

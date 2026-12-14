@@ -12,6 +12,8 @@ import {
 import type { Layer, OrthographicViewState, PickingInfo } from "deck.gl";
 import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { sameSampleRegion } from "@/computed/ui/patchGridControls";
+import { useRegionComputedLayers, useSamplePulls, wantedSamples } from "@/react/spatialdata/computed_element_layers";
 import type { DeckDevice } from "@/react/spatialdata/deck_backend";
 import { createImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
 import { regionsAfterClick, regionsAfterKey, selectedRegions } from "@/react/spatialdata/region_selection";
@@ -19,11 +21,11 @@ import { type AssociatedLayerInputs, useAssociatedShapesLayerInputs } from "@/re
 import { useRegionSelectorKeys } from "@/react/spatialdata/useRegionSelectorKeys";
 import SpatialLayer from "@/webgl/SpatialLayer";
 import { useChart } from "../context";
-import { useChartID, useConfig, useFieldSpec } from "../hooks";
+import { useChartID, useChartManager, useConfig, useFieldSpec } from "../hooks";
 import { type ChartArrayCell, useChartArrayGrid } from "../hooks/useChartArrayGrid";
 import type { ViewControllerOptions } from "../hooks/useGateLayers";
 import type { TooltipContent } from "../hooks/useOuterContainerDeckTooltip";
-import { useSpatialLayers } from "../spatial_context";
+import { useRange, useSpatialLayers } from "../spatial_context";
 import { hidesEmptyCells, partitionRowsByCategory } from "./colorGridUtils";
 import DeckCellGrid, { type DeckCellLabel } from "./DeckCellGrid";
 import { getDensityGridViewId } from "./densityGridUtils";
@@ -38,6 +40,7 @@ import {
 import { composeStackLayers } from "./SpatialCellGrid";
 import type { SpatialDataMdvReact, SpatialDataMdvReactConfig } from "./SpatialDataMDVReact";
 import { useLayersForDevice } from "./scatterDeckShared";
+import { SamplePullsBanner } from "./spatialLayers/SamplePullsBanner";
 import { subsetPointsLayer } from "./subsetPointsLayer";
 
 /** What the SpatialData chart hands its region grid, besides the layers. */
@@ -114,6 +117,7 @@ const RegionCellLayers = observer(function RegionCellLayers({
     registerHover,
     onFeatureHover,
     pointsLayer,
+    computedLayers,
     onReadError,
 }: {
     cell: SpatialRegionCell;
@@ -132,6 +136,8 @@ const RegionCellLayers = observer(function RegionCellLayers({
     onFeatureHover: SpatialRegionGridHost["onFeatureHover"];
     /** The region's data points, as the render stack's points entry (see `subsetPointsLayer`). */
     pointsLayer: Layer | undefined;
+    /** The computed layers over this region, placed through its frame (`useRegionComputedLayers`). */
+    computedLayers: readonly Layer[] | undefined;
     /** Why the region's store could not be read, or null once it can. */
     onReadError: (regionKey: string, message: string | null) => void;
 }) {
@@ -176,10 +182,10 @@ const RegionCellLayers = observer(function RegionCellLayers({
     // the points go through the stack like the region's own layers, so their group's opacity and
     // blending apply as in the single view
     const cellLayers = useMemo(() => {
-        const deckLayers = pointsLayer ? [...renderer.deckLayers, pointsLayer] : renderer.deckLayers;
+        const deckLayers = [...renderer.deckLayers, ...(computedLayers ?? []), ...(pointsLayer ? [pointsLayer] : [])];
         const { shared } = composeStackLayers(deckLayers, images, renderStack, renderer.layerOrder);
         return shared.map((layer) => inCell(viewId, layer));
-    }, [renderer.deckLayers, pointsLayer, images, renderStack, renderer.layerOrder, viewId]);
+    }, [renderer.deckLayers, computedLayers, pointsLayer, images, renderStack, renderer.layerOrder, viewId]);
 
     useEffect(() => onLayers(viewId, cellLayers), [onLayers, viewId, cellLayers]);
     useEffect(() => () => onLayers(viewId, null), [onLayers, viewId]);
@@ -412,6 +418,34 @@ export default observer(function SpatialRegionGrid({
     }, []);
 
     const visibleCells = grid.visibleCellIndices;
+    // each cell in view pulls, and draws, its sample of every partitioned node in the stack
+    const cm = useChartManager();
+    const { modelMatrix: dataToWorld } = useRange();
+    const regionsInView = useMemo(
+        () => visibleCells.flatMap((index) => (cells[index] ? [cells[index].key] : [])),
+        [visibleCells, cells],
+    );
+    const sampleFor = useCallback(
+        (datasource: string, region: string) => {
+            const source = cm.dsIndex[datasource]?.dataStore;
+            return source && sameSampleRegion(source, chart.dataStore, region);
+        },
+        [cm, chart.dataStore],
+    );
+    const pulls = useSamplePulls(
+        cm.computed,
+        wantedSamples(config.renderStack, cm.computed, regionsInView, sampleFor),
+        grid.visibilityKnown,
+    );
+    const computedLayers = useRegionComputedLayers(
+        config.renderStack,
+        cm.computed,
+        cm,
+        chart.dataStore,
+        regionsInView,
+        sampleFor,
+        dataToWorld,
+    );
     // the image controls read the chart's own region when it is in view, else the first cell in view
     const imageDataCell = visibleCells.find((index) => cells[index]?.key === config.region) ?? visibleCells[0];
     // each region's points, with only its own highlighted rows: the highlight is drawn apart from `data`
@@ -485,6 +519,7 @@ export default observer(function SpatialRegionGrid({
                         registerHover={registerHover}
                         onFeatureHover={host.onFeatureHover}
                         pointsLayer={regionPoints.get(cell.key)}
+                        computedLayers={computedLayers.get(cell.key)}
                         onReadError={onReadError}
                     />
                 );
@@ -508,6 +543,7 @@ export default observer(function SpatialRegionGrid({
                 onPointerLeave={host.onPointerLeave}
                 onCellClick={selector ? onCellClick : undefined}
             />
+            <SamplePullsBanner pulls={pulls} />
         </>
     );
 });

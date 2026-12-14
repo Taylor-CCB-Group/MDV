@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type DataStore from "@/datastore/DataStore";
 import { showFeaturePreviews } from "@/lib/browserSettings";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
-import { type ComputedNodeSpec, outputTable } from "../computedSpec";
+import { outputTable, type Partition } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import { type PatchGridNodeOptions, PatchGridParamsSchema, patchGridOp } from "../ops/patchGrid";
 
@@ -59,10 +59,19 @@ function regionFile(dataStore: DataStore, region: string | undefined): string | 
  * FLIM and IMC regions of `Leap035.zarr`). Falls back to the source's first region.
  */
 export function matchingRegion(source: DataStore, chart: DataStore, region: string | undefined): string | undefined {
+    return sameSampleRegion(source, chart, region) ?? Object.keys(source.regions?.all_regions ?? {})[0];
+}
+
+/**
+ * The region of `source` that is the same sample as `region` of `chart`, with no fallback: what
+ * a chart showing `region` pulls of a table partitioned over `source`'s samples.
+ */
+export function sameSampleRegion(source: DataStore, chart: DataStore, region: string | undefined): string | undefined {
     const regions = Object.keys(source.regions?.all_regions ?? {});
-    if (source === chart && region && regions.includes(region)) return region;
+    if (region === undefined) return undefined;
+    if (source === chart) return regions.includes(region) ? region : undefined;
     const file = regionFile(chart, region);
-    return (file && regions.find((r) => regionFile(source, r) === file)) || regions[0];
+    return file ? regions.find((r) => regionFile(source, r) === file) : undefined;
 }
 
 /** Options to rebuild a patch-grid node with, read back from its spec. */
@@ -70,45 +79,28 @@ export function patchGridOptions(computed: ProjectComputed, nodeId: string): Pat
     const spec = computed.runtime.spec(nodeId);
     const table = spec && outputTable(spec);
     if (!spec || spec.op !== patchGridOp.id || !table) return undefined;
-    const { x, y, regionColumn, frame } = spec.inputs;
+    const { x, y } = spec.inputs;
     const params = PatchGridParamsSchema.safeParse(spec.params);
     if (x?.kind !== "column" || y?.kind !== "column" || !params.success) return undefined;
     if (typeof x.field !== "string" || typeof y.field !== "string") return undefined;
-    // the region the grid is over: its param only when a region column filters the cells, so
-    // otherwise its frame's, even when that names none (its datasource's own scale); its
-    // element's coordinates' only for a grid with no frame
-    const region = params.data.region ?? (frame?.kind === "frame" ? frame.region : elementRegion(spec));
-    const coordinatesRegion = elementRegion(spec);
     return {
         id: spec.id,
         name: table.name,
         cells: x.datasource,
         x: x.field,
         y: y.field,
-        // only a grid whose cells are filtered to a region keeps its region column: with the
-        // fallback region below, the pair would otherwise write a filter the grid never had
-        regionField:
-            params.data.region !== undefined &&
-            regionColumn?.kind === "column" &&
-            typeof regionColumn.field === "string"
-                ? regionColumn.field
-                : undefined,
-        region,
+        partition: spec.partition,
         size: params.data.size,
         stride: params.data.stride,
         minCells: params.data.minCells,
         resolution: params.data.resolution,
         live: spec.live,
-        ...(coordinatesRegion !== region
-            ? { savedCoordinates: { cells: x.datasource, region: coordinatesRegion, withRegion: region } }
-            : {}),
     };
 }
 
-function elementRegion(spec: ComputedNodeSpec): string | undefined {
-    const out = spec.output;
-    if (out.kind !== "element") return undefined;
-    return out.coordinates.region;
+/** Run per sample when the cells have regions: each sample is computed when something draws it. */
+export function cellsPartition(cells: Cells): Partition | undefined {
+    return cells.regionField && cells.regions.length > 0 ? { kind: "samples", datasource: cells.name } : undefined;
 }
 
 export function uniqueName(base: string, taken: (name: string) => boolean) {

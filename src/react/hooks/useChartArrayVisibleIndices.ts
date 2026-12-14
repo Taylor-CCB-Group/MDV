@@ -6,10 +6,8 @@ function allCellIndices(cellCount: number) {
 }
 
 /**
- * The indices of the cells in or near view, from an IntersectionObserver. `cellsKey` changes
- * whenever the layout or a cell is a new element (a remounted layout and scroll container; a new
- * cell in a slot, even with the same number of cells), and a change observes them again, from a
- * clean slate.
+ * The indices of the cells in or near view: see {@link useChartArrayVisibility}. Until the
+ * observer reports, and while no cell intersects, every cell.
  */
 export function useChartArrayVisibleIndices(
     scrollRootRef: RefObject<HTMLElement | null>,
@@ -17,9 +15,28 @@ export function useChartArrayVisibleIndices(
     cellCount: number,
     cellsKey: string,
 ): number[] {
+    return useChartArrayVisibility(scrollRootRef, layoutRef, cellCount, cellsKey).indices;
+}
+
+/**
+ * The indices of the cells in or near view, from an IntersectionObserver, and whether they are
+ * known: until the observer has reported a cell in view (never, in a hidden tab), `indices` is
+ * every cell, so what draws them draws everything but what costs more than drawing (pulling
+ * computed samples, say) should wait for `known`. `cellsKey` changes
+ * whenever the layout or a cell is a new element (a remounted layout and scroll container; a new
+ * cell in a slot, even with the same number of cells), and a change observes them again, from a
+ * clean slate.
+ */
+export function useChartArrayVisibility(
+    scrollRootRef: RefObject<HTMLElement | null>,
+    layoutRef: RefObject<ChartArrayLayoutHandle | null>,
+    cellCount: number,
+    cellsKey: string,
+): { indices: number[]; known: boolean } {
     const [visibleIndices, setVisibleIndices] = useState<number[]>(() =>
         cellCount > 0 ? allCellIndices(cellCount) : [],
     );
+    const [known, setKnown] = useState(false);
 
     // biome-ignore lint/correctness/useExhaustiveDependencies: cellsKey is the trigger for new cell elements
     useLayoutEffect(() => {
@@ -40,6 +57,7 @@ export function useChartArrayVisibleIndices(
                 .map(([index]) => index)
                 .sort((a, b) => a - b);
             setVisibleIndices(indices.length > 0 ? indices : allCellIndices(cellCount));
+            setKnown(indices.length > 0);
         };
 
         const setup = () => {
@@ -95,5 +113,5 @@ export function useChartArrayVisibleIndices(
         };
     }, [scrollRootRef, layoutRef, cellCount, cellsKey]);
 
-    return visibleIndices;
+    return { indices: visibleIndices, known };
 }
