@@ -239,6 +239,15 @@ export async function zonalStatsRun(
         index: channelIndex(image, ref),
         name: `${port}_${channelName(ref)}`,
     }));
+    // a numeric label and an index can name one column ("2" and 2): refuse rather than overwrite
+    for (const [i, c] of channels.entries()) {
+        const other = channels.slice(0, i).find((o) => o.name === c.name);
+        if (other) {
+            throw new Error(
+                `${JSON.stringify(other.ref)} and ${JSON.stringify(c.ref)} would both make ${c.name}: read one of them`,
+            );
+        }
+    }
     let mask: TiledRaster[] | undefined;
     if (read.mask) {
         const m = inputs[read.mask];
@@ -398,7 +407,7 @@ export function zonalStatsColumns(
             const field = `${port}_${channelName(c)}_${s}`;
             return {
                 field,
-                ...(level > 0 ? { name: `${field} (coarse preview, 1/${2 ** level})` } : {}),
+                ...(level > 0 ? { name: `${field} (coarse preview, pyramid level ${level})` } : {}),
                 datatype: COUNT_STATS.has(s) ? "integer" : "double",
             };
         }),

@@ -79,9 +79,13 @@ const MAX_LEVELS = 5;
  */
 export function levelOptions(levelCounts: readonly number[], current = 0): number[] {
     const n = Math.min(MAX_LEVELS, ...levelCounts.map((c) => Math.max(1, c)));
-    return Array.from({ length: Math.max(n, current + 1) }, (_, l) => l);
+    const readable = Array.from({ length: n }, (_, l) => l);
+    return current < n ? readable : [...readable, current];
 }
 
-/** A level as the resolution picker names it: above 0, a coarse preview. */
+/**
+ * A level as the resolution picker names it: above 0, a coarse preview. Named by level, not by a
+ * factor: how much coarser a level is, is the store's transformation to declare.
+ */
 export const levelLabel = (level: number) =>
-    level === 0 ? "Full resolution" : `1/${2 ** level} (pyramid level ${level}): coarse preview`;
+    level === 0 ? "Full resolution" : `Pyramid level ${level}: coarse preview`;

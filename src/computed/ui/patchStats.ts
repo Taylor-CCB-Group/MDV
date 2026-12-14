@@ -132,14 +132,15 @@ export function addZonalChannel(
     if (earlierZonalNodes(runtime, patchNode).length) {
         throw new Error("These statistics were made by an earlier MDV: remove them before adding more");
     }
-    const port = portName(a.element);
-    if (!port || RESERVED_PORTS.has(port)) {
-        throw new Error(`"${port}" is not a name an image can take here; rename the element to read it`);
-    }
     const edits = zonalNodesFor(runtime, patchNode)
         .map(zonalEdit)
         .filter((e) => e !== undefined);
     const existing = edits.find((e) => e.image.region === a.region && e.image.element === a.element);
+    // a node keeps the port it was saved with; a new one is named after the element
+    const port = existing?.port ?? portName(a.element);
+    if (!port || RESERVED_PORTS.has(port)) {
+        throw new Error(`"${port}" is not a name an image can take here; rename the element to read it`);
+    }
     // its columns are named after the port: two images making one port would make one column
     const taken = edits.find((e) => e !== existing && e.port === port);
     if (taken) {
@@ -178,10 +179,17 @@ export function addZonalChannel(
 }
 
 /** The columns of the patch grid's zonal statistics that its screen reads. */
-function readByScreen(runtime: ComputedGraphRuntime, patchNode: string): Set<string> {
-    const screen = screenNodeFor(runtime, patchNode);
-    const choice = screen && screenChoice(screen);
-    return new Set(choice ? [choice.anchor, ...choice.features] : []);
+/** The columns each screen over the patch grid reads, by screen: every screen, not only the panel's. */
+function readByScreens(runtime: ComputedGraphRuntime, patchNode: string): Map<string, Set<string>> {
+    const zonal = new Set(zonalNodesFor(runtime, patchNode).map((n) => n.id));
+    const read = new Map<string, Set<string>>();
+    for (const n of runtime.graph.nodes) {
+        if (n.op !== anchorScreenOp.id) continue;
+        const overGrid = Object.values(n.inputs).some((i) => i.kind === "node" && zonal.has(i.node));
+        const choice = overGrid ? screenChoice(n) : undefined;
+        if (choice) read.set(n.id, new Set([choice.anchor, ...choice.features]));
+    }
+    return read;
 }
 
 /**
@@ -197,11 +205,11 @@ export function removeZonalChannel(
     const spec = runtime.spec(zonalNode);
     const e = spec && zonalEdit(spec);
     if (!e?.channels.includes(channel)) return undefined;
-    const read = readByScreen(runtime, e.regionsNode);
-    const used = zonalStatsColumns(e.port, [channel], e.stats)
-        .map((c) => c.field)
-        .filter((f) => read.has(f));
-    if (used.length) throw new Error(`The anchor screen reads ${used.join(", ")}: change the screen first`);
+    const fields = zonalStatsColumns(e.port, [channel], e.stats).map((c) => c.field);
+    for (const [screen, read] of readByScreens(runtime, e.regionsNode)) {
+        const used = fields.filter((f) => read.has(f));
+        if (used.length) throw new Error(`The anchor screen ${screen} reads ${used.join(", ")}: change it first`);
+    }
     const remaining = e.channels.filter((c) => c !== channel);
     if (remaining.length === 0) return spec;
     runtime.replaceNode(rebuild({ ...e, channels: remaining }));
