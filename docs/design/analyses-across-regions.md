@@ -422,8 +422,8 @@ a simulated zonal cost.
   then refuse the mismatch ("The regions are in µm, but morphology is in global units"), and every
   patch's value is empty. A per-sample run hits this on every sample at once, so where a region's
   physical scale comes from has to be one rule for every input that reads the region: the frame,
-  images and rasters alike. Today `micrometresPerUnit` exists only on the frame ref. Whether 0.325
-  is right for cg is a data question.
+  images and rasters alike. Today `micrometresPerUnit` exists only on the frame ref. (0.325 µm is
+  cg's real pixel size: the fallback is right, the image just never gets it.)
 
 ## Open questions
 
