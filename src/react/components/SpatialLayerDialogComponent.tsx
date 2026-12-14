@@ -40,7 +40,7 @@ import { findRenderStackEntry, type RenderStackSpatialElementType, walkRenderSta
 import type { LayerConfig } from "@spatialdata/vis";
 import { action } from "mobx";
 import { observer } from "mobx-react-lite";
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { GridBySpec } from "@/charts/charts";
 import { appViewSource, pruneComputedNodes } from "@/computed/pruneNodes";
@@ -1041,6 +1041,10 @@ const SpatialLayerDialogComponent = observer(() => {
     const [deckCollapsed, setDeckCollapsed] = useState(false);
     const [catalogFilter, setCatalogFilter] = useState("");
     const [solo, setSolo] = useState<SoloState | null>(null);
+    const soloRef = useRef(solo);
+    soloRef.current = solo;
+    const mutateStackRef = useRef(mutateStack);
+    mutateStackRef.current = mutateStack;
     const tableSummary = useElementTableSummary();
     const coordinateSystem = //todo datasources schema including spatial regions when referring to dataStore here.
         (chart.dataStore.regions?.all_regions[config.region] as { spatial?: { coordinate_system?: string } })?.spatial
@@ -1050,6 +1054,20 @@ const SpatialLayerDialogComponent = observer(() => {
         if (!spatialData || !coordinateSystem) return;
         seedRenderStackFromSpatialData(config, spatialData, coordinateSystem, chart);
     }, [chart, config, coordinateSystem, spatialData]);
+
+    // Solo writes visibility into the chart stack; restore the snapshot if the dialog
+    // unmounts while solo is still active (close without Exit solo).
+    useEffect(() => {
+        return () => {
+            const active = soloRef.current;
+            if (!active) return;
+            mutateStackRef.current((s) => {
+                for (const [id, visible] of Object.entries(active.snapshot)) {
+                    patchRenderStackEntry(s, id, { visible });
+                }
+            });
+        };
+    }, []);
 
     const filterQuery = catalogFilter.trim().toLowerCase();
     const matchesFilter = useCallback(
