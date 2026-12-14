@@ -1,12 +1,15 @@
 import { Matrix4 } from "@math.gl/core";
 import { levelToLevel0 } from "intraspatial/datasource";
-import type { ZonalTiledOptions, ZonalTiledResult } from "intraspatial/gpu/spatial/zonalTiled";
+import { levelVoxelDims } from "intraspatial/datasource/multiscale";
+import type { TiledRaster, ZonalTiledOptions, ZonalTiledResult } from "intraspatial/gpu/spatial/zonalTiled";
 import { type PolygonDomain, polygonDomain } from "intraspatial/spatial/domain";
 import { z } from "zod";
 import type { ColumnSpec, ComputedNodeSpec, InputRef } from "@/computed/computedSpec";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
-import { frameInput, nodeInput, type ResolvedInputs, rasterInput } from "@/computed/inputs";
+import { frameInput, imageInput, nodeInput, type ResolvedInputs } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
+import type { ImageInput } from "@/computed/raster/spatialDataRaster";
+import { allOfAnySupport } from "@/computed/raster/supportRaster";
 import { typedArrayBytes } from "@/computed/resultCache";
 import { beginSpatialPerf, recordSpatialPerf } from "@/react/spatialdata/perf";
 
@@ -29,23 +32,45 @@ const COUNT_STATS: ReadonlySet<ZonalStat> = new Set(["count", "pixels", "support
 /** Stats a patch keeps under `minSupportFraction`: they say how much support it has. */
 const UNGATED_STATS: ReadonlySet<ZonalStat> = new Set([...COUNT_STATS, "supportFraction", "validFraction"]);
 
+/** A channel of an image: its OME label, or its index where it has no unique label. */
+export const ChannelRefSchema = z.union([z.string(), z.number().int().nonnegative()]);
+export type ChannelRef = z.infer<typeof ChannelRefSchema>;
+
+/**
+ * What a zonal node reads of its image, by image port. `channels`, `acquiredArea` and `mask` are
+ * read options; `support` and `valid` are the op's own settings, by channel (`String(ref)`).
+ */
+export const ImageReadSchema = z.object({
+    /** Channels to report, each as `<image port>_<channel>_<stat>` columns. */
+    channels: z.array(ChannelRefSchema).min(1),
+    /** Count a pixel only where any of the image's channels is non-zero: where it was acquired. */
+    acquiredArea: z.boolean().default(true),
+    /** The input port of a mask: count a pixel only where the mask is non-zero. */
+    mask: z.string().optional(),
+    /**
+     * By channel: other channels of the same image, and a pixel counts only where any of them is
+     * non-zero (SIMBA's tissue support written per channel).
+     */
+    support: z.record(z.string(), z.array(ChannelRefSchema)).default({}),
+    /** By channel: `"positive"` counts only values > 0. Default `"finite"`. */
+    valid: z.record(z.string(), z.enum(["finite", "positive"])).default({}),
+});
+export type ImageRead = z.infer<typeof ImageReadSchema>;
+
 export const ZonalStatsParamsSchema = z.object({
-    /** Raster input ports to report, each as `<port>_<stat>` columns. */
-    channels: z.array(z.string()).min(1),
+    /** By image port. One image a node, until port groups (xinaesthete/intraspatial#98). */
+    images: z
+        .record(z.string(), ImageReadSchema)
+        .refine((r) => Object.keys(r).length === 1, "Zonal statistics read exactly one image"),
+    /** The pyramid level every image of the node is read at: 0 is full resolution, above it a coarse preview. */
+    level: z.number().int().nonnegative().default(0),
     stats: z.array(z.enum(ZONAL_STATS)).min(1).default(["median", "iqr", "supportFraction"]),
     /**
-     * By channel port: raster ports whose pixels count only where any of them is non-zero (SIMBA's
-     * acquired-area and tissue rules). Support rasters are inputs, so they are in the key.
-     */
-    support: z.record(z.string(), z.array(z.string())).default({}),
-    /**
-     * A channel with support leaves a patch's statistics empty (NaN) when less than this fraction
-     * of the patch is supported: SIMBA drops metal statistics of patches under half tissue.
-     * Counts and the fraction itself are kept.
+     * A channel counted only somewhere (acquired area, mask or support) leaves a patch's
+     * statistics empty (NaN) when less than this fraction of the patch is supported: SIMBA drops
+     * metal statistics of patches under half tissue. Counts and the fraction itself are kept.
      */
     minSupportFraction: z.number().min(0).max(1).default(0),
-    /** By channel port: `"positive"` counts only values > 0. Default `"finite"`. */
-    valid: z.record(z.string(), z.enum(["finite", "positive"])).default({}),
     /** Exact quantiles (a second pass), as SIMBA's `np.median`; else binned. */
     exact: z.boolean().default(true),
     bins: z.number().int().positive().default(1024),
@@ -53,6 +78,50 @@ export const ZonalStatsParamsSchema = z.object({
     regionKey: z.string().default("patch_id"),
 });
 export type ZonalStatsParams = z.infer<typeof ZonalStatsParamsSchema>;
+
+/** A name from parts: lower case, `_` for anything else, so it reads well as a column prefix. */
+export function portName(...parts: (string | number)[]): string {
+    return parts
+        .map((p) =>
+            String(p)
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "_")
+                .replace(/^_+|_+$/g, ""),
+        )
+        .filter(Boolean)
+        .join("_");
+}
+
+/** A channel's part of its column names: its label as a name, or its index. */
+export const channelName = (ref: ChannelRef) => (typeof ref === "number" ? String(ref) : portName(ref));
+
+/** A channel's key in `support` and `valid`. */
+export const channelKey = (ref: ChannelRef) => String(ref);
+
+/** The one image a node reads: its port and what it reads of it. */
+export function imageRead(params: Pick<ZonalStatsParams, "images">): { port: string; read: ImageRead } {
+    const [entry] = Object.entries(params.images);
+    if (!entry) throw new Error("Zonal statistics read exactly one image");
+    return { port: entry[0], read: entry[1] };
+}
+
+/** The index of a channel in an image, by its label (if unique) or index; else it fails by name. */
+export function channelIndex(image: Pick<ImageInput, "element" | "channels">, ref: ChannelRef): number {
+    const labels = image.channels;
+    if (typeof ref === "number") {
+        if (ref >= labels.length)
+            throw new Error(`${image.element} has ${labels.length} channel(s); there is no channel ${ref}`);
+        return ref;
+    }
+    const index = labels.indexOf(ref);
+    if (index < 0) {
+        const named = labels.filter((l) => l !== undefined);
+        throw new Error(`No channel "${ref}" in ${image.element}; the channels are ${named.join(", ") || "unnamed"}`);
+    }
+    if (labels.lastIndexOf(ref) !== index)
+        throw new Error(`"${ref}" names several channels of ${image.element}; pick one by index`);
+    return index;
+}
 
 /** Quantiles the table is computed at: the exact pass needs the quartiles. */
 const QUANTILES = [0.25, 0.5, 0.75];
@@ -101,9 +170,29 @@ export function regionPolygons(quads: Float32Array, toAnalysis: readonly number[
 const sameMatrix = (a: readonly number[], b: readonly number[]) =>
     a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
 
+/** Throws unless `other` lies on `image`'s grid at `level`: the same pixels and tiles, placed alike. */
+function checkSameGrid(image: ImageInput, other: ImageInput, level: number, what: string) {
+    if (level >= other.levelCount) {
+        throw new Error(`${what} ${other.element} has ${other.levelCount} level(s); there is no level ${level}`);
+    }
+    const a = image.channel(0).ms;
+    const b = other.channel(0).ms;
+    const pa = levelToLevel0(a, level);
+    const pb = levelToLevel0(b, level);
+    const same =
+        other.unit === image.unit &&
+        sameMatrix(other.toAnalysis, image.toAnalysis) &&
+        sameMatrix(pa.scale, pb.scale) &&
+        sameMatrix(pa.translation, pb.translation) &&
+        sameMatrix(levelVoxelDims(a, level), levelVoxelDims(b, level)) &&
+        sameMatrix(a.chunkShape, b.chunkShape);
+    if (!same)
+        throw new Error(`${what} ${other.element} is not on the same grid as ${image.element} at level ${level}`);
+}
+
 /**
- * Zonal statistics over a regions node, channel by channel: the run behind `zonalStatsOp`, with
- * the reduction passed in so tests need no GPU.
+ * Zonal statistics of one image's channels over a regions node: the run behind `zonalStatsOp`,
+ * with the reduction passed in so tests need no GPU.
  */
 export async function zonalStatsRun(
     ctx: RunContext,
@@ -112,50 +201,81 @@ export async function zonalStatsRun(
     zonal: ZonalFn = gpuZonal,
 ): Promise<DerivedTable> {
     const { quads, keys } = regionsOf(nodeInput(inputs, "regions").value, params.regionKey);
-    const ports = [...new Set([...params.channels, ...params.channels.flatMap((c) => params.support[c] ?? [])])];
-    const rasters = new Map(ports.map((p) => [p, rasterInput(inputs, p)]));
-    const first = rasterInput(inputs, params.channels[0]);
-    const placed = levelToLevel0(first.raster.ms, first.level);
-    for (const [port, r] of rasters) {
-        if (r.level !== first.level) throw new Error(`Raster "${port}" is at level ${r.level}, not ${first.level}`);
-        // the same place at the level read, not only at full resolution: pixels pair by index
-        const at = levelToLevel0(r.raster.ms, r.level);
-        const samePlace = sameMatrix(at.scale, placed.scale) && sameMatrix(at.translation, placed.translation);
-        if (r.unit !== first.unit || !sameMatrix(r.toAnalysis, first.toAnalysis) || !samePlace) {
-            throw new Error(`Raster "${port}" is not on the same grid as "${params.channels[0]}"`);
-        }
+    const { port, read } = imageRead(params);
+    if (inputs[port]?.kind !== "image")
+        throw new Error(`Zonal statistics read image "${port}", which is not an image input`);
+    const image = imageInput(inputs, port);
+    const second = Object.keys(inputs).find((p) => p !== port && p !== read.mask && inputs[p].kind === "image");
+    if (second) throw new Error(`Zonal statistics read one image; "${second}" is a second`);
+    const level = params.level;
+    if (level >= image.levelCount) {
+        throw new Error(`${image.element} has ${image.levelCount} level(s); there is no level ${level}`);
+    }
+    const channels = read.channels.map((ref) => ({
+        ref,
+        index: channelIndex(image, ref),
+        name: `${port}_${channelName(ref)}`,
+    }));
+    let mask: TiledRaster[] | undefined;
+    if (read.mask) {
+        const m = inputs[read.mask];
+        if (m?.kind !== "image") throw new Error(`The mask "${read.mask}" is not an image input`);
+        checkSameGrid(image, m, level, "The mask");
+        mask = m.channels.map((_, i) => m.channel(i));
     }
     if (inputs.frame) {
         const frame = frameInput(inputs, "frame");
-        if (frame.unit !== first.unit) {
-            throw new Error(`The regions are in ${frame.unit}, but the rasters are in ${first.unit}`);
+        if (frame.unit !== image.unit) {
+            throw new Error(`The regions are in ${frame.unit}, but ${image.element} is in ${image.unit}`);
         }
     }
+
+    // where each channel counts, as one raster for intraspatial: a lone raster as it is, else
+    // combined into 0/1 tiles, so the acquired area of a 40-channel image is one texture and one
+    // cache, not 40
+    const everyChannel = image.channels.map((_, i) => image.channel(i));
+    const combined = new Map<string, TiledRaster>();
+    const supportOf = (ref: ChannelRef): TiledRaster[] => {
+        const own = (read.support[channelKey(ref)] ?? []).map((s) => channelIndex(image, s));
+        const groups: TiledRaster[][] = [];
+        if (read.acquiredArea) groups.push(everyChannel);
+        if (mask) groups.push(mask);
+        if (own.length) groups.push(own.map((i) => image.channel(i)));
+        if (groups.length === 0) return [];
+        if (groups.length === 1 && groups[0].length === 1) return groups[0];
+        const key = JSON.stringify([read.acquiredArea, !!mask, own]);
+        let r = combined.get(key);
+        if (!r) {
+            r = allOfAnySupport(groups);
+            combined.set(key, r);
+        }
+        return [r];
+    };
 
     // the key as the regions have it: the join compares keys strictly, so 1 is not "1"
     const columns: DerivedTable["columns"] = { [params.regionKey]: keys };
     const n = keys.length;
-    const wanted = params.channels.flatMap((c) => params.stats.map((s) => `${c}_${s}`));
     if (n === 0) {
-        for (const name of wanted) columns[name] = new Float64Array(0);
+        for (const c of channels) for (const s of params.stats) columns[`${c.name}_${s}`] = new Float64Array(0);
         return { size: 0, columns };
     }
+    const support = channels.map((c) => supportOf(c.ref));
     ctx.signal.throwIfAborted();
     const endRun = beginSpatialPerf("zonal.run");
     let lap = performance.now();
     let result: ZonalTiledResult;
     try {
         result = await zonal({
-            level: first.level,
+            level,
             regions: {
                 kind: "polygons",
-                polygons: regionPolygons(quads, first.toAnalysis),
+                polygons: regionPolygons(quads, image.toAnalysis),
             },
-            channels: params.channels.map((port) => ({
-                source: rasterInput(inputs, port).raster,
-                support: (params.support[port] ?? []).map((s) => rasterInput(inputs, s).raster),
-                valid: params.valid[port],
-                name: port,
+            channels: channels.map((c, i) => ({
+                source: image.channel(c.index),
+                support: support[i],
+                valid: read.valid[channelKey(c.ref)],
+                name: c.name,
             })),
             bins: params.bins,
             quantiles: QUANTILES,
@@ -176,15 +296,15 @@ export async function zonalStatsRun(
     if (labels.length !== n || labels.some((l, i) => l !== i + 1)) {
         throw new Error("Zonal statistics: the table's rows are not the regions in order");
     }
-    for (const c of params.channels) {
-        const fraction = result.table.columns.get(`${c}_supportFraction`);
-        const gate = (params.support[c]?.length ?? 0) > 0 && params.minSupportFraction > 0 ? fraction : undefined;
+    for (const [i, c] of channels.entries()) {
+        const fraction = result.table.columns.get(`${c.name}_supportFraction`);
+        const gate = support[i].length > 0 && params.minSupportFraction > 0 ? fraction : undefined;
         for (const s of params.stats) {
-            const name = `${c}_${s}`;
+            const name = `${c.name}_${s}`;
             const col = result.table.columns.get(name);
             if (!col) throw new Error(`Zonal statistics gave no "${name}"`);
             if (gate && !UNGATED_STATS.has(s)) {
-                for (let i = 0; i < n; i++) if (!(gate[i] >= params.minSupportFraction)) col[i] = Number.NaN;
+                for (let r = 0; r < n; r++) if (!(gate[r] >= params.minSupportFraction)) col[r] = Number.NaN;
             }
             columns[name] = col;
         }
@@ -193,23 +313,22 @@ export async function zonalStatsRun(
 }
 
 /**
- * Zonal statistics (intraspatial R3) of SpatialData raster channels over the regions of another
- * node, one row per region joined to that node's table on its key: the worked example's
- * `patch_stats`. GPU (`zonalStatsTiled`, tile by tile, exact quantiles by default); abort stops it
- * before its next block and cancels its loads. Inputs: `regions` (a node with quads, e.g. a patch
- * grid), a raster per channel and support port, and optionally `frame`, the regions' analysis
- * frame, whose unit must match the rasters'.
+ * Zonal statistics (intraspatial R3) of one image's channels over the regions of another node,
+ * one row per region joined to that node's table on its key: the worked example's `patch_stats`.
+ * GPU (`zonalStatsTiled`, tile by tile, exact quantiles by default); abort stops it before its
+ * next block and cancels its loads. Inputs: `regions` (a node with quads, e.g. a patch grid), the
+ * image (an `image` input on the port `images` names), optionally a mask (another `image` input,
+ * on the image's grid) and `frame`, the regions' analysis frame, whose unit must match the image's.
  */
 export const zonalStatsOp = defineOp<ZonalStatsParams, DerivedTable>({
     id: "zonalStats",
-    version: 1,
+    version: 2,
     params: ZonalStatsParamsSchema,
     sizeOf: (r) => typedArrayBytes(r.columns) + r.size * 32,
     run: { gpu: (ctx, inputs, params) => zonalStatsRun(ctx, inputs, params) },
 });
 
-/** A channel of a zonal node: its port (and column prefix) and the raster it reads. */
-export type ZonalChannelRef = { port: string; raster: Extract<InputRef, { kind: "raster" }> };
+type ImageRef = Extract<InputRef, { kind: "image" }>;
 
 export type ZonalStatsNodeOptions = {
     id: string;
@@ -217,50 +336,98 @@ export type ZonalStatsNodeOptions = {
     regionsNode: string;
     table: string;
     key: string;
-    /** The regions' analysis frame, to check the rasters are in the same unit. */
+    /** The regions' analysis frame, to check the image is in the same unit. */
     frame?: Extract<InputRef, { kind: "frame" }>;
-    channels: ZonalChannelRef[];
-    /** Support-only rasters (not reported), by port. */
-    supportRasters?: ZonalChannelRef[];
-    support?: Record<string, string[]>;
+    /** The image, on a port named after its element unless `port` says. */
+    image: { region: string; element: string; port?: string };
+    channels: ChannelRef[];
+    acquiredArea?: boolean;
+    /** A mask on the image's grid (a tissue labels element), on a port named after it unless `port` says. */
+    mask?: { region: string; element: string; port?: string };
+    support?: Record<string, ChannelRef[]>;
+    valid?: ImageRead["valid"];
+    level?: number;
     stats?: ZonalStat[];
     exact?: boolean;
     minSupportFraction?: number;
-    valid?: ZonalStatsParams["valid"];
     bins?: number;
 };
 
-/** The columns a zonal node adds to the regions' table. */
-export function zonalStatsColumns(channels: readonly string[], stats: readonly ZonalStat[]): ColumnSpec[] {
+/** The zonal node's own inputs: an image port of the same name would replace them. */
+export const RESERVED_PORTS: ReadonlySet<string> = new Set(["regions", "frame"]);
+
+/**
+ * The columns a zonal node adds to the regions' table. Above level 0 each is named as a coarse
+ * preview; its field stays the same, so readers of it are unaffected.
+ */
+export function zonalStatsColumns(
+    port: string,
+    channels: readonly ChannelRef[],
+    stats: readonly ZonalStat[],
+    level = 0,
+): ColumnSpec[] {
     return channels.flatMap((c) =>
-        stats.map((s): ColumnSpec => ({ field: `${c}_${s}`, datatype: COUNT_STATS.has(s) ? "integer" : "double" })),
+        stats.map((s): ColumnSpec => {
+            const field = `${port}_${channelName(c)}_${s}`;
+            return {
+                field,
+                ...(level > 0 ? { name: `${field} (coarse preview, 1/${2 ** level})` } : {}),
+                datatype: COUNT_STATS.has(s) ? "integer" : "double",
+            };
+        }),
     );
 }
 
 /** A zonal-stats node writing columns to the regions node's table, joined on its key. */
 export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
     const stats = o.stats ?? ["median", "iqr", "supportFraction"];
-    const channels = o.channels.map((c) => c.port);
+    const level = o.level ?? 0;
+    const port = o.image.port ?? portName(o.image.element);
+    const maskPort = o.mask && (o.mask.port ?? portName(o.mask.element));
+    for (const p of [port, maskPort]) {
+        if (p !== undefined && (!p || RESERVED_PORTS.has(p))) {
+            throw new Error(`"${p}" is not a name an image can take here; rename the element to read it`);
+        }
+    }
+    if (maskPort === port) throw new Error(`The mask cannot be the image itself ("${port}")`);
+    const image: ImageRef = { kind: "image", region: o.image.region, element: o.image.element };
+    const support = Object.fromEntries(Object.entries(o.support ?? {}).filter(([, s]) => s.length));
+    const valid = o.valid ?? {};
     return {
         id: o.id,
-        label: `Zonal statistics of ${channels.join(", ")}`,
+        label: `Zonal statistics of ${o.image.element}: ${o.channels.join(", ")}${level ? " (coarse preview)" : ""}`,
         op: zonalStatsOp.id,
         opVersion: zonalStatsOp.version,
         inputs: {
             regions: { kind: "node", node: o.regionsNode },
             ...(o.frame ? { frame: o.frame } : {}),
-            ...Object.fromEntries([...o.channels, ...(o.supportRasters ?? [])].map((c) => [c.port, c.raster])),
+            [port]: image,
+            ...(o.mask && maskPort
+                ? { [maskPort]: { kind: "image", region: o.mask.region, element: o.mask.element } }
+                : {}),
         },
         params: {
-            channels,
+            images: {
+                [port]: {
+                    channels: o.channels,
+                    acquiredArea: o.acquiredArea ?? true,
+                    ...(maskPort ? { mask: maskPort } : {}),
+                    ...(Object.keys(support).length ? { support } : {}),
+                    ...(Object.keys(valid).length ? { valid } : {}),
+                },
+            },
+            level,
             stats,
-            support: o.support ?? {},
             exact: o.exact ?? true,
             ...(o.minSupportFraction ? { minSupportFraction: o.minSupportFraction } : {}),
-            ...(o.valid && Object.keys(o.valid).length ? { valid: o.valid } : {}),
             ...(o.bins !== undefined ? { bins: o.bins } : {}),
             regionKey: o.key,
         },
-        output: { kind: "datasource", name: o.table, key: o.key, columns: zonalStatsColumns(channels, stats) },
+        output: {
+            kind: "datasource",
+            name: o.table,
+            key: o.key,
+            columns: zonalStatsColumns(port, o.channels, stats, level),
+        },
     };
 }
