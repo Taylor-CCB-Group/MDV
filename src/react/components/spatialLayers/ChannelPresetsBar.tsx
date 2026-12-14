@@ -36,7 +36,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
 
     // Plain snapshot: MUI selects mishandle MobX observable arrays as option lists.
     // Read during render so `observer` tracks Save/Delete replacements.
-    const presets = toJS(config.imageChannelPresets ?? []) as ChannelDisplayPreset[];
+    const presets = toJS(config.imageChannelPresets ?? []);
 
     const captureInput = useMemo(() => {
         if (!spatial) return null;
@@ -96,7 +96,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
         }
         runInAction(() => {
             config.imageChannelPresets = upsertChannelDisplayPreset(
-                toJS(config.imageChannelPresets ?? []) as ChannelDisplayPreset[],
+                toJS(config.imageChannelPresets ?? []),
                 preset,
             );
         });
@@ -110,7 +110,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
         const removed = selectedName;
         runInAction(() => {
             config.imageChannelPresets = removeChannelDisplayPreset(
-                toJS(config.imageChannelPresets ?? []) as ChannelDisplayPreset[],
+                toJS(config.imageChannelPresets ?? []),
                 removed,
             );
         });

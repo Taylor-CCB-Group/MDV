@@ -641,7 +641,7 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
         if (this.config.renderStack) {
             // Plain clone: do not hand the live MobX stack to saved state. When Solo is
             // active, write the committed (pre-Solo) visibility rather than the preview.
-            const stack = toJS(this.config.renderStack) as RenderStack;
+            const stack = toJS(this.config.renderStack);
             const committed = this.soloCommittedVisibility;
             if (committed) {
                 for (const entry of walkRenderStackEntries(stack.entries)) {

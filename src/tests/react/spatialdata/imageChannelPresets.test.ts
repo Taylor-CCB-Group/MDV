@@ -19,11 +19,11 @@ const captureInput = {
     colors: [
         [0, 0, 255],
         [255, 0, 0],
-    ] as [number, number, number][],
+    ] satisfies ReadonlyArray<readonly [number, number, number]>,
     contrastLimits: [
         [10, 200],
         [5, 100],
-    ] as [number, number][],
+    ] satisfies ReadonlyArray<readonly [number, number]>,
     channelsVisible: [true, false],
     brightness: [0.4, 0.6],
     contrast: [0.5, 0.7],
