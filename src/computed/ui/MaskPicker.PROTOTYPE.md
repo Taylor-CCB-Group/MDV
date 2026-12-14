@@ -112,7 +112,7 @@ covered fraction.
 - **Sampling, now:** nearest at the pixel centre. With all-or-nothing support it is the most
   accurate rule we have for the supported fraction at preview levels, and the cheapest. The rule
   is part of the op's behaviour, under its version.
-- **Sampling, done properly:** carry the covered fraction as a **weight**, not a threshold. That
+- **Sampling, done properly** (filed as xinaesthete/intraspatial#102): carry the covered fraction as a **weight**, not a threshold. That
   means weighted support in intraspatial's zonal pass: `supportFraction` as Σ coverage / pixels,
   and weighted histograms and quantiles. Then an area rule is truer than nearest by
   construction: it is exact for the supported fraction when the points match the mask's pixels.
