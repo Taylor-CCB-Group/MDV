@@ -7,11 +7,13 @@ import type { BaseConfig } from "@/charts/BaseChart";
 import type { ColumnName, DataColumn, DataType } from "@/charts/charts";
 import type { ChartGridLayout } from "@/charts/schemas/ChartConfigSchema";
 import type { FieldSpec, FieldSpecs } from "@/lib/columnTypeHelpers";
+import { getOwnerVisibleRows, writeOwnerVisibility } from "@/lib/filterOwnership";
 import { isDatatypeCategorical } from "@/lib/utils";
 import { escapeHtml } from "@/utilities/Utilities";
 import { MdvDataFilterExtension } from "@/webgl/MdvDataFilterExtension";
 import { MdvScatterplotLayer } from "@/webgl/MdvScatterplotLayer";
 import SpatialLayer, { DensityOverlayLayer } from "@/webgl/SpatialLayer";
+import { markEveryRow, type PositionColumns } from "@/webgl/sharedPositions";
 import { ScatterDensityExension, ScatterSquareExtension } from "../webgl/ScatterDeckExtension";
 import { type AxisScaling, radiusReferenceRange, radiusReferenceRange3D } from "./axisScaling";
 import { type RowColor, useChartColorBy } from "./colorFields";
@@ -32,7 +34,7 @@ import {
     useChartSize,
     useConfig,
     useFieldSpecs,
-    useOwnedFilteredIndices,
+    useOwnedFilterState,
     useParamColumns,
 } from "./hooks";
 import type { AxisScales, OrbitAxis } from "./orbitView";
@@ -402,6 +404,108 @@ export function getMissingColorFilterValue(
     return 1;
 }
 
+/** `[0, 1, ..., count - 1]`: every row, each its own object, as the accessors expect. */
+function identityRows(count: number) {
+    const rows = new Uint32Array(count);
+    for (let i = 0; i < count; i++) rows[i] = i;
+    return markEveryRow(rows);
+}
+
+/** Rows with a deck.gl `data.attributes` entry, which deck uploads in place of an accessor's values. */
+type RowsWithAttributes = Uint32Array & { attributes: { filterValues?: { value: Float32Array; size: 1 } } };
+
+type RowVisibilityInput = Parameters<typeof writeOwnerVisibility>[1] & {
+    rowCount: number;
+    /** Anything that changes whenever the store's filter does. */
+    changed: unknown;
+    ready: boolean;
+    /** 1 for rows a 3D selection left out. */
+    leftOut: Uint8Array | null;
+    colorColumn: DataColumn<DataType> | undefined;
+    /** Changes when the colour column's values are edited in place. */
+    colorVersion: number;
+    shouldFilterMissing: boolean;
+    fallbackOnZero: boolean;
+};
+
+/**
+ * The points layer's rows and which of them it shows. `data` is every row, and stays the same
+ * array while the filter changes, so deck.gl builds positions and colours once; what changes is
+ * the per-row filter value (1 shown, 0 not), handed to deck as a buffer on `data.attributes`, so
+ * a filter change is one pass over the rows here and one upload, with no accessor calls.
+ *
+ * `visible` is the rows the chart's filtering shows (its ownership of a filter, its scope, a 3D
+ * selection), before missing colour values are left out; `filterValues` is what the layer draws.
+ */
+function useRowVisibility({
+    rowCount,
+    changed,
+    ready,
+    globalFilter,
+    localFilter,
+    localFilterIsActive,
+    scopeMask,
+    leftOut,
+    colorColumn,
+    colorVersion,
+    shouldFilterMissing,
+    fallbackOnZero,
+}: RowVisibilityInput) {
+    const data = useMemo(
+        () => Object.assign(identityRows(rowCount), { attributes: {} }) as RowsWithAttributes,
+        [rowCount],
+    );
+    // reused: a filter change rewrites these rather than allocating per change
+    const visible = useMemo(() => new Float32Array(rowCount), [rowCount]);
+    const drawn = useMemo(() => new Float32Array(rowCount), [rowCount]);
+    const colorData = colorColumn?.data;
+    const missing = useMemo(() => {
+        // the column keeps its data array when edited in place; `colorVersion` does not
+        colorVersion;
+        if (!shouldFilterMissing || !colorData) return null;
+        const mask = new Uint8Array(rowCount);
+        for (let i = 0; i < rowCount; i++) {
+            if (getMissingColorFilterValue(i, colorColumn, true, fallbackOnZero) === 0) mask[i] = 1;
+        }
+        return mask;
+    }, [colorColumn, colorData, colorVersion, shouldFilterMissing, fallbackOnZero, rowCount]);
+    const filterValues = useMemo(() => {
+        changed;
+        if (ready) {
+            writeOwnerVisibility(visible, {
+                globalFilter,
+                localFilter,
+                localFilterIsActive,
+                scopeMask,
+                hiddenMask: leftOut,
+            });
+        } else {
+            visible.fill(0);
+        }
+        let value = visible;
+        if (missing) {
+            for (let i = 0; i < rowCount; i++) drawn[i] = missing[i] === 1 ? 0 : visible[i];
+            value = drawn;
+        }
+        // a new object each time: deck re-uploads an external buffer only when its identity changes
+        return { value, size: 1 as const };
+    }, [
+        changed,
+        ready,
+        visible,
+        drawn,
+        missing,
+        globalFilter,
+        localFilter,
+        localFilterIsActive,
+        scopeMask,
+        leftOut,
+        rowCount,
+    ]);
+    data.attributes.filterValues = filterValues;
+    return { data, visible, filterValues };
+}
+
 /** Stable, so a points layer drawn without density keeps one `contourLayers` identity. */
 const NO_CONTOURS: ContourLayerProps[] = [];
 
@@ -427,18 +531,75 @@ export function useScatterplotLayer(
     const { opacity } = config;
     const radiusScale = useScatterRadius();
 
-    const { aggregateFilteredRows, ownerVisibleRows, isExternallyFiltered } = useOwnedFilteredIndices(filterOwner);
+    const {
+        aggregateFilteredRows,
+        globalFilter,
+        localFilter,
+        localFilterIsActive,
+        predicate,
+        scopeMask,
+        ready,
+        isExternallyFiltered,
+    } = useOwnedFilterState(filterOwner);
     // a 3D selection's outline is only shown from where it was drawn, so its rows are what show it
     const is3d = config.dimension === "3d";
-    const data = ownerVisibleRows;
     const params = useParamColumns();
     const rowCount = params[0].data.length;
-    const leftOut = useMemo(() => {
+    /**
+     * The rows this chart shows, listed only when something asks (a grid splitting them into
+     * cells, a 3D selection): the points themselves draw every row and filter on the GPU.
+     */
+    const getVisibleRows = useMemo(() => {
         // `aggregateFilteredRows` changes with every filter, this chart's own included
         aggregateFilteredRows;
-        return is3d ? ownSelectionMask(ownerVisibleRows, rowCount, filterOwner) : null;
-    }, [ownerVisibleRows, aggregateFilteredRows, is3d, filterOwner, rowCount]);
+        let rows: Uint32Array | null = null;
+        return () => {
+            rows ??= ready
+                ? getOwnerVisibleRows({
+                      aggregateRows: aggregateFilteredRows,
+                      globalFilter,
+                      localFilter,
+                      localFilterIsActive,
+                      scopePredicate: predicate,
+                  })
+                : new Uint32Array(0);
+            return rows;
+        };
+    }, [aggregateFilteredRows, globalFilter, localFilter, localFilterIsActive, predicate, ready]);
+    const leftOut = useMemo(
+        () => (is3d ? ownSelectionMask(getVisibleRows(), rowCount, filterOwner) : null),
+        [getVisibleRows, is3d, filterOwner, rowCount],
+    );
+    const { shouldFilter: shouldFilterMissing, colorColumn, fallbackOnZero } = useShouldFilterNaN();
+    const { data, visible, filterValues } = useRowVisibility({
+        rowCount,
+        changed: aggregateFilteredRows,
+        ready,
+        globalFilter,
+        localFilter,
+        localFilterIsActive,
+        scopeMask,
+        leftOut,
+        colorColumn,
+        colorVersion: colorColumn ? chart.dataStore.columnVersion(colorColumn.field) : 0,
+        shouldFilterMissing,
+        fallbackOnZero,
+    });
     const [cx, cy, cz] = params;
+    // every full-row layer draws from one GPU copy of these (see `sharedPositions.ts`); the version
+    // changes when they are edited in place (column offsets), when the arrays stay the same
+    const positionsVersion = [cx, cy, cz].map((c) => (c ? chart.dataStore.columnVersion(c.field) : "")).join(":");
+    const positionColumns = useMemo<PositionColumns>(
+        () => ({
+            x: cx.data,
+            y: cy.data,
+            // as `getPosition` below: z only with a range, otherwise 0
+            z: cz?.minMax ? cz.data : null,
+            n: rowCount,
+            version: positionsVersion,
+        }),
+        [cx, cy, cz, rowCount, positionsVersion],
+    );
     const scale = useRegionScale();
     const hoverInfoRef = useRef<PickingInfo | null>(null);
     const scatterKeyboardActiveRef = useRef(false);
@@ -480,10 +641,11 @@ export function useScatterplotLayer(
     );
     const highlightLineWidth = useMemo(() => (0.2 * radiusScale) / scale, [radiusScale, scale]);
     const highlightedData = useMemo(() => {
-        if (highlightedIndices.length === 0 || data.length === 0) return [];
-        const visibleRows = new Set<number>(data as Iterable<number>);
-        return highlightedIndices.filter((rowIndex) => visibleRows.has(rowIndex));
-    }, [data, highlightedIndices]);
+        // `filterValues` changes whenever `visible` does
+        filterValues;
+        if (highlightedIndices.length === 0) return [];
+        return highlightedIndices.filter((rowIndex) => visible[rowIndex] === 1);
+    }, [visible, filterValues, highlightedIndices]);
     const contourLayers = useLegacyDualContour(hoveredContour);
     const updateHighlightedRows = useCallback(
         (
@@ -528,8 +690,6 @@ export function useScatterplotLayer(
             remove: spaceHighlightModeRef.current === "remove",
         });
     }, [data, updateHighlightedRows]);
-
-    const { shouldFilter: shouldFilterMissing, colorColumn, fallbackOnZero } = useShouldFilterNaN();
 
     // todo - Tooltip should be a separate component
     // would rather not even need to call a hook here, but just have some
@@ -625,19 +785,21 @@ export function useScatterplotLayer(
                 return target as unknown as Float32Array; // deck.gl types are wrong AFAICT
             },
             modelMatrix,
+            positionColumns,
             ...({
                 // todo - consider lower overhead version of this.
                 // future work https://deck.gl/docs/developer-guide/performance#use-binary-data
                 //currently useFieldSpec is typed as DataColumn|undefined,
                 //if not undefined is guaranteed to be loaded but we may change how we manage lazy-loading.
-                getFilterValue: (i: number) =>
-                    leftOut?.[i] ? 0 : getMissingColorFilterValue(i, colorColumn, shouldFilterMissing, fallbackOnZero),
+                // `data` carries these values as a buffer, so a filter change uploads them without
+                // calling this; it serves layers drawing other rows (highlights, grid cells)
+                getFilterValue: (i: number) => filterValues.value[i],
                 filterRange: [0.5, 1],
             } as any),
             updateTriggers: {
                 getFillColor: colorBy,
-                getPosition: [cx, cy, cz],
-                getFilterValue: [colorColumn, shouldFilterMissing, fallbackOnZero, leftOut],
+                getPosition: [cx, cy, cz, positionsVersion],
+                getFilterValue: [filterValues],
             },
             pickable: true,
             onHover: (info) => {
@@ -684,10 +846,9 @@ export function useScatterplotLayer(
         highlightedData,
         highlightLineWidth,
         config.dimension,
-        shouldFilterMissing,
-        colorColumn,
-        fallbackOnZero,
-        leftOut,
+        filterValues,
+        positionColumns,
+        positionsVersion,
         getModifierState,
         updateHighlightedRows,
         paintHoveredRow,
@@ -700,14 +861,17 @@ export function useScatterplotLayer(
                       id: `density_${getVivId(`${id}detail-react`)}`,
                       contourLayers,
                       modelMatrix,
+                      positionColumns,
                       // as when drawn inside the points layer, which is pickable
                       pickable: true,
                   })
                 : null,
-        [separateDensityLayer, contourLayers, modelMatrix, id],
+        [separateDensityLayer, contourLayers, modelMatrix, positionColumns, id],
     );
 
     const hideMissing = !!config.hideMissing;
+    // every row, as `data` lists them but with no filter buffer: see `recolorPoints`
+    const plainRows = useMemo(() => identityRows(rowCount), [rowCount]);
     /**
      * A copy of a points layer (the one above, or a copy of it), under another id, coloured by
      * another column: a colour grid's cell. Points with no value in that column are left out as
@@ -718,28 +882,31 @@ export function useScatterplotLayer(
             const filterMissing = shouldFilterMissingColor(column, hideMissing);
             const filterProps: DataFilterExtensionProps<number> = {
                 getFilterValue: (i: number) =>
-                    leftOut?.[i] ? 0 : getMissingColorFilterValue(i, column, filterMissing, fallbackOnZero),
+                    visible[i] === 1 ? getMissingColorFilterValue(i, column, filterMissing, fallbackOnZero) : 0,
             };
             // a points layer's props, which a `Layer` in general does not have
             const props = {
                 id,
+                // the same rows without the chart's filter buffer, which leaves out missing values of
+                // the chart's colour column rather than this cell's
+                ...(points.props.data === data ? { data: plainRows } : {}),
                 getFillColor: color,
                 ...filterProps,
                 updateTriggers: {
                     ...points.props.updateTriggers,
                     getFillColor: color,
-                    getFilterValue: [column, filterMissing, fallbackOnZero, leftOut],
+                    getFilterValue: [column, filterMissing, fallbackOnZero, filterValues],
                 },
             };
             return points.clone(props);
         },
-        [hideMissing, fallbackOnZero, leftOut],
+        [hideMissing, fallbackOnZero, visible, filterValues, data, plainRows],
     );
 
     const greyOnFilter = config.on_filter === "grey";
     // deck.gl regenerates every attribute when `data` changes identity (and updates hidden
     // layers too), so this must not be a fresh object each time the layer is rebuilt
-    const greyData = useMemo(() => ({ length: rowCount }), [rowCount]);
+    const greyData = useMemo(() => markEveryRow({ length: rowCount }), [rowCount]);
     const greyScatterplotLayer = useMemo(
         () =>
             new MdvScatterplotLayer({
@@ -760,6 +927,7 @@ export function useScatterplotLayer(
                 getLineColor: [0, 0, 0],
                 billboard: true,
                 modelMatrix,
+                positionColumns,
                 parameters: {
                     // portable form of WebGL's `depthTest: false`, which WebGPU rejects
                     depthCompare: "always",
@@ -781,7 +949,7 @@ export function useScatterplotLayer(
                               fallbackOnZero,
                           ]
                         : false,
-                    getPosition: [cx.data, cy.data, cz?.data],
+                    getPosition: [cx.data, cy.data, cz?.data, positionsVersion],
                 },
                 extensions: [new MdvDataFilterExtension()],
                 visible: greyOnFilter,
@@ -801,6 +969,8 @@ export function useScatterplotLayer(
             colorColumn,
             shouldFilterMissing,
             fallbackOnZero,
+            positionColumns,
+            positionsVersion,
         ],
     );
 
@@ -858,6 +1028,7 @@ export function useScatterplotLayer(
                 getFillColor: [200, 200, 200],
                 billboard: true,
                 modelMatrix,
+                positionColumns,
                 parameters: { depthWriteEnabled: false },
                 getFilterValue: (_: unknown, { index }: { index: number }) =>
                     leftOut?.[index]
@@ -865,7 +1036,7 @@ export function useScatterplotLayer(
                         : 0,
                 filterRange: [0.5, 1],
                 updateTriggers: {
-                    getPosition: [cx, cy, cz],
+                    getPosition: [cx, cy, cz, positionsVersion],
                     // a full pass over every row; only worth redoing while the layer is shown
                     getFilterValue: leftOut ? [colorColumn, shouldFilterMissing, fallbackOnZero, leftOut] : false,
                 },
@@ -886,6 +1057,8 @@ export function useScatterplotLayer(
             colorColumn,
             shouldFilterMissing,
             fallbackOnZero,
+            positionColumns,
+            positionsVersion,
         ],
     );
 
@@ -987,8 +1160,10 @@ export function useScatterplotLayer(
             setScatterKeyboardActive,
             recolorPoints,
             regreyPoints,
+            getVisibleRows,
         }),
         [
+            getVisibleRows,
             recolorPoints,
             regreyPoints,
             scatterplotLayer,

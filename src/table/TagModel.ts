@@ -210,7 +210,7 @@ function updateSelectedRows(
             .some(Boolean);
 
         if (notify && changed) {
-            dataStore.dataChanged([column.name]);
+            dataStore.dataChanged([column.field]);
         }
         return changed;
     }
@@ -234,7 +234,7 @@ function updateSelectedRows(
     }
 
     if (notify && changed) {
-        dataStore.dataChanged([column.name]);
+        dataStore.dataChanged([column.field]);
     }
     return changed;
 }
