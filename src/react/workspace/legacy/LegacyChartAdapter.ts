@@ -11,7 +11,7 @@ import type { ReplaceableDataSource } from "@/charts/dataStoreReplacement";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
-import type { ProjectComputed } from "@/computed/derivedDataSources";
+import { observeDerivedRegistrations, type ProjectComputed } from "@/computed/derivedDataSources";
 import { forkChartCopyLayers } from "@/computed/forkNodes";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
@@ -90,6 +90,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             () => [cm.viewManager.current_view, cm.viewManager.all_views] as const,
             ([viewId, views]) => this.emit({ type: "views-changed", viewId, availableViews: [...views] }),
         );
+        // a derived table registered or removed after the view loaded (a layer acquiring its patch table)
+        reaction(observeDerivedRegistrations, () => this.emit({ type: "data-changed" }));
         const id = `workspace-adapter-${nextListenerId++}`;
         this.cm.addListener(id, (type: string, _cm: ChartManager, value: BaseChart<any>) => {
             // the switch says when a view it opened is ready

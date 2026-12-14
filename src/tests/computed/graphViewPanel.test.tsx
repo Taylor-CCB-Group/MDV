@@ -7,6 +7,9 @@ import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
 import { GraphViewPanel } from "@/computed/ui/GraphViewPanel";
+import ChartTab from "@/react/inspector/ChartTab";
+import DataTab from "@/react/inspector/DataTab";
+import type { InspectorRuntime } from "@/react/inspector/types";
 
 /**
  * The graph view panel, from the project's `graphView` state: "Show in graph" opens it with an
@@ -100,12 +103,17 @@ afterAll(() => vi.unstubAllGlobals());
 let project: ProjectComputed | undefined;
 afterEach(() => project?.dispose());
 
-function setup(graph: unknown) {
+function projectOf(graph: unknown) {
     const runtime = new ComputedGraphRuntime(env, (id) => ops.get(id));
     runtime.load(graph);
     project = new ProjectComputed(runtime, host);
-    render(<GraphViewPanel project={project} />);
     return project;
+}
+
+function setup(graph: unknown) {
+    const p = projectOf(graph);
+    render(<GraphViewPanel project={p} />);
+    return p;
 }
 
 const graphOf = (...nodes: ComputedNodeSpec[]) => ({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
@@ -196,5 +204,44 @@ describe("GraphViewPanel", () => {
         expect(params?.open).toBe(true);
         fireEvent.click(within(inspector()).getByText("Params"));
         expect(params?.open).toBe(false);
+    });
+});
+
+describe("Show in graph where a derived table is used, in the workspace's inspector", () => {
+    const inspectorRuntime = (computed: ProjectComputed): InspectorRuntime => ({
+        settingsPanel: () => null,
+        chartPanels: () => [],
+        columns: () => [],
+        resetFilters: () => {},
+        computed,
+    });
+    const source = (name: string) => ({ name, label: name, columnCount: 1, filtered: 1, total: 1 });
+    const chartOn = (dataSource: string) => ({
+        id: "c1",
+        title: "Patches",
+        type: "table",
+        dataSource,
+        description: "",
+        filtering: false,
+    });
+
+    test("a derived table's card in the Data tab shows it in the graph; a stored table's has no button", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        render(
+            <DataTab dataSources={[source("cells"), source("patches")]} charts={[]} runtime={inspectorRuntime(p)} />,
+        );
+        expect(screen.queryByRole("button", { name: "Show cells in the computed graph" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Show patches in the computed graph" }));
+        expect(p.graphView.open).toBe(true);
+        expect(p.graphView.selected).toBe("table:patches");
+    });
+
+    test("a chart on a derived table shows its table in the graph from the chart's inspector", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        const { rerender } = render(<ChartTab chart={chartOn("cells")} runtime={inspectorRuntime(p)} />);
+        expect(screen.queryByRole("button", { name: /in the computed graph/ })).toBeNull();
+        rerender(<ChartTab chart={chartOn("patches")} runtime={inspectorRuntime(p)} />);
+        fireEvent.click(screen.getByRole("button", { name: "Show patches in the computed graph" }));
+        expect(p.graphView.selected).toBe("table:patches");
     });
 });

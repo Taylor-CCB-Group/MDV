@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
 import type { ChartSummary } from "@/react/chartCard/types";
 import type { Layout12, Rect } from "@/react/layout/engine";
 
@@ -24,6 +25,8 @@ export interface InspectorRuntime {
     columns(dataSource: string): ColumnSummary[];
     /** Removes the filters on one data source, or on them all. */
     resetFilters(dataSource?: string): void;
+    /** The project's computed graph, for "Show in graph" on its derived tables. */
+    readonly computed?: ProjectComputed;
 }
 
 /** What the inspector shows: the view's charts, where they are, and its data sources. */
