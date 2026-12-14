@@ -26,7 +26,20 @@ Taylor-CCB-Group/MDV#796 (map #777).
    same per-sample results.
 4. **Nothing pulls beyond what is on screen or picked without asking.** Pulling more than N
    uncached samples shows an estimate and a "compute all" button. N starts at about 10 samples or
-   about a minute of estimated GPU time (to tune).
+   about a minute of estimated GPU time (to tune). The prototype showed that N counts **everything
+   a view pulls**, not each puller: six spatial charts each on one sample, or a region selector's
+   grid with a computed layer in every cell, would otherwise compute everything without asking. A
+   param edit that makes many pulled samples stale asks too.
+
+**Picking is the region selector's** (user, 2026-12-14). "Picked" in decisions 3 and 4 is the
+region selector chart's `selected_regions` (docs/design/region-selector.md): already a filter on
+the region column, applied with `filterCategories`, and saved with the view. There is no second
+picking UI. The samples table and the selector are one pick (the prototype writes the selector
+from the samples table). For filtering by sample metadata (group, lesion status), the stored
+samples table filters the region column the same way. The region selector doc's "later" (picked
+regions as a `categories(region_field)` value that charts bind to) is where scope as a selection
+(R4) goes. Like the samples table, it has to be a host ref, not a node that every analysis
+reads (decision 2).
 
 ## Problem
 
@@ -374,6 +387,26 @@ What each open PR meets later:
 
 R1 can follow V2 directly. It touches the runtime and the ops, not S1's or S2's files, apart from
 registering a transform.
+
+## Prototype findings (2026-12-14)
+
+Throwaway prototype on `prototype/analyses-across-regions` (`src/react/prototypes/samplesAnalysis`,
+`?samples=A|B|C`). It ran on Casmir (7 Xenium slides) and on cg_spatial_qc (96 IMC samples, with a
+stored `samples` table). For each sample it runs a real patch screen over gene or marker means, with
+a simulated zonal cost.
+
+- **A (samples as `var`) and B (long table) work at 7 samples.** At 96 samples, a matrix 96 columns
+  wide can't be read, and one filter chip per sample swamps the panel. Picking has to come from the
+  region selector and the samples table's metadata, not from lists of samples.
+- **C (spatial first, with a summary across samples) reads most like the paper:** median ρ, and in
+  how many samples p < 0.05, as "k of N samples in". It wants splitting by a samples-table column
+  (lesioned or not).
+- **The budget is per view** (decision 4, amended above).
+- **Re-sorting as samples land makes the long table jump.** Mark new results rather than re-sort
+  live.
+- **On a param edit, values vanished instead of showing stale** until recomputed. The real version
+  keeps stale-while-revalidate per sample.
+- **Two charts on one sample share one pull**, as designed.
 
 ## Open questions
 
