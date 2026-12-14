@@ -134,7 +134,7 @@ async function removeScreenHere(
     computed: ProjectComputed,
     cm: ReturnType<typeof useChartManager>,
     screen: ComputedNodeSpec,
-    setError: (e: string) => void,
+    setError: (e: string | undefined) => void,
     opts?: { alsoRemove?: string[]; unchangedNodes?: string[] },
 ) {
     const refused = await removeScreen(computed, screen, {
@@ -142,7 +142,8 @@ async function removeScreenHere(
         paneShown: (table) => !!cm.viewData.dataSources[table],
         views: appViewSource(cm),
     });
-    if (refused) setError(refused);
+    // a retry that succeeds clears the refusal it follows
+    setError(refused);
 }
 
 /** A zonal node in a line: its image, channels and read options. */
@@ -282,6 +283,16 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                             label={describeNode(e)}
                             color={e.image.element === element ? "primary" : "default"}
                             onClick={() => setElement(e.image.element)}
+                            // from the saved node alone, so statistics stay removable when the store can't be read
+                            onDelete={() =>
+                                attempt(() => {
+                                    if (computed.removeNodes([e.id]).length === 0) {
+                                        throw new Error(
+                                            `A screen reads ${e.image.element}'s statistics: remove it first`,
+                                        );
+                                    }
+                                })
+                            }
                         />
                     ))}
                 </div>

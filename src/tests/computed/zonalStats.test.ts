@@ -392,6 +392,16 @@ describe("zonal statistics op", () => {
         expect(num(t, "img_1_median")).toEqual([1.5, 5.5]);
     });
 
+    test("two channels that would name one column are refused: a numeric label and an index", async () => {
+        const img = imageIn({ a: (x) => x, b: (x) => x, c: (x) => x });
+        if (img.kind !== "image") throw new Error("not an image");
+        // channel 0 is labelled "2"; channel 2 shares its label with channel 1, so it goes by index
+        const inputs: ResolvedInputs = { regions: patches(), img: { ...img, channels: ["2", "DNA", "DNA"] } };
+        await expect(zonalStatsRun(ctx(), inputs, read({ channels: ["2", 2] }), cpuZonal)).rejects.toThrow(
+            /"2" and 2 would both make img_2/,
+        );
+    });
+
     test("one image a node: a params entry with no image input, or a second image, is refused", async () => {
         const inputs: ResolvedInputs = { regions: patches(), img: imageIn({ c: (x) => x }) };
         await expect(
@@ -551,7 +561,7 @@ describe("zonal statistics op", () => {
         });
         expect(spec.label).toMatch(/coarse preview/);
         expect(spec.output).toMatchObject({
-            columns: [{ field: "laicpmsi_cu_median", name: "laicpmsi_cu_median (coarse preview, 1/4)" }],
+            columns: [{ field: "laicpmsi_cu_median", name: "laicpmsi_cu_median (coarse preview, pyramid level 2)" }],
         });
     });
 
