@@ -38,7 +38,8 @@ export type SpatialImagePanelContextValue = {
     selections: Array<{ z: number; c: number; t: number }>;
     setChannels: ReturnType<typeof useLayerChannelState>["setChannels"];
     addChannel: () => void;
-    addChannelWithSelection: () => void;
+    /** Append a channel; pass `c` to bind a marker index, otherwise the next unused omero index. */
+    addChannelWithSelection: (c?: number) => void;
     removeChannel: (index: number) => void;
     patchVivLayerProps: (patch: Record<string, unknown>) => void;
     patchToneAtIndex: (index: number, key: "brightness" | "contrast", value: number) => void;
@@ -176,18 +177,26 @@ const ImageLayerPanelReady = observer(function ImageLayerPanelReady({
         [patchVivLayerProps],
     );
 
-    const addChannelWithSelection = useCallback(() => {
-        const current = hookStateRef.current;
-        const nextC = pickDefaultSelectionForAdd(current.selections, layerContext.channelNames);
-        const base = current.selections[0] ?? {};
-        addChannel();
-        setChannels({
-            selections: [
-                ...current.selections.map((selection: (typeof current.selections)[number]) => ({ ...selection })),
-                { ...base, c: nextC },
-            ],
-        });
-    }, [addChannel, layerContext.channelNames, setChannels]);
+    const addChannelWithSelection = useCallback(
+        (c?: number) => {
+            const current = hookStateRef.current;
+            const nextC =
+                typeof c === "number"
+                    ? c
+                    : pickDefaultSelectionForAdd(current.selections, layerContext.channelNames);
+            const base = current.selections[0] ?? {};
+            addChannel();
+            setChannels({
+                selections: [
+                    ...current.selections.map((selection: (typeof current.selections)[number]) => ({
+                        ...selection,
+                    })),
+                    { ...base, c: nextC },
+                ],
+            });
+        },
+        [addChannel, layerContext.channelNames, setChannels],
+    );
 
     // Memoized by hand: this component is observer()-wrapped, so the React Compiler
     // does not optimize it. Without the useMemo this object — the context Provider

@@ -1,7 +1,16 @@
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import HighlightOffIcon from "@mui/icons-material/HighlightOff";
 // some of this is quite bloated - could use dynamic imports for some of the more complex components
-import { Accordion, AccordionDetails, AccordionSummary, Checkbox, IconButton, Slider } from "@mui/material";
+import {
+    Accordion,
+    AccordionDetails,
+    AccordionSummary,
+    Autocomplete,
+    Checkbox,
+    IconButton,
+    Slider,
+    TextField,
+} from "@mui/material";
 import { MAX_CHANNELS } from "@vivjs/constants";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shallow } from "zustand/shallow";
@@ -42,9 +51,84 @@ function withChannelValue(values: number[], index: number, value: number) {
 
 type Range = [number, number];
 type ScaleMode = "auto" | HistogramScaleType;
+type ChannelMarkerOption = { c: number; name: string };
+
 const HISTOGRAM_BINS = 200;
 const HISTOGRAM_WIDTH = 240;
 const HISTOGRAM_HEIGHT = 78;
+
+/** Compact searchable picker over omero marker labels (SpatialData image channels). */
+function ChannelMarkerAutocomplete({
+    options,
+    value,
+    onChange,
+    disabled,
+    placeholder,
+    clearOnSelect = false,
+}: {
+    options: ChannelMarkerOption[];
+    value: ChannelMarkerOption | null;
+    onChange: (option: ChannelMarkerOption | null) => void;
+    disabled?: boolean;
+    placeholder?: string;
+    /** When true (Add flow), selection fires then the input clears. */
+    clearOnSelect?: boolean;
+}) {
+    const [inputValue, setInputValue] = useState(value?.name ?? "");
+
+    useEffect(() => {
+        if (!clearOnSelect) setInputValue(value?.name ?? "");
+    }, [clearOnSelect, value?.name]);
+
+    return (
+        <Autocomplete
+            size="small"
+            fullWidth
+            disabled={disabled}
+            options={options}
+            value={clearOnSelect ? null : value}
+            inputValue={inputValue}
+            disableClearable={!clearOnSelect}
+            onInputChange={(_event, next, reason) => {
+                if (clearOnSelect && reason === "reset") {
+                    setInputValue("");
+                    return;
+                }
+                setInputValue(next);
+            }}
+            onChange={(_event, next) => {
+                onChange(next);
+                if (clearOnSelect) setInputValue("");
+            }}
+            getOptionLabel={(option) => option.name}
+            isOptionEqualToValue={(a, b) => a.c === b.c}
+            filterOptions={(opts, state) => {
+                const q = state.inputValue.trim().toLowerCase();
+                if (!q) return opts;
+                return opts.filter((o) => o.name.toLowerCase().includes(q));
+            }}
+            // Names may repeat; the option value is the channel index.
+            getOptionKey={(option) => `${option.c}_${option.name}`}
+            renderInput={(params) => (
+                <TextField
+                    {...params}
+                    placeholder={placeholder}
+                    slotProps={{
+                        htmlInput: {
+                            ...params.inputProps,
+                            "aria-label": placeholder ?? "Channel marker",
+                        },
+                    }}
+                />
+            )}
+        />
+    );
+}
+
+function markerOptionsFromNames(channelNames: string[]): ChannelMarkerOption[] {
+    return channelNames.map((name, c) => ({ c, name }));
+}
+
 const stopAccordionToggle = (event: React.SyntheticEvent) => {
     event.stopPropagation();
 };
@@ -91,27 +175,23 @@ const ChannelChooser = ({ index }: { index: number }) => {
         selections.map((_, i) => `Channel ${i + 1}`);
 
     if (spatial) {
+        const options = markerOptionsFromNames(spatial.channelNames);
+        const selectedC = spatial.selections[index]?.c ?? 0;
+        const value = options.find((o) => o.c === selectedC) ?? options[selectedC] ?? null;
         return (
-            <select
+            <ChannelMarkerAutocomplete
+                options={options}
+                value={value}
                 disabled={isChannelLoading[index]}
-                value={spatial.selections[index]?.c ?? 0}
-                className="w-full rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2 py-1.5 text-sm text-[hsl(var(--foreground))] shadow-xs outline-hidden transition focus:border-[hsl(var(--ring))] disabled:cursor-wait disabled:opacity-60"
-                onChange={(e) => {
-                    const c = Number.parseInt(e.target.value, 10);
-                    if (Number.isNaN(c)) return;
+                placeholder="Search marker…"
+                onChange={(option) => {
+                    if (!option) return;
                     const nextSelections = spatial.selections.map((selection, i) =>
-                        i === index ? { ...selection, c } : selection,
+                        i === index ? { ...selection, c: option.c } : selection,
                     );
                     spatial.setChannels({ selections: nextSelections });
                 }}
-            >
-                {channels.map((c, i) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: the option value is the channel index; names may repeat
-                    <option key={`${i}_${c}`} value={i}>
-                        {c}
-                    </option>
-                ))}
-            </select>
+            />
         );
     }
 
@@ -602,24 +682,50 @@ const AddChannel = () => {
     );
     const viewerStore = useViewerStoreApi();
     const canLoadStats = Boolean((Array.isArray(loader) ? loader[loader.length - 1] : loader)?.getRaster);
+
+    const spatialChannelNames = spatial?.channelNames;
+    const spatialSelections = spatial?.selections;
+    const unusedMarkerOptions = useMemo(() => {
+        if (!spatialChannelNames || !spatialSelections) return [];
+        const used = new Set(spatialSelections.map((selection) => selection.c));
+        return markerOptionsFromNames(spatialChannelNames).filter((option) => !used.has(option.c));
+    }, [spatialChannelNames, spatialSelections]);
+
+    if (spatial) {
+        return (
+            <ChannelMarkerAutocomplete
+                options={unusedMarkerOptions}
+                value={null}
+                clearOnSelect
+                disabled={!canAddChannel || isAddingChannel || unusedMarkerOptions.length === 0}
+                placeholder={
+                    !canAddChannel
+                        ? `Maximum ${MAX_CHANNELS} channels`
+                        : unusedMarkerOptions.length === 0
+                          ? "All markers added"
+                          : "Add channel…"
+                }
+                onChange={(option) => {
+                    if (!option || isAddingChannelRef.current) return;
+                    isAddingChannelRef.current = true;
+                    setIsAddingChannel(true);
+                    try {
+                        spatial.addChannelWithSelection(option.c);
+                    } finally {
+                        isAddingChannelRef.current = false;
+                        setIsAddingChannel(false);
+                    }
+                }}
+            />
+        );
+    }
+
     return (
         <button
             type="button"
             className="rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-3 py-1.5 text-sm font-medium text-[hsl(var(--foreground))] shadow-xs transition hover:bg-[hsl(var(--muted)/0.45)] disabled:cursor-not-allowed disabled:opacity-40"
             disabled={!canAddChannel || isAddingChannel}
             onClick={async () => {
-                if (spatial) {
-                    if (isAddingChannelRef.current) return;
-                    isAddingChannelRef.current = true;
-                    setIsAddingChannel(true);
-                    try {
-                        spatial.addChannelWithSelection();
-                    } finally {
-                        isAddingChannelRef.current = false;
-                        setIsAddingChannel(false);
-                    }
-                    return;
-                }
                 if (isAddingChannelRef.current) {
                     return;
                 }
