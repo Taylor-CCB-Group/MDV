@@ -105,10 +105,10 @@ export const gpuFilteringSetting = defineChoiceSetting<"gpu" | "workers">({
     section: "technical",
     label: "Filtering",
     description:
-        "Where range and polygon filters, and the rows passing all filters, are worked out for datasets of " +
-        "100,000 rows or more. The GPU is much faster for polygons and large datasets; rows lying exactly on " +
-        "a polygon's edge may occasionally be decided differently. Where WebGPU is unavailable, background " +
-        "workers are used. Applies to the next filter change.",
+        "Where range and polygon filters, and the rows passing all filters, are worked out for large datasets " +
+        "(small ones are filtered directly). The GPU is much faster for polygons and large datasets; rows lying " +
+        "exactly on a polygon's edge may occasionally be decided differently. Where WebGPU is unavailable, " +
+        "background workers are used. Applies to the next filter change.",
     choices: [
         { value: "gpu", label: "GPU (WebGPU)" },
         { value: "workers", label: "Background workers" },
