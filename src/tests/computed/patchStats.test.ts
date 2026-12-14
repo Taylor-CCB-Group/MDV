@@ -417,6 +417,24 @@ describe("zonal nodes made by an earlier MDV", () => {
         runtime.dispose();
     });
 
+    test("its screen is found, to be removed with it", () => {
+        const runtime = setup();
+        runtime.addNode(old());
+        const screen: ComputedNodeSpec = {
+            id: "old_screen",
+            op: "anchorScreen",
+            opVersion: 2,
+            inputs: {
+                table: { kind: "node", node: "old" },
+                anchor: { kind: "node", node: "old", port: "la_cu_median" },
+            },
+            params: { features: ["la_cu_median"], regionKey: "patch_id" },
+            output: { kind: "datasource", name: "old_screen", key: "row", columns: [] },
+        };
+        runtime.addNode(screen);
+        expect(screenNodeFor(runtime, "grid")?.id).toBe("old_screen");
+    });
+
     test("is listed for the panel to remove, and statistics wait until it is gone", () => {
         const runtime = setup();
         runtime.addNode(old());

@@ -105,12 +105,20 @@ export function imageRead(params: Pick<ZonalStatsParams, "images">): { port: str
     return { port: entry[0], read: entry[1] };
 }
 
-/** The index of a channel in an image, by its label (if unique) or index; else it fails by name. */
+/**
+ * The index of a channel in an image: by its label, or by its index where it has no unique label.
+ * Anything else fails by name.
+ */
 export function channelIndex(image: Pick<ImageInput, "element" | "channels">, ref: ChannelRef): number {
     const labels = image.channels;
     if (typeof ref === "number") {
         if (ref >= labels.length)
             throw new Error(`${image.element} has ${labels.length} channel(s); there is no channel ${ref}`);
+        // an index only where the label cannot name the channel, so one channel has one column name
+        const label = labels[ref];
+        if (label !== undefined && labels.indexOf(label) === labels.lastIndexOf(label)) {
+            throw new Error(`channel ${ref} of ${image.element} is "${label}": pick it by its label`);
+        }
         return ref;
     }
     const index = labels.indexOf(ref);
@@ -269,11 +277,12 @@ export async function zonalStatsRun(
     // the key as the regions have it: the join compares keys strictly, so 1 is not "1"
     const columns: DerivedTable["columns"] = { [params.regionKey]: keys };
     const n = keys.length;
+    // resolved before any early return, so a support channel the image lacks fails with no patches too
+    const support = channels.map((c) => supportOf(c.ref));
     if (n === 0) {
         for (const c of channels) for (const s of params.stats) columns[`${c.name}_${s}`] = new Float64Array(0);
         return { size: 0, columns };
     }
-    const support = channels.map((c) => supportOf(c.ref));
     ctx.signal.throwIfAborted();
     const endRun = beginSpatialPerf("zonal.run");
     let lap = performance.now();

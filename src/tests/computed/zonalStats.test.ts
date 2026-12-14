@@ -297,6 +297,23 @@ describe("zonal statistics op", () => {
             zonalStatsRun(ctx(), inputs, read({ channels: ["Cu"], support: { Cu: ["Mg"] } }), cpuZonal),
         ).rejects.toThrow(/No channel "Mg"/);
         await expect(zonalStatsRun(ctx(), inputs, read({ channels: [2] }), cpuZonal)).rejects.toThrow(/no channel 2/);
+        // an index only where the label cannot name the channel: Cu is named Cu, not 0
+        await expect(zonalStatsRun(ctx(), inputs, read({ channels: [0] }), cpuZonal)).rejects.toThrow(
+            /channel 0 of img is "Cu": pick it by its label/,
+        );
+    });
+
+    test("with no patches, the channels and their support are still checked", async () => {
+        const empty: ResolvedInputs[string] = {
+            kind: "node",
+            key: "patches",
+            node: "patches",
+            value: { size: 0, geometry: new Float32Array(0), columns: { patch_id: [] } },
+        };
+        const inputs: ResolvedInputs = { regions: empty, img: imageIn({ Cu: (x) => x, Fe: (x) => x }) };
+        await expect(
+            zonalStatsRun(ctx(), inputs, read({ channels: ["Cu"], support: { Cu: ["Zn"] } }), cpuZonal),
+        ).rejects.toThrow(/No channel "Zn"/);
     });
 
     test("a repeated label is picked by index, and named by it", async () => {
