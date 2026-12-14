@@ -4,14 +4,11 @@ import type { FilterSpec, NumericArray } from "./rangeFilterEval";
 
 /**
  * Evaluates RangeDimension filter specs with WebGPU compute, as a sibling of `RangeFilterClient`
- * (same `evaluate(spec, size)` contract, latest-wins). Used when {@link gpuFilteringEnabled};
- * timings are in `bench/gpu-filter/`.
+ * (same `evaluate(spec, size)` contract, latest-wins). Used when {@link gpuFilteringEnabled}.
  *
  * Phase-1 shape: columns are uploaded once and stay resident (keyed by the typed array), each
  * request runs one kernel that writes a byte-per-row mask (four rows per u32 word, so the
  * readback is the same layout `Dimension.commitFilter` takes), and the mask is read back.
- * `evaluateResident` skips the readback, to estimate the phase-2 path where the mask would stay
- * on the GPU for compaction and drawing.
  *
  * Differences from `rangeFilterEval.ts`:
  * - Column values are f32 on the GPU. Only `Float32Array` columns are exact; other arrays are
@@ -19,7 +16,7 @@ import type { FilterSpec, NumericArray } from "./rangeFilterEval";
  * - `range` / `square` bounds are rounded inwards to f32 (the smallest f32 >= min, the largest
  *   f32 <= max). For f32 data that gives the same result as the f64 comparison.
  * - `poly` / `screenPoly` arithmetic is f32 rather than f64, so rows within rounding error of an
- *   edge can land on the other side. The benchmark reports how many.
+ *   edge can land on the other side (1–2 rows in 10M in testing).
  * - Resident columns are cached by array identity: data mutated in place is not re-uploaded
  *   until `invalidate(array)` is called.
  */
@@ -30,7 +27,7 @@ import type { FilterSpec, NumericArray } from "./rangeFilterEval";
  * {@link GpuRangeFilterClient}, and `DataStore.getFilteredIndices` lists passing rows with
  * intraspatial's GPU stream compaction from `minRows` rows. Both fall back to their workers.
  *
- * `override` (tests, benchmarks) forces it on or off regardless of the setting and of WebGPU
+ * `override` (tests) forces it on or off regardless of the setting and of WebGPU
  * being present.
  */
 export const gpuFiltering: { minRows: number; override: boolean | null } = { minRows: 100_000, override: null };
@@ -250,16 +247,6 @@ export class GpuRangeFilterClient {
                 this.run(job);
             }
         });
-    }
-
-    /**
-     * Runs the kernel and waits for it, leaving the mask on the GPU (the phase-2 path). The
-     * returned buffer is reused by the next request.
-     */
-    async evaluateResident(spec: FilterSpec, size: number): Promise<GPUBuffer> {
-        const out = this.encode(spec, size);
-        await this.device.queue.onSubmittedWorkDone();
-        return out;
     }
 
     /** Drops the queued request, if any; an in-flight one cannot be recalled. */
