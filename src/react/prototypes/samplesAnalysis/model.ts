@@ -206,7 +206,7 @@ export class SamplesAnalysis {
                 loadColumn(ds.name, regionField),
             ]);
             const values = (region.values ?? []) as string[];
-            values.forEach((v, i) => this.regionCodes.set(v, i));
+            for (const [i, v] of values.entries()) this.regionCodes.set(v, i);
             const counts = new Map<number, number>();
             const codes = region.data as ArrayLike<number>;
             for (let i = 0; i < codes.length; i++) counts.set(codes[i], (counts.get(codes[i]) ?? 0) + 1);
