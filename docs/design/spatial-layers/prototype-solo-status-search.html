@@ -778,7 +778,7 @@ function findLayer(id) {
 
 function layerStatus(layer) {
   if (soloId === layer.id) return "solo";
-  if (layer.status === "error" && !layer.inStack) return "error";
+  if (layer.status === "error") return "error";
   if (layer.status === "loading") return "loading";
   if (!layer.inStack) return "available";
   if (!layer.visible) return "hidden";
