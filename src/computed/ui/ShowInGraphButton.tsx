@@ -11,6 +11,8 @@ export const ShowInGraphButton = observer(function ShowInGraphButton({
     dataSource,
     label,
     className,
+    title = "Show how this table is computed",
+    fallback = null,
     children,
 }: {
     computed: ProjectComputed | undefined;
@@ -18,15 +20,18 @@ export const ShowInGraphButton = observer(function ShowInGraphButton({
     /** What the data source is shown as. */
     label?: string;
     className?: string;
+    title?: string;
+    /** Shown in its place for a data source that isn't derived. */
+    fallback?: ReactNode;
     children: ReactNode;
 }) {
-    if (!computed?.isDerived(dataSource)) return null;
+    if (!computed?.isDerived(dataSource)) return fallback;
     return (
         <button
             type="button"
             className={className}
             aria-label={`Show ${label ?? dataSource} in the computed graph`}
-            title="Show how this table is computed"
+            title={title}
             onClick={() => computed.graphView.show({ table: dataSource })}
         >
             {children}

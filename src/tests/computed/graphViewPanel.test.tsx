@@ -7,6 +7,8 @@ import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
 import { GraphViewPanel } from "@/computed/ui/GraphViewPanel";
+import CardHeader from "@/react/chartCard/CardHeader";
+import type { CardRuntime } from "@/react/chartCard/types";
 import ChartTab from "@/react/inspector/ChartTab";
 import DataTab from "@/react/inspector/DataTab";
 import type { InspectorRuntime } from "@/react/inspector/types";
@@ -242,6 +244,51 @@ describe("Show in graph where a derived table is used, in the workspace's inspec
         expect(screen.queryByRole("button", { name: /in the computed graph/ })).toBeNull();
         rerender(<ChartTab chart={chartOn("patches")} runtime={inspectorRuntime(p)} />);
         fireEvent.click(screen.getByRole("button", { name: "Show patches in the computed graph" }));
+        expect(p.graphView.selected).toBe("table:patches");
+    });
+});
+
+describe("Show in graph from the header of a chart on a derived table, in the workspace", () => {
+    const cardRuntime = (computed: ProjectComputed): CardRuntime => ({
+        chartActions: () => [],
+        clearFilter: () => {},
+        duplicateChart: async () => true,
+        deleteChart: () => {},
+        hostChart: () => ({ notifySizeSettled: () => {}, release: () => {} }),
+        watchChart: () => () => {},
+        computed,
+    });
+    const header = (computed: ProjectComputed, dataSource: string) => (
+        <CardHeader
+            chart={{ id: "c1", title: "Patches", type: "table", dataSource, description: "", filtering: false }}
+            runtime={cardRuntime(computed)}
+            locked={false}
+            fullscreen={false}
+            onToggleFullscreen={() => {}}
+            onOpenSettings={() => {}}
+            onHide={() => {}}
+        />
+    );
+
+    test("the data source's name is a link to the graph for a derived table, and plain text otherwise", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        const { rerender } = render(header(p, "cells"));
+        expect(screen.getByText("cells").closest("button")).toBeNull();
+        rerender(header(p, "patches"));
+        fireEvent.click(screen.getByRole("button", { name: "Show patches in the computed graph" }));
+        expect(p.graphView.open).toBe(true);
+        expect(p.graphView.selected).toBe("table:patches");
+    });
+
+    test("the chart's menu shows its derived table in the graph", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        const { rerender } = render(header(p, "cells"));
+        fireEvent.click(screen.getByRole("button", { name: "More actions for Patches" }));
+        expect(screen.queryByRole("menuitem", { name: "Show in computed graph" })).toBeNull();
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+        rerender(header(p, "patches"));
+        fireEvent.click(screen.getByRole("button", { name: "More actions for Patches" }));
+        fireEvent.click(screen.getByRole("menuitem", { name: "Show in computed graph" }));
         expect(p.graphView.selected).toBe("table:patches");
     });
 });

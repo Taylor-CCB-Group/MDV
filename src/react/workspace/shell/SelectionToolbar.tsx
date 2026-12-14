@@ -2,6 +2,7 @@
 import { CopyIcon, FilterXIcon, PanelRightIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { chartIcon } from "@/react/chartCard/chartIcon";
+import DataSourceChip from "@/react/chartCard/DataSourceChip";
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
 import type { WorkspaceRuntime } from "../types";
 import AddChartButton from "./AddChartButton";
@@ -10,7 +11,7 @@ import "./shell.css";
 type Props = {
     chart?: ChartSummary;
     runtime: Pick<CardRuntime, "duplicateChart" | "deleteChart" | "clearFilter"> &
-        Pick<WorkspaceRuntime, "chartSources" | "openAddChart" | "resetFilters">;
+        Pick<WorkspaceRuntime, "chartSources" | "openAddChart" | "resetFilters" | "computed">;
     loading: boolean;
     /** whether any rows are filtered out, and so there are filters to reset */
     filtered: boolean;
@@ -40,9 +41,7 @@ export default function SelectionToolbar({
                     <span className="workspace-toolbar-chart">
                         <Icon className="workspace-card-type" aria-hidden="true" />
                         <strong title={chart.title}>{chart.title}</strong>
-                        <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
-                            {chart.dataSource}
-                        </span>
+                        <DataSourceChip dataSource={chart.dataSource} computed={runtime.computed} />
                         <span className="workspace-toolbar-sep" />
                     </span>
                     <button
