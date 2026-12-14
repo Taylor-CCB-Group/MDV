@@ -61,13 +61,49 @@ Both heavy analytical compute (UMAP, differential gene expression, reclustering)
 
 Each registered `JobToolSpec` projects automatically into a first-class typed tool in `mdvtools.tools` alongside `get_job_status`, so MCP clients and local models receive exact parameter schemas rather than an untyped dict. Each spec declares its mutation class: additive/analytical jobs require edit permission (`can_edit`), whereas destructive or hard-to-reverse data-processing jobs (such as in-place data cleaning or storage format conversion) require `is_owner` or an explicit user confirmation step before execution.
 
+### Execution model and concurrency
+
+[Issue #738](https://github.com/Taylor-CCB-Group/MDV/issues/738) describes how CPU work in one chat request stalls unrelated HTTP requests on MDV's single gevent worker. Keep one Gunicorn web worker (`-k gevent -w 1`) initially. Dispatch each server-side tool call independently so an expensive operation gets the same treatment whether it comes from ChatMDV, MCP or the MDV UI.
+
+```mermaid
+flowchart TD
+    Chat["ChatMDV agent"] --> Tools["Shared typed tools<br/>Validate inputs and check access"]
+    MCP["MCP clients"] --> Tools
+    UI["MDV interface"] --> Tools
+    Tools --> Dispatch["Execution dispatcher"]
+    Dispatch -->|Lightweight| Web["Gevent web worker<br/>Metadata and cooperative I/O"]
+    Dispatch -->|Short blocking calls| Pool["Bounded native thread pool<br/>Polars scans and summaries"]
+    Dispatch -->|Long-running jobs| Jobs["Separate job process<br/>DGE, UMAP and conversions"]
+    Web --> Reply["Return a result"]
+    Pool --> Resume["Resume the waiting request"]
+    Jobs --> Store["Persist status and result references"]
+    Store --> Progress["Notify the UI or read via get_job_status"]
+```
+
+The host supplies the dispatcher. Tool definitions stay independent of Flask, gevent and Socket.IO so local stdio MCP can use the same schemas and access rules. The server chooses where work runs based on the registered operation and validated inputs.
+
+- **Web worker.** Run bounded metadata reads and cooperative I/O on the request greenlet. Keep model streaming and ordered Socket.IO delivery on the web side. Check that slow provider calls yield to other requests.
+- **Native threads.** Offload short blocking operations and wait cooperatively. A `query_summary` returning ten rows can still scan millions. Bound input size, memory and concurrency. Reject over-budget queries with an actionable limit or direct the caller to a registered job.
+- **Job process.** Submit expensive analysis and storage work to an independent executor. Bound the queue and report overload to the caller when full. Never fall back to running the job on the web worker.
+
+#### Job lifecycle
+
+For example, a user asks for differential expression on a lasso selection and then a chart of the top markers.
+
+1. Authorise `run_dge`, retain the selected input for the job's lifetime and persist the job with its project, caller and originating tool call. Return `{job_id, status}` on acceptance. ChatMDV records the ID in the conversation and can pause the turn without holding a request or thread open.
+2. The executor records progress and persists the terminal state (`succeeded`, `failed` or `cancelled`) and any result references before publishing updates. Coordinate writes per project across processes and recheck write access before committing changes.
+3. A disconnect leaves the job running. Authorised clients can recover status through `get_job_status` or request cancellation. A running job reports cancellation only after it has stopped safely.
+4. On success, the user or an optional completion hook can resume the conversation with the marker results and provenance. Use the job and tool-call IDs to prevent duplicate completion events from applying the chart edit twice.
+
+The web worker can relay progress to Socket.IO clients. An external publisher can instead use `SOCKETIO_MESSAGE_QUEUE` for notifications. Job scheduling and persistent status remain separate responsibilities. The queue implementation, job store, pool sizes and resource limits are deployment decisions.
+
 ### Agent loop and contextual selections
 
 In-app ChatMDV replaces the rigid workflow with a standard multi-turn tool-calling agent loop driven by direct OpenAI-compatible SDK calls, with no LangChain and no FAISS.
 
 - Native tool calling only in v1, paired with JSON-schema constrained decoding for local Ollama and vLLM models. A CodeAct-style Python surface ([arXiv 2402.01030](https://arxiv.org/abs/2402.01030)) is deferred unless evals show local models still struggle with native tool calls.
 - One agent loop serves both the ChatMDV sidebar and on-demand prompts triggered from a chart or lasso selection. Requests carry an optional `ui_context` payload naming the active view, `chart_id`, datasource, and an opaque `selection_id` handle backed by a compact 4-bytes-per-row sidecar file, so raw row indices never enter the LLM context window.
-- Async job tools submit work and return `{job_id, status}` immediately so web workers never block. The UI displays live job progress, and an optional auto-resume hook can wake the agent loop with job outputs and provenance once a job finishes, or let the user continue manually.
+- The agent can pause after submitting a job and resume from its stored result as described in [Job lifecycle](#job-lifecycle).
 - Multi-turn conversation history and tool-call logs are persisted per session so follow-up turns can reference prior differential expression results, computed nodes, and views.
 
 ### Mutations, live updates, MCP transport, auth, and packaging
@@ -103,6 +139,7 @@ Explicitly out of scope for this ADR:
 
 ## Consequences
 
+- The web and job processes need a shared way to read job status and coordinate project writes. During rollout, test concurrent HTTP and MCP requests during a large summary and a running job, including queue saturation, cancellation and reconnects.
 - ChatMDV stops maintaining prompt policies, FAISS template indices, script preflight, and subprocess execution wrappers once the side-by-side rollout finishes and legacy ChatMDV is retired.
 - Any new analysis or data-processing job registered in the shared job registry becomes available to the MDV UI, in-app ChatMDV, and MCP clients from one `JobToolSpec` definition, with destructive processing jobs gated separately from routine edits.
 - Computed columns, derived datasources, values, and computed spatial elements all use one `ComputedNodeSpec` contract in `computed_graph.json`; multi-row transforms are no longer blocked on server-backed datasource creation, while headless MCP queries over browser-only ops wait for either a server-side runner or Icechunk materialisation (ADR 0023).
