@@ -1,4 +1,4 @@
-# The browser owns Icechunk, through a generic object proxy on the server
+# Serve the project repository through a generic object proxy
 
 **Status:** proposed (2026-12-14). Supersedes ADR-0023's "the server serialises commits" (the
 third bullet under its decision 3) and its consequence that the fcntl write lock serialises
@@ -33,13 +33,12 @@ can write one repository at once.
 
 ## Decision
 
-1. **The browser makes commits.** It runs `@earthmover/icechunk` with a custom storage whose calls
-   go to the server. Icechunk's commit protocol, conflict detection and rebase run in the browser.
-2. **The server is a generic object proxy over the repository folder.** It stores and serves bytes,
-   checks permissions (reads need project access, writes need `editable`), and keeps one guarantee:
-   the conditional update of `repo` is atomic against every other writer. It never parses Icechunk
-   objects, so analyses, v2 views and anything else in the repository share it.
-3. **The proxy's contract:**
+1. **The server serves the repository folder through a generic object proxy.** It stores and serves
+   bytes, checks permissions (reads need project access, writes need `editable`), and keeps one
+   guarantee: the conditional update of `repo` is atomic against every other writer. It never parses
+   Icechunk objects, so analyses, v2 views and anything else in the repository share it, whoever
+   makes the commits.
+2. **The proxy's contract:**
    - Keys are limited to Icechunk's spec-2 layout. The spec-1 names `open` probes for read as
      absent.
    - Ranged GET, HEAD (modification time), list, delete (never `repo`), and copy.
@@ -53,20 +52,26 @@ can write one repository at once.
      `Repository.create` requires an empty root.
    - The compare-and-swap takes an in-process lock (greenlets and threads), then an fcntl lock on a
      dedicated lock file (processes and nodes). The critical section is only "check, then rename".
-4. **The browser recovers lost responses.** Custom storage gets none of Icechunk's own lost-write
-   recovery. After a network error on a `repo` write, the browser re-reads `repo` and compares its
-   ETag with the hash of the bytes it sent. It never retries a conditional write blindly.
-5. **Python doesn't write the repository for now.** Until Icechunk ships its fix for #804 (expected
+3. **For now, the browser makes the commits.** It runs `@earthmover/icechunk` with a custom storage
+   over the proxy, so Icechunk's commit protocol, conflict detection and rebase run in the browser,
+   next to the editing and validation of analyses. This fits the current stage and may stay that
+   way, but nothing in the proxy depends on it: a server-side or Python committer can use the same
+   contract later.
+4. **A client of the proxy recovers lost responses.** Custom storage gets none of Icechunk's own
+   lost-write recovery. After a network error on a `repo` write, the client re-reads `repo` and
+   compares its ETag with the hash of the bytes it sent. It never retries a conditional write
+   blindly.
+5. **Python doesn't write the repository yet.** Until Icechunk ships its fix for #804 (expected
    soon, per the Icechunk team on [#772](https://github.com/Taylor-CCB-Group/MDV/issues/772)), only
    the proxy writes. Python may read. When the fix lands, Python writes through it, the proxy's
    compare-and-swap moves to the same mechanism so that every writer excludes every other, and this
-   ADR is amended. This is a short-term restriction, not a direction.
+   ADR is amended.
 
 ## Considered options
 
 - **Commit on the server under its lock (ADR-0023).** Needs a Python writer that honours the
-  condition, which doesn't exist until #804 is fixed. It also puts analysis validation in two
-  places, when the analyses are edited and checked in the browser.
+  condition, which doesn't exist until #804 is fixed. It would also put analysis validation in two
+  places while the analyses are edited and checked in the browser. This is deferred, not ruled out.
 - **Serve the repository with Icechunk's HTTP storage.** That backend is read-only.
 - **Object storage (S3, MinIO) with native conditional writes.** It's correct, but it's a new
   service for every deployment, and the OnDemand deployments have GPFS.
@@ -82,9 +87,9 @@ can write one repository at once.
   [#796](https://github.com/Taylor-CCB-Group/MDV/issues/796)). Every server writing one repository
   has to lock on the same filesystem. That holds on GPFS, but not between a Docker Desktop container
   and its macOS host.
-- **Clocks:** Icechunk refuses a commit when the browser's clock is more than 10 minutes off the
-  server's file times, or when the new snapshot isn't later than its parent. Those commits fail
-  loudly, and the UI has to explain them.
+- **Clocks:** Icechunk refuses a commit when the committer's clock is more than 10 minutes off the
+  server's file times, or when the new snapshot isn't later than its parent. With the browser
+  committing, those commits fail loudly, and the UI has to explain them.
 - **Known limitations:**
   - Python doesn't see analyses yet: `merge_projects`, `delete_datasource`, `soft_delete_column` and
     the project JSON history ignore them.

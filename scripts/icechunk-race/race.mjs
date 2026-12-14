@@ -1,4 +1,4 @@
-// The repository proxy's acceptance test (ADR-0032): a Node port of the reproduction in
+// The repository proxy's acceptance test (ADR-0033): a Node port of the reproduction in
 // earth-mover/icechunk#804, run through the proxy.
 //
 //   pnpm run test:icechunk-race            # two servers on this machine

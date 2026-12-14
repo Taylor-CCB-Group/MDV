@@ -1,7 +1,7 @@
 """
 A generic object proxy over a project's Icechunk repository folder.
 
-The browser owns Icechunk (ADR-0032): it commits with `@earthmover/icechunk` and a
+See ADR-0033. For now the browser commits, with `@earthmover/icechunk` and a
 custom storage whose calls arrive here. This module stores bytes and keeps the one
 guarantee Icechunk's commit protocol needs from storage: the conditional update of
 `repo` is atomic across greenlets, threads, processes and (on GPFS) nodes. It never

@@ -1,5 +1,5 @@
 name: Icechunk repository proxy race
-# The repository proxy's acceptance test (ADR-0032): concurrent Icechunk commits from
+# The repository proxy's acceptance test (ADR-0033): concurrent Icechunk commits from
 # several Node processes through two MDV servers over one project folder, plus a
 # dropped-response case. See scripts/icechunk-race/race.mjs.
 on:

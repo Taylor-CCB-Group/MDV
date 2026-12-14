@@ -1,5 +1,5 @@
 /**
- * Icechunk custom storage over the MDV server's repository proxy (ADR-0032).
+ * Icechunk custom storage over the MDV server's repository proxy (ADR-0033).
  *
  * `Storage.newCustom(createProxyStorageBackend(url))` gives a `@earthmover/icechunk`
  * repository whose objects live in the project's repository folder. The server keeps the
