@@ -111,12 +111,13 @@ type InputRef =
   columns, such as a `RowsAsColsQuery`, wherever a chart could use one. A `column` input that
   resolves to more than one column is an error at resolve time. They do not take a
   `ComputedColumns` ref, which belongs to chart config only.
-- **Names are addresses, not edges.** A `column`, `columns` or `rows` input may name a column
-  another node made, or a derived datasource, only if the reading node already reaches the
-  producer through `node` inputs. The worked example's `screen` names `imc_collagen_median`, made
-  by `patch_stats`, and has a `table` edge to it. Without that edge the graph is invalid. The
-  check is that every such read is covered by an edge, so evaluation order and content keys
-  never miss a dependency that is only written as a name.
+- **Node-made data is read through edges.** A node reads a column another node made through a
+  `node` input to that node, with `port` naming the column. The worked example's `screen` reads
+  `imc_collagen_median` through an edge to `patch_stats`, and `sample` through one to `patches`.
+  `column` and `columns` take stored columns only: one that names a derived datasource is
+  refused when inputs are bound. A `rows` input may still name a derived datasource, to follow
+  its filter, but only if the reading node reaches the table's producers through `node` inputs,
+  so evaluation order and content keys never miss a dependency that is only written as a name.
 - `rows` is the selection input that ADR-0005 calls a `support`. `"filtered"` means the
   datasource's current filter; `{ gate }` means a saved gate. Later, `rows` should also accept a
   reference to a selection node, so a node can follow a local selection rather than the
@@ -561,16 +562,17 @@ The Leap034 analysis from the mock-up, as MDV would hold it:
                 { "field": "laicpmsi_cu_median", "datatype": "double" } ] } } // … one per channel × stat
 
 // 3. Anchor screen. Output: a new datasource, one row per sample × feature.
-{ "id": "screen", "op": "anchorScreen", "opVersion": 1,
+{ "id": "screen", "op": "anchorScreen", "opVersion": 2,
   "inputs": {
-    "table":    { "kind": "node", "node": "patch_stats" },
-    "anchor":   { "kind": "column", "datasource": "collagen_patches", "field": "imc_collagen_median" },
-    "features": { "kind": "columns", "datasource": "collagen_patches", "fields": ["laicpmsi_cu_median", "…"] },
-    "samples":  { "kind": "column", "datasource": "collagen_patches", "field": "sample" },
+    // The features are columns of this edge's result, named in params until port groups land.
+    "table":   { "kind": "node", "node": "patch_stats" },
+    "anchor":  { "kind": "node", "node": "patch_stats", "port": "imc_collagen_median" },
+    "samples": { "kind": "node", "node": "patches", "port": "sample" },
     // Which patches are screened: the patch table's own selection, not the cells' one upstream.
-    "patchRows": { "kind": "rows", "datasource": "collagen_patches", "rows": "filtered" }
+    "rows": { "kind": "rows", "datasource": "collagen_patches", "rows": "filtered" }
   },
-  "params": { "permutations": 999, "minFinite": 3, "seed": 0 },
+  "params": { "features": ["laicpmsi_cu_median", "…"], "regionKey": "patch_id",
+              "permutations": 999, "minFinite": 3, "seed": 0 },
   "output": { "kind": "datasource", "name": "collagen_screen", "key": "row",
               "columns": [
                 { "field": "sample", "datatype": "text" },
@@ -587,15 +589,16 @@ two nodes, joined on `patch_id`. Each column records which node made it. That is
 `output.columns` is per node rather than per datasource. The two nodes must agree on the key, and
 no column may come from both.
 
-`screen` reads `collagen_patches` by column name. That is valid because its `table` input is an
-edge to `patch_stats`, which reaches `patches` in turn, so both producers of the columns it names
-are upstream of it.
+`screen` reads every column it uses through an edge to the node that makes it, and matches rows
+across its edges on `patch_id`. Its `rows` input names `collagen_patches` only to follow its
+filter, which is valid because its edges reach both producers of the table.
 
 The ST branch is the same shape with different regions:
 
 - the regions are the ST ROI polygons (`{ "kind": "regions", "from": "shapes", … }`);
 - its features come from an aggregate-by-region op over the ST spot datasource;
-- the screen node takes both blocks, so its `features` input lists columns from two datasources.
+- the screen node takes both blocks, reading features from two datasources through edges to
+  their nodes.
   Each block is screened against its own anchor column, which is per patch for one and per ROI
   for the other.
 
@@ -871,11 +874,11 @@ Each step is useful alone:
      is no CPU fallback: the CPU golden needs the whole level in memory.
    - **`anchorScreen`** (`ops/anchorScreen.ts`): intraspatial's CPU screen in the compute worker,
      one row per sample and feature (`row` = `<sample>|<feature>`, with `|` and `\` escaped in
-     each). `column` and `columns` inputs that name a derived datasource read the joined results
-     of the nodes that write it (the graph runtime's `derived` env), not its store, which is
-     written only after they settle; `rows` selects every row or, for a node that follows
-     filters, those the table's filter passes (by key on a derived table). Snapshot selections
-     are not supported yet.
+     each). It reads the patch table's columns through edges (version 2): the features from its
+     `table` edge's result, the anchor and samples by port, with rows matched on the table's key.
+     `rows` selects every row or, for a node that follows filters, those the table's filter
+     passes (by key on a derived table). Snapshot selections are not supported yet. A version 1
+     screen, which read the columns by name, fails and must be made again.
    - **UI** (`ui/PatchStatsPanel.tsx` in the patch layer's details): add an image or labels
      channel with "count pixels" everywhere, where a labels element is non-zero, or where any
      channel of an image is; the first colours the layer by its median. Choose the pyramid level

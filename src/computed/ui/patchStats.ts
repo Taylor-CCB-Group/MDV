@@ -297,12 +297,12 @@ export type ScreenChoice = {
 
 /** What a screen node was made with, read back. */
 export function screenChoice(spec: ComputedNodeSpec): ScreenChoice | undefined {
-    const { anchor, features, rows } = spec.inputs;
-    if (anchor?.kind !== "column" || typeof anchor.field !== "string" || features?.kind !== "columns") return undefined;
-    const permutations = spec.params.permutations;
+    const { anchor, rows } = spec.inputs;
+    const { features, permutations } = spec.params;
+    if (anchor?.kind !== "node" || !anchor.port || !Array.isArray(features)) return undefined;
     return {
-        anchor: anchor.field,
-        features: features.fields.filter((f) => typeof f === "string"),
+        anchor: anchor.port,
+        features: features.filter((f) => typeof f === "string"),
         filtered: rows?.kind === "rows" && rows.rows === "filtered",
         permutations: typeof permutations === "number" ? permutations : 999,
     };
@@ -324,18 +324,29 @@ export function screenNodeSpec(
     const existing = screenNodeFor(runtime, zonalNode);
     const name = existing ? outputTable(existing)?.name : uniqueName(`${table.name}_screen`, taken);
     if (!name) throw new Error("The screen has no table");
+    // the node that makes each column the screen reads, through an edge to it
+    const derived = runtime.derived.get(table.name);
+    const producer = (field: string) => derived?.columns.find((c) => c.field === field)?.node;
+    const anchorNode = producer(choice.anchor);
+    if (!anchorNode) throw new Error(`The patch table has no column "${choice.anchor}" to screen against`);
+    const features = choice.features.filter((f) => f !== choice.anchor);
+    const made = new Set(table.columns.map((c) => c.field));
+    const unknown = features.filter((f) => !made.has(f));
+    if (unknown.length) throw new Error(`The zonal statistics do not make ${unknown.join(", ")}`);
     // what the panel does not show is kept as the screen was made
     const kept = existing ? AnchorScreenParamsSchema.safeParse(existing.params) : undefined;
-    // its grouping as it was, whatever datasource it reads; "sample" only for a new screen
+    // its grouping as it was, whatever it reads; the table's "sample" only for a new screen
     const keptSamples = existing?.inputs.samples;
+    const sampleNode = existing ? undefined : producer("sample");
     const built = anchorScreenNodeSpec({
         id: existing?.id ?? uniqueName(`${name}_node`, (n) => runtime.spec(n) !== undefined),
         table: table.name,
+        key: table.key,
         tableNode: zonalNode,
         name,
-        anchor: choice.anchor,
-        features: choice.features.filter((f) => f !== choice.anchor),
-        samples: existing ? undefined : "sample",
+        anchor: { node: anchorNode, field: choice.anchor },
+        features,
+        samples: sampleNode ? { node: sampleNode, field: "sample" } : undefined,
         filtered: choice.filtered,
         permutations: choice.permutations,
         ...(kept?.success ? { seed: kept.data.seed, minFinite: kept.data.minFinite } : {}),
