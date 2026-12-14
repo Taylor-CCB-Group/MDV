@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { f32AtLeast, f32AtMost, gpuCanEvaluate, gpuFiltering, gpuFilteringEnabled } from "@/datastore/gpuRangeFilter";
+import { f32AtLeast, f32AtMost, gpuCanEvaluate, gpuFiltering } from "@/datastore/gpuRangeFilter";
 import RangeDimension from "@/datastore/RangeDimension";
-import { gpuFilteringSetting } from "@/lib/browserSettings";
 import { assertConsistent, createStore, passingRows, rng, settleFilters, stubWorker } from "./dimensionHarness";
 
 describe("f32 bounds", () => {
@@ -116,5 +115,87 @@ describe("gpuFilteringEnabled", () => {
         const { gpuFilteringEnabled, gpuFilteringSetting } = await load();
         gpuFilteringSetting.set("gpu");
         expect(gpuFilteringEnabled()).toBe(false);
+    });
+});
+
+describe("GpuRangeFilterClient on a device that reports errors", () => {
+    /** A stand-in GPUDevice: records uploads and submits, and pops `scopeError` from its error scopes. */
+    function fakeDevice(limits: { maxStorageBufferBindingSize: number; maxBufferSize: number }) {
+        const state = { uploads: 0, submits: 0, scopeError: null as { message: string } | null, depth: 0 };
+        const buffer = () => ({
+            size: 0,
+            destroy() {},
+            mapAsync: async () => {},
+            getMappedRange: () => new ArrayBuffer(16),
+            unmap() {},
+        });
+        const device = {
+            limits,
+            lost: new Promise(() => {}),
+            createBuffer: (d: { size: number }) => ({ ...buffer(), size: d.size }),
+            createShaderModule: () => ({}),
+            createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
+            createBindGroup: () => ({}),
+            createCommandEncoder: () => ({
+                beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),
+                copyBufferToBuffer() {},
+                finish: () => ({}),
+            }),
+            queue: {
+                writeBuffer: (b: { size: number }) => {
+                    if (b.size > 96) state.uploads++;
+                },
+                submit: () => {
+                    state.submits++;
+                },
+            },
+            pushErrorScope: () => {
+                state.depth++;
+            },
+            popErrorScope: async () => {
+                state.depth--;
+                return state.scopeError;
+            },
+        };
+        return { device, state };
+    }
+
+    const load = async (limits: { maxStorageBufferBindingSize: number; maxBufferSize: number }) => {
+        vi.resetModules();
+        const fake = fakeDevice(limits);
+        const adapter = { limits, requestDevice: async () => fake.device };
+        Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => adapter }, configurable: true });
+        const mod = await import("@/datastore/gpuRangeFilter");
+        const client = await mod.GpuRangeFilterClient.create();
+        if (!client) throw new Error("no client");
+        return { ...fake, client, GpuFilterUnsupported: mod.GpuFilterUnsupported };
+    };
+    afterEach(() => {
+        Reflect.deleteProperty(navigator, "gpu");
+    });
+    const spec = (data: Float32Array) => ({ kind: "range" as const, data, min: 0.25, max: 0.75 });
+
+    test("refuses a column larger than the device can bind, without submitting", async () => {
+        const { client, state, GpuFilterUnsupported } = await load({
+            maxStorageBufferBindingSize: 64,
+            maxBufferSize: 1024,
+        });
+        await expect(client.evaluate(spec(new Float32Array(100)), 100)).rejects.toBeInstanceOf(GpuFilterUnsupported);
+        expect(state.submits).toBe(0);
+        expect(state.depth).toBe(0);
+    });
+
+    test("rejects when the error scopes catch an error, and uploads the column again next time", async () => {
+        const { client, state, GpuFilterUnsupported } = await load({
+            maxStorageBufferBindingSize: 1 << 20,
+            maxBufferSize: 1 << 20,
+        });
+        const data = new Float32Array(100);
+        state.scopeError = { message: "binding too large" };
+        await expect(client.evaluate(spec(data), 100)).rejects.toBeInstanceOf(GpuFilterUnsupported);
+        expect(state.depth).toBe(0);
+        state.scopeError = null;
+        await expect(client.evaluate(spec(data), 100)).resolves.toBeInstanceOf(Uint8Array);
+        expect(state.uploads).toBe(2);
     });
 });

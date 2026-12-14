@@ -222,6 +222,8 @@ export class GpuRangeFilterClient {
     private dummy: GPUBuffer;
     private inFlight: Job | null = null;
     private queued: Job | null = null;
+    /** Columns uploaded by the current request, dropped again if it fails. */
+    private uploaded: NumericArray[] = [];
 
     private constructor(readonly device: GPUDevice) {
         this.uniform = device.createBuffer({
@@ -296,14 +298,7 @@ export class GpuRangeFilterClient {
     private async evaluateNow(spec: FilterSpec, size: number): Promise<Uint8Array> {
         const wordBytes = Math.ceil(size / 4) * 4;
         if (isEmptySpec(spec)) return new Uint8Array(wordBytes);
-        const out = this.encode(spec, size);
-        const staging = this.device.createBuffer({
-            size: wordBytes,
-            usage: Usage.MAP_READ | Usage.COPY_DST,
-        });
-        const enc = this.device.createCommandEncoder();
-        enc.copyBufferToBuffer(out, 0, staging, 0, wordBytes);
-        this.device.queue.submit([enc.finish()]);
+        const staging = await this.checked(() => this.submitWithReadback(spec, size, wordBytes));
         await staging.mapAsync(MAP_MODE_READ);
         // copied out: the mask outlives the staging buffer, and commitFilter wants a word-aligned array
         const mask = new Uint8Array(wordBytes);
@@ -313,10 +308,53 @@ export class GpuRangeFilterClient {
         return mask;
     }
 
+    /** Submits the kernel and a copy of its mask into a new mappable buffer, which it returns. */
+    private submitWithReadback(spec: FilterSpec, size: number, wordBytes: number): GPUBuffer {
+        const out = this.encode(spec, size);
+        const staging = this.device.createBuffer({ size: wordBytes, usage: Usage.MAP_READ | Usage.COPY_DST });
+        const enc = this.device.createCommandEncoder();
+        enc.copyBufferToBuffer(out, 0, staging, 0, wordBytes);
+        this.device.queue.submit([enc.finish()]);
+        return staging;
+    }
+
+    /**
+     * Runs `submit` inside validation and out-of-memory error scopes. WebGPU reports an over-limit
+     * binding or a failed allocation there, not as an exception: the dispatch is skipped and a
+     * stale mask would read back. `submit` must not await, so no other work lands in the scopes.
+     * Any error throws, which sends the filter to the worker.
+     */
+    private async checked(submit: () => GPUBuffer): Promise<GPUBuffer> {
+        const device = this.device;
+        this.uploaded = [];
+        device.pushErrorScope("out-of-memory");
+        device.pushErrorScope("validation");
+        let result: GPUBuffer | undefined;
+        let thrown: unknown;
+        try {
+            result = submit();
+        } catch (e) {
+            thrown = e;
+        }
+        const errors = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
+        const error = errors.find((e) => e !== null);
+        if (thrown === undefined && !error) return result as GPUBuffer;
+        result?.destroy();
+        // a column whose upload failed would fail again: drop it so the next request uploads again
+        for (const data of this.uploaded) this.invalidate(data);
+        throw thrown ?? new GpuFilterUnsupported(`GPU filter failed: ${error?.message}`);
+    }
+
     /** Uploads anything missing, writes the uniforms and submits the kernel; returns the mask buffer. */
     private encode(spec: FilterSpec, size: number): GPUBuffer {
         const device = this.device;
         const words = Math.ceil(size / 4);
+        // an f32 column is the largest binding; past the device limits WebGPU does not throw, the
+        // dispatch is skipped and the stale mask reads back, so refuse and let the worker filter
+        const columnBytes = words * 16;
+        if (columnBytes > device.limits.maxStorageBufferBindingSize || columnBytes > device.limits.maxBufferSize) {
+            throw new GpuFilterUnsupported(`${size} rows exceed this device's storage buffer limits`);
+        }
         const out = this.outputBuffer(words * 4);
         const u = new ArrayBuffer(UNIFORM_BYTES);
         const f = new Float32Array(u);
@@ -432,6 +470,7 @@ export class GpuRangeFilterClient {
         });
         this.device.queue.writeBuffer(buffer, 0, values.buffer, values.byteOffset, values.byteLength);
         residentColumns.set(data, { buffer, rows: size });
+        this.uploaded.push(data);
         return buffer;
     }
 
