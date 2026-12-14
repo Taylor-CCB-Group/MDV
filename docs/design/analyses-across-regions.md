@@ -412,12 +412,11 @@ a simulated zonal cost.
   see a per-sample layer across samples, and a region selector turns one into a pick of samples.
   But `SpatialRegionGrid` gives each cell only the render stack's SpatialData layers and the points
   ("without the MDV overlays"), so a `computed:` host entry reaches no cell, and the layer vanishes
-  as soon as a chart becomes a grid. Fixed on `claude-pjt/grid-computed-layers` (off main): each
-  computed element draws in the cell of its own region (`output.coordinates.region`), placed
-  through that region's frame and ordered by the stack. That is what a node for one region can
-  give. With R1, a cell's region pulls the (node, region) pair instead, so one layer fills every
-  cell. Since every cell in view pulls, scrolling a grid of 96 samples is the case decision 4's
-  per-view budget must count.
+  as soon as a chart becomes a grid. `claude-pjt/grid-computed-layers` (off main, not a PR) gives
+  cells their region's computed layers, placed through that region's frame and ordered by the
+  stack. That plumbing is what R1 needs, but its source there (the nodes whose output names the
+  cell's region) keeps region a fixed input, which is what this design replaces: R1 has each cell
+  pull (node, its region) from one region-free node. See the region-free grid below.
 - **Frames and images can disagree on units** (found on cg). Its SpatialData stores state no unit.
   The cells' frame takes µm from the datasource's `regions.scale` fallback (0.325 µm per pixel),
   but an image input has no such fallback and stays in unitless "global units". Zonal statistics
@@ -429,6 +428,30 @@ a simulated zonal cost.
   image whose system states no unit is read in the unit of its region's frame, since the viewer
   draws both in that system. Not reachable today, but the same question: a frame made µm by the
   cross-PCF chart's `micrometresPerUnit` setting, if a node ever read an image with one.
+
+### Region-free grid (2026-12-14)
+
+`?regionfree` on the prototype branch (`src/react/prototypes/regionFreeGrid`): one patch grid
+template with no region, drawn as one render-stack entry in a grid by region. Each cell in view
+pulls (template, its region) from a private runtime, which stands in for the partition slot. Run
+on cg (96 samples):
+
+- **It works as the design says.** One entry and one set of params, and each cell shows its own
+  sample. A region is computed on its first pull (0.1–0.4 s per sample for a patch grid) and
+  costs nothing after: scrolling back redrew six samples with no runs. Picks in the region selector
+  narrow the grid, so they narrow the pulls too, with no other picking UI.
+- **"In view" starts as every cell.** The grid's visible cells are all of them until its
+  IntersectionObserver reports, and in a background tab it never does: the first pull asked for
+  all 96. Pulls must wait for settled visibility, and the budget is the backstop that caught it.
+- **A fixed count asks on almost every scroll.** At two columns, each scroll brings about four new
+  samples, more than a limit of three. The budget should be an estimate of time per op (a patch
+  grid at a few hundred ms per sample needn't ask; zonal statistics at seconds should), and a "go
+  ahead" should hold for the view and its params while the user scrolls, not for one batch.
+- **A param edit asks, then keeps old results on screen** dimmed and outlined until each sample
+  recomputes. Only the samples in view recompute; the rest do when pulled.
+- **One colour scale across the cells in view shifts as cells arrive,** as the long table's
+  re-sort did. A layer across samples needs a colour domain that doesn't follow what's in view: a
+  fixed one, or one from every computed sample.
 
 ## Open questions
 
