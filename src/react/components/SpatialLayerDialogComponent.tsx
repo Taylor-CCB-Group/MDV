@@ -853,8 +853,7 @@ const SpatialLayerDialogComponent = observer(() => {
                       })
                     : [],
             );
-            const nodeId =
-                option.kind === "computed" ? addPatchGridNode(chartManager.computed, chart, config, named) : null;
+            const nodeId = option.kind === "computed" ? addPatchGridNode(chartManager.computed, chart, named) : null;
             mutateStack((current) => {
                 id =
                     option.kind === "group"

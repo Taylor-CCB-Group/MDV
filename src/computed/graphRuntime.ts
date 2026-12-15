@@ -1,4 +1,4 @@
-import { action, computed, makeObservable, observable, reaction } from "mobx";
+import { action, computed, makeObservable, observable, reaction, runInAction } from "mobx";
 import {
     COMPUTED_GRAPH_SCHEMA_VERSION,
     type ComputedGraph,
@@ -13,6 +13,9 @@ import { getOp, missingOp } from "./opRegistry";
 import type { AnyComputedOp } from "./ops";
 
 type Entry = {
+    id: string;
+    /** The sample this run is for, when the node is partitioned. */
+    sample: string | undefined;
     run: ComputedNodeRun<unknown, unknown>;
     observers: number;
     /** Stops tracking, releases upstream nodes and aborts the run in flight. */
@@ -24,6 +27,9 @@ function nodeDeps(spec: ComputedNodeSpec | undefined): string[] {
     const ids = Object.values(spec.inputs).flatMap((ref) => (ref.kind === "node" ? [ref.node] : []));
     return [...new Set(ids)].sort();
 }
+
+/** A run's entry: a node's, or one sample's of a partitioned node. */
+const entryKey = (id: string, sample: string | undefined) => (sample === undefined ? id : `${id}\0${sample}`);
 
 /**
  * The project's computed graph, evaluated: `docs/design/computed-columns.md` § Liveness.
@@ -38,6 +44,10 @@ function nodeDeps(spec: ComputedNodeSpec | undefined): string[] {
  *   node's run, whose key is part of the downstream key, so editing a param re-keys everything
  *   downstream and only observed nodes recompute.
  *
+ * - **A partitioned node runs per sample.** `observe(id, sample)` pulls one sample's run, which
+ *   reads its inputs for that sample and its upstream nodes' runs for the same sample. Nothing
+ *   pulls every sample; what is pulled is what something on screen (or an explicit request) holds.
+ *
  * The graph is replaced as a whole by `load` and edited by `addNode` / `setParams` /
  * `removeNode`, each checked by `parseComputedGraph` before it is applied, so an invalid edit
  * throws and leaves the graph as it was.
@@ -49,6 +59,10 @@ export class ComputedGraphRuntime {
 
     private readonly entries = new Map<string, Entry>();
     private readonly env: InputEnv;
+    /** Each sample's input environment: its own `sample`, and edges to the same sample's runs. */
+    private readonly sampleEnvs = new Map<string, InputEnv>();
+    /** Bumped when a sample's run is created or dropped, so `sampleRuns` can be observed. */
+    private readonly runsChanged = observable.box(0);
 
     constructor(
         env: InputEnv,
@@ -58,7 +72,7 @@ export class ComputedGraphRuntime {
         // derived datasource is named only for its rows (selected by its key)
         this.env = {
             ...env,
-            node: (id) => this.entry(id)?.run,
+            node: (id) => this.entry(id, undefined)?.run,
             derived: (name) => this.derived.get(name),
         };
         makeObservable<ComputedGraphRuntime, "apply">(this, {
@@ -128,8 +142,14 @@ export class ComputedGraphRuntime {
 
     removeNode(id: string) {
         this.apply(this.graph.nodes.filter((n) => n.id !== id));
-        // its run goes with it unless something still observes it; see `entry`
-        if (this.entries.get(id)?.observers === 0) this.entries.delete(id);
+        // its runs go with it unless something still observes them; see `entry`
+        let dropped = false;
+        for (const [k, e] of this.entries) {
+            if (e.id !== id || e.observers > 0) continue;
+            this.entries.delete(k);
+            dropped ||= e.sample !== undefined;
+        }
+        if (dropped) runInAction(() => this.runsChanged.set(this.runsChanged.get() + 1));
     }
 
     private apply(nodes: ComputedNodeSpec[]) {
@@ -140,38 +160,80 @@ export class ComputedGraphRuntime {
         this.graph = parsed.graph;
     }
 
-    /** A node's evaluation, if it has been observed. Read its fields from an observer. */
-    run(id: string): ComputedNodeRun<unknown, unknown> | undefined {
-        return this.entry(id)?.run;
+    /**
+     * A node's evaluation (for a partitioned node, one sample's), if it has been observed. Read
+     * its fields from an observer.
+     */
+    run(id: string, sample?: string): ComputedNodeRun<unknown, unknown> | undefined {
+        return this.entry(id, sample)?.run;
     }
 
-    /** Whether a node is computing for someone now. */
-    isObserved(id: string) {
-        return (this.entries.get(id)?.observers ?? 0) > 0;
+    /**
+     * Every sample's run of a partitioned node that has been pulled, observed or not: the ones
+     * that hold a result are what a table of the samples computed so far is made of. Observable.
+     */
+    sampleRuns(id: string): [string, ComputedNodeRun<unknown, unknown>][] {
+        this.runsChanged.get();
+        const out: [string, ComputedNodeRun<unknown, unknown>][] = [];
+        for (const e of this.entries.values()) if (e.id === id && e.sample !== undefined) out.push([e.sample, e.run]);
+        return out;
     }
 
-    private entry(id: string, create = false): Entry | undefined {
-        let e = this.entries.get(id);
+    /**
+     * About how long a sample of node `id` takes, in ms: the mean of its samples' last runs that
+     * computed. Undefined until one has. Observable.
+     */
+    estimateMs(id: string): number | undefined {
+        let total = 0;
+        let n = 0;
+        for (const [, run] of this.sampleRuns(id)) {
+            if (run.lastRunMs === undefined) continue;
+            total += run.lastRunMs;
+            n++;
+        }
+        return n > 0 ? total / n : undefined;
+    }
+
+    /** Whether a node (or one sample of it) is computing for someone now. */
+    isObserved(id: string, sample?: string) {
+        return (this.entries.get(entryKey(id, sample))?.observers ?? 0) > 0;
+    }
+
+    private envFor(sample: string | undefined): InputEnv {
+        if (sample === undefined) return this.env;
+        let env = this.sampleEnvs.get(sample);
+        if (!env) {
+            env = { ...this.env, sample, node: (id) => this.entry(id, sample)?.run };
+            this.sampleEnvs.set(sample, env);
+        }
+        return env;
+    }
+
+    private entry(id: string, sample: string | undefined, create = false): Entry | undefined {
+        const k = entryKey(id, sample);
+        let e = this.entries.get(k);
         const spec = this.spec(id);
         // a node re-added under the same id with another op gets a new run, once nothing observes the old one
         if (create && e && e.observers === 0 && spec && spec.op !== e.run.op.id) {
-            this.entries.delete(id);
+            this.entries.delete(k);
             e = undefined;
         }
         if (!e && create) {
             const op = (spec && this.ops(spec.op)) ?? missingOp(spec?.op ?? id);
-            e = { run: new ComputedNodeRun(op, this.env), observers: 0 };
-            this.entries.set(id, e);
+            e = { id, sample, run: new ComputedNodeRun(op, this.envFor(sample)), observers: 0 };
+            this.entries.set(k, e);
+            if (sample !== undefined) runInAction(() => this.runsChanged.set(this.runsChanged.get() + 1));
         }
         return e;
     }
 
     /**
      * Keep node `id` evaluated until the returned function is called. Nodes it reads through
-     * `node` inputs are observed for as long as it is, following edits to its edges.
+     * `node` inputs are observed for as long as it is, following edits to its edges. A
+     * partitioned node is observed one `sample` at a time; its upstream nodes for the same sample.
      */
-    observe(id: string): () => void {
-        const e = this.entry(id, true);
+    observe(id: string, sample?: string): () => void {
+        const e = this.entry(id, sample, true);
         if (!e) throw new Error(`No computed node "${id}"`);
         e.observers++;
         if (e.observers === 1) e.stop = this.start(id, e);
@@ -194,7 +256,9 @@ export class ComputedGraphRuntime {
             () => nodeDeps(this.spec(id)).join("\0"),
             (key) => {
                 const ids = new Set(key ? key.split("\0") : []);
-                for (const dep of ids) if (!upstream.has(dep) && this.spec(dep)) upstream.set(dep, this.observe(dep));
+                for (const dep of ids) {
+                    if (!upstream.has(dep) && this.spec(dep)) upstream.set(dep, this.observe(dep, e.sample));
+                }
                 for (const [dep, release] of upstream) {
                     if (ids.has(dep)) continue;
                     release();

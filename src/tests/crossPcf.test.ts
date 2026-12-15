@@ -126,6 +126,9 @@ describe("analysis frame", () => {
         if ("error" in mm) throw new Error(mm.error);
         expect(mm.toAnalysis[0]).toBeCloseTo(1);
         expect(mm.toAnalysis[5]).toBeCloseTo(2);
+        // what the system states, before conversion: images in it that state no unit are in it too
+        expect(mm.systemUnit).toBe("millimeter");
+        expect(um.systemUnit).toBe("micrometer");
     });
 
     test("an unstated unit is reported, not assumed to be µm", () => {
