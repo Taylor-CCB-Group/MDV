@@ -76,6 +76,38 @@ function DataSourceCard({
     );
 }
 
+/**
+ * A derived data source the computed graph defines that nothing has computed yet: it has no rows
+ * until it is computed, here or by a view that uses it.
+ */
+function UncomputedDataSourceCard({ source, runtime }: { source: DataSourceSummary; runtime: InspectorRuntime }) {
+    const [state, setState] = useState<{ status: "idle" | "computing" } | { status: "failed"; error: string }>({
+        status: "idle",
+    });
+    const { name, label, columnCount } = source;
+    const compute = () => {
+        setState({ status: "computing" });
+        // once computed it is listed with its rows, and this card is replaced
+        runtime.computeDataSource(name).catch((e: unknown) => {
+            setState({ status: "failed", error: e instanceof Error ? e.message : String(e) });
+        });
+    };
+    return (
+        <section className="workspace-data-card is-uncomputed">
+            <h4 title={label}>{label}</h4>
+            <p>
+                Not computed yet · {columnCount.toLocaleString()} column{columnCount === 1 ? "" : "s"}
+            </p>
+            {state.status === "failed" && <p role="alert">Couldn't compute it: {state.error}</p>}
+            <div className="workspace-data-actions">
+                <button type="button" disabled={state.status === "computing"} onClick={compute}>
+                    {state.status === "computing" ? "Computing…" : "Compute"}
+                </button>
+            </div>
+        </section>
+    );
+}
+
 /** Each data source: rows left by the filters, its charts, and its columns. */
 export default function DataTab({
     dataSources,
@@ -86,7 +118,11 @@ export default function DataTab({
     charts: readonly ChartSummary[];
     runtime: InspectorRuntime;
 }) {
-    return dataSources.map((source) => (
-        <DataSourceCard key={source.name} source={source} charts={charts} runtime={runtime} />
-    ));
+    return dataSources.map((source) =>
+        source.computed ? (
+            <DataSourceCard key={source.name} source={source} charts={charts} runtime={runtime} />
+        ) : (
+            <UncomputedDataSourceCard key={source.name} source={source} runtime={runtime} />
+        ),
+    );
 }

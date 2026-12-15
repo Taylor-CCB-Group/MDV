@@ -2,14 +2,14 @@
  * PROTOTYPE — compatibility boundary between the workspace and today's ChartManager runtime.
  * Keep legacy objects private so the workspace can outlive this adapter.
  */
-import { isObservableProp, reaction, runInAction } from "mobx";
+import { comparer, reaction, runInAction } from "mobx";
 import { createElement, type ReactNode } from "react";
 import type BaseChart from "@/charts/BaseChart";
 import type { BaseConfig, ChartPanel } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
-import type { ReplaceableDataSource } from "@/charts/dataStoreReplacement";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
+import { chartManagerProjectData, type DataSourceEntry, type ProjectData } from "@/charts/projectData";
 import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
@@ -70,9 +70,27 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     private toolHosts = new Map<string, HTMLElement>();
     private views: ViewSwitch;
     /** data sources whose store is watched for being replaced */
-    private watched = new WeakSet<ReplaceableDataSource>();
+    private watched = new WeakSet<DataSourceEntry>();
+    /** the project's datasources: read here, never from `cm.dataSources` */
+    private readonly data: ProjectData;
 
     constructor(private readonly cm: ChartManager) {
+        this.data = chartManagerProjectData(cm);
+        // a datasource registered later (a derived table) is watched, and shown, as it arrives
+        reaction(
+            () => this.data.dataSources,
+            (dataSources, previous) => {
+                for (const ds of dataSources) this.watchDataSource(ds);
+                if (previous) this.emit({ type: "data-changed" });
+            },
+            { fireImmediately: true },
+        );
+        // a derived datasource defined in the computed graph is listed before anything computes it
+        reaction(
+            () => this.data.uncomputed.map(({ name }) => name),
+            () => this.emit({ type: "data-changed" }),
+            { equals: comparer.structural },
+        );
         this.views = new ViewSwitch(
             {
                 current: () => cm.viewManager.current_view,
@@ -95,8 +113,6 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             else if (type === "filtered") this.emit({ type: "data-changed" });
             else if (type === "chart_removed") this.emit({ type: "chart-removed", chartId: value.config.id });
             else if (type === "chart_added") {
-                const state = this.cm.charts[value.config.id];
-                if (state) this.watchDataSource(state.dataSource);
                 const chart = this.summary(value.config.id);
                 if (chart) this.emit({ type: "chart-added", chart, copyOf: this.copies.get(chart.id) });
             }
@@ -104,7 +120,6 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     }
 
     snapshot(): ViewSnapshot {
-        for (const ds of this.cm.dataSources) this.watchDataSource(ds);
         const internalCharts: LegacyChart[] = Object.entries(this.cm.charts).map(([id, state]) => ({
             id,
             title: state.chart.config.title || state.chart.config.type,
@@ -126,8 +141,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
      * without being reported as removed or added. Its cards show that they are rebuilding, and then the
      * rebuilt charts, or that a chart failed. See `replaceDataStore`.
      */
-    private watchDataSource(ds: ReplaceableDataSource) {
-        if (this.watched.has(ds) || !isObservableProp(ds, "dataStore")) return;
+    private watchDataSource(ds: DataSourceEntry) {
+        if (this.watched.has(ds) || ds.origin.kind !== "derived") return;
         this.watched.add(ds);
         reaction(
             () => ds.dataStore,
@@ -208,7 +223,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     }
 
     columns(dataSource: string): { field: string; name: string; datatype: string }[] {
-        const columns = this.cm.dsIndex[dataSource]?.dataStore.columns ?? [];
+        const columns = this.data.get(dataSource)?.dataStore.columns ?? [];
         return columns.map(({ field, name, datatype }) => ({ field, name, datatype }));
     }
 
@@ -321,13 +336,27 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     }
 
     dataSourceSummaries(): DataSourceSummary[] {
-        return this.cm.dataSources.map(({ name, dataStore }) => ({
+        const computed = this.data.dataSources.map(({ name, dataStore }) => ({
             name,
             label: getDataSourceDisplayName(dataStore),
             columnCount: dataStore.columns.length,
+            computed: true,
             filtered: dataStore.filterSize,
             total: dataStore.size,
         }));
+        const uncomputed = this.data.uncomputed.map(({ name, columnCount }) => ({
+            name,
+            label: name,
+            columnCount,
+            computed: false,
+            filtered: 0,
+            total: 0,
+        }));
+        return [...computed, ...uncomputed];
+    }
+
+    computeDataSource(dataSource: string): Promise<void> {
+        return this.data.compute(dataSource);
     }
 
     get editable(): boolean {
@@ -336,14 +365,14 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     /** The data sources a chart can be added from: those in the view, as a new chart starts out in a legacy pane. */
     chartSources(): { name: string; label: string }[] {
-        return this.cm.dataSources
-            .filter(({ contentDiv }) => contentDiv)
+        return this.data.dataSources
+            .filter(({ name }) => this.cm.dsIndex[name]?.contentDiv)
             .map(({ name, dataStore }) => ({ name, label: getDataSourceDisplayName(dataStore) }));
     }
 
     /** Opens the Add chart dialog; the chart is announced by a "chart-added" event. */
     openAddChart(dataSource: string) {
-        const dataStore = this.cm.dsIndex[dataSource]?.dataStore;
+        const dataStore = this.data.get(dataSource)?.dataStore;
         if (dataStore) new AddChartDialogReact(dataStore);
     }
 
@@ -354,7 +383,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     /** Removes the filters on one data source, or on them all. */
     resetFilters(dataSource?: string) {
-        for (const { name, dataStore } of this.cm.dataSources) {
+        for (const { name, dataStore } of this.data.dataSources) {
             if (dataSource === undefined || dataSource === name) dataStore.removeAllFilters();
         }
     }

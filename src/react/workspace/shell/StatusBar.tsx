@@ -11,10 +11,12 @@ const SHOWN_SOURCES = 3;
 
 /** Each data source with its filtered rows; any one opens the inspector's Data tab. */
 function DataSources({ dataSources, onOpen }: { dataSources: readonly DataSourceSummary[]; onOpen: () => void }) {
-    const rest = dataSources.length - SHOWN_SOURCES;
+    // one not computed yet has no rows to show; the Data tab lists it
+    const withRows = dataSources.filter(({ computed }) => computed);
+    const rest = withRows.length - SHOWN_SOURCES;
     return (
         <div className="workspace-data-chips">
-            {dataSources.slice(0, SHOWN_SOURCES).map(({ name, label, filtered, total }) => (
+            {withRows.slice(0, SHOWN_SOURCES).map(({ name, label, filtered, total }) => (
                 <button
                     type="button"
                     key={name}

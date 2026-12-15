@@ -31,6 +31,7 @@ function fakeChartManager(panels: ChartPanel[]) {
     const fake = {
         charts: { c1: { chart, dataSource: { name: "cells" } } },
         dsIndex: {},
+        dataSources: [],
         viewManager: { current_view: "main", all_views: ["main"], checkAndChangeView: () => {} },
         addListener: () => {},
     };
@@ -64,6 +65,7 @@ function runtimeWith(panels: ChartPanelView[]): InspectorRuntime {
         chartPanels: () => panels,
         columns: () => [],
         resetFilters: () => {},
+        computeDataSource: async () => {},
     };
 }
 const chart = { id: "c1", title: "Tissue", type: "spatial", dataSource: "cells", description: "", filtering: false };

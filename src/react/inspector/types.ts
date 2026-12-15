@@ -7,6 +7,11 @@ export type DataSourceSummary = {
     /** what it is shown as, where that differs from `name` */
     label: string;
     columnCount: number;
+    /**
+     * False for a derived datasource the computed graph defines that has not been computed: it has
+     * no rows yet (`filtered` and `total` are 0) until `computeDataSource` computes it.
+     */
+    computed: boolean;
     filtered: number;
     total: number;
 };
@@ -24,6 +29,8 @@ export interface InspectorRuntime {
     columns(dataSource: string): ColumnSummary[];
     /** Removes the filters on one data source, or on them all. */
     resetFilters(dataSource?: string): void;
+    /** Computes a derived data source that has not been computed yet. Rejects if it fails. */
+    computeDataSource(dataSource: string): Promise<void>;
 }
 
 /** What the inspector shows: the view's charts, where they are, and its data sources. */
