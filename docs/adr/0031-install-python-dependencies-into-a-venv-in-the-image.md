@@ -1,6 +1,7 @@
 # Install the image's Python dependencies into a venv
 
-**Status:** accepted
+**Status:** accepted. The venv's location is superseded by ADR-0032: it is now
+`/opt/mdv/venv`, outside the dev container's mount of the checkout.
 
 ## Context
 

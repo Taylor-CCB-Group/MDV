@@ -149,8 +149,10 @@ docs = [
 ]
 
 [tool.pyright]
-venvPath = "."
-venv = ".venv"
+# No fixed venv: `make type` runs pyright through `uv run`, which puts the project
+# environment first on PATH (python/.venv on the host, /opt/mdv/venv in the Docker
+# image). A fixed venv would make pyright in the container read the host's
+# python/.venv, which the dev compose file mounts in with the checkout (ADR-0032).
 pythonVersion = "3.12"
 include = [
     "mdvtools",

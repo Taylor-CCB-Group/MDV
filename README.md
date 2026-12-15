@@ -45,37 +45,60 @@ You can browse existing projects an old [MDV Projects Website](https://mdv.molbi
 
 ### For Development or Running a Local Version from the Repository:
 
-The canonical way of developing the application as of this writing is to use a [devcontainer](https://containers.dev/), which standardises the development environment and dependencies.
+The server runs in Docker, and front-end work runs on the host against it.
 
-In this case, the prerequisites are:
+Running the server needs only:
 - **Git** for cloning the repository and version control
-- **Docker** for containerising the application and related dependencies
-- **VSCode or similar, with devcontainer extension** this will automatically detect the presence of devcontainer configuration and use it to configure the appropriate Python interpreter and other tooling, such as linting for front-end and back-end code.
+- **Docker** for running the server and its Python dependencies
 - **WSL if running in Windows** there can be filesystem issues with Docker in Windows, and it is recommended to clone the repo into a WSL distro in this case.
 
 ```sh
 git clone https://github.com/Taylor-CCB-Group/MDV.git
 cd MDV
-code .
+docker compose -f docker-compose.dev.yml up -d --build   # server on http://localhost:5055
 ```
 
-This should display a prompt to re-open in a devcontainer, which will initially take a few minutes to build and then open a server on http://localhost:5055.
+The first build takes a few minutes. With VS Code, the [dev container](#dev-container-optional) does the same in one step.
 
-The dev container stores its database in SQLite, in a Docker volume that belongs to the compose project, so each checkout gets its own database. On first start, the app adds every project folder it finds in `~/mdv` to that database. To use Postgres instead, put these 2 lines in a `.env` file at the root of the repository and rebuild the container:
+Front-end work also needs **Node.js 20.19+ or 22.12+** (what Vite 8 supports; the image uses 22) and **pnpm** on the host. `corepack enable` provides the pnpm version pinned in `package.json`. Node.js 25 and later no longer include Corepack: install it with `npm install -g corepack`, or install pnpm directly.
+
+Then:
+
+```sh
+pnpm install
+pnpm run dev   # vite dev-server on http://localhost:5170, proxying to the server
+```
+
+With pnpm installed, `pnpm docker:dev` is a shortcut for the `docker compose` command above.
+
+The container stores its database in SQLite, in a Docker volume that belongs to the compose project, so each checkout gets its own database. On first start, the app adds every project folder it finds in `~/mdv` to that database. To use Postgres instead, put these 2 lines in a `.env` file at the root of the repository and start the server again with one of the commands above:
 
 ```sh
 COMPOSE_PROFILES=postgres   # starts the mdv_db and mdv_pgadmin services
 DB_BACKEND=postgres         # switches the app to Postgres
 ```
 
-Removing both lines switches back to SQLite and leaves any existing Postgres container and its data where they are. Rebuild the container after any change to this setup, because the image creates the folder that holds the SQLite database.
+Removing both lines switches back to SQLite and leaves any existing Postgres container and its data where they are. Start the server again the same way after any change to this setup, because the image creates the folder that holds the SQLite database.
 
-For front-end development, a vite dev-server can be started with `pnpm run dev` from a terminal in the container. The main front-page for that is accessed at http://localhost:5170/ by default, and you can pick another port with `pnpm run dev -- --port <port>`.
+The container's Python environment and front-end build come from the image, outside the mounted checkout (see [ADR-0032](docs/adr/0032-keep-image-dependencies-and-build-output-outside-app.md)). Server code reloads on change, but after changing `pnpm-lock.yaml`, `uv.lock` or the front-end build, rebuild the image: `pnpm docker:dev`, the `docker compose` command above, or rebuilding the dev container all do.
+
+The vite dev-server serves the front-end from source and proxies API requests to the container on port 5055. You can pick another port with `pnpm run dev -- --port <port>`.
+
+For Python editor tooling, tests and scripts on the host, `pnpm python:setup` creates a uv environment in `python/.venv` (see [python/README.md](python/README.md)).
+
+#### Dev container (optional)
+
+The repository also has a [devcontainer](https://containers.dev/) configuration. VS Code with the devcontainer extension offers to reopen the folder in it: this starts the same container, and points VS Code's Python tooling at the container's environment. That makes it useful in two ways:
+
+- **Running MDV from source with nothing but Docker and VS Code** installed: no Node, pnpm or uv on the host.
+- **Python work in the container's Linux environment**, for example on Windows, where some dependencies, such as pysam in the `genomics` extra, don't install.
+
+It has no front-end tooling of its own, so front-end work still needs pnpm on the host. Rebuilding the dev container rebuilds the image.
 
 
 ### Alternative steps for running locally
 
-If you prefer to manage tools differently - for a lighter-weight environment, non VSCode-based editors, or integration into other workflows etc, this is also possible. Further documentation can be found on the [MDV documentation website](https://mdv.ndm.ox.ac.uk/)
+To run MDV without Docker, or to integrate it into other workflows, see the [MDV documentation website](https://mdv.ndm.ox.ac.uk/).
 
 On native Windows, outside WSL, `pnpm run fix:pnpm-windows` makes pnpm run scripts with `cmd`. It changes your global pnpm configuration, so it affects every project on the machine. To undo it, run `pnpm config delete script-shell`.
 
