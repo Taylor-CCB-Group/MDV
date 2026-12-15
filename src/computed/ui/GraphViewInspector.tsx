@@ -1,6 +1,6 @@
 import { observer } from "mobx-react-lite";
 import type { ReactNode } from "react";
-import type { InputRef } from "../computedSpec";
+import type { InputRef, Partition } from "../computedSpec";
 import type {
     GraphViewItem,
     GraphViewModel,
@@ -8,6 +8,7 @@ import type {
     GraphViewSourceItem,
     GraphViewTable,
     NodeState,
+    SampleState,
 } from "../graphView";
 import type { GraphViewItemRef } from "../graphViewState";
 import type { ParamField, ParamKind } from "../paramFields";
@@ -21,9 +22,37 @@ export function itemTitle(item: GraphViewItem): string {
     return item.title;
 }
 
+/** Which samples a node runs over, short enough for its card: "per sample of cells", or "only A, B". */
+export function partitionText(partition: Partition): string {
+    const { only } = partition;
+    if (!only) return `per sample of ${partition.datasource}`;
+    const named = only.slice(0, 3).join(", ");
+    return `only ${named}${only.length > 3 ? ` +${only.length - 3} more` : ""}`;
+}
+
+type Tone = "idle" | "running" | "done" | "error";
+
+/** A node run per sample, summed over its samples: failed if any failed, running while any runs. */
+function samplesSummary(samples: { state: SampleState }[]): { text: string; tone: Tone } {
+    const plural = (n: number) => `${n} sample${n === 1 ? "" : "s"}`;
+    const count = (kind: SampleState["kind"]) => samples.filter((s) => s.state.kind === kind).length;
+    const pulled = samples.length - count("notPulled");
+    if (pulled === 0) {
+        const kept = samples.filter((s) => s.state.kind === "notPulled" && s.state.kept).length;
+        return { text: kept ? `Not pulled · ${plural(kept)} kept` : "Not pulled", tone: "idle" };
+    }
+    if (count("failed")) return { text: `Failed · ${count("failed")} of ${plural(pulled)}`, tone: "error" };
+    if (count("running") || count("waiting")) {
+        return { text: `Running · ${count("done")} of ${plural(pulled)} done`, tone: "running" };
+    }
+    return { text: `Done · ${plural(pulled)}`, tone: "done" };
+}
+
 /** One line for a node's state, short enough for its card. */
-export function stateBadge(state: NodeState): { text: string; tone: "idle" | "running" | "done" | "error" } {
+export function stateBadge(state: NodeState): { text: string; tone: Tone } {
     switch (state.kind) {
+        case "perSample":
+            return samplesSummary(state.samples);
         case "notPulled":
             return { text: "Not pulled", tone: "idle" };
         case "waiting":
@@ -61,6 +90,10 @@ export function stateText(state: NodeState): string {
             return `Failed: ${state.error}${state.stale ? stale : ""}`;
         case "cantRun":
             return `Can't run here: ${state.message}`;
+        case "perSample":
+            return state.samples.length
+                ? `${samplesSummary(state.samples).text}.`
+                : "Not pulled: a sample computes only while a layer draws its region or a view uses its table.";
     }
 }
 
@@ -147,18 +180,23 @@ export function ParamList({
 }
 
 /** What a host ref reads, in words: the fields beyond the item it names. */
-export function describeRef(ref: InputRef): string {
+/**
+ * How an input reads what it names. Under a node run per sample (`partition`), what it reads from
+ * the partition's datasource is that sample's: its rows, and its frame unless the ref fixes a region.
+ */
+export function describeRef(ref: InputRef, partition?: Partition): string {
+    const each = (datasource: string) => (partition?.datasource === datasource ? ", each sample's" : "");
     switch (ref.kind) {
         case "column":
-            return `column ${json(ref.field)} of ${ref.datasource}`;
+            return `column ${json(ref.field)} of ${ref.datasource}${each(ref.datasource)}`;
         case "columns":
-            return `columns ${ref.fields.map(json).join(", ")} of ${ref.datasource}`;
+            return `columns ${ref.fields.map(json).join(", ")} of ${ref.datasource}${each(ref.datasource)}`;
         case "rows":
-            return `rows of ${ref.datasource}: ${typeof ref.rows === "string" ? ref.rows : `gate ${ref.rows.gate}`}`;
+            return `rows of ${ref.datasource}: ${typeof ref.rows === "string" ? ref.rows : `gate ${ref.rows.gate}`}${each(ref.datasource)}`;
         case "domain":
             return `${ref.ref.kind} of ${ref.datasource}`;
         case "frame":
-            return `frame of ${ref.datasource}${ref.region ? `, region ${ref.region}` : ""}`;
+            return `frame of ${ref.datasource}${ref.region ? `, region ${ref.region}` : each(ref.datasource)}`;
         case "image":
             return `image ${ref.element} in ${ref.region}`;
         case "raster":
@@ -168,6 +206,11 @@ export function describeRef(ref: InputRef): string {
         case "node":
             return ref.port ? `port ${ref.port} of ${ref.node}` : `output of ${ref.node}`;
     }
+}
+
+function partitionOf(model: GraphViewModel, node: string): Partition | undefined {
+    const item = model.byKey.get(`node:${node}`);
+    return item?.kind === "node" ? item.spec.partition : undefined;
 }
 
 function Link({ model, itemKey, onSelect }: { model: GraphViewModel; itemKey: string; onSelect: Select }) {
@@ -196,7 +239,23 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                     Saved with version {node.olderVersion} of its op; this MDV runs version {op.version}.
                 </div>
             )}
+            {spec.partition && (
+                <div className="gv-muted">
+                    Runs once per sample of {spec.partition.datasource}
+                    {spec.partition.only && `: ${partitionText(spec.partition)}`}
+                </div>
+            )}
             <div className={`gv-status gv-${badge.tone}`}>{stateText(node.state)}</div>
+            {node.state.kind === "perSample" && node.state.samples.length > 0 && (
+                <ul className="gv-links" aria-label="Samples">
+                    {node.state.samples.map(({ sample, state }) => (
+                        <li key={sample}>
+                            <span className="gv-mono">{sample}</span>{" "}
+                            <span className={`gv-status gv-${stateBadge(state).tone}`}>{stateText(state)}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
             <details open className="gv-section">
                 <summary>Inputs</summary>
                 {node.inputs.length ? (
@@ -206,7 +265,7 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                                 <span className="gv-port">{input.name}</span>
                                 {" ← "}
                                 <Link model={model} itemKey={input.from} onSelect={onSelect} />
-                                <span className="gv-muted"> · {describeRef(input.ref)}</span>
+                                <span className="gv-muted"> · {describeRef(input.ref, spec.partition)}</span>
                             </li>
                         ))}
                     </ul>
@@ -305,7 +364,7 @@ function SourceInspector({
                         <li key={`${r.node}\0${r.input}`}>
                             <Link model={model} itemKey={`node:${r.node}`} onSelect={onSelect} />
                             <span className="gv-port">{r.input}</span>
-                            <span className="gv-muted"> · {describeRef(r.ref)}</span>
+                            <span className="gv-muted"> · {describeRef(r.ref, partitionOf(model, r.node))}</span>
                         </li>
                     ))}
                 </ul>

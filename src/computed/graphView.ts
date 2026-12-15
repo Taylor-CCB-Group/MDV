@@ -7,6 +7,7 @@ import {
     outputTable,
 } from "./computedSpec";
 import type { DerivedDataSourceBinding } from "./derivedDataSources";
+import type { ComputedNodeRun } from "./executor";
 import type { ComputedGraphRuntime } from "./graphRuntime";
 import type { AnyComputedOp, RunProgress } from "./ops";
 import { type ParamField, paramFields } from "./paramFields";
@@ -38,7 +39,12 @@ export type NodeState =
     | { kind: "running"; progress?: RunProgress; stale: boolean }
     | { kind: "done" }
     | { kind: "failed"; error: string; stale: boolean }
+    /** A node run per sample (`spec.partition`): each sample pulled, or kept from a pull, with its state. */
+    | { kind: "perSample"; samples: { sample: string; state: SampleState }[] }
     | { kind: "cantRun"; reason: "missingOp" | "newerVersion" | "invalidParams"; message: string };
+
+/** One sample's run of a node run per sample. */
+export type SampleState = Exclude<NodeState, { kind: "perSample" } | { kind: "cantRun" }>;
 
 /** A derived datasource (or an element's table), as the nodes writing it declare it. */
 export type GraphViewTable = {
@@ -156,8 +162,19 @@ function nodeState(
         };
     }
     if (paramsError) return { kind: "cantRun", reason: "invalidParams", message: paramsError };
+    if (spec.partition) {
+        const samples = runtime
+            .sampleRuns(spec.id)
+            .map(([sample, run]) => ({ sample, state: runState(run, runtime.isObserved(spec.id, sample)) }))
+            .sort((a, b) => a.sample.localeCompare(b.sample));
+        return { kind: "perSample", samples };
+    }
     const run = runtime.run(spec.id);
-    if (!run || !runtime.isObserved(spec.id)) return { kind: "notPulled", kept: run?.result !== undefined };
+    return run ? runState(run, runtime.isObserved(spec.id)) : { kind: "notPulled", kept: false };
+}
+
+function runState(run: ComputedNodeRun<unknown, unknown>, observed: boolean): SampleState {
+    if (!observed) return { kind: "notPulled", kept: run.result !== undefined };
     switch (run.status) {
         case "idle":
             return { kind: "waiting" };

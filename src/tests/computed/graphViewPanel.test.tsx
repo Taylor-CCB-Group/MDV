@@ -30,7 +30,24 @@ const stats = defineOp({
     params: z.object({ level: z.number().int().default(0) }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
-const ops = new Map<string, AnyComputedOp>([grid, stats].map((op) => [op.id, op]));
+const sampled = defineOp({
+    id: "sampled",
+    version: 1,
+    perSample: true,
+    params: z.object({}),
+    run: { main: async (ctx) => ({ size: 1, columns: { id: [ctx.sample ?? ""] } }) },
+});
+const ops = new Map<string, AnyComputedOp>([grid, stats, sampled].map((op) => [op.id, op]));
+
+const sampledNode = (only?: string[]): ComputedNodeSpec => ({
+    id: "sampled_1",
+    op: "sampled",
+    opVersion: 1,
+    inputs: {},
+    params: {},
+    partition: { kind: "samples", datasource: "cells", ...(only ? { only } : {}) },
+    output: { kind: "datasource", name: "per_sample", key: "id", columns: [{ field: "id", datatype: "unique" }] },
+});
 
 const gridNode = (
     params: Record<string, unknown> = { size: 300 },
@@ -197,6 +214,32 @@ describe("GraphViewPanel", () => {
         fireEvent.change(chainPicker(), { target: { value: "all" } });
         expect(within(board()).getByText("stats_1")).toBeTruthy();
         expect(within(board()).getByText("patches_2")).toBeTruthy();
+    });
+
+    test("a node run per sample says so on its card, and the inspector lists each sample pulled", async () => {
+        const p = setup(graphOf(sampledNode()));
+        act(() => p.graphView.show({ node: "sampled_1" }));
+        const card = within(board());
+        expect(card.getByText("sampled v1 · per sample of cells")).toBeTruthy();
+        expect(card.getByText("Not pulled")).toBeTruthy();
+        expect(within(inspector()).getByText(/Runs once per sample of cells/)).toBeTruthy();
+        let release = () => {};
+        await act(async () => {
+            release = p.runtime.observe("sampled_1", "A");
+            await new Promise((r) => setTimeout(r, 0));
+        });
+        expect(card.getByText("Done · 1 sample")).toBeTruthy();
+        const samples = within(within(inspector()).getByRole("list", { name: "Samples" }));
+        expect(samples.getByText("A")).toBeTruthy();
+        expect(samples.getByText("Done.")).toBeTruthy();
+        act(() => release());
+    });
+
+    test("a node run over some samples names them on its card", () => {
+        const p = setup(graphOf(sampledNode(["Leap034"])));
+        act(() => p.graphView.show({ node: "sampled_1" }));
+        expect(within(board()).getByText("sampled v1 · only Leap034")).toBeTruthy();
+        expect(within(inspector()).getByText(/only Leap034/)).toBeTruthy();
     });
 
     test("the inspector's sections fold", () => {

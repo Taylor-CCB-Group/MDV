@@ -17,7 +17,7 @@ import { createContext, type PointerEvent, useContext, useEffect, useMemo, useRe
 import type { ProjectComputed } from "../derivedDataSources";
 import { chainView, type GraphViewItem, type GraphViewModel, graphViewModel } from "../graphView";
 import type { GraphViewItemRef } from "../graphViewState";
-import { GraphViewInspector, itemTitle, stateBadge } from "./GraphViewInspector";
+import { GraphViewInspector, itemTitle, partitionText, stateBadge } from "./GraphViewInspector";
 import { edgePairs, layoutGraph, type Point, type Size } from "./graphLayout";
 import "./graphView.css";
 
@@ -39,7 +39,10 @@ function lineage(model: GraphViewModel, key: string): Set<string> {
 }
 
 function subtitle(item: GraphViewItem): string {
-    if (item.kind === "node") return `${item.spec.op} v${item.spec.opVersion}`;
+    if (item.kind === "node") {
+        const { op, opVersion, partition } = item.spec;
+        return `${op} v${opVersion}${partition ? ` · ${partitionText(partition)}` : ""}`;
+    }
     if (item.kind === "table") {
         const rows = item.binding?.rows;
         return `table · key ${item.keyColumn}${rows === undefined ? "" : ` · ${rows.toLocaleString()} rows`}`;

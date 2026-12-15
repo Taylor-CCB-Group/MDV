@@ -88,8 +88,22 @@ class FakeHost implements DerivedDataSourceHost {
 const shapeOnly = (id: string) =>
     defineOp({ id, version: 1, params: z.object({}), run: { main: async () => ({ size: 0, columns: {} }) } });
 
+/** Run per sample: one row named for it, except in sample B, which fails. */
+const sampled = defineOp({
+    id: "sampled",
+    version: 1,
+    perSample: true,
+    params: z.object({}),
+    run: {
+        main: async (ctx) => {
+            if (ctx.sample === "B") throw new Error("no cells in B");
+            return { size: 1, columns: { id: [ctx.sample ?? ""] } };
+        },
+    },
+});
+
 const ops = new Map<string, AnyComputedOp>(
-    [tiles, slow, shapeOnly("stats"), shapeOnly("screen"), made].map((op) => [op.id, op]),
+    [tiles, slow, shapeOnly("stats"), shapeOnly("screen"), made, sampled].map((op) => [op.id, op]),
 );
 
 function env(ds: DataStore): InputEnv {
@@ -126,6 +140,16 @@ const tilesNode = (
         key: "patch_id",
         columns: [{ field: "patch_id", datatype: "unique" }],
     },
+});
+
+const sampledNode = (only?: string[]): ComputedNodeSpec => ({
+    id: "sampled",
+    op: "sampled",
+    opVersion: 1,
+    inputs: {},
+    params: {},
+    partition: { kind: "samples", datasource: "cells", ...(only ? { only } : {}) },
+    output: { kind: "datasource", name: "per_sample", key: "id", columns: [{ field: "id", datatype: "unique" }] },
 });
 
 /** A new `n` each time, so a test's run is never served from an earlier test's cached result. */
@@ -194,8 +218,8 @@ function setup(...nodes: ComputedNodeSpec[]) {
     const runtime = new ComputedGraphRuntime(env(ds), (id) => ops.get(id));
     expect(runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes }).ok).toBe(true);
     const model = () => graphViewModel({ runtime, binding: () => undefined });
-    const observe = (id: string) => {
-        const release = runtime.observe(id);
+    const observe = (id: string, sample?: string) => {
+        const release = runtime.observe(id, sample);
         releases.push(release);
         return release;
     };
@@ -308,6 +332,34 @@ describe("graphViewModel", () => {
         await settle();
         release();
         expect(model().nodes[0].state).toEqual({ kind: "notPulled", kept: true });
+    });
+
+    test("a node run per sample lists each sample pulled, with its own state", async () => {
+        const { model, observe } = setup(sampledNode());
+        expect(model().nodes[0].state).toEqual({ kind: "perSample", samples: [] });
+        observe("sampled", "A");
+        observe("sampled", "B");
+        await settle();
+        await settle();
+        expect(model().nodes[0].state).toEqual({
+            kind: "perSample",
+            samples: [
+                { sample: "A", state: { kind: "done" } },
+                { sample: "B", state: { kind: "failed", error: "no cells in B", stale: false } },
+            ],
+        });
+    });
+
+    test("a sample no longer pulled says it kept its last result", async () => {
+        const { model, observe } = setup(sampledNode());
+        const release = observe("sampled", "A");
+        await settle();
+        await settle();
+        release();
+        expect(model().nodes[0].state).toEqual({
+            kind: "perSample",
+            samples: [{ sample: "A", state: { kind: "notPulled", kept: true } }],
+        });
     });
 
     test("a chain's edges join sources, nodes and tables, labelled by the input they feed", () => {

@@ -401,8 +401,10 @@ they write; a source several chains read doesn't join them), with a picker for t
 first use), so sources, nodes and tables sit beside what they connect to rather than in columns
 by kind. Its inspector, in folding sections, shows each node's op and version, inputs, params
 read through the op's zod schema (`paramFields`) and state, without pulling anything
-(`graphView.ts`, `ui/GraphViewPanel.tsx`, `ui/graphLayout.ts`). Folding big chains, and what
-the launcher tab should become, are open.
+(`graphView.ts`, `ui/GraphViewPanel.tsx`, `ui/graphLayout.ts`). A node run per sample
+(`partition`, [analyses across regions](analyses-across-regions.md)) says so on its card ("per
+sample of cells", or "only Leap034"), and its inspector lists each sample pulled with its own
+state. Folding big chains, and what the launcher tab should become, are open.
 Value edits in its inspector come with V4 (#796); the rest of this section is the longer-term
 design.
 
