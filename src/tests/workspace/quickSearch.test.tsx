@@ -1,0 +1,120 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { SaveIcon } from "lucide-react";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import type { AppMenu } from "@/react/workspace/shell/AppMenus";
+import QuickSearch, { matchActions, menuActions } from "@/react/workspace/shell/QuickSearch";
+
+afterEach(cleanup);
+// jsdom lays nothing out, so it has no scrollIntoView: the search scrolls the picked item into view
+beforeAll(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+});
+
+function menus() {
+    const run = {
+        save: vi.fn(),
+        deleteView: vi.fn(),
+        duplicate: vi.fn(),
+        theme: vi.fn(),
+        addChart: vi.fn(),
+        newView: vi.fn(),
+        reset: vi.fn(),
+    };
+    const list: AppMenu[] = [
+        {
+            name: "File",
+            groups: [
+                [
+                    { label: "Save view", icon: SaveIcon, shortcut: "⌘S", run: run.save },
+                    { label: "Delete view…", danger: true, run: run.deleteView },
+                ],
+            ],
+        },
+        { name: "Edit", groups: [[{ label: "Duplicate chart", disabled: true, run: run.duplicate }]] },
+        { name: "View", groups: [[{ label: "Dark theme", checked: false, run: run.theme }]] },
+        {
+            name: "Insert",
+            groups: [[{ label: "Chart…", run: run.addChart }], [{ label: "New view…", run: run.newView }]],
+        },
+        { name: "Data", groups: [[{ label: "Reset all filters", run: run.reset }]] },
+    ];
+    return { list, run };
+}
+
+const labels = (query: string) => matchActions(menuActions(menus().list), query).map(({ label }) => label);
+
+describe("finding menu items", () => {
+    test("lists every item that can be run, in menu order, when nothing is typed", () => {
+        expect(labels("")).toEqual([
+            "Save view",
+            "Delete view…",
+            "Dark theme",
+            "Chart…",
+            "New view…",
+            "Reset all filters",
+        ]);
+    });
+
+    test("leaves out disabled items", () => {
+        expect(labels("duplicate")).toEqual([]);
+    });
+
+    test("needs every word, in any order and case", () => {
+        expect(labels("VIEW delete")).toEqual(["Delete view…"]);
+    });
+
+    test("finds an item by its menu's name and other words for it: add chart finds Insert's Chart…", () => {
+        expect(labels("add chart")).toEqual(["Chart…"]);
+        expect(labels("add view")).toEqual(["New view…"]);
+        expect(labels("insert")).toEqual(["Chart…", "New view…"]);
+        expect(labels("clear")).toEqual(["Reset all filters"]);
+    });
+
+    test("puts items whose label has the words before those found through their menu", () => {
+        // "view" is in three labels, and is the View menu's name
+        expect(labels("view")).toEqual(["Save view", "Delete view…", "New view…", "Dark theme"]);
+    });
+});
+
+describe("the quick search", () => {
+    test("opens with ⌘K, filters as you type, and runs the item picked with Enter", () => {
+        const { list, run } = menus();
+        render(<QuickSearch menus={list} />);
+        fireEvent.keyDown(window, { key: "k", metaKey: true });
+        const input = screen.getByRole("combobox", { name: "Search actions" });
+        fireEvent.change(input, { target: { value: "view" } });
+        fireEvent.keyDown(input, { key: "ArrowDown" });
+        expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(run.deleteView).toHaveBeenCalledTimes(1);
+        expect(run.save).not.toHaveBeenCalled();
+        expect(screen.queryByRole("combobox")).toBeNull();
+    });
+
+    test("shows each item's name and menu only: no icons, shortcuts or danger colour", () => {
+        render(<QuickSearch menus={menus().list} />);
+        fireEvent.keyDown(window, { key: "k", metaKey: true });
+        const [save, deleteView] = screen.getAllByRole("option");
+        expect(save.textContent).toBe("Save viewFile");
+        expect(save.querySelector("svg")).toBeNull();
+        expect(deleteView.className).toBe("workspace-search-item");
+    });
+
+    test("opens from its button, with Ctrl+K too, and runs a clicked item", () => {
+        const { list, run } = menus();
+        render(<QuickSearch menus={list} />);
+        fireEvent.click(screen.getByRole("button", { name: /Search actions/ }));
+        fireEvent.click(screen.getByRole("option", { name: /Chart…/ }));
+        expect(run.addChart).toHaveBeenCalledTimes(1);
+        fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+        expect(screen.queryByRole("combobox")).not.toBeNull();
+    });
+
+    test("says when nothing matches", () => {
+        render(<QuickSearch menus={menus().list} />);
+        fireEvent.keyDown(window, { key: "k", metaKey: true });
+        fireEvent.change(screen.getByRole("combobox"), { target: { value: "zebra" } });
+        expect(screen.queryAllByRole("option")).toHaveLength(0);
+        expect(screen.queryByText(/No actions match/)).not.toBeNull();
+    });
+});

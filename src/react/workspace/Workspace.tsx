@@ -52,6 +52,7 @@ import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import LayoutModeSwitch from "./shell/LayoutModeSwitch";
+import QuickSearch from "./shell/QuickSearch";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
 import ToolRail from "./shell/ToolRail";
@@ -476,6 +477,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                 <span className="workspace-spacer" />
                 <LayoutModeSwitch mode={snapshot.mode} disabled={loading} onChange={setMode} />
                 <span className="workspace-appbar-sep workspace-mode-sep" />
+                <QuickSearch menus={menus} />
                 {measurement && (
                     <span className="lab-results workspace-measurement">
                         {measurement.avgFps} fps · worst {measurement.worstFrameMs} ms
