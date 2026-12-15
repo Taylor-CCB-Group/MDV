@@ -53,6 +53,15 @@ export const InputRefSchema = z.discriminatedUnion("kind", [
         region: z.string().optional(),
         micrometresPerUnit: z.number().positive().optional(),
     }),
+    /**
+     * An image source: one image or labels element of a region's SpatialData store. Its channels,
+     * levels and placement are read from the store; which channels, at what level and where pixels
+     * count are the reading node's params (read options), so two nodes can read one image differently.
+     * With no `region`, a node partitioned by sample reads the element of each sample's store, as a
+     * frame with no region is the sample's frame.
+     */
+    z.object({ kind: z.literal("image"), region: z.string().optional(), element: z.string() }),
+    /** One channel of a raster, as earlier MDVs saved it. Kept so their graphs parse; not read. */
     z.object({
         kind: z.literal("raster"),
         region: z.string(),
@@ -235,12 +244,24 @@ function checkPartitions(nodes: readonly ComputedNodeSpec[]) {
     for (const n of nodes) {
         for (const dep of nodeInputs(n)) {
             const up = byId.get(dep);
-            if (!up || samePartition(n.partition, up.partition)) continue;
-            const per = (s: ComputedNodeSpec) =>
-                s.partition ? `runs per sample of "${s.partition.datasource}"` : "runs once";
-            throw new Error(
-                `Computed node "${n.id}" ${per(n)} but reads "${dep}", which ${per(up)}: nodes joined by an edge must run over the same samples`,
-            );
+            if (!up) continue;
+            if (!samePartition(n.partition, up.partition)) {
+                const per = (s: ComputedNodeSpec) =>
+                    s.partition ? `runs per sample of "${s.partition.datasource}"` : "runs once";
+                throw new Error(
+                    `Computed node "${n.id}" ${per(n)} but reads "${dep}", which ${per(up)}: nodes joined by an edge must run over the same samples`,
+                );
+            }
+            // a sample's run reads its upstream's for the same sample, which must be in its scope
+            const covered = up.partition?.only;
+            if (!covered) continue;
+            const only = n.partition?.only;
+            const outside = only?.filter((s) => !covered.includes(s));
+            if (!outside || outside.length) {
+                throw new Error(
+                    `Computed node "${n.id}" runs for ${outside ? outside.join(", ") : "every sample"}, but "${dep}" covers only ${covered.join(", ")}`,
+                );
+            }
         }
     }
 }

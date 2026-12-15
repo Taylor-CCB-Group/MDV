@@ -169,7 +169,8 @@ As built in #820: a grid with a `regionColumn` input and a `region` param gets
 `only: [region]`, and drops the frame's and coordinates' region where they name the same region.
 Nodes downstream take their upstream's partition, in evaluation order. A grid with a frame region
 but no `regionColumn` stays unpartitioned, with its fixed frame; editing it keeps the frame. Zonal
-image refs are not yet rewritten (see the slice below).
+image refs are not rewritten: image refs only arrived with #809, and R1b makes new ones per
+sample (below).
 
 ## Q2. What pulls a region, and the unit of pull and of cache
 
@@ -489,9 +490,9 @@ computed so far**.
 - `estimateMs(id)` is the mean time of a node's samples so far.
 
 **Ops.** The patch grid is version 2: no `region` param or `regionColumn`, the frame and
-coordinates without a region. Zonal statistics and the anchor screen are `perSample`, but until
-image inputs resolve per sample (after #809) patch statistics cover **only the sample whose images
-they read** (`only: [S]`), and adding another sample's images is refused.
+coordinates without a region. Zonal statistics and the anchor screen are `perSample`. In this
+slice, patch statistics covered **only the sample whose images they read** (`only: [S]`); R1b
+(below) lifts that.
 
 **The partitioned table** (interim, until R3's fixed rows)
 
@@ -532,11 +533,34 @@ single view.
 
 **Left for later**
 
-- **R1b, after #809:** zonal statistics and the anchor screen across samples (image refs per
-  sample), and the samples table with a status column.
+- **R1b:** the samples table with a status column. (Zonal statistics and the anchor screen per
+  sample are built: see below.)
 - **R2 / R3:** what pulls for a table no view draws, and fixed rows, so arriving samples no longer
   rebuild the charts on a table.
 - The editor for `only` (V4), and a cache budgeted by bytes.
+
+## R1b: zonal statistics and the anchor screen per sample (as built, stacked on #809)
+
+**An image ref names its region only if it is fixed.** `{ kind: "image", element, region? }`.
+With no `region`, a node partitioned by sample reads `element` from each sample's own store, from
+the partition's datasource, as a frame with no region is the sample's frame. With a `region`,
+every sample reads that region's element. A node that runs once and names no region is refused.
+Image refs are new in #809, so no saved graph needs moving.
+
+- **New statistics over a partitioned grid** name no region and take the grid's partition as it
+  is (no `only`). Channels picked from any sample's store join the node reading that element.
+  A mask follows the sample in the same way.
+- **The anchor screen** takes its partition from the statistics it reads, so it too runs for
+  each sample pulled.
+- **Statistics fixed to one sample** (made while #809 was in review) keep `only: [S]` and their
+  region. Adding another sample's images to them is refused: remove them and add them again.
+- **A sample whose store lacks the element** fails on its own, with the store's error, and the
+  other samples still compute.
+- **Pickers** read the element list from the store of the sample on screen. A picker describing
+  an image resolves the ref for a sample first: `imageSource(ref, sample)` in
+  `src/computed/inputs.ts`, which gives `ref.region ?? sample`.
+- The element is matched by its exact name in every sample (Q1). Projects whose element names
+  differ by sample (kings_*) still need `byRegion`.
 
 ## Open questions
 

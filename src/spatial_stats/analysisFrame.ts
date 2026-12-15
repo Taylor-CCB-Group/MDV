@@ -18,6 +18,11 @@ export type AnalysisFrame = {
     readonly unit: string;
     /** Where the transform came from, for debug output and to make stopgaps visible. */
     readonly provenance: string;
+    /**
+     * The length unit the source coordinate system states, before conversion to `unit`: what an
+     * image in that system that states no unit is in.
+     */
+    readonly systemUnit?: string;
 };
 
 export function frameFromMatrix(m: Matrix4 | NumericArray, unit: string, provenance: string): AnalysisFrame {
