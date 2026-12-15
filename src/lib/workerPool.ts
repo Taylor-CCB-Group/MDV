@@ -3,11 +3,22 @@ export type WorkerQuery<Request> = { id: number; request: Request };
 /** What a worker posts back: the result for query `id`, or why it failed. */
 export type WorkerAnswer<Result> = { id: number; result: Result } | { id: number; error: string };
 
+/**
+ * The part of a `Worker` a {@link WorkerPool} uses: a `Worker` is one, and so is a stand-in in
+ * tests.
+ */
+export type PoolWorker = {
+    postMessage(message: unknown): void;
+    terminate(): void;
+    onmessage: ((event: MessageEvent) => void) | null;
+    onerror: ((event: ErrorEvent) => void) | null;
+};
+
 export type WorkerPoolOptions<Request, Result> = {
     /** Names the pool in messages and errors, e.g. "Density". */
     name: string;
     /** Starts one worker; its script answers queries with {@link serveWorkerQueries}. */
-    createWorker: () => Worker;
+    createWorker: () => PoolWorker;
     /** The most workers to run at once. */
     size: number;
     /**
@@ -24,7 +35,7 @@ type Job<Request, Result> = {
     reject: (error: unknown) => void;
 };
 
-type Slot<Request, Result> = { worker: Worker; job: (Job<Request, Result> & { id: number }) | null };
+type Slot<Request, Result> = { worker: PoolWorker; job: (Job<Request, Result> & { id: number }) | null };
 
 /**
  * Runs queries on a few long-lived workers, which every caller of the pool shares.
@@ -88,10 +99,12 @@ export class WorkerPool<Request, Result> {
     }
 
     private dispatch() {
-        while (this.queue.length > 0 && !this.failure) {
+        while (!this.failure) {
+            const job = this.queue[0];
+            if (!job) return;
             const slot = this.freeSlot();
             if (!slot) return;
-            const job = this.queue.shift() as Job<Request, Result>;
+            this.queue.shift();
             const id = ++this.nextId;
             slot.job = { ...job, id };
             try {
@@ -173,18 +186,25 @@ export function defaultWorkerPoolSize(max = 4) {
     return Math.max(1, Math.min(max, (cores ?? max + 1) - 1));
 }
 
+/** The part of a worker's global scope that {@link serveWorkerQueries} uses. */
+export type WorkerScope = {
+    onmessage: ((event: MessageEvent) => void) | null;
+    postMessage(message: unknown): void;
+};
+
 /**
  * The worker side of a {@link WorkerPool}: answers each query with `handle(request)`. A query that
  * throws is answered with the error rather than crashing the worker, so it stays usable.
+ * `scope` is the worker's own global scope unless a test passes a stand-in.
  */
-export function serveWorkerQueries<Request, Result>(handle: (request: Request) => Result) {
-    self.onmessage = ({ data: { id, request } }: MessageEvent<WorkerQuery<Request>>) => {
+export function serveWorkerQueries<Request, Result>(handle: (request: Request) => Result, scope: WorkerScope = self) {
+    scope.onmessage = ({ data: { id, request } }: MessageEvent<WorkerQuery<Request>>) => {
         let answer: WorkerAnswer<Result>;
         try {
             answer = { id, result: handle(request) };
         } catch (e) {
             answer = { id, error: e instanceof Error ? e.message : String(e) };
         }
-        self.postMessage(answer);
+        scope.postMessage(answer);
     };
 }

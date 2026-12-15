@@ -1,12 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { serveWorkerQueries, type WorkerAnswer, WorkerPool, type WorkerQuery } from "@/lib/workerPool";
+import {
+    type PoolWorker,
+    serveWorkerQueries,
+    type WorkerAnswer,
+    WorkerPool,
+    type WorkerQuery,
+    type WorkerScope,
+} from "@/lib/workerPool";
 
 /** The query each test sends: a number, which the worker (and the fallback) doubles. */
 const double = (n: number) => n * 2;
 
 /** A worker that answers only when told to, so a test can hold queries in flight. */
-class FakeWorker {
-    onmessage: ((event: MessageEvent<WorkerAnswer<number>>) => void) | null = null;
+class FakeWorker implements PoolWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
     onerror: ((event: ErrorEvent) => void) | null = null;
     received: WorkerQuery<number>[] = [];
     terminated = false;
@@ -30,7 +37,7 @@ class FakeWorker {
     }
 
     fail() {
-        this.onerror?.({ message: "failed to load", preventDefault() {} } as ErrorEvent);
+        this.onerror?.(new ErrorEvent("error", { message: "failed to load", cancelable: true }));
     }
 
     private next() {
@@ -40,7 +47,7 @@ class FakeWorker {
     }
 
     private answer(data: WorkerAnswer<number>) {
-        this.onmessage?.({ data } as MessageEvent<WorkerAnswer<number>>);
+        this.onmessage?.(new MessageEvent("message", { data }));
     }
 }
 
@@ -49,7 +56,7 @@ function makePool(size: number, fallback: ((n: number) => number) | null = doubl
     const createWorker = vi.fn(() => {
         const worker = new FakeWorker();
         workers.push(worker);
-        return worker as unknown as Worker;
+        return worker;
     });
     return {
         pool: new WorkerPool({ name: "Test", createWorker, size, fallback: fallback ?? undefined }),
@@ -63,7 +70,6 @@ const sent = (worker: FakeWorker) => worker.received.map((m) => m.request);
 
 afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
 });
 
 describe("WorkerPool", () => {
@@ -180,14 +186,14 @@ describe("WorkerPool", () => {
 describe("serveWorkerQueries", () => {
     it("answers each query with its id, and an error rather than throwing", () => {
         const posted: unknown[] = [];
-        vi.stubGlobal("postMessage", (answer: unknown) => posted.push(answer));
+        const scope: WorkerScope = { onmessage: null, postMessage: (answer) => posted.push(answer) };
         serveWorkerQueries((n: number) => {
             if (n < 0) throw new Error("negative");
             return double(n);
-        });
-        const onmessage = globalThis.onmessage as unknown as (event: { data: WorkerQuery<number> }) => void;
-        onmessage({ data: { id: 7, request: 3 } });
-        onmessage({ data: { id: 8, request: -1 } });
+        }, scope);
+        const send = (data: WorkerQuery<number>) => scope.onmessage?.(new MessageEvent("message", { data }));
+        send({ id: 7, request: 3 });
+        send({ id: 8, request: -1 });
         expect(posted).toEqual([
             { id: 7, result: 6 },
             { id: 8, error: "negative" },
