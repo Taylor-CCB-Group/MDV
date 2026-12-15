@@ -1,3 +1,5 @@
+import { defaultWorkerPoolSize, WorkerPool } from "@/lib/workerPool";
+
 /** Category codes for each data row: `text` columns are Uint8, `text16` columns are Uint16. */
 export type CategoryCodes = Uint8Array | Uint16Array;
 
@@ -101,28 +103,20 @@ export function computeMultiLineDensities({
     return { curves };
 }
 
+let densityPool: WorkerPool<MultiLineDensityRequest, MultiLineDensities> | undefined;
+
 /**
- * Compute densities in a worker. Each query has its own worker, so concurrent queries (one per
- * cell of a grid) each get their own answer. Typed arrays backed by a SharedArrayBuffer (as MDV
- * column data is) are shared with the worker rather than copied.
+ * Compute densities on workers shared by every cell of every multi-line chart (see
+ * {@link WorkerPool}), or on the main thread if they fail. Typed arrays backed by a
+ * SharedArrayBuffer (as MDV column data is) are shared with the worker rather than copied.
+ * Rejects with an `AbortError` once `signal` is aborted.
  */
 export function queryMultiLineDensities(request: MultiLineDensityRequest, signal?: AbortSignal) {
-    return new Promise<MultiLineDensities>((resolve, reject) => {
-        const worker = new Worker(new URL("./multiLineStatsWorker.ts", import.meta.url), { type: "module" });
-        const finish = (callback: () => void) => {
-            worker.terminate();
-            signal?.removeEventListener("abort", onAbort);
-            callback();
-        };
-        const onAbort = () => finish(() => reject(new DOMException("Density query aborted", "AbortError")));
-        if (signal?.aborted) {
-            onAbort();
-            return;
-        }
-        signal?.addEventListener("abort", onAbort, { once: true });
-        worker.onmessage = (event: MessageEvent<MultiLineDensities>) => finish(() => resolve(event.data));
-        worker.onerror = (event) =>
-            finish(() => reject(event.error ?? new Error(event.message || "Density worker failed")));
-        worker.postMessage(request);
+    densityPool ??= new WorkerPool({
+        name: "Density",
+        createWorker: () => new Worker(new URL("./multiLineStatsWorker.ts", import.meta.url), { type: "module" }),
+        size: defaultWorkerPoolSize(),
+        fallback: computeMultiLineDensities,
     });
+    return densityPool.query(request, signal);
 }

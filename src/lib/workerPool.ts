@@ -1,0 +1,190 @@
+/** What a {@link WorkerPool} posts to a worker. */
+export type WorkerQuery<Request> = { id: number; request: Request };
+/** What a worker posts back: the result for query `id`, or why it failed. */
+export type WorkerAnswer<Result> = { id: number; result: Result } | { id: number; error: string };
+
+export type WorkerPoolOptions<Request, Result> = {
+    /** Names the pool in messages and errors, e.g. "Density". */
+    name: string;
+    /** Starts one worker; its script answers queries with {@link serveWorkerQueries}. */
+    createWorker: () => Worker;
+    /** The most workers to run at once. */
+    size: number;
+    /**
+     * Computes a query on the calling thread instead. Used for a query that can't be posted, and
+     * for every query once a worker has failed. Without it, those queries reject.
+     */
+    fallback?: (request: Request) => Result;
+};
+
+type Job<Request, Result> = {
+    request: Request;
+    signal?: AbortSignal;
+    resolve: (result: Result) => void;
+    reject: (error: unknown) => void;
+};
+
+type Slot<Request, Result> = { worker: Worker; job: (Job<Request, Result> & { id: number }) | null };
+
+/**
+ * Runs queries on a few long-lived workers, which every caller of the pool shares.
+ *
+ * Workers are kept rather than started per query: starting one fetches its script, and where
+ * assets must be revalidated on each request (as on Netlify) that is a network round trip. A
+ * caller asking again on every mousemove with a worker per query can then get no answers at all.
+ *
+ * Queries wait in order for a free worker. One aborted while waiting is dropped without being
+ * sent, so a caller that aborts its last query whenever it asks again only ever has its newest
+ * one waiting. One aborted while running still runs to the end (a worker can't be interrupted
+ * without being restarted), and its answer is discarded. An aborted query rejects at once with
+ * an `AbortError`.
+ *
+ * If a worker fails to load or crashes, every worker is stopped and the pool uses no workers
+ * again: queries waiting or running then, and all later ones, go to `fallback`, or reject
+ * without one. A query the worker answers with an error rejects alone, and the worker is kept.
+ */
+export class WorkerPool<Request, Result> {
+    private readonly slots: Slot<Request, Result>[] = [];
+    private readonly queue: Job<Request, Result>[] = [];
+    private nextId = 0;
+    private failure: Error | null = null;
+
+    constructor(private readonly options: WorkerPoolOptions<Request, Result>) {}
+
+    query(request: Request, signal?: AbortSignal): Promise<Result> {
+        return new Promise((resolve, reject) => {
+            if (signal?.aborted) {
+                reject(this.abortError());
+                return;
+            }
+            const job: Job<Request, Result> = { request, signal, resolve, reject };
+            signal?.addEventListener(
+                "abort",
+                () => {
+                    const waiting = this.queue.indexOf(job);
+                    if (waiting !== -1) this.queue.splice(waiting, 1);
+                    reject(this.abortError());
+                },
+                { once: true },
+            );
+            if (this.failure) {
+                this.runFallback(job, this.failure);
+                return;
+            }
+            this.queue.push(job);
+            this.dispatch();
+        });
+    }
+
+    /** Stops every worker; queries still waiting or running reject. */
+    terminate() {
+        const error = new Error(`${this.options.name} workers terminated`);
+        for (const slot of this.slots) {
+            slot.worker.terminate();
+            slot.job?.reject(error);
+        }
+        this.slots.length = 0;
+        for (const job of this.queue.splice(0)) job.reject(error);
+    }
+
+    private dispatch() {
+        while (this.queue.length > 0 && !this.failure) {
+            const slot = this.freeSlot();
+            if (!slot) return;
+            const job = this.queue.shift() as Job<Request, Result>;
+            const id = ++this.nextId;
+            slot.job = { ...job, id };
+            try {
+                slot.worker.postMessage({ id, request: job.request } satisfies WorkerQuery<Request>);
+            } catch (e) {
+                // e.g. data that can't be cloned: nothing was sent, and the worker is still free
+                slot.job = null;
+                this.runFallback(job, e);
+            }
+        }
+    }
+
+    private freeSlot() {
+        const idle = this.slots.find((slot) => slot.job === null);
+        if (idle) return idle;
+        if (this.slots.length >= this.options.size) return null;
+        const slot: Slot<Request, Result> = { worker: this.options.createWorker(), job: null };
+        slot.worker.onmessage = (event: MessageEvent<WorkerAnswer<Result>>) => this.onAnswer(slot, event.data);
+        slot.worker.onerror = (event) => this.onWorkerError(event);
+        this.slots.push(slot);
+        return slot;
+    }
+
+    private onAnswer(slot: Slot<Request, Result>, answer: WorkerAnswer<Result>) {
+        const job = slot.job;
+        if (!job || answer.id !== job.id) return;
+        slot.job = null;
+        // an aborted query was rejected when it was aborted
+        if (!job.signal?.aborted) {
+            if ("error" in answer) job.reject(new Error(answer.error));
+            else job.resolve(answer.result);
+        }
+        this.dispatch();
+    }
+
+    private onWorkerError(event: ErrorEvent) {
+        const { name, fallback } = this.options;
+        const message = event.message || "failed to load or crashed";
+        console.warn(`${name} worker failed${fallback ? "; using the main thread instead" : ""}:`, message);
+        event.preventDefault();
+        this.failure = new Error(`${name} worker failed: ${message}`);
+        // every worker is dropped, so what the others are running is lost too
+        const pending: Job<Request, Result>[] = [];
+        for (const slot of this.slots) {
+            slot.worker.terminate();
+            if (slot.job) pending.push(slot.job);
+        }
+        this.slots.length = 0;
+        pending.push(...this.queue.splice(0));
+        for (const job of pending) {
+            if (!job.signal?.aborted) this.runFallback(job, this.failure);
+        }
+    }
+
+    private runFallback(job: Job<Request, Result>, cause: unknown) {
+        const { fallback } = this.options;
+        if (!fallback) {
+            job.reject(cause);
+            return;
+        }
+        try {
+            job.resolve(fallback(job.request));
+        } catch (e) {
+            job.reject(e);
+        }
+    }
+
+    private abortError() {
+        return new DOMException(`${this.options.name} query aborted`, "AbortError");
+    }
+}
+
+/**
+ * A pool size that lets several callers make progress together while leaving cores for the rest
+ * of the app: one less than the cores, from 1 to `max`.
+ */
+export function defaultWorkerPoolSize(max = 4) {
+    const cores = typeof navigator === "undefined" ? undefined : navigator.hardwareConcurrency;
+    return Math.max(1, Math.min(max, (cores ?? max + 1) - 1));
+}
+
+/**
+ * The worker side of a {@link WorkerPool}: answers each query with `handle(request)`. A query that
+ * throws is answered with the error rather than crashing the worker, so it stays usable.
+ */
+export function serveWorkerQueries<Request, Result>(handle: (request: Request) => Result) {
+    self.onmessage = ({ data: { id, request } }: MessageEvent<WorkerQuery<Request>>) => {
+        let answer: WorkerAnswer<Result>;
+        try {
+            answer = { id, result: handle(request) };
+        } catch (e) {
+            answer = { id, error: e instanceof Error ? e.message : String(e) };
+        }
+        self.postMessage(answer);
+    };
+}
