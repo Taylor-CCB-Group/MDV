@@ -10,10 +10,12 @@ import {
     LockOpenIcon,
     SlidersHorizontalIcon,
     Trash2Icon,
+    WorkflowIcon,
     XIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { chartIcon, pointOf } from "./chartIcon";
+import DataSourceChip from "./DataSourceChip";
 import type { CardRuntime, ChartAction, ChartSummary, Point } from "./types";
 import "./chartCard.css";
 
@@ -39,7 +41,8 @@ export default function CardHeader({
     onOpenSettings,
     onHide,
 }: Props) {
-    const [menu, setMenu] = useState<{ at: Point; actions: ChartAction[] }>();
+    /** `derived`: whether the chart's data source is a table of the computed graph, as the menu opened */
+    const [menu, setMenu] = useState<{ at: Point; actions: ChartAction[]; derived: boolean }>();
     const [duplicating, setDuplicating] = useState(false);
     const Icon = chartIcon(chart.type);
     const fullscreenLabel = fullscreen ? "Exit full screen" : "Full screen";
@@ -62,9 +65,7 @@ export default function CardHeader({
         <header className="workspace-card-head">
             <Icon className="workspace-card-type" aria-hidden="true" />
             <h3 title={chart.description ? `${chart.title}\n${chart.description}` : chart.title}>{chart.title}</h3>
-            <span className="workspace-card-ds" title={`Data source: ${chart.dataSource}`}>
-                {chart.dataSource}
-            </span>
+            <DataSourceChip dataSource={chart.dataSource} computed={runtime.computed} />
             {chart.filtering && (
                 <button
                     type="button"
@@ -107,7 +108,13 @@ export default function CardHeader({
                     aria-haspopup="menu"
                     aria-expanded={!!menu}
                     title="More"
-                    onClick={(e) => setMenu({ at: pointOf(e), actions: runtime.chartActions(chart.id) })}
+                    onClick={(e) =>
+                        setMenu({
+                            at: pointOf(e),
+                            actions: runtime.chartActions(chart.id),
+                            derived: !!runtime.computed?.isDerived(chart.dataSource),
+                        })
+                    }
                 >
                     <EllipsisIcon aria-hidden="true" />
                 </button>
@@ -150,6 +157,17 @@ export default function CardHeader({
                     </ListItemIcon>
                     Hide from view
                 </MenuItem>
+                {menu?.derived && (
+                    <MenuItem
+                        dense
+                        onClick={choose(() => runtime.computed?.graphView.show({ table: chart.dataSource }))}
+                    >
+                        <ListItemIcon>
+                            <WorkflowIcon size={16} />
+                        </ListItemIcon>
+                        Show in computed graph
+                    </MenuItem>
+                )}
                 {!!menu?.actions.length && <Divider />}
                 {menu?.actions.map((action) => (
                     <MenuItem dense key={action.id} disabled={action.disabled} onClick={choose((at) => action.run(at))}>

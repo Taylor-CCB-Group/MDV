@@ -392,6 +392,22 @@ new h5 write path is added for this.
 
 ## Provenance a user can see and edit
 
+**Now:** the **graph view** (#784 variant A, spec #810) is the read-only provenance view. It's a
+panel over the bottom of the view, in the legacy UI and the v2 workspace, opened by "Show in
+graph" on a computed layer's row, in its settings and in a derived table's menu bar, and by a
+launcher tab. It draws one **chain** at a time (nodes joined by edges or by the derived tables
+they write; a source several chains read doesn't join them), with a picker for the others and
+"All chains". React Flow draws it, laid out by depth with ELK's layered algorithm (loaded on
+first use), so sources, nodes and tables sit beside what they connect to rather than in columns
+by kind. Its inspector, in folding sections, shows each node's op and version, inputs, params
+read through the op's zod schema (`paramFields`) and state, without pulling anything
+(`graphView.ts`, `ui/GraphViewPanel.tsx`, `ui/graphLayout.ts`). A node run per sample
+(`partition`, [analyses across regions](analyses-across-regions.md)) says so on its card ("per
+sample of cells", or "only Leap034"), and its inspector lists each sample pulled with its own
+state. Folding big chains, and what the launcher tab should become, are open.
+Value edits in its inspector come with V4 (#796); the rest of this section is the longer-term
+design.
+
 Users do not get a node editor. They get a **provenance panel**, opened from:
 
 - the column header menu ("How was this computed?");
@@ -920,8 +936,8 @@ Each step is useful alone:
      and the minimum supported fraction; "Show screen" picks an anchor and features and opens the
      screen's table in the view. Removing the patch layer removes the stats and screen nodes that
      read it, unless a view still shows their tables. This UI (`ui/PatchStatsPanel.tsx`,
-     `ui/patchStats.ts`) is interim: a read-only graph view with per-node inspectors replaces it
-     (map #777).
+     `ui/patchStats.ts`) is interim: the read-only graph view (#810) now shows the chain, and its
+     inspector takes over these controls when it gains value edits (V4, map #777).
    - **Parity on Leap034** (project `Leap034_v2_aoi`, in the browser): on SIMBA's own 387
      collagen-level patches (from `Leap034_patch_regions.csv`), collagen median, Cu and Zn p50 match
      SIMBA's tables within 6e-8 relative (the CSV's rounding) and the acquired fraction exactly, in

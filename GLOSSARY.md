@@ -30,6 +30,10 @@ _Avoid_: slot, socket
 Asking for a **Computed node**'s **Derived data**, which makes the node compute if its result isn't already available. Opening a node's output or showing it in a chart pulls it; seeing the node in the graph view does not.
 _Avoid_: run, trigger (for this implicit request)
 
+**Graph view**:
+The read-only view of a project's **Computed nodes**: what each reads and writes, its **Op** and parameters, and whether it's computing, in a panel over the bottom of the view. Seeing a node there doesn't **Pull** it.
+_Avoid_: node editor, provenance panel (for this view)
+
 **Analysis**:
 A self-contained group of **Computed nodes**, with the **Derived data** they produce, saved and versioned together. No **Computed node** in one **Analysis** reads from or writes to the same **Derived data** as a node in another.
 _Avoid_: unit, subgraph, pipeline, computed graph (for one group)

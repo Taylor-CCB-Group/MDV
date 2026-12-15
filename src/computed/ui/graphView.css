@@ -1,0 +1,360 @@
+/* The read-only graph view (#784, variant A): a panel over the bottom of the view. */
+.gv-root {
+    --gv-bg: var(--dlg_background_color, #fff);
+    --gv-panel: var(--main_panel_color, #f8fafc);
+    --gv-line: var(--border_menu_bar_color, #d4d4d8);
+    --gv-text: var(--text_color, #18181b);
+    --gv-muted: color-mix(in srgb, var(--gv-text) 62%, transparent);
+    --gv-accent: #2563eb;
+    --gv-table: #0f766e;
+    --gv-source: #64748b;
+    --gv-soft: color-mix(in srgb, var(--gv-text) 7%, transparent);
+    position: absolute;
+    inset: 0;
+    /* over a workspace card shown full (z-index 30) */
+    z-index: 40;
+    pointer-events: none;
+    font:
+        13px / 1.4 system-ui,
+        -apple-system,
+        sans-serif;
+    color: var(--gv-text);
+}
+.gv-root * {
+    box-sizing: border-box;
+}
+.gv-root > * {
+    pointer-events: auto;
+}
+.gv-muted {
+    color: var(--gv-muted);
+    font-size: 12px;
+}
+.gv-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+}
+.gv-kind {
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--gv-muted);
+    font-weight: 600;
+}
+.gv-dim {
+    opacity: 0.3;
+}
+.gv-spacer {
+    flex: 1;
+}
+.gv-x {
+    border: 0;
+    background: none;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 4px 8px;
+    color: var(--gv-muted);
+}
+.gv-link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--gv-accent);
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
+}
+.gv-port {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px;
+    background: var(--gv-soft);
+    border-radius: 4px;
+    padding: 0 4px;
+    margin: 0 4px;
+}
+.gv-tag {
+    font-size: 10.5px;
+    color: var(--gv-muted);
+    border: 1px solid var(--gv-line);
+    border-radius: 4px;
+    padding: 0 4px;
+    margin-left: 6px;
+}
+.gv-chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.gv-chip {
+    background: var(--gv-soft);
+    border-radius: 4px;
+    padding: 0 5px;
+}
+
+.gv-status {
+    font-size: 12px;
+}
+.gv-done {
+    color: #15803d;
+}
+.gv-running {
+    color: #b45309;
+}
+.gv-error {
+    color: #b91c1c;
+}
+.gv-idle {
+    color: var(--gv-muted);
+}
+
+/* the launcher, on the bottom edge while the panel is closed */
+.gv-tab {
+    position: absolute;
+    left: 12px;
+    bottom: 0;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    border: 1px solid var(--gv-line);
+    border-bottom: 0;
+    background: var(--gv-bg);
+    color: var(--gv-text);
+    border-radius: 8px 8px 0 0;
+    padding: 6px 12px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 -1px 4px #0002;
+}
+.gv-tab:hover {
+    color: var(--gv-accent);
+}
+
+.gv-panel {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* the host can shrink below the height it was dragged to */
+    max-height: 100%;
+    background: var(--gv-panel);
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--gv-line);
+    box-shadow: 0 -6px 20px #0002;
+}
+.gv-panel.gv-max {
+    top: 0;
+}
+.gv-grip {
+    position: absolute;
+    top: -4px;
+    left: 0;
+    right: 0;
+    height: 8px;
+    cursor: ns-resize;
+    z-index: 3;
+}
+.gv-grip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 6px;
+    width: 40px;
+    height: 4px;
+    margin-left: -20px;
+    border-radius: 2px;
+    background: var(--gv-line);
+}
+.gv-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 6px 8px 6px 12px;
+    border-bottom: 1px solid var(--gv-line);
+    background: var(--gv-bg);
+}
+.gv-head-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.gv-banner {
+    padding: 6px 12px;
+    background: var(--background_color_error, #fdeded);
+    color: var(--text_color_error, #5f213b);
+}
+.gv-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+.gv-board {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+.gv-layout-error {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 5;
+}
+.gv-grip:focus-visible {
+    outline: 2px solid var(--gv-accent);
+}
+.gv-chain {
+    font: inherit;
+    color: var(--gv-text);
+    background: var(--gv-bg);
+    border: 1px solid var(--gv-line);
+    border-radius: 6px;
+    padding: 2px 6px;
+    max-width: 40ch;
+}
+
+/* React Flow: its base styles, in our colours */
+.gv-board .react-flow__node {
+    padding: 0;
+    border: 0;
+    background: none;
+    width: 220px;
+}
+.gv-handle {
+    opacity: 0;
+    pointer-events: none;
+}
+.gv-board .react-flow__edge-path {
+    stroke: var(--gv-muted);
+    stroke-width: 1.5;
+}
+.gv-board .gv-e-writes .react-flow__edge-path {
+    stroke: var(--gv-table);
+    stroke-width: 2;
+}
+.gv-board .react-flow__edge-text {
+    font-size: 10px;
+    fill: var(--gv-muted);
+}
+.gv-board .react-flow__edge-textbg {
+    fill: var(--gv-panel);
+}
+.gv-board .react-flow__attribution {
+    background: transparent;
+    font-size: 9px;
+    opacity: 0.6;
+}
+.gv-board .react-flow__attribution a {
+    color: var(--gv-muted);
+}
+.gv-card {
+    width: 220px;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    background: var(--gv-bg);
+    border: 1px solid var(--gv-line);
+    border-left: 4px solid var(--gv-source);
+    border-radius: 8px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    box-shadow: 0 1px 2px #0001;
+}
+.gv-card-hit {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 6px 9px;
+    display: grid;
+    gap: 1px;
+    cursor: pointer;
+    border-radius: 0 7px 7px 0;
+}
+.gv-card-hit:focus-visible {
+    outline: 2px solid var(--gv-accent);
+    outline-offset: 2px;
+}
+.gv-card-node {
+    border-left-color: var(--gv-accent);
+}
+.gv-card-table {
+    border-left-color: var(--gv-table);
+}
+.gv-card.gv-sel {
+    outline: 2px solid var(--gv-accent);
+    outline-offset: 1px;
+}
+.gv-card-title {
+    font-weight: 600;
+    word-break: break-word;
+}
+.gv-inspector-pane {
+    width: min(380px, 45%);
+    flex: none;
+    border-left: 1px solid var(--gv-line);
+    background: var(--gv-bg);
+    overflow: auto;
+    padding: 10px 14px 24px;
+}
+
+.gv-inspector {
+    display: grid;
+    gap: 6px;
+}
+.gv-inspector .gv-title {
+    margin: 0;
+    font-size: 16px;
+}
+.gv-inspector summary {
+    cursor: pointer;
+    margin: 6px 0 2px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--gv-muted);
+}
+.gv-inspector .gv-section {
+    border-top: 1px solid var(--gv-line);
+    padding-top: 4px;
+}
+.gv-links {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+}
+.gv-params,
+.gv-entries {
+    margin: 0;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 2px 10px;
+}
+.gv-params > div,
+.gv-entries > div {
+    display: contents;
+}
+.gv-params dt {
+    color: var(--gv-muted);
+}
+.gv-params dd,
+.gv-entries dd {
+    margin: 0;
+    word-break: break-all;
+}
+
+/* in the v2 workspace: its tokens, light and dark */
+.lab-root .gv-root {
+    --gv-bg: var(--lab-surface);
+    --gv-panel: var(--lab-canvas);
+    --gv-line: var(--lab-border-strong);
+    --gv-text: var(--lab-fg);
+    --gv-muted: var(--lab-muted);
+    --gv-accent: var(--lab-accent);
+    --gv-soft: var(--lab-accent-soft);
+    font-family: inherit;
+}

@@ -1,7 +1,14 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { observable, runInAction } from "mobx";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { z } from "zod";
 import type { ChartPanel } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
+import { COMPUTED_GRAPH_SCHEMA_VERSION } from "@/computed/computedSpec";
+import { ProjectComputed } from "@/computed/derivedDataSources";
+import { ComputedGraphRuntime } from "@/computed/graphRuntime";
+import type { InputEnv } from "@/computed/inputs";
+import { defineOp } from "@/computed/ops";
 import ChartTab from "@/react/inspector/ChartTab";
 import type { ChartPanelView, InspectorRuntime } from "@/react/inspector/types";
 import type { RuntimeEvent } from "@/react/workspace/types";
@@ -15,7 +22,7 @@ import { LegacyChartAdapter } from "@/react/workspace/legacy/LegacyChartAdapter"
 afterEach(cleanup);
 
 /** Just enough of ChartManager, with one chart, for the adapter to host it. */
-function fakeChartManager(panels: ChartPanel[]) {
+function fakeChartManager(panels: ChartPanel[], dataSources: object[] = []) {
     const div = document.createElement("div");
     document.body.appendChild(div);
     const host: { panelHost?: { open(panelId: string): void } } = {};
@@ -31,6 +38,7 @@ function fakeChartManager(panels: ChartPanel[]) {
     const fake = {
         charts: { c1: { chart, dataSource: { name: "cells" } } },
         dsIndex: {},
+        dataSources,
         viewManager: { current_view: "main", all_views: ["main"], checkAndChangeView: () => {} },
         addListener: () => {},
     };
@@ -55,6 +63,88 @@ describe("LegacyChartAdapter chart panels", () => {
         expect(events).toEqual([{ type: "panel-requested", chartId: "c1", panel: "layers" }]);
         hosted.release();
         expect(chart.panelHost).toBeUndefined();
+    });
+});
+
+describe("LegacyChartAdapter data sources", () => {
+    const grid = defineOp({
+        id: "grid",
+        version: 1,
+        params: z.object({}),
+        run: { main: async () => ({ size: 0, columns: {} }) },
+    });
+    const notUsed = (): never => {
+        throw new Error("not used");
+    };
+    const env: InputEnv = { dataStore: notUsed, domainEnv: notUsed, loadColumn: notUsed, resolveFrame: notUsed };
+
+    // a layer acquiring its patch table, say, after the view loaded: the Data tab shouldn't wait for a filter
+    test("registering or removing a derived table tells the workspace its data sources changed", () => {
+        const runtime = new ComputedGraphRuntime(env, (id) => (id === "grid" ? grid : undefined));
+        runtime.load({
+            schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION,
+            nodes: [
+                {
+                    id: "patches_1",
+                    op: "grid",
+                    opVersion: 1,
+                    inputs: {},
+                    params: {},
+                    output: { kind: "datasource", name: "patches", key: "id", columns: [] },
+                },
+            ],
+        });
+        const project = new ProjectComputed(runtime, {
+            derivedDataStore: () => undefined,
+            addDerivedDataSource: () => {},
+            replaceDataStore: async () => {},
+            removeDerivedDataSource: () => {},
+        });
+        const { cm } = fakeChartManager([]);
+        const events: string[] = [];
+        new LegacyChartAdapter(cm).subscribe((event) => events.push(event.type));
+        project.removeNodes(["patches_1"]);
+        project.dispose();
+        expect(events).toContain("data-changed");
+    });
+
+    test("a derived table registered after the view loaded reports its store being replaced", () => {
+        const runtime = new ComputedGraphRuntime(env, (id) => (id === "grid" ? grid : undefined));
+        runtime.load({
+            schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION,
+            nodes: [
+                {
+                    id: "patches_1",
+                    op: "grid",
+                    opVersion: 1,
+                    inputs: {},
+                    params: {},
+                    output: { kind: "datasource", name: "patches", key: "id", columns: [] },
+                },
+            ],
+        });
+        const project = new ProjectComputed(runtime, {
+            derivedDataStore: () => undefined,
+            addDerivedDataSource: () => {},
+            replaceDataStore: async () => {},
+            removeDerivedDataSource: () => {},
+        });
+        const dataSources: object[] = [];
+        const { cm } = fakeChartManager([], dataSources);
+        const events: string[] = [];
+        new LegacyChartAdapter(cm).subscribe((event) => events.push(event.type));
+        // a table with no chart on it, there by the time a registration is reported
+        const table: { name: string; dataStore: object; rebuilding?: Promise<void> } = { name: "other", dataStore: {} };
+        const other = observable(table, { dataStore: observable.ref, rebuilding: observable.ref });
+        dataSources.push(other);
+        project.removeNodes(["patches_1"]);
+        // its store replaced, as a new patch size does
+        runInAction(() => {
+            other.rebuilding = new Promise(() => {});
+            other.dataStore = {};
+        });
+        project.dispose();
+        expect(events).toContain("data-source-rebuilding");
     });
 });
 

@@ -187,3 +187,24 @@
     width: 14px;
     height: 14px;
 }
+/* a derived table's name links to it in the computed graph */
+button.workspace-card-ds.is-derived {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    cursor: pointer;
+}
+button.workspace-card-ds.is-derived:hover {
+    border-color: var(--lab-accent, currentColor);
+    color: var(--lab-fg);
+}
+.workspace-card-ds-name {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+}
+.workspace-card-ds.is-derived svg {
+    flex: none;
+    width: 11px;
+    height: 11px;
+}

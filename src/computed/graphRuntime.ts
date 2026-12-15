@@ -63,6 +63,8 @@ export class ComputedGraphRuntime {
     private readonly sampleEnvs = new Map<string, InputEnv>();
     /** Bumped when a sample's run is created or dropped, so `sampleRuns` can be observed. */
     private readonly runsChanged = observable.box(0);
+    /** Bumped when a run gains its first observer or loses its last, so `isObserved` can be observed. */
+    private readonly observedChanged = observable.box(0);
 
     constructor(
         env: InputEnv,
@@ -97,6 +99,12 @@ export class ComputedGraphRuntime {
 
     spec(id: string): ComputedNodeSpec | undefined {
         return this.byId.get(id);
+    }
+
+    /** The op node `id` runs, if this runtime has it; read without observing the node. */
+    opOf(id: string): AnyComputedOp | undefined {
+        const spec = this.spec(id);
+        return spec && this.ops(spec.op);
     }
 
     /**
@@ -194,8 +202,9 @@ export class ComputedGraphRuntime {
         return n > 0 ? total / n : undefined;
     }
 
-    /** Whether a node (or one sample of it) is computing for someone now. */
+    /** Whether a node (or one sample of it) is computing for someone now. Observable. */
     isObserved(id: string, sample?: string) {
+        this.observedChanged.get();
         return (this.entries.get(entryKey(id, sample))?.observers ?? 0) > 0;
     }
 
@@ -236,7 +245,10 @@ export class ComputedGraphRuntime {
         const e = this.entry(id, sample, true);
         if (!e) throw new Error(`No computed node "${id}"`);
         e.observers++;
-        if (e.observers === 1) e.stop = this.start(id, e);
+        if (e.observers === 1) {
+            e.stop = this.start(id, e);
+            this.bumpObserved();
+        }
         let released = false;
         return () => {
             if (released) return;
@@ -245,8 +257,13 @@ export class ComputedGraphRuntime {
             if (e.observers === 0) {
                 e.stop?.();
                 e.stop = undefined;
+                this.bumpObserved();
             }
         };
+    }
+
+    private bumpObserved() {
+        runInAction(() => this.observedChanged.set(this.observedChanged.get() + 1));
     }
 
     private start(id: string, e: Entry): () => void {
@@ -288,5 +305,6 @@ export class ComputedGraphRuntime {
             e.stop = undefined;
             e.observers = 0;
         }
+        this.bumpObserved();
     }
 }

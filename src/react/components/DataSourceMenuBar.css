@@ -168,3 +168,17 @@
     background: #3b82f6;
     transition: width 150ms;
 }
+
+/* an icon that is a button: drawn like the icons beside it */
+.mdv-ds-menu-button {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.mdv-ds-menu-button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
