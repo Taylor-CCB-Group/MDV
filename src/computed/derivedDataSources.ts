@@ -29,6 +29,9 @@ export type DerivedDataSourceHost = {
 
 export type DerivedStatus = "computing" | "ready" | "error";
 
+/** What `ProjectComputed` uses of the analysis store. */
+export type AnalysesStore = Pick<AnalysisStore, "save" | "reload" | "revert" | "analyses" | "hasChanges">;
+
 /** What the analyses notice shows. */
 export type AnalysisNotices = {
     analyses: AnalysisEntry[];
@@ -477,7 +480,7 @@ export class ProjectComputed {
     readonly graphView = new GraphViewState();
 
     /** Where the analyses are saved, once attached; undefined in static builds and in tests. */
-    private store: AnalysisStore | undefined;
+    private store: AnalysesStore | undefined;
     /** Why the analyses couldn't be loaded, if they couldn't: then they aren't saved either. */
     private storeError: string | undefined;
     /** How the stored analyses stand, and whether to show the old-file notice: for the notice UI. */
@@ -498,7 +501,7 @@ export class ProjectComputed {
      * Save the analyses to `store` from now on. `load` is how they loaded (its graph is already in
      * the runtime); `error` says why they couldn't be, in which case nothing is saved.
      */
-    attachAnalyses(store: AnalysisStore | undefined, load: AnalysisLoad, error?: string) {
+    attachAnalyses(store: AnalysesStore | undefined, load: AnalysisLoad, error?: string) {
         this.store = store;
         this.storeError = error;
         runInAction(() => {
@@ -555,9 +558,17 @@ export class ProjectComputed {
         });
     }
 
-    /** Take nodes out of the runtime and put others in, upstream first. */
+    /**
+     * Take nodes out of the runtime, downstream first, unregistering the tables nothing writes any
+     * more; then put others in, upstream first.
+     */
     private applyNodes(remove: string[], add: ComputedNodeSpec[]) {
-        for (const id of remove) if (this.runtime.spec(id)) this.runtime.removeNode(id);
+        const removing = remove.flatMap((id) => this.runtime.spec(id) ?? []);
+        this.removeNodes(
+            evaluationOrder(removing)
+                .map((spec) => spec.id)
+                .reverse(),
+        );
         for (const spec of evaluationOrder(add)) {
             if (this.runtime.spec(spec.id)) this.runtime.replaceNode(spec);
             else this.runtime.addNode(spec);
