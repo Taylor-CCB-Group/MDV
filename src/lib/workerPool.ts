@@ -8,7 +8,7 @@ export type WorkerAnswer<Result> = { id: number; result: Result } | { id: number
  * tests.
  */
 export type PoolWorker = {
-    postMessage(message: unknown): void;
+    postMessage(message: unknown, transfer: Transferable[]): void;
     terminate(): void;
     onmessage: ((event: MessageEvent) => void) | null;
     onerror: ((event: ErrorEvent) => void) | null;
@@ -30,6 +30,7 @@ export type WorkerPoolOptions<Request, Result> = {
 
 type Job<Request, Result> = {
     request: Request;
+    transfer: Transferable[];
     signal?: AbortSignal;
     resolve: (result: Result) => void;
     reject: (error: unknown) => void;
@@ -62,13 +63,17 @@ export class WorkerPool<Request, Result> {
 
     constructor(private readonly options: WorkerPoolOptions<Request, Result>) {}
 
-    query(request: Request, signal?: AbortSignal): Promise<Result> {
+    /**
+     * Resolves to the worker's result for `request`. Buffers in `transfer` are moved to the worker
+     * rather than copied when the query is sent; one dropped before then keeps them.
+     */
+    query(request: Request, signal?: AbortSignal, transfer: Transferable[] = []): Promise<Result> {
         return new Promise((resolve, reject) => {
             if (signal?.aborted) {
                 reject(this.abortError());
                 return;
             }
-            const job: Job<Request, Result> = { request, signal, resolve, reject };
+            const job: Job<Request, Result> = { request, transfer, signal, resolve, reject };
             signal?.addEventListener(
                 "abort",
                 () => {
@@ -108,7 +113,7 @@ export class WorkerPool<Request, Result> {
             const id = ++this.nextId;
             slot.job = { ...job, id };
             try {
-                slot.worker.postMessage({ id, request: job.request } satisfies WorkerQuery<Request>);
+                slot.worker.postMessage({ id, request: job.request } satisfies WorkerQuery<Request>, job.transfer);
             } catch (e) {
                 // e.g. data that can't be cloned: nothing was sent, and the worker is still free
                 slot.job = null;

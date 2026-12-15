@@ -16,10 +16,12 @@ class FakeWorker implements PoolWorker {
     onmessage: ((event: MessageEvent) => void) | null = null;
     onerror: ((event: ErrorEvent) => void) | null = null;
     received: WorkerQuery<number>[] = [];
+    transferred: Transferable[][] = [];
     terminated = false;
 
-    postMessage(message: WorkerQuery<number>) {
+    postMessage(message: WorkerQuery<number>, transfer: Transferable[]) {
         this.received.push(message);
+        this.transferred.push(transfer);
     }
 
     terminate() {
@@ -180,6 +182,13 @@ describe("WorkerPool", () => {
         const next = pool.query(6);
         workers[0].reply();
         expect(await next).toBe(12);
+    });
+
+    it("transfers the given buffers with the query", () => {
+        const { pool, workers } = makePool(1);
+        const buffer = new ArrayBuffer(8);
+        pool.query(1, undefined, [buffer]);
+        expect(workers[0].transferred).toEqual([[buffer]]);
     });
 });
 

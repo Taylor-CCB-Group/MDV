@@ -1,4 +1,5 @@
 import { type HistogramScaleMode, type NumericRange, resolveAutoHistogramXScaleFromValues } from "@/lib/utils";
+import { defaultWorkerPoolSize, WorkerPool } from "@/lib/workerPool";
 
 /**
  * Upper bound on the number of raster values histogrammed per channel. Stats rasters come
@@ -87,9 +88,13 @@ export function computeRasterHistogram({ values, domain, bins, xScaleMode }: Ras
     return { ...binRasterValues(values, domain, bins, xScale), xScale };
 }
 
+let histogramPool: WorkerPool<RasterHistogramRequest, RasterHistogram> | undefined;
+
 /**
- * Compute a raster histogram in a worker. The raster is sampled on the calling thread (bounded
- * by `MAX_RASTER_HISTOGRAM_SAMPLES` reads) and the sample buffer is transferred, not copied.
+ * Compute a raster histogram on workers shared by every channel (see {@link WorkerPool}), or on
+ * the main thread if they fail. The raster is sampled on the calling thread (bounded by
+ * `MAX_RASTER_HISTOGRAM_SAMPLES` reads) and the sample buffer is transferred, not copied.
+ * Rejects with an `AbortError` once `signal` is aborted.
  */
 export function queryRasterHistogram(
     values: ArrayLike<number>,
@@ -99,24 +104,12 @@ export function queryRasterHistogram(
     if (values.length === 0) {
         return Promise.resolve(computeRasterHistogram({ ...request, values: new Float64Array() }));
     }
-    return new Promise<RasterHistogram>((resolve, reject) => {
-        const worker = new Worker(new URL("./rasterHistogramWorker.ts", import.meta.url), { type: "module" });
-        const finish = (callback: () => void) => {
-            worker.terminate();
-            signal?.removeEventListener("abort", onAbort);
-            callback();
-        };
-        const onAbort = () => finish(() => reject(new DOMException("Histogram query aborted", "AbortError")));
-        if (signal?.aborted) {
-            onAbort();
-            return;
-        }
-        signal?.addEventListener("abort", onAbort, { once: true });
-        worker.onmessage = (event: MessageEvent<RasterHistogram>) => finish(() => resolve(event.data));
-        worker.onerror = (event) =>
-            finish(() => reject(event.error ?? new Error(event.message || "Raster histogram worker failed")));
-        const sample = sampleRasterValues(values);
-        const message: RasterHistogramRequest = { ...request, values: sample };
-        worker.postMessage(message, [sample.buffer]);
+    histogramPool ??= new WorkerPool({
+        name: "Raster histogram",
+        createWorker: () => new Worker(new URL("./rasterHistogramWorker.ts", import.meta.url), { type: "module" }),
+        size: defaultWorkerPoolSize(),
+        fallback: computeRasterHistogram,
     });
+    const sample = sampleRasterValues(values);
+    return histogramPool.query({ ...request, values: sample }, signal, [sample.buffer]);
 }
