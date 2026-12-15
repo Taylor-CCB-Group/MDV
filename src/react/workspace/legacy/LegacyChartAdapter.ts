@@ -91,7 +91,11 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             ([viewId, views]) => this.emit({ type: "views-changed", viewId, availableViews: [...views] }),
         );
         // a derived table registered or removed after the view loaded (a layer acquiring its patch table)
-        reaction(observeDerivedRegistrations, () => this.emit({ type: "data-changed" }));
+        reaction(observeDerivedRegistrations, () => {
+            // watched first, so a later replacement of its store (a new patch size) is reported too
+            for (const ds of this.cm.dataSources) this.watchDataSource(ds);
+            this.emit({ type: "data-changed" });
+        });
         const id = `workspace-adapter-${nextListenerId++}`;
         this.cm.addListener(id, (type: string, _cm: ChartManager, value: BaseChart<any>) => {
             // the switch says when a view it opened is ready

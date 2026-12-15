@@ -205,6 +205,25 @@ describe("GraphViewPanel", () => {
         expect(chainPicker().selectedOptions[0].textContent).toBe("patches");
     });
 
+    test("each card is a button that shows its item in the inspector", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        // jsdom measures nothing, so React Flow keeps the cards hidden: found by text, not role
+        const card = within(board()).getByText("patches_1").closest("button");
+        if (!card) throw new Error("the card isn't a button");
+        fireEvent.click(card);
+        expect(within(inspector()).getByRole("heading", { name: "patches_1" })).toBeTruthy();
+    });
+
+    test("a chain picked and then removed falls back to one still there, not all of them", () => {
+        const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        fireEvent.change(chainPicker(), { target: { value: "chain:patches_2" } });
+        act(() => p.runtime.removeNode("patches_2"));
+        expect(chainPicker().value).toBe("chain:patches_1");
+        expect(within(board()).getByText("stats_1")).toBeTruthy();
+    });
+
     test("the chain picker draws another chain, or all of them", () => {
         const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
         act(() => p.graphView.show({ node: "stats_1" }));
@@ -233,6 +252,7 @@ describe("GraphViewPanel", () => {
         expect(samples.getByText("A")).toBeTruthy();
         expect(samples.getByText("Done.")).toBeTruthy();
         act(() => release());
+        expect(card.getByText("Not pulled · 1 sample kept")).toBeTruthy();
     });
 
     test("a node run over some samples names them on its card", () => {

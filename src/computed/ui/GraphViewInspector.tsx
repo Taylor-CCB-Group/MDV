@@ -170,7 +170,7 @@ export function ParamList({
                         <dd>
                             <Render field={field} />
                             {field.fromDefault && <span className="gv-tag">default</span>}
-                            {!field.schema && <span className="gv-tag">not in the op's schema</span>}
+                            {field.unknown && <span className="gv-tag">not in the op's schema</span>}
                         </dd>
                     </div>
                 );
@@ -194,17 +194,30 @@ export function describeRef(ref: InputRef, partition?: Partition): string {
         case "rows":
             return `rows of ${ref.datasource}: ${typeof ref.rows === "string" ? ref.rows : `gate ${ref.rows.gate}`}${each(ref.datasource)}`;
         case "domain":
-            return `${ref.ref.kind} of ${ref.datasource}`;
-        case "frame":
-            return `frame of ${ref.datasource}${ref.region ? `, region ${ref.region}` : each(ref.datasource)}`;
+            return `${domainText(ref.ref)} of ${ref.datasource}`;
+        case "frame": {
+            const scale = ref.micrometresPerUnit === undefined ? "" : `, ${ref.micrometresPerUnit} µm per unit`;
+            return `frame of ${ref.datasource}${ref.region ? `, region ${ref.region}` : each(ref.datasource)}${scale}`;
+        }
         case "image":
             return ref.region ? `image ${ref.element} in ${ref.region}` : `image ${ref.element}, each sample's`;
         case "raster":
-            return `channel ${ref.channel} of ${ref.element} in ${ref.region}, as earlier MDVs saved it`;
+            return `channel ${ref.channel} of ${ref.element} in ${ref.region}${ref.level === undefined ? "" : `, level ${ref.level}`}, as earlier MDVs saved it`;
         case "regions":
             return `shapes ${ref.element} in ${ref.region}`;
         case "node":
             return ref.port ? `port ${ref.port} of ${ref.node}` : `output of ${ref.node}`;
+    }
+}
+
+function domainText(ref: Extract<InputRef, { kind: "domain" }>["ref"]): string {
+    switch (ref.kind) {
+        case "selection":
+            return `selection of chart ${ref.chartId}`;
+        case "gate":
+            return `gate ${ref.gateId}`;
+        case "region":
+            return ref.region ? `region ${ref.region}` : "region";
     }
 }
 

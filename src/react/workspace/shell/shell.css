@@ -577,7 +577,8 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
     color: #dc2626;
 }
 @media (max-width: 900px) {
-    .workspace-toolbar button span {
+    /* a button's label, but not the data source's name in its chip */
+    .workspace-toolbar button span:not(.workspace-card-ds-name) {
         display: none;
     }
 }

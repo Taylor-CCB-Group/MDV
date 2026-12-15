@@ -5,6 +5,7 @@ import {
     evaluationOrder,
     type InputRef,
     outputTable,
+    type Partition,
 } from "./computedSpec";
 import type { DerivedDataSourceBinding } from "./derivedDataSources";
 import type { ComputedNodeRun } from "./executor";
@@ -118,16 +119,20 @@ export const nodeKey = (id: string) => `node:${id}`;
 export const tableKey = (name: string) => `table:${name}`;
 const part = encodeURIComponent;
 
-/** The item a host ref reads: a derived table it names, or a source. */
+/**
+ * The item a host ref reads: a derived table it names, or a source. An image with no region is
+ * each sample's own, so it is one source for each datasource whose samples read it.
+ */
 function refItem(
     ref: Exclude<InputRef, { kind: "node" }>,
     derived: Map<string, DerivedDataSource>,
+    partition: Partition | undefined,
 ): { key: string; source?: Omit<GraphViewSourceItem, "key" | "reads" | "kind"> } {
     switch (ref.kind) {
         case "image":
             if (ref.region === undefined) {
                 return {
-                    key: `source:image-each:${part(ref.element)}`,
+                    key: `source:image-each:${part(partition?.datasource ?? "")}/${part(ref.element)}`,
                     source: { source: "image", title: ref.element, eachSample: true },
                 };
             }
@@ -189,8 +194,10 @@ function nodeState(
             .sort((a, b) => a.sample.localeCompare(b.sample));
         return { kind: "perSample", samples };
     }
+    // observed first: a run is created by the first pull, which `run` alone doesn't follow
+    const observed = runtime.isObserved(spec.id);
     const run = runtime.run(spec.id);
-    return run ? runState(run, runtime.isObserved(spec.id)) : { kind: "notPulled", kept: false };
+    return run ? runState(run, observed) : { kind: "notPulled", kept: false };
 }
 
 function runState(run: ComputedNodeRun<unknown, unknown>, observed: boolean): SampleState {
@@ -229,7 +236,7 @@ export function graphViewModel(project: GraphViewSource): GraphViewModel {
                 edges.push({ from, to: key, label: ref.port ? `${name}#${ref.port}` : name });
                 return { name, ref, from };
             }
-            const item = refItem(ref, derived);
+            const item = refItem(ref, derived, spec.partition);
             if (item.source) {
                 const source = sources.get(item.key) ?? { kind: "source", key: item.key, ...item.source, reads: [] };
                 source.reads.push({ node: spec.id, input: name, ref });
@@ -263,7 +270,8 @@ export function graphViewModel(project: GraphViewSource): GraphViewModel {
             binding: b && {
                 status: b.status,
                 ...(b.error === undefined ? {} : { error: b.error }),
-                rows: b.applied?.size,
+                // a partitioned table's rows are in its samples: the registered store holds them all
+                rows: b.applied?.size ?? b.appliedStore?.size,
             },
         };
     });
@@ -320,7 +328,7 @@ function findChains(nodes: GraphViewNode[], tables: GraphViewTable[], sources: G
 /** The part of the model one chain draws: its nodes and tables, the sources they read, and the edges among them. */
 export function chainView(model: GraphViewModel, chain: string): GraphViewModel {
     const c = model.chains.find((x) => x.key === chain);
-    if (!c) return model;
+    if (!c) return { ...model, sources: [], nodes: [], tables: [], edges: [] };
     const nodes = model.nodes.filter((n) => c.nodes.includes(n.spec.id));
     const tables = model.tables.filter((t) => c.tables.includes(t.name));
     const read = new Set(nodes.flatMap((n) => n.inputs.map((i) => i.from)));

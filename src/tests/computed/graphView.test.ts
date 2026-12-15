@@ -1,3 +1,4 @@
+import { autorun } from "mobx";
 import { afterEach, describe, expect, test } from "vitest";
 import { z } from "zod";
 import type { DataType, LoadedDataColumn } from "@/charts/charts";
@@ -248,12 +249,16 @@ describe("graphViewModel", () => {
             ["legacy", "array", [1, 2]],
         ]);
         expect(node.params.at(-1)?.schema).toBeUndefined();
+        expect(node.params.filter((f) => f.unknown).map((f) => f.key)).toEqual(["legacy"]);
     });
 
     test("params the op's schema refuses are listed as stored, and the node can't run", () => {
         const { model } = setup(tilesNode("grid", { size: -5 }));
         const node = model().nodes[0];
         expect(node.params.map((f) => [f.key, f.value, f.fromDefault])).toEqual([["size", -5, false]]);
+        // still a field the schema names, though its value is refused
+        expect([node.params[0].kind, node.params[0].unknown]).toEqual(["number", undefined]);
+        expect(node.params[0].schema).toBeDefined();
         expect(node.state).toMatchObject({ kind: "cantRun", reason: "invalidParams" });
         expect(node.state.kind === "cantRun" && node.state.message).toMatch(/size/);
     });
@@ -343,6 +348,26 @@ describe("graphViewModel", () => {
         expect(model().nodes[0].state).toEqual({ kind: "notPulled", kept: true });
     });
 
+    test("an observer of the model sees a node's last pull released", async () => {
+        const { model, observe } = setup(slowNode());
+        const seen: string[] = [];
+        const stop = autorun(() => {
+            const state = model().nodes[0].state;
+            seen.push(state.kind === "notPulled" ? `notPulled kept=${state.kept}` : state.kind);
+        });
+        try {
+            const release = observe("slow");
+            await settle();
+            gate.open();
+            await settle();
+            release();
+            expect(seen.at(-1)).toBe("notPulled kept=true");
+            expect(seen).toContain("done");
+        } finally {
+            stop();
+        }
+    });
+
     test("a node run per sample lists each sample pulled, with its own state", async () => {
         const { model, observe } = setup(sampledNode());
         expect(model().nodes[0].state).toEqual({ kind: "perSample", samples: [] });
@@ -428,6 +453,18 @@ describe("graphViewModel", () => {
         expect(sources[0].reads.map((r) => r.node)).toEqual(["a", "b"]);
     });
 
+    test("an image read with no region is a source for each datasource whose samples read it", () => {
+        const reads = (id: string, datasource: string): ComputedNodeSpec => ({
+            ...sampledNode(),
+            id,
+            partition: { kind: "samples", datasource },
+            inputs: { imc: { kind: "image", element: "imc" } },
+            output: { kind: "value", type: "number" },
+        });
+        const { model } = setup(reads("a", "cells"), reads("b", "cells"), reads("c", "nuclei"));
+        expect(model().sources.map((s) => s.reads.map((r) => r.node))).toEqual([["a", "b"], ["c"]]);
+    });
+
     test("each derived table lists its key and which node makes each column", () => {
         const { model } = setup(tilesNode(), statsNode, screenNode);
         const patches = model().tables.find((t) => t.name === "patches");
@@ -500,6 +537,12 @@ describe("graphViewModel", () => {
         ]);
         // a shared source still lists every node that reads it, in any chain
         expect(second.sources[0].reads.map((r) => r.node)).toEqual(["grid", "grid", "grid2", "grid2"]);
+    });
+
+    test("a chain that is no longer in the graph draws nothing", () => {
+        const { model } = setup(tilesNode());
+        const view = chainView(model(), "chain:gone");
+        expect([view.sources, view.nodes, view.tables, view.edges]).toEqual([[], [], [], []]);
     });
 
     test("each node and table knows its chain; a source read by several chains has none", () => {

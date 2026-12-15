@@ -1,3 +1,4 @@
+import { reaction } from "mobx";
 import { createElement } from "react";
 import type ChartManager from "@/charts/ChartManager";
 import { createMdvPortal } from "@/react/react_utils";
@@ -27,5 +28,13 @@ export function mountGraphView(cm: ChartManager) {
     place();
     window.addEventListener("resize", place);
     cm.containerDiv.appendChild(host);
+    // shown from a chart or datasource that is fullscreen, it would open behind it
+    reaction(
+        () => project.graphView.open && project.graphView.selected,
+        (showing) => {
+            const full = document.fullscreenElement;
+            if (showing !== false && full && !full.contains(host)) void document.exitFullscreen();
+        },
+    );
     createMdvPortal(createElement(GraphViewPanel, { project }), host, undefined, cm);
 }

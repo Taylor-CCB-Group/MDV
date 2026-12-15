@@ -13,10 +13,19 @@ import {
 } from "@xyflow/react";
 import { reaction } from "mobx";
 import { observer } from "mobx-react-lite";
-import { createContext, type PointerEvent, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+    createContext,
+    type KeyboardEvent,
+    type PointerEvent,
+    useContext,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import type { ProjectComputed } from "../derivedDataSources";
 import { chainView, type GraphViewItem, type GraphViewModel, graphViewModel } from "../graphView";
-import type { GraphViewItemRef } from "../graphViewState";
+import { type GraphViewItemRef, MIN_GRAPH_VIEW_HEIGHT } from "../graphViewState";
 import { GraphViewInspector, itemTitle, partitionText, stateBadge } from "./GraphViewInspector";
 import { edgePairs, layoutGraph, type Point, type Size } from "./graphLayout";
 import "./graphView.css";
@@ -122,11 +131,12 @@ const OpenPanel = observer(function OpenPanel({ project }: { project: ProjectCom
     const state = project.graphView;
     const panelRef = useRef<HTMLElement>(null);
     const all = graphViewModel(project);
-    // the chain drawn: the one chosen, else the selected item's, else the first
+    // the chain drawn: the one chosen (while it is still there), else the selected item's, else the first
+    const chosen = state.chain && all.chains.some((c) => c.key === state.chain) ? state.chain : undefined;
     const chain =
         state.chain === "all"
             ? undefined
-            : (state.chain ?? (state.selected ? all.chainOf.get(state.selected) : undefined) ?? all.chains[0]?.key);
+            : (chosen ?? (state.selected ? all.chainOf.get(state.selected) : undefined) ?? all.chains[0]?.key);
     const model = chain ? chainView(all, chain) : all;
     const selected = state.selected ? all.byKey.get(state.selected) : undefined;
     // select within the chain on screen: a shared source keeps it; an item of another chain moves to its own
@@ -148,6 +158,15 @@ const OpenPanel = observer(function OpenPanel({ project }: { project: ProjectCom
         handle.addEventListener("pointermove", move);
         handle.addEventListener("pointerup", up);
     };
+    const resizeByKey = (e: KeyboardEvent<HTMLDivElement>) => {
+        const step = e.shiftKey ? 120 : 24;
+        const by = e.key === "ArrowUp" ? step : e.key === "ArrowDown" ? -step : 0;
+        if (!by) return;
+        e.preventDefault();
+        const host = panelRef.current?.parentElement;
+        const height = panelRef.current?.offsetHeight ?? state.height;
+        state.setHeight(Math.min((host?.clientHeight ?? Number.POSITIVE_INFINITY) - 24, height + by));
+    };
 
     return (
         <section
@@ -162,6 +181,10 @@ const OpenPanel = observer(function OpenPanel({ project }: { project: ProjectCom
                 role="separator"
                 aria-orientation="horizontal"
                 aria-label="Resize the graph view"
+                aria-valuenow={state.maximised ? undefined : Math.round(state.height)}
+                aria-valuemin={MIN_GRAPH_VIEW_HEIGHT}
+                tabIndex={0}
+                onKeyDown={resizeByKey}
                 onPointerDown={startResize}
                 onDoubleClick={() => state.setMaximised(!state.maximised)}
             />
@@ -234,7 +257,7 @@ function refKey(item: GraphViewItemRef): string {
     return "node" in item ? `node:${item.node}` : `table:${item.table}`;
 }
 
-type BoardContext = { model: GraphViewModel; selected?: string; lit?: Set<string> };
+type BoardContext = { model: GraphViewModel; selected?: string; lit?: Set<string>; onSelect(key: string): void };
 const BoardItems = createContext<BoardContext | undefined>(undefined);
 
 /**
@@ -247,12 +270,20 @@ function ItemCard({ id }: NodeProps) {
     if (!item) return null;
     const badge = item.kind === "node" ? stateBadge(item.state) : undefined;
     const dim = ctx?.lit && !ctx.lit.has(id);
+    // a button, so a card is reached and chosen by keyboard: React Flow's own node focus only selects
     return (
         <div className={`gv-card gv-card-${item.kind}${ctx?.selected === id ? " gv-sel" : ""}${dim ? " gv-dim" : ""}`}>
             <Handle type="target" position={Position.Left} isConnectable={false} className="gv-handle" />
-            <span className="gv-card-title">{itemTitle(item)}</span>
-            <span className="gv-muted gv-mono">{subtitle(item)}</span>
-            {badge && <span className={`gv-status gv-${badge.tone}`}>{badge.text}</span>}
+            <button
+                type="button"
+                className="gv-card-hit"
+                aria-pressed={ctx?.selected === id}
+                onClick={() => ctx?.onSelect(id)}
+            >
+                <span className="gv-card-title">{itemTitle(item)}</span>
+                <span className="gv-muted gv-mono">{subtitle(item)}</span>
+                {badge && <span className={`gv-status gv-${badge.tone}`}>{badge.text}</span>}
+            </button>
             <Handle type="source" position={Position.Right} isConnectable={false} className="gv-handle" />
         </div>
     );
@@ -280,8 +311,16 @@ function Board({
     const drawn = [...items.map((i) => i.key), ...pairs.map((p) => `${p.from}>${p.to}`)].join("\n");
     const lit = selected && model.byKey.has(selected) ? lineage(model, selected) : undefined;
     const litKey = lit ? [...lit].join("\n") : "";
+    const title = (key: string) => {
+        const item = model.byKey.get(key);
+        return item ? itemTitle(item) : key;
+    };
+    // what the edges say: an input moved to another port of the same node keeps its pair
+    const edgeText = pairs.map((p) => `${title(p.from)}>${title(p.to)}:${p.labels.join(",")}`).join("\n");
     const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
     const [laidOut, setLaidOut] = useState<string>();
+    const [layoutError, setLayoutError] = useState<string>();
+    const [attempt, setAttempt] = useState(0);
     const initialised = useNodesInitialized();
     const flow = useReactFlow();
     const latest = useRef({ model, pairs, lit });
@@ -291,6 +330,8 @@ function Board({
     useEffect(() => {
         const m = latest.current.model;
         const order = [...m.sources, ...m.nodes, ...m.tables].map((i) => i.key);
+        // these cards are laid out afresh, even if they were before another set replaced them
+        setLaidOut(undefined);
         setNodes((prev) => {
             const old = new Map(prev.map((n) => [n.id, n]));
             return order.map(
@@ -308,6 +349,7 @@ function Board({
     }, [drawn, setNodes]);
 
     // once every card has its size, lay the chain out with those sizes
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is a retry
     useEffect(() => {
         if (!initialised || laidOut === drawn) return;
         const sizes = new Map<string, Size>();
@@ -317,16 +359,23 @@ function Board({
             }
         }
         let cancelled = false;
-        void layoutGraph(latest.current.model, sizes).then((positions: Map<string, Point>) => {
-            if (cancelled) return;
-            setNodes((prev) => prev.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })));
-            setLaidOut(drawn);
-            requestAnimationFrame(() => void flow.fitView({ padding: 0.1, maxZoom: 1 }));
-        });
+        setLayoutError(undefined);
+        layoutGraph(latest.current.model, sizes).then(
+            (positions: Map<string, Point>) => {
+                if (cancelled) return;
+                setNodes((prev) => prev.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })));
+                setLaidOut(drawn);
+                requestAnimationFrame(() => void flow.fitView({ padding: 0.1, maxZoom: 1 }));
+            },
+            (e: unknown) => {
+                // ELK is loaded on demand; the inspector still works, and the layout can be tried again
+                if (!cancelled) setLayoutError(e instanceof Error ? e.message : String(e));
+            },
+        );
         return () => {
             cancelled = true;
         };
-    }, [initialised, drawn, laidOut, flow, setNodes]);
+    }, [initialised, drawn, laidOut, flow, setNodes, attempt]);
 
     // biome-ignore lint/correctness/useExhaustiveDependencies: `fitKey` is the panel's size
     useEffect(() => {
@@ -335,7 +384,7 @@ function Board({
         return () => cancelAnimationFrame(frame);
     }, [fitKey, laidOut, flow]);
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: `drawn` and `litKey` stand for the pairs and lit set
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `drawn`, `edgeText` and `litKey` stand for the pairs and lit set
     const edges: Edge[] = useMemo(() => {
         const { model, pairs, lit } = latest.current;
         const title = (key: string) => {
@@ -354,17 +403,25 @@ function Board({
             ].join(" "),
             selectable: false,
         }));
-    }, [drawn, litKey]);
+    }, [drawn, edgeText, litKey]);
 
     return (
-        <BoardItems.Provider value={{ model, selected, lit }}>
+        <BoardItems.Provider value={{ model, selected, lit, onSelect }}>
+            {layoutError && (
+                <div className="gv-banner gv-layout-error" role="alert">
+                    The graph couldn't be laid out: {layoutError}.{" "}
+                    <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+                        Try again
+                    </button>
+                </div>
+            )}
             <ReactFlow
                 nodes={nodes}
                 edges={edges}
                 onNodesChange={onNodesChange}
                 nodeTypes={nodeTypes}
-                onNodeClick={(_, node) => onSelect(node.id)}
                 onPaneClick={onPane}
+                nodesFocusable={false}
                 nodesDraggable={false}
                 nodesConnectable={false}
                 elementsSelectable={false}

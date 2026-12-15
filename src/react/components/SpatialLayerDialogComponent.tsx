@@ -43,6 +43,7 @@ import { observer } from "mobx-react-lite";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { GridBySpec } from "@/charts/charts";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
 import { appViewSource, pruneComputedNodes } from "@/computed/pruneNodes";
 import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import { addPatchGridNode } from "@/computed/ui/patchGridLayer";
@@ -426,6 +427,15 @@ function useSetEntriesVisible() {
 
 type DragHandleProps = Pick<ReturnType<typeof useSortable>, "attributes" | "listeners">;
 
+/**
+ * Whether "Show in graph" has something to show for a layer's node: the node is in the graph (a
+ * saved layer can outlive its node), or the graph couldn't be loaded, which the view explains.
+ */
+function inGraph(computed: ProjectComputed, nodeId: string): boolean {
+    const { runtime } = computed;
+    return runtime.loadError !== undefined || runtime.graph.nodes.some((n) => n.id === nodeId);
+}
+
 const LayerTreeRow = observer(function LayerTreeRow({
     entryId,
     selected,
@@ -633,7 +643,7 @@ const LayerTreeRow = observer(function LayerTreeRow({
                     <LayersClearIcon fontSize="small" />
                 </IconButton>
             )}
-            {computedNodeId && chartManager.computed && (
+            {computedNodeId && chartManager.computed && inGraph(chartManager.computed, computedNodeId) && (
                 <IconButton
                     size="small"
                     sx={{ flexShrink: 0 }}
