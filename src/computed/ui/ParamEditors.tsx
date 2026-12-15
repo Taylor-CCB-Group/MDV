@@ -284,21 +284,51 @@ const ColumnsWidget: Editor = ({ field, label, spec, runtime, apply }) => {
 
 type ImageInfo = { channels: readonly (string | undefined)[]; levelCount: number };
 
-/** What `ref` declares, read once per image; undefined while it loads. */
-function useImageInfo(runtime: ComputedGraphRuntime, ref: InputRef | undefined) {
-    const key = ref?.kind === "image" ? `${ref.region}\0${ref.element}` : "";
-    const [state, setState] = useState<{ key: string; info?: ImageInfo; error?: string }>({ key: "" });
+type ImageSample = { sample: string; datasource: string };
+
+/**
+ * The sample whose image the inspector lists, for a node run per sample reading an image with no
+ * region: the one sample it covers, else the first it has computed. Observable (through
+ * `sampleRuns`), so read it in an observer.
+ */
+function inspectedSample(runtime: ComputedGraphRuntime, spec: ComputedNodeSpec): ImageSample | undefined {
+    const p = spec.partition;
+    if (!p) return undefined;
+    const sample =
+        p.only?.[0] ??
+        runtime
+            .sampleRuns(spec.id)
+            .map(([s]) => s)
+            .sort()[0];
+    return sample === undefined ? undefined : { sample, datasource: p.datasource };
+}
+
+/** Why a region-less image's channels can't be listed yet: no sample to read them from. */
+const NO_SAMPLE = "It's read per sample: its channels are listed once a sample has been computed.";
+
+/** What `ref` declares, read once per image (for `at`'s sample where it names no region); undefined while it loads. */
+type ImageInfoState = { key: string; info?: ImageInfo; error?: string; waiting?: string };
+
+function useImageInfo(
+    runtime: ComputedGraphRuntime,
+    ref: InputRef | undefined,
+    at: ImageSample | undefined,
+): ImageInfoState {
+    const perSample = ref?.kind === "image" && ref.region === undefined;
+    const key = ref?.kind === "image" ? `${ref.region ?? at?.sample}\0${ref.element}` : "";
+    const [state, setState] = useState<ImageInfoState>({ key: "" });
     // the ref is identified by its key
     // biome-ignore lint/correctness/useExhaustiveDependencies: a new ref object with the same key is the same image
     useEffect(() => {
-        if (ref?.kind !== "image") return;
+        if (ref?.kind !== "image" || (perSample && !at)) return;
         const abort = new AbortController();
-        runtime.describeImage(ref, abort.signal).then(
+        runtime.describeImage(ref, perSample ? at : undefined, abort.signal).then(
             (info) => !abort.signal.aborted && setState({ key, info }),
             (e) => !abort.signal.aborted && setState({ key, error: e instanceof Error ? e.message : String(e) }),
         );
         return () => abort.abort();
     }, [runtime, key]);
+    if (perSample && !at) return { key, waiting: NO_SAMPLE };
     return state.key === key ? state : { key };
 }
 
@@ -314,7 +344,7 @@ function imageReads(value: unknown): [string, ImageRead][] {
 }
 
 /** One image's read: channels by OME label and acquired area; the mask and per-channel settings shown. */
-function ImageReadEditor({
+const ImageReadEditor = observer(function ImageReadEditor({
     port,
     read,
     spec,
@@ -328,7 +358,7 @@ function ImageReadEditor({
     onChange(read: ImageRead): void;
 }) {
     const ref = spec.inputs[port];
-    const { info, error } = useImageInfo(runtime, ref);
+    const { info, error, waiting } = useImageInfo(runtime, ref, inspectedSample(runtime, spec));
     const toggle = (channel: ChannelRef, on: boolean) => {
         const channels = on ? [...read.channels, channel] : read.channels.filter((c) => c !== channel);
         // what was set for a channel no longer read goes with it
@@ -345,6 +375,7 @@ function ImageReadEditor({
         <div className="gv-image-read">
             <div className="gv-mono">{ref?.kind === "image" ? ref.element : port}</div>
             {error && <div className="gv-muted">Can't read the image's channels: {error}</div>}
+            {waiting && <div className="gv-muted">{waiting}</div>}
             <ChannelChecklist
                 id={`${spec.id}-${port}-channels`}
                 labels={info?.channels ?? read.channels.map((c) => (typeof c === "string" ? c : undefined))}
@@ -360,7 +391,7 @@ function ImageReadEditor({
             ))}
         </div>
     );
-}
+});
 
 /** `imageRead`: what a node reads of each image, by port. */
 const ImageReadWidget: Editor = ({ field, spec, runtime, apply }) => {
@@ -389,8 +420,10 @@ function readImages(spec: ComputedNodeSpec): InputRef | undefined {
 }
 
 /** `pyramidLevel`: a level the node's image has; above 0, a coarse preview. */
-const PyramidLevelWidget: Editor = ({ field, spec, runtime, apply }) => {
-    const { info } = useImageInfo(runtime, readImages(spec));
+const PyramidLevelWidget: Editor = (props) => <PyramidLevel {...props} />;
+
+const PyramidLevel = observer(function PyramidLevel({ field, spec, runtime, apply }: EditorProps) {
+    const { info } = useImageInfo(runtime, readImages(spec), inspectedSample(runtime, spec));
     const level = typeof field.value === "number" ? field.value : 0;
     return (
         <LevelPicker
@@ -400,7 +433,7 @@ const PyramidLevelWidget: Editor = ({ field, spec, runtime, apply }) => {
             onChange={apply}
         />
     );
-};
+});
 
 /** MDV's widgets, by the name a param's `.meta().widget` gives; an unknown name falls back to the kind's editor. */
 const WIDGETS: Record<string, Editor> = {

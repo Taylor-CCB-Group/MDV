@@ -116,6 +116,8 @@ const host: DerivedDataSourceHost = {
     replaceDataStore: async () => {},
     removeDerivedDataSource: () => {},
 };
+/** The image sources the inspector's pickers opened, with the partition's datasource for a sample's image. */
+const imageSources: { region: string; element: string; datasource?: string }[] = [];
 const notUsed = (): never => {
     throw new Error("not used");
 };
@@ -125,20 +127,23 @@ const env: InputEnv = {
     loadColumn: notUsed,
     resolveFrame: notUsed,
     // what the image pickers read of an image source: its channel labels and levels
-    image: (ref) => ({
-        key: `image:${ref.element}`,
-        load: async () => ({
-            element: ref.element,
-            elementKind: "images",
-            channels: ["CD3", "CD8", "Ki-67"],
-            levelCount: 3,
-            planes: {},
-            toAnalysis: [],
-            unit: "µm",
-            space: "store/global",
-            channel: notUsed,
-        }),
-    }),
+    image: (ref, datasource) => {
+        imageSources.push({ ...ref, ...(datasource ? { datasource } : {}) });
+        return {
+            key: `image:${ref.element}`,
+            load: async () => ({
+                element: ref.element,
+                elementKind: "images",
+                channels: ["CD3", "CD8", "Ki-67"],
+                levelCount: 3,
+                planes: {},
+                toAnalysis: [],
+                unit: "µm",
+                space: "store/global",
+                channel: notUsed,
+            }),
+        };
+    },
 };
 
 // React Flow measures its viewport and nodes; jsdom has none of these (as React Flow's testing guide sets up)
@@ -550,14 +555,44 @@ describe("Editing a node's params in the inspector", () => {
         expect(params().queryByRole("spinbutton")).toBeNull();
     });
 
-    const zonalNode = zonalStatsNodeSpec({
+    const zonalOptions = {
         id: "zonal_1",
         regionsNode: "patches_1",
         table: "patches",
         key: "patch_id",
         image: { region: "r1", element: "imc" },
         channels: ["CD3", "CD8"],
-        stats: ["median"],
+        stats: ["median" as const],
+    };
+    const zonalNode = zonalStatsNodeSpec(zonalOptions);
+
+    const samples = { kind: "samples" as const, datasource: "cells" };
+    /** Statistics over a grid run per sample, reading each sample's own image (a ref with no region). */
+    const perSample = (only?: string[]) => [
+        { ...gridNode(), partition: samples },
+        {
+            ...zonalStatsNodeSpec({ ...zonalOptions, image: { element: "imc" } }),
+            partition: { ...samples, ...(only ? { only } : {}) },
+        },
+    ];
+
+    test("an image read per sample lists its channels from the sample the node covers", async () => {
+        imageSources.length = 0;
+        const p = setup(graphOf(...perSample(["r2"])));
+        act(() => p.graphView.show({ node: "zonal_1" }));
+        await waitFor(
+            () => expect(params().getByRole("combobox", { name: "Channels" }).getAttribute("aria-disabled")).toBeNull(),
+            { timeout: 3000 },
+        );
+        expect(imageSources).toContainEqual({ region: "r2", element: "imc", datasource: "cells" });
+    });
+
+    test("an image read per sample, with no sample computed yet, shows the channels it reads and says why it can't list more", async () => {
+        const p = setup(graphOf(...perSample()));
+        act(() => p.graphView.show({ node: "zonal_1" }));
+        expect(await params().findByText(/read per sample/)).toBeTruthy();
+        expect(params().getByRole("combobox", { name: "Channels" }).getAttribute("aria-disabled")).toBe("true");
+        expect(params().getByRole("combobox", { name: "Channels" }).textContent).toMatch(/CD3/);
     });
 
     test("zonal statistics' channels are picked by OME label, and its table gains their columns", async () => {

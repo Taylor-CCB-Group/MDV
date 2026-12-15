@@ -9,7 +9,7 @@ import {
     parseComputedGraph,
 } from "./computedSpec";
 import { ComputedNodeRun } from "./executor";
-import type { ImageRef, InputEnv } from "./inputs";
+import { type ImageRef, type InputEnv, imageSource } from "./inputs";
 import { getOp, missingOp } from "./opRegistry";
 import type { AnyComputedOp } from "./ops";
 
@@ -129,14 +129,21 @@ export class ComputedGraphRuntime {
 
     /**
      * What an image source declares (its channels' labels and its levels), read through the same
-     * env its readers use, for the pickers that edit what a node reads of it.
+     * env its readers use, for the pickers that edit what a node reads of it. A ref with no region
+     * is read per sample: `at` names the sample and the partition's datasource.
      */
     async describeImage(
         ref: ImageRef,
+        at?: { sample: string; datasource: string },
         signal = new AbortController().signal,
     ): Promise<{ channels: readonly (string | undefined)[]; levelCount: number }> {
         if (!this.env.image) throw new Error("Images are not available here");
-        const { channels, levelCount } = await this.env.image(ref).load(signal);
+        const source = imageSource(ref, at?.sample);
+        if (!source) throw new Error(`"${ref.element}" is read per sample, and no sample was given`);
+        // a ref with no region is the sample's, from the partition's datasource, as a run reads it
+        const { channels, levelCount } = await this.env
+            .image(source, ref.region === undefined ? at?.datasource : undefined)
+            .load(signal);
         return { channels, levelCount };
     }
 
