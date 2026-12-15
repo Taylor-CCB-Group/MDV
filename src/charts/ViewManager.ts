@@ -407,6 +407,8 @@ class ViewManager {
                         this.cm.gridStack.destroy(d);
                     }
                 }
+                // the shown charts go, as the rebuild gives the clone its own, some on forked tables
+                this.cm.removeAllCharts();
 
                 // Clear content and reinitialize
                 contentDiv.innerHTML = "";
