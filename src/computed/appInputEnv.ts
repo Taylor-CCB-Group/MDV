@@ -31,12 +31,12 @@ function image(ref: ImageRef) {
     const { url, cs, dataStore } = regionStore(ref.region);
     return {
         // the store is never written (ADR-0023): its path and element name the data; the coordinate
-        // system places it, so an image in another one is another input. Channels and level are params.
-        key: `image:${stableJSON([url, cs, ref.element])}`,
+        // system places it, so an image in another one is another input. A system that states no
+        // unit is in the unit of the region's frame (see `rasterFrame`), so the region is in the key
+        // too: the same image through another region may be placed otherwise. Channels and level
+        // are params; tiles stay shared by source.
+        key: `image:${stableJSON([url, cs, ref.element, dataStore.name, ref.region])}`,
         load: async () => {
-            // a system that states no unit is in the unit of the region's frame (see `rasterFrame`).
-            // Not in this key: the frame, unit included, is in the key of whatever places regions over
-            // the image (a frame input, or the node that made the regions)
             const [sdata, frame] = await Promise.all([
                 sharedSpatialDataReader().read(url).promise,
                 resolveAnalysisFrame(dataStore, ref.region),
