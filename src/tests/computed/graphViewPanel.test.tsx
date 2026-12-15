@@ -215,6 +215,18 @@ describe("GraphViewPanel", () => {
         expect(within(inspector()).getByRole("heading", { name: "patches_1" })).toBeTruthy();
     });
 
+    test("a card takes the pointer: React Flow doesn't turn its pointer events off", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        const card = within(board()).getByText("patches_1").closest("button");
+        if (!card) throw new Error("the card isn't a button");
+        // a browser hands the click to whatever is under a box whose pointer-events resolve to none,
+        // and fireEvent doesn't check: the nearest inline value up the tree is the one that counts
+        let at: HTMLElement | null = card;
+        while (at && !at.style.pointerEvents) at = at.parentElement;
+        expect(at?.style.pointerEvents).not.toBe("none");
+    });
+
     test("a chain picked and then removed falls back to one still there, not all of them", () => {
         const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
         act(() => p.graphView.show({ node: "stats_1" }));

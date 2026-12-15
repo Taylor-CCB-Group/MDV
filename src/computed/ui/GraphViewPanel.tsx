@@ -290,6 +290,7 @@ function ItemCard({ id }: NodeProps) {
 }
 
 const nodeTypes = { item: ItemCard };
+const CARD_STYLE = { pointerEvents: "all" } as const;
 
 function Board({
     model,
@@ -343,6 +344,9 @@ function Board({
                         data: {},
                         draggable: false,
                         connectable: false,
+                        // React Flow turns a node's pointer events off when it is neither selectable,
+                        // draggable nor given onNodeClick; the card's own button takes the click
+                        style: CARD_STYLE,
                     },
             );
         });
