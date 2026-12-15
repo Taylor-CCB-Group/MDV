@@ -1,4 +1,4 @@
-import { defaultWorkerPoolSize, WorkerPool } from "@/lib/workerPool";
+import { defaultWorkerPoolSize, WorkerPool, type WorkerQueryOptions } from "@/lib/workerPool";
 
 /** Category codes for each data row: `text` columns are Uint8, `text16` columns are Uint16. */
 export type CategoryCodes = Uint8Array | Uint16Array;
@@ -138,14 +138,14 @@ let statsPool: WorkerPool<DotPlotStatsRequest, DotPlotStats> | undefined;
 /**
  * Compute dot plot stats on workers shared by every dot plot (see {@link WorkerPool}), or on the
  * main thread if they fail. Typed arrays backed by a SharedArrayBuffer (as MDV column data is) are
- * shared with the worker rather than copied. Rejects with an `AbortError` once `signal` is aborted.
+ * shared with the worker rather than copied. `options` as for {@link WorkerPool.query}.
  */
-export function queryDotPlotStats(request: DotPlotStatsRequest, signal?: AbortSignal) {
+export function queryDotPlotStats(request: DotPlotStatsRequest, options?: WorkerQueryOptions) {
     statsPool ??= new WorkerPool({
         name: "Dot plot stats",
         createWorker: () => new Worker(new URL("./dotPlotStatsWorker.ts", import.meta.url), { type: "module" }),
         size: defaultWorkerPoolSize(),
         fallback: computeDotPlotStats,
     });
-    return statsPool.query(request, signal);
+    return statsPool.query(request, options);
 }

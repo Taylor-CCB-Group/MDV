@@ -80,5 +80,5 @@ export function queryHistogramWorker(input: HistogramWorkerInput, signal?: Abort
         size: defaultWorkerPoolSize(),
         fallback: computeColumnHistogram,
     });
-    return columnHistogramPool.query(input, signal);
+    return columnHistogramPool.query(input, { signal });
 }

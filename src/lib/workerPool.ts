@@ -28,9 +28,27 @@ export type WorkerPoolOptions<Request, Result> = {
     fallback?: (request: Request) => Result;
 };
 
+export type WorkerQueryOptions = {
+    /** Aborts the query: see {@link WorkerPool} and `finishIfRunning`. */
+    signal?: AbortSignal;
+    /**
+     * Buffers moved to the worker rather than copied when the query is sent. A query dropped
+     * before then keeps them.
+     */
+    transfer?: Transferable[];
+    /**
+     * Once a query is running, let `signal` no longer abort it: it resolves with its answer as if
+     * not aborted. For a caller that asks again whenever its inputs change and draws whichever
+     * answer is newest, so it keeps drawing while asked faster than it is answered (see
+     * `useNewestAnswer`). A query aborted while waiting is dropped either way.
+     */
+    finishIfRunning?: boolean;
+};
+
 type Job<Request, Result> = {
     request: Request;
     transfer: Transferable[];
+    finishIfRunning: boolean;
     signal?: AbortSignal;
     resolve: (result: Result) => void;
     reject: (error: unknown) => void;
@@ -46,10 +64,10 @@ type Slot<Request, Result> = { worker: PoolWorker; job: (Job<Request, Result> & 
  * caller asking again on every mousemove with a worker per query can then get no answers at all.
  *
  * Queries wait in order for a free worker. One aborted while waiting is dropped without being
- * sent, so a caller that aborts its last query whenever it asks again only ever has its newest
- * one waiting. One aborted while running still runs to the end (a worker can't be interrupted
- * without being restarted), and its answer is discarded. An aborted query rejects at once with
- * an `AbortError`.
+ * sent and rejects at once with an `AbortError`, so a caller that aborts its last query whenever
+ * it asks again only ever has its newest one waiting. One aborted while running still runs to
+ * the end (a worker can't be interrupted without being restarted): by default it rejects at once
+ * and its answer is discarded, and with `finishIfRunning` it resolves with that answer.
  *
  * If a worker fails to load or crashes, every worker is stopped and the pool uses no workers
  * again: queries waiting or running then, and all later ones, go to `fallback`, or reject
@@ -63,22 +81,20 @@ export class WorkerPool<Request, Result> {
 
     constructor(private readonly options: WorkerPoolOptions<Request, Result>) {}
 
-    /**
-     * Resolves to the worker's result for `request`. Buffers in `transfer` are moved to the worker
-     * rather than copied when the query is sent; one dropped before then keeps them.
-     */
-    query(request: Request, signal?: AbortSignal, transfer: Transferable[] = []): Promise<Result> {
-        return new Promise((resolve, reject) => {
+    /** Resolves to the worker's result for `request`. */
+    query(request: Request, { signal, transfer = [], finishIfRunning = false }: WorkerQueryOptions = {}) {
+        return new Promise<Result>((resolve, reject) => {
             if (signal?.aborted) {
                 reject(this.abortError());
                 return;
             }
-            const job: Job<Request, Result> = { request, transfer, signal, resolve, reject };
+            const job: Job<Request, Result> = { request, transfer, finishIfRunning, signal, resolve, reject };
             signal?.addEventListener(
                 "abort",
                 () => {
                     const waiting = this.queue.indexOf(job);
                     if (waiting !== -1) this.queue.splice(waiting, 1);
+                    else if (finishIfRunning) return;
                     reject(this.abortError());
                 },
                 { once: true },
@@ -137,8 +153,8 @@ export class WorkerPool<Request, Result> {
         const job = slot.job;
         if (!job || answer.id !== job.id) return;
         slot.job = null;
-        // an aborted query was rejected when it was aborted
-        if (!job.signal?.aborted) {
+        // a query aborted while running was rejected then, unless it was to finish
+        if (!job.signal?.aborted || job.finishIfRunning) {
             if ("error" in answer) job.reject(new Error(answer.error));
             else job.resolve(answer.result);
         }
@@ -161,6 +177,8 @@ export class WorkerPool<Request, Result> {
         pending.push(...this.queue.splice(0));
         for (const job of pending) {
             if (!job.signal?.aborted) this.runFallback(job, this.failure);
+            // aborted, and left to finish: no answer is coming, so settle it as aborted
+            else if (job.finishIfRunning) job.reject(this.abortError());
         }
     }
 

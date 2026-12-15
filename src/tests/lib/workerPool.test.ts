@@ -103,7 +103,7 @@ describe("WorkerPool", () => {
         const { pool, workers } = makePool(1);
         const first = pool.query(1);
         const controller = new AbortController();
-        const stale = pool.query(2, controller.signal);
+        const stale = pool.query(2, { signal: controller.signal });
         const latest = pool.query(3);
         controller.abort();
         await expect(stale).rejects.toMatchObject({ name: "AbortError" });
@@ -118,7 +118,7 @@ describe("WorkerPool", () => {
     it("rejects a running query at once when aborted, and discards its late answer", async () => {
         const { pool, workers } = makePool(1);
         const controller = new AbortController();
-        const running = pool.query(1, controller.signal);
+        const running = pool.query(1, { signal: controller.signal });
         const next = pool.query(2);
         controller.abort();
         await expect(running).rejects.toMatchObject({ name: "AbortError" });
@@ -133,7 +133,7 @@ describe("WorkerPool", () => {
         const { pool, createWorker } = makePool(1);
         const controller = new AbortController();
         controller.abort();
-        await expect(pool.query(1, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+        await expect(pool.query(1, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
         expect(createWorker).not.toHaveBeenCalled();
     });
 
@@ -184,10 +184,43 @@ describe("WorkerPool", () => {
         expect(await next).toBe(12);
     });
 
+    it("with finishIfRunning, resolves a query aborted while running with its answer", async () => {
+        const { pool, workers } = makePool(1);
+        const controller = new AbortController();
+        const running = pool.query(1, { signal: controller.signal, finishIfRunning: true });
+        controller.abort();
+        workers[0].reply();
+        expect(await running).toBe(2);
+    });
+
+    it("with finishIfRunning, still drops a query aborted while waiting", async () => {
+        const { pool, workers } = makePool(1);
+        const first = pool.query(1);
+        const controller = new AbortController();
+        const waiting = pool.query(2, { signal: controller.signal, finishIfRunning: true });
+        controller.abort();
+        await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+        workers[0].reply();
+        await first;
+        expect(sent(workers[0])).toEqual([]);
+    });
+
+    it("with finishIfRunning, rejects an aborted running query as aborted if its worker fails", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const fallback = vi.fn(double);
+        const { pool, workers } = makePool(1, fallback);
+        const controller = new AbortController();
+        const running = pool.query(1, { signal: controller.signal, finishIfRunning: true });
+        controller.abort();
+        workers[0].fail();
+        await expect(running).rejects.toMatchObject({ name: "AbortError" });
+        expect(fallback).not.toHaveBeenCalled();
+    });
+
     it("transfers the given buffers with the query", () => {
         const { pool, workers } = makePool(1);
         const buffer = new ArrayBuffer(8);
-        pool.query(1, undefined, [buffer]);
+        pool.query(1, { transfer: [buffer] });
         expect(workers[0].transferred).toEqual([[buffer]]);
     });
 });

@@ -1,4 +1,4 @@
-import { defaultWorkerPoolSize, WorkerPool } from "@/lib/workerPool";
+import { defaultWorkerPoolSize, WorkerPool, type WorkerQueryOptions } from "@/lib/workerPool";
 
 /** Category codes for each data row: `text` columns are Uint8, `text16` columns are Uint16. */
 export type CategoryCodes = Uint8Array | Uint16Array;
@@ -109,14 +109,14 @@ let densityPool: WorkerPool<MultiLineDensityRequest, MultiLineDensities> | undef
  * Compute densities on workers shared by every cell of every multi-line chart (see
  * {@link WorkerPool}), or on the main thread if they fail. Typed arrays backed by a
  * SharedArrayBuffer (as MDV column data is) are shared with the worker rather than copied.
- * Rejects with an `AbortError` once `signal` is aborted.
+ * `options` as for {@link WorkerPool.query}.
  */
-export function queryMultiLineDensities(request: MultiLineDensityRequest, signal?: AbortSignal) {
+export function queryMultiLineDensities(request: MultiLineDensityRequest, options?: WorkerQueryOptions) {
     densityPool ??= new WorkerPool({
         name: "Density",
         createWorker: () => new Worker(new URL("./multiLineStatsWorker.ts", import.meta.url), { type: "module" }),
         size: defaultWorkerPoolSize(),
         fallback: computeMultiLineDensities,
     });
-    return densityPool.query(request, signal);
+    return densityPool.query(request, options);
 }

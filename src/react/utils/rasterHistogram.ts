@@ -1,5 +1,5 @@
 import { type HistogramScaleMode, type NumericRange, resolveAutoHistogramXScaleFromValues } from "@/lib/utils";
-import { defaultWorkerPoolSize, WorkerPool } from "@/lib/workerPool";
+import { defaultWorkerPoolSize, WorkerPool, type WorkerQueryOptions } from "@/lib/workerPool";
 
 /**
  * Upper bound on the number of raster values histogrammed per channel. Stats rasters come
@@ -94,12 +94,12 @@ let histogramPool: WorkerPool<RasterHistogramRequest, RasterHistogram> | undefin
  * Compute a raster histogram on workers shared by every channel (see {@link WorkerPool}), or on
  * the main thread if they fail. The raster is sampled on the calling thread (bounded by
  * `MAX_RASTER_HISTOGRAM_SAMPLES` reads) and the sample buffer is transferred, not copied.
- * Rejects with an `AbortError` once `signal` is aborted.
+ * `options` as for {@link WorkerPool.query}.
  */
 export function queryRasterHistogram(
     values: ArrayLike<number>,
     request: Omit<RasterHistogramRequest, "values">,
-    signal?: AbortSignal,
+    options: Omit<WorkerQueryOptions, "transfer"> = {},
 ) {
     if (values.length === 0) {
         return Promise.resolve(computeRasterHistogram({ ...request, values: new Float64Array() }));
@@ -111,5 +111,5 @@ export function queryRasterHistogram(
         fallback: computeRasterHistogram,
     });
     const sample = sampleRasterValues(values);
-    return histogramPool.query({ ...request, values: sample }, signal, [sample.buffer]);
+    return histogramPool.query({ ...request, values: sample }, { ...options, transfer: [sample.buffer] });
 }
