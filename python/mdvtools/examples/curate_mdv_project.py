@@ -155,6 +155,7 @@ ROLE_BY_NAME = {
     # under this display name, and the existing atlas colours cell type with it.
     "cluster leiden_res1": "cell_type",
     "tnf treatment response": "response",
+    "treatment response": "response",
     "responder (r/nr)": "response",
     "response": "response",
     "remission status": "response",
