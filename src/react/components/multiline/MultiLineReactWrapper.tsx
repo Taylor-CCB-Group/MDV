@@ -29,8 +29,8 @@ import {
 } from "./multiLineConfig";
 
 /**
- * An export draws the cells out of view this many at a time, as each computes its densities in a
- * worker of its own: a grid of hundreds of values would otherwise start hundreds at once.
+ * An export draws the cells out of view this many at a time: a grid of hundreds of values would
+ * otherwise mount hundreds at once, each queueing its densities on the shared density workers.
  */
 const CELL_EXPORT_BATCH = 16;
 /** How long an export waits for a batch of cells; it moves on with what it has after. */

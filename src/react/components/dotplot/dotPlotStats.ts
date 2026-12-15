@@ -1,3 +1,5 @@
+import { defaultWorkerPoolSize, WorkerPool, type WorkerQueryOptions } from "@/lib/workerPool";
+
 /** Category codes for each data row: `text` columns are Uint8, `text16` columns are Uint16. */
 export type CategoryCodes = Uint8Array | Uint16Array;
 
@@ -131,27 +133,19 @@ export function computeDotPlotStats({
     };
 }
 
+let statsPool: WorkerPool<DotPlotStatsRequest, DotPlotStats> | undefined;
+
 /**
- * Compute dot plot stats in a worker. Typed arrays backed by a SharedArrayBuffer (as MDV column
- * data is) are shared with the worker rather than copied.
+ * Compute dot plot stats on workers shared by every dot plot (see {@link WorkerPool}), or on the
+ * main thread if they fail. Typed arrays backed by a SharedArrayBuffer (as MDV column data is) are
+ * shared with the worker rather than copied. `options` as for {@link WorkerPool.query}.
  */
-export function queryDotPlotStats(request: DotPlotStatsRequest, signal?: AbortSignal) {
-    return new Promise<DotPlotStats>((resolve, reject) => {
-        const worker = new Worker(new URL("./dotPlotStatsWorker.ts", import.meta.url), { type: "module" });
-        const finish = (callback: () => void) => {
-            worker.terminate();
-            signal?.removeEventListener("abort", onAbort);
-            callback();
-        };
-        const onAbort = () => finish(() => reject(new DOMException("Dot plot stats query aborted", "AbortError")));
-        if (signal?.aborted) {
-            onAbort();
-            return;
-        }
-        signal?.addEventListener("abort", onAbort, { once: true });
-        worker.onmessage = (event: MessageEvent<DotPlotStats>) => finish(() => resolve(event.data));
-        worker.onerror = (event) =>
-            finish(() => reject(event.error ?? new Error(event.message || "Dot plot stats worker failed")));
-        worker.postMessage(request);
+export function queryDotPlotStats(request: DotPlotStatsRequest, options?: WorkerQueryOptions) {
+    statsPool ??= new WorkerPool({
+        name: "Dot plot stats",
+        createWorker: () => new Worker(new URL("./dotPlotStatsWorker.ts", import.meta.url), { type: "module" }),
+        size: defaultWorkerPoolSize(),
+        fallback: computeDotPlotStats,
     });
+    return statsPool.query(request, options);
 }
