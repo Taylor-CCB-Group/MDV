@@ -117,39 +117,35 @@ function renameLayers<T>(value: T, ids: ReadonlyMap<string, string>): T {
             walk(x);
         }
     };
-    const copy = structuredClone(value);
+    // copied as it is saved: a view the app holds has observables, which cannot be cloned
+    const copy: T = JSON.parse(JSON.stringify(value));
     walk(copy);
     return copy;
 }
 
+/** The forks of some nodes, planned: each one's new id and table name, and their specs. */
+type Forks = { ids: Map<string, string>; tables: Map<string, string>; specs: ComputedNodeSpec[] };
+
 /**
- * For a copy of a chart: give each computed layer in `config` its own node, so editing one
- * chart's layer does not change the other's. The node each layer draws is forked with everything
- * that reads it (a patch grid's statistics, and a screen over those), each under a new id and
- * writing new tables, named the way `addPatchGridNode` names them; their params are kept, so the
- * copy draws what the original does. Columns the layer is coloured by are made by the forked
- * statistics, under the same names.
- *
- * What else names the original's tables (their own charts, a legacy computed field) is not
- * copied. `taken` says which table names other datasources have. Returns the config, copied,
- * naming the forks, and the ids of the nodes added.
+ * Plan forks of `roots` and everything that reads them (a patch grid's statistics, and a screen
+ * over those), each under a new id and writing new tables, named the way `addPatchGridNode` names
+ * them. Their params are kept, so a copy draws what the original does; the statistics' columns
+ * keep their names, so a layer coloured by one still is. `taken` says which table names other
+ * datasources have.
  */
-export function forkComputedLayers<T>(
+function planForks(
     runtime: ComputedGraphRuntime,
-    config: T,
+    roots: ReadonlySet<string>,
     taken: (table: string) => boolean,
-): { config: T; added: string[] } {
-    const roots = drawnNodes(config, runtime);
-    if (roots.size === 0) return { config, added: [] };
-    const nodes = downstream(runtime.toJSON().nodes, roots);
+): Forks {
+    const nodes = roots.size ? downstream(runtime.toJSON().nodes, roots) : [];
     const tables = new Map<string, string>();
     const ids = new Map<string, string>();
     const renamed = () => new Map([...tables, ...ids]);
-    const newTables = () => new Set(tables.values());
     for (const n of nodes) {
         const table = outputTable(n)?.name;
         if (table && !tables.has(table)) {
-            const fresh = newTables();
+            const fresh = new Set(tables.values());
             tables.set(
                 table,
                 rename(table, renamed(), (t) => taken(t) || runtime.derived.has(t) || fresh.has(t)),
@@ -161,10 +157,14 @@ export function forkComputedLayers<T>(
             rename(n.id, renamed(), (id) => runtime.spec(id) !== undefined || fresh.has(id)),
         );
     }
+    return { ids, tables, specs: nodes.map((n) => forkSpec(n, ids, tables)) };
+}
+
+/** Add planned forks, upstream first: all of them, or none. Returns their ids. */
+function addForks(runtime: ComputedGraphRuntime, { specs }: Forks): string[] {
     const added: string[] = [];
     try {
-        for (const n of nodes) {
-            const spec = forkSpec(n, ids, tables);
+        for (const spec of specs) {
             runtime.addNode(spec);
             added.push(spec.id);
         }
@@ -172,17 +172,87 @@ export function forkComputedLayers<T>(
         for (const id of added.reverse()) runtime.removeNode(id);
         throw e;
     }
-    return { config: renameLayers(config, ids), added };
+    return added;
 }
 
-/** What forking a copy's layers needs of the app: its graph, if it has one, and its datasources. */
-type ChartCopyHost = {
+/**
+ * For a copy of a chart: give each computed layer in `config` its own node (`planForks`), so
+ * editing one chart's layer does not change the other's. What else names the original's tables
+ * (their own charts, a legacy computed field) is not copied. Returns the config, copied, naming
+ * the forks, and the ids of the nodes added.
+ */
+export function forkComputedLayers<T>(
+    runtime: ComputedGraphRuntime,
+    config: T,
+    taken: (table: string) => boolean,
+): { config: T; added: string[] } {
+    const forks = planForks(runtime, drawnNodes(config, runtime), taken);
+    if (!forks.specs.length) return { config, added: [] };
+    // the copy is made first: a config that cannot be copied adds no node
+    const copy = renameLayers(config, forks.ids);
+    return { config: copy, added: addForks(runtime, forks) };
+}
+
+/** A view, as far as forking goes: its panes, and the charts in each. */
+type ForkedView = { dataSources?: Record<string, unknown>; initialCharts?: Record<string, unknown> };
+
+/** `record`'s keys renamed in place, in the order they were. */
+function renameKeys(record: Record<string, unknown> | undefined, names: ReadonlyMap<string, string>) {
+    if (!record) return;
+    const entries = Object.entries(record);
+    for (const [k] of entries) delete record[k];
+    for (const [k, v] of entries) record[names.get(k) ?? k] = v;
+}
+
+/**
+ * For a cloned view: give its computed layers, and the panes it has of computed tables, nodes of
+ * their own (`planForks`), so editing the clone does not change the view it came from. Its
+ * layers draw the forks, and its panes show the forks' tables, with the same charts (one titled
+ * after the original's table titled after the fork's). Returns the
+ * view, copied, and the ids of the nodes added.
+ */
+export function forkComputedView<V extends ForkedView>(
+    runtime: ComputedGraphRuntime,
+    view: V,
+    taken: (table: string) => boolean,
+): { view: V; added: string[] } {
+    const roots = drawnNodes(view.initialCharts, runtime);
+    const panes = new Set(Object.keys(view.dataSources ?? {}));
+    for (const n of runtime.toJSON().nodes) {
+        const table = outputTable(n)?.name;
+        if (table && panes.has(table)) roots.add(n.id);
+    }
+    const forks = planForks(runtime, roots, taken);
+    if (!forks.specs.length) return { view, added: [] };
+    // the copy is made first: a view that cannot be copied adds no node
+    const copy = renameLayers(view, forks.ids);
+    renameKeys(copy.dataSources, forks.tables);
+    renameKeys(copy.initialCharts, forks.tables);
+    // a chart titled after its pane's table (a pane's charts are, unless retitled) is titled after the fork's
+    for (const [from, to] of forks.tables) {
+        const charts = copy.initialCharts?.[to];
+        if (!Array.isArray(charts)) continue;
+        for (const c of charts) {
+            if (c && typeof c === "object" && "title" in c && c.title === from) Reflect.set(c, "title", to);
+        }
+    }
+    return { view: copy, added: addForks(runtime, forks) };
+}
+
+/** What forking a copy's nodes needs of the app: its graph, if it has one, and its datasources. */
+type CopyHost = {
     computed?: { runtime: ComputedGraphRuntime };
     dsIndex: Record<string, unknown>;
 };
 
 /** A copy of a chart's config whose computed layers draw nodes of their own (`forkComputedLayers`). */
-export function forkChartCopyLayers<T>(host: ChartCopyHost, config: T): T {
+export function forkChartCopyLayers<T>(host: CopyHost, config: T): T {
     if (!host.computed) return config;
     return forkComputedLayers(host.computed.runtime, config, (name) => name in host.dsIndex).config;
+}
+
+/** A cloned view whose computed layers and tables are its own (`forkComputedView`). */
+export function forkViewCopyNodes<V extends ForkedView>(host: CopyHost, view: V): V {
+    if (!host.computed) return view;
+    return forkComputedView(host.computed.runtime, view, (name) => name in host.dsIndex).view;
 }

@@ -1,3 +1,4 @@
+import { observable } from "mobx";
 import { describe, expect, test } from "vitest";
 import {
     COMPUTED_GRAPH_SCHEMA_VERSION,
@@ -5,7 +6,7 @@ import {
     computedFieldName,
     outputTable,
 } from "@/computed/computedSpec";
-import { forkComputedLayers } from "@/computed/forkNodes";
+import { forkComputedLayers, forkComputedView } from "@/computed/forkNodes";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
@@ -168,5 +169,77 @@ describe("forking a duplicated chart's computed layers", () => {
         expect(added).toEqual([]);
         expect(runtime.toJSON().nodes).toHaveLength(count);
         expect(copy).toEqual(config);
+    });
+});
+
+/** A view with the chart, a pane of `cells` holding it, and panes of `tables` with a table chart each. */
+const view = (
+    charts: object[],
+    tables: string[] = [],
+): { name: string; dataSources: Record<string, object>; initialCharts: Record<string, object[]>; links: [] } => ({
+    name: "clone",
+    dataSources: {
+        cells: { layout: "absolute" },
+        ...Object.fromEntries(tables.map((t) => [t, { layout: "gridstack" }])),
+    },
+    initialCharts: {
+        cells: charts,
+        ...Object.fromEntries(
+            tables.map((t) => [t, [{ id: `table_${t}`, type: "table_chart", title: t, param: ["rho"] }]]),
+        ),
+    },
+    links: [],
+});
+
+describe("forking a cloned view's computed nodes", () => {
+    test("the clone's layers draw forks, and its panes show the forks' tables, in the same order", () => {
+        const runtime = setup();
+        const original = view([chart(layer("cells_patches_grid"))], ["cells_patches_screen"]);
+        const { view: clone, added } = forkComputedView(runtime, original, none);
+        expect(added).toEqual([
+            "cells_patches_2_grid",
+            "cells_patches_2_grid_imc_stats",
+            "cells_patches_2_screen_node",
+        ]);
+        expect(Object.keys(clone.dataSources)).toEqual(["cells", "cells_patches_2_screen"]);
+        expect(Object.keys(clone.initialCharts)).toEqual(["cells", "cells_patches_2_screen"]);
+        expect(clone.dataSources.cells_patches_2_screen).toEqual({ layout: "gridstack" });
+        // a chart titled after its pane's table is titled after the fork's
+        expect(clone.initialCharts.cells_patches_2_screen).toEqual([
+            { id: "table_cells_patches_screen", type: "table_chart", title: "cells_patches_2_screen", param: ["rho"] },
+        ]);
+        expect(JSON.stringify(clone.initialCharts.cells)).toContain('"computed:cells_patches_2_grid"');
+        expect(JSON.stringify(clone.initialCharts.cells)).not.toContain('"computed:cells_patches_grid"');
+        // the view given is not changed
+        expect(Object.keys(original.dataSources)).toEqual(["cells", "cells_patches_screen"]);
+    });
+
+    test("a view as the app holds it, with observable configs, is copied as it would be saved", () => {
+        const runtime = setup();
+        const count = runtime.toJSON().nodes.length;
+        const live = observable(view([chart(layer("cells_patches_grid"))], ["cells_patches_screen"]));
+        const { view: clone, added } = forkComputedView(runtime, live, none);
+        expect(added).toHaveLength(3);
+        expect(runtime.toJSON().nodes).toHaveLength(count + 3);
+        expect(Object.keys(clone.dataSources)).toEqual(["cells", "cells_patches_2_screen"]);
+        expect(JSON.stringify(clone.initialCharts.cells)).toContain('"computed:cells_patches_2_grid"');
+        expect(Object.keys(live.dataSources)).toEqual(["cells", "cells_patches_screen"]);
+    });
+
+    test("a pane of a patch table with no layer drawing it forks its grid too", () => {
+        const runtime = setup();
+        const { view: clone, added } = forkComputedView(runtime, view([], ["cells_patches"]), none);
+        expect(added[0]).toBe("cells_patches_2_grid");
+        expect(Object.keys(clone.dataSources)).toEqual(["cells", "cells_patches_2"]);
+    });
+
+    test("a view naming no computed node is cloned as it is", () => {
+        const runtime = setup();
+        const count = runtime.toJSON().nodes.length;
+        const original = view([chart()]);
+        const { view: clone, added } = forkComputedView(runtime, original, none);
+        expect(added).toEqual([]);
+        expect(clone).toEqual(original);
+        expect(runtime.toJSON().nodes).toHaveLength(count);
     });
 });

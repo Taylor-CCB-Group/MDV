@@ -857,8 +857,11 @@ Each step is useful alone:
    Duplicating a chart gives its computed layers nodes of their own (`forkComputedLayers`,
    `forkNodes.ts`): the node a layer draws and everything that reads it (statistics, a screen)
    are copied under new ids, writing new tables named as a new grid's are (`cells_patches_2`),
-   and the copy's config names them. Editing either chart's layer leaves the other's. A cloned
-   view still shares its nodes with the view it was cloned from.
+   and the copy's config names them. Editing either chart's layer leaves the other's. Cloning a
+   view (or saving it as another) does the same for the clone (`forkComputedView`): its layers,
+   and its panes of computed tables, are forked, and the panes show the forks' tables. Nodes
+   shared on purpose between charts or views may come with richer editable graphs; until then a
+   copy is independent.
 
    Making a patch grid is a **feature preview**: "Patch grid…" in the layers panel and "New patch
    table" in the menu bar are offered only while Settings › Preferences › Feature previews is on,
