@@ -479,6 +479,11 @@ describe("zonal statistics op", () => {
         expect(() =>
             ZonalStatsParamsSchema.parse({ images: { a: { channels: ["c"] }, b: { channels: ["c"] } } }),
         ).toThrow(/exactly one image/);
+        // a port with no name could hide a second image beside a mask of no name
+        expect(ZonalStatsParamsSchema.safeParse({ images: { "": { channels: ["c"] } } }).success).toBe(false);
+        expect(ZonalStatsParamsSchema.safeParse({ images: { img: { channels: ["c"], mask: "" } } }).success).toBe(
+            false,
+        );
     });
 
     test("an image or mask with several z or t planes is refused, not read at its first", async () => {

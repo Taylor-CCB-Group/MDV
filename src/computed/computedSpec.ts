@@ -244,12 +244,24 @@ function checkPartitions(nodes: readonly ComputedNodeSpec[]) {
     for (const n of nodes) {
         for (const dep of nodeInputs(n)) {
             const up = byId.get(dep);
-            if (!up || samePartition(n.partition, up.partition)) continue;
-            const per = (s: ComputedNodeSpec) =>
-                s.partition ? `runs per sample of "${s.partition.datasource}"` : "runs once";
-            throw new Error(
-                `Computed node "${n.id}" ${per(n)} but reads "${dep}", which ${per(up)}: nodes joined by an edge must run over the same samples`,
-            );
+            if (!up) continue;
+            if (!samePartition(n.partition, up.partition)) {
+                const per = (s: ComputedNodeSpec) =>
+                    s.partition ? `runs per sample of "${s.partition.datasource}"` : "runs once";
+                throw new Error(
+                    `Computed node "${n.id}" ${per(n)} but reads "${dep}", which ${per(up)}: nodes joined by an edge must run over the same samples`,
+                );
+            }
+            // a sample's run reads its upstream's for the same sample, which must be in its scope
+            const covered = up.partition?.only;
+            if (!covered) continue;
+            const only = n.partition?.only;
+            const outside = only?.filter((s) => !covered.includes(s));
+            if (!outside || outside.length) {
+                throw new Error(
+                    `Computed node "${n.id}" runs for ${outside ? outside.join(", ") : "every sample"}, but "${dep}" covers only ${covered.join(", ")}`,
+                );
+            }
         }
     }
 }

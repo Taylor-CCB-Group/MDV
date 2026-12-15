@@ -55,7 +55,9 @@ function image(ref: ImageSource, datasource?: string) {
                 sharedSpatialDataReader().read(url).promise,
                 resolveAnalysisFrame(dataStore, ref.region),
             ]);
-            return rasterSources.image(sdata, url, cs, ref.element, frame.unit);
+            // the unit the region's system states, not the µm its frame converts to: an image that
+            // states none is in the system's unit, and is converted by the same factor
+            return rasterSources.image(sdata, url, cs, ref.element, frame.systemUnit ?? frame.unit);
         },
     };
 }

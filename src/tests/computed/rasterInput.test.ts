@@ -170,6 +170,11 @@ describe("SpatialData image → TiledRaster", () => {
         await expect(sources.image(sdata, "store.zarr", "global", "nope")).rejects.toThrow(
             /No image or labels element "nope"/,
         );
+        // a name that is both cannot say which it means: refused, not read as the image
+        const both = { images: { roi: image }, labels: { roi: labels } };
+        await expect(sources.image(both, "other.zarr", "global", "roi")).rejects.toThrow(
+            /"roi" is both an image and a labels element/,
+        );
     });
 
     test("an image whose coordinate system states no unit is in the unit of its region's frame", async () => {

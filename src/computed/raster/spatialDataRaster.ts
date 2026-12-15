@@ -64,14 +64,17 @@ export type ImageInput = {
     channel(index: number): TiledRaster;
 };
 
-/** The element `name`, among the store's images, then its labels. */
+/** The element `name`, among the store's images and its labels. */
 export function rasterElement(
     sdata: SpatialDataRasters,
     name: string,
 ): { element: RasterElementLike; kind: "images" | "labels" } {
     const image = sdata.images?.[name];
-    if (image) return { element: image, kind: "images" };
     const labels = sdata.labels?.[name];
+    // a ref names an element only: refused rather than read as whichever is looked up first
+    if (image && labels)
+        throw new Error(`"${name}" is both an image and a labels element of the store: rename one to read it`);
+    if (image) return { element: image, kind: "images" };
     if (labels) return { element: labels, kind: "labels" };
     throw new Error(`No image or labels element "${name}" in the SpatialData store`);
 }

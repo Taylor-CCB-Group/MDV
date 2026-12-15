@@ -185,6 +185,8 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     const sample = nodes.find((e) => e.partition?.only?.length === 1)?.partition?.only?.[0] ?? region;
     const partitioned = nodes.some((e) => e.partition);
     const { region: storeRegion, store, error: storeError } = useStoreImages(cells, sample);
+    // with no sample from the chart, the one whose images are shown
+    const runSample = sample ?? storeRegion;
     const [element, setElement] = useState("");
     const [error, setError] = useState<string>();
     // the choice belongs to one store: another cells datasource or region starts it again
@@ -196,7 +198,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
 
     const image = store?.images.find((i) => i.name === element);
     const node = nodes.find((e) => (e.image.region ?? storeRegion) === storeRegion && e.image.element === element);
-    const run = node ? runtime.run(node.id, node.partition ? sample : undefined) : undefined;
+    const run = node ? runtime.run(node.id, node.partition ? runSample : undefined) : undefined;
 
     const attempt = (f: () => void) => {
         try {
@@ -375,7 +377,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
                     computed={computed}
                     patchNode={patchNode}
                     nodes={nodes}
-                    sample={partitioned ? sample : undefined}
+                    sample={partitioned ? runSample : undefined}
                 />
             )}
         </div>
@@ -413,9 +415,7 @@ const ScreenControls = observer(function ScreenControls({
     const saved = existing && screenChoice(existing);
     const savedTable = existing?.inputs.table?.kind === "node" ? existing.inputs.table.node : undefined;
     const [anchor, setAnchor] = useState(saved?.anchor ?? medians[0] ?? "");
-    const [featuresFrom, setFeaturesFrom] = useState(savedTable ?? nodes[0]?.id ?? "");
-    const fromNode = nodes.find((n) => n.id === featuresFrom) ?? nodes[0];
-    const featureColumns = fromNode ? statColumns(computed, fromNode.id) : [];
+    const [featuresFrom, setFeaturesFrom] = useState(savedTable);
     const [features, setFeatures] = useState<string[]>(saved?.features ?? []);
     const [filtered, setFiltered] = useState(saved?.filtered ?? false);
     const [permutations, setPermutations] = useState(saved?.permutations ?? 999);
@@ -424,6 +424,10 @@ const ScreenControls = observer(function ScreenControls({
     // choices of columns since removed fall away: until chosen, the anchor is the first median
     // and the features every other median
     const anchorNow = columns.includes(anchor) ? anchor : (medians[0] ?? "");
+    // until chosen, the features come from the first image with a median other than the anchor
+    const hasFeature = (id: string) => statColumns(computed, id).some((m) => m.endsWith("_median") && m !== anchorNow);
+    const fromNode = nodes.find((n) => n.id === featuresFrom) ?? nodes.find((n) => hasFeature(n.id)) ?? nodes[0];
+    const featureColumns = fromNode ? statColumns(computed, fromNode.id) : [];
     const picked = features.filter((f) => f !== anchorNow && featureColumns.includes(f));
     const chosen = picked.length ? picked : featureColumns.filter((m) => m.endsWith("_median") && m !== anchorNow);
     const table = existing && outputTable(existing)?.name;

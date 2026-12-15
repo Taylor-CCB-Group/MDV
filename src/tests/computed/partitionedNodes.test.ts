@@ -288,6 +288,23 @@ describe("the graph check", () => {
         if (!r.ok && r.reason === "invalid") expect(r.error.message).toMatch(/must run over the same samples/);
     });
 
+    test("refuses an edge reading samples its upstream does not cover", () => {
+        for (const [upstream, downstream] of [
+            [["A"], ["B"]],
+            [["A"], undefined],
+        ] as const) {
+            const r = parseComputedGraph({
+                schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION,
+                nodes: [
+                    sumNode(1, upstream ? [...upstream] : undefined),
+                    doubleNode(downstream ? [...downstream] : undefined),
+                ],
+            });
+            expect(r.ok).toBe(false);
+            if (!r.ok && r.reason === "invalid") expect(r.error.message).toMatch(/"sum" covers only A/);
+        }
+    });
+
     test("allows writers of one table to differ in the samples in scope", () => {
         const r = parseComputedGraph({
             schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION,

@@ -51,7 +51,7 @@ export const ImageReadSchema = z.object({
      * of the mask's channels is non-zero ("label ≠ 0", or that image's acquired area). A mask not
      * on the image's pixels is placed by its transformation, sampled at each pixel's centre.
      */
-    mask: z.string().optional(),
+    mask: z.string().min(1).optional(),
     /**
      * By channel: other channels of the same image, and a pixel counts only where any of them is
      * non-zero (SIMBA's tissue support written per channel).
@@ -65,7 +65,7 @@ export type ImageRead = z.infer<typeof ImageReadSchema>;
 export const ZonalStatsParamsSchema = z.object({
     /** By image port. One image a node, until port groups (xinaesthete/intraspatial#98). */
     images: z
-        .record(z.string(), ImageReadSchema)
+        .record(z.string().min(1), ImageReadSchema)
         .refine((r) => Object.keys(r).length === 1, "Zonal statistics read exactly one image"),
     /** The pyramid level every image of the node is read at: 0 is full resolution, above it a coarse preview. */
     level: z.number().int().nonnegative().default(0),
@@ -228,7 +228,7 @@ export async function zonalStatsRun(
         throw new Error(`Zonal statistics read image "${port}", which is not an image input`);
     const image = imageInput(inputs, port);
     const second = Object.keys(inputs).find((p) => p !== port && p !== read.mask && inputs[p].kind === "image");
-    if (second) throw new Error(`Zonal statistics read one image; "${second}" is a second`);
+    if (second !== undefined) throw new Error(`Zonal statistics read one image; "${second}" is a second`);
     checkOnePlane(image);
     const level = params.level;
     if (level >= image.levelCount) {
