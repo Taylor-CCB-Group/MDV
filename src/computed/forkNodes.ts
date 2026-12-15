@@ -75,8 +75,7 @@ function forkSpec(spec: ComputedNodeSpec, ids: ReadonlyMap<string, string>, tabl
     const inputs = Object.fromEntries(
         Object.entries(spec.inputs).map(([port, ref]): [string, InputRef] => {
             if (ref.kind === "node") return [port, { ...ref, node: ids.get(ref.node) ?? ref.node }];
-            const ds = refDatasource(ref);
-            return [port, ds === undefined ? ref : ({ ...ref, datasource: table(ds) } as InputRef)];
+            return [port, "datasource" in ref ? { ...ref, datasource: table(ref.datasource) } : ref];
         }),
     );
     const o = spec.output;
@@ -104,18 +103,23 @@ function forkSpec(spec: ComputedNodeSpec, ids: ReadonlyMap<string, string>, tabl
     };
 }
 
-/** `value` with each `computed:<id>` of a forked node naming its fork. */
+/** A copy of `value` with each `computed:<id>` of a forked node naming its fork. */
 function renameLayers<T>(value: T, ids: ReadonlyMap<string, string>): T {
-    const walk = (v: unknown): unknown => {
-        if (typeof v === "string") {
-            const id = v.startsWith(LAYER_PREFIX) ? ids.get(v.slice(LAYER_PREFIX.length)) : undefined;
-            return id ? `${LAYER_PREFIX}${id}` : v;
-        }
-        if (Array.isArray(v)) return v.map(walk);
-        if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
-        return v;
+    const rename = (v: unknown): unknown => {
+        if (typeof v !== "string" || !v.startsWith(LAYER_PREFIX)) return v;
+        const id = ids.get(v.slice(LAYER_PREFIX.length));
+        return id ? `${LAYER_PREFIX}${id}` : v;
     };
-    return walk(value) as T;
+    const walk = (v: unknown) => {
+        if (!v || typeof v !== "object") return;
+        for (const [k, x] of Object.entries(v)) {
+            Reflect.set(v, k, rename(x));
+            walk(x);
+        }
+    };
+    const copy = structuredClone(value);
+    walk(copy);
+    return copy;
 }
 
 /**
