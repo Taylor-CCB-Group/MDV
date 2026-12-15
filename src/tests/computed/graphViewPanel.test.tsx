@@ -242,6 +242,13 @@ describe("GraphViewPanel", () => {
         expect(within(inspector()).getByText(/only Leap034/)).toBeTruthy();
     });
 
+    test("an image read with no region is drawn as each sample's own", () => {
+        const p = setup(graphOf({ ...sampledNode(), inputs: { imc: { kind: "image", element: "imc" } } }));
+        act(() => p.graphView.show({ node: "sampled_1" }));
+        expect(within(board()).getByText("image, each sample's")).toBeTruthy();
+        expect(within(inspector()).getByText(/image imc, each sample's/)).toBeTruthy();
+    });
+
     test("the inspector's sections fold", () => {
         const p = setup(graphOf(gridNode(), statsNode));
         act(() => p.graphView.show({ node: "stats_1" }));

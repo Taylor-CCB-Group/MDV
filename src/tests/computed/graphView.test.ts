@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { z } from "zod";
 import type { DataType, LoadedDataColumn } from "@/charts/charts";
-import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
+import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec, type InputRef } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import { chainView, graphViewModel } from "@/computed/graphView";
@@ -406,6 +406,26 @@ describe("graphViewModel", () => {
             ["stats", "imc", "image"],
             ["stats", "old", "raster"],
         ]);
+    });
+
+    test("an image read with no region is one source per element, each sample's own", () => {
+        const reads = (id: string, imc: InputRef): ComputedNodeSpec => ({
+            ...sampledNode(),
+            id,
+            inputs: { imc },
+            output: { kind: "value", type: "number" },
+        });
+        const { model } = setup(
+            reads("a", { kind: "image", element: "imc" }),
+            reads("b", { kind: "image", element: "imc" }),
+            reads("c", { kind: "image", region: "r1", element: "imc" }),
+        );
+        const sources = model().sources;
+        expect(sources.map((s) => [s.source, s.title, s.region, s.eachSample])).toEqual([
+            ["image", "imc", undefined, true],
+            ["image", "imc", "r1", undefined],
+        ]);
+        expect(sources[0].reads.map((r) => r.node)).toEqual(["a", "b"]);
     });
 
     test("each derived table lists its key and which node makes each column", () => {

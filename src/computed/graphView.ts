@@ -68,6 +68,8 @@ export type GraphViewSourceItem = {
     title: string;
     /** The region of a SpatialData element. */
     region?: string;
+    /** An element read with no region: each sample's own, by a node run per sample. */
+    eachSample?: true;
     /** Each input that reads it. */
     reads: { node: string; input: string; ref: InputRef }[];
 };
@@ -123,6 +125,16 @@ function refItem(
 ): { key: string; source?: Omit<GraphViewSourceItem, "key" | "reads" | "kind"> } {
     switch (ref.kind) {
         case "image":
+            if (ref.region === undefined) {
+                return {
+                    key: `source:image-each:${part(ref.element)}`,
+                    source: { source: "image", title: ref.element, eachSample: true },
+                };
+            }
+            return {
+                key: `source:image:${part(ref.region)}/${part(ref.element)}`,
+                source: { source: "image", title: ref.element, region: ref.region },
+            };
         case "raster":
             return {
                 key: `source:image:${part(ref.region)}/${part(ref.element)}`,

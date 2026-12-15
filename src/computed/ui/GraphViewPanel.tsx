@@ -47,7 +47,8 @@ function subtitle(item: GraphViewItem): string {
         const rows = item.binding?.rows;
         return `table · key ${item.keyColumn}${rows === undefined ? "" : ` · ${rows.toLocaleString()} rows`}`;
     }
-    return item.region ? `${item.source} in ${item.region}` : item.source;
+    if (item.region) return `${item.source} in ${item.region}`;
+    return item.eachSample ? `${item.source}, each sample's` : item.source;
 }
 
 /** Whether the project has a graph to show: nodes, or a stored graph that couldn't be loaded. */

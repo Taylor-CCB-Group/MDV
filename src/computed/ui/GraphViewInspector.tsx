@@ -198,7 +198,7 @@ export function describeRef(ref: InputRef, partition?: Partition): string {
         case "frame":
             return `frame of ${ref.datasource}${ref.region ? `, region ${ref.region}` : each(ref.datasource)}`;
         case "image":
-            return `image ${ref.element} in ${ref.region}`;
+            return ref.region ? `image ${ref.element} in ${ref.region}` : `image ${ref.element}, each sample's`;
         case "raster":
             return `channel ${ref.channel} of ${ref.element} in ${ref.region}, as earlier MDVs saved it`;
         case "regions":
@@ -356,6 +356,7 @@ function SourceInspector({
             <div className="gv-muted">
                 {SOURCE_KIND[source.source]}
                 {source.region && ` in ${source.region}`}
+                {source.eachSample && ", each sample's"}
             </div>
             <details open className="gv-section">
                 <summary>Read by</summary>
