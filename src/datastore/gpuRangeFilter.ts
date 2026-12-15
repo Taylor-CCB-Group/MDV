@@ -375,8 +375,14 @@ export class GpuRangeFilterClient {
         const error = errors.find((e) => e !== null);
         if (thrown === undefined && !error && result) return result;
         result?.destroy();
-        // a column whose upload failed would fail again: drop it so the next request uploads again
+        // anything created for this request may be invalid (e.g. a failed allocation) yet still pass
+        // the reuse checks: drop it all so the next request creates it again
         for (const data of this.uploaded) this.invalidate(data);
+        this.output?.destroy();
+        this.output = null;
+        this.pointsBuf?.destroy();
+        this.pointsBuf = null;
+        this.pipelines.clear();
         throw thrown ?? new GpuFilterUnsupported(`GPU filter failed: ${error?.message}`);
     }
 
@@ -491,6 +497,11 @@ export class GpuRangeFilterClient {
     }
 
     private column(data: NumericArray, size: number): GPUBuffer {
+        // an array a chart passed in isn't resized when rows are added; the CPU excludes the rows it
+        // lacks, which the kernel can't tell from zeros
+        if (data.length < size) {
+            throw new GpuFilterUnsupported(`column has ${data.length} values for ${size} rows`);
+        }
         const cached = residentColumns.get(data);
         const values = () =>
             data instanceof Float32Array

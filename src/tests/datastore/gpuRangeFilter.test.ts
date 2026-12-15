@@ -179,11 +179,20 @@ describe("gpuFilteringEnabled", () => {
 describe("GpuRangeFilterClient on a device that reports errors", () => {
     /** A stand-in GPUDevice: records uploads and submits, and pops `scopeError` from its error scopes. */
     function fakeDevice(limits: { maxStorageBufferBindingSize: number; maxBufferSize: number }) {
-        const state: { uploads: number; submits: number; scopeError: { message: string } | null; depth: number } = {
+        const state: {
+            uploads: number;
+            submits: number;
+            scopeError: { message: string } | null;
+            depth: number;
+            pipelines: number;
+            usages: number[];
+        } = {
             uploads: 0,
             submits: 0,
             scopeError: null,
             depth: 0,
+            pipelines: 0,
+            usages: [],
         };
         const buffer = () => ({
             size: 0,
@@ -195,9 +204,15 @@ describe("GpuRangeFilterClient on a device that reports errors", () => {
         const device = {
             limits,
             lost: new Promise(() => {}),
-            createBuffer: (d: { size: number }) => ({ ...buffer(), size: d.size }),
+            createBuffer: (d: { size: number; usage: number }) => {
+                state.usages.push(d.usage);
+                return { ...buffer(), size: d.size };
+            },
             createShaderModule: () => ({}),
-            createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
+            createComputePipeline: () => {
+                state.pipelines++;
+                return { getBindGroupLayout: () => ({}) };
+            },
             createBindGroup: () => ({}),
             createCommandEncoder: () => ({
                 beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),
@@ -284,6 +299,26 @@ describe("GpuRangeFilterClient on a device that reports errors", () => {
         mod.forgetResidentColumn(column);
         await client.evaluate(spec(column), 100);
         expect(state.uploads).toBe(2);
+    });
+
+    test("after a failed request, its output buffer and pipeline are created again", async () => {
+        const { client, state } = await load({ maxStorageBufferBindingSize: 1 << 20, maxBufferSize: 1 << 20 });
+        /** STORAGE | COPY_SRC: the mask output, as opposed to columns, uniforms and staging */
+        const outputs = () => state.usages.filter((u) => u === (0x80 | 0x04)).length;
+        const data = new Float32Array(100);
+        await client.evaluate(spec(data), 100);
+        expect([outputs(), state.pipelines]).toEqual([1, 1]);
+        state.scopeError = { message: "out of memory" };
+        await expect(client.evaluate(spec(data), 100)).rejects.toThrow();
+        state.scopeError = null;
+        await client.evaluate(spec(data), 100);
+        expect([outputs(), state.pipelines]).toEqual([2, 2]);
+    });
+
+    test("refuses an array shorter than the row count, without submitting", async () => {
+        const { client, state, mod } = await load({ maxStorageBufferBindingSize: 1 << 20, maxBufferSize: 1 << 20 });
+        await expect(client.evaluate(spec(new Float32Array(50)), 100)).rejects.toBeInstanceOf(mod.GpuFilterUnsupported);
+        expect(state.submits).toBe(0);
     });
 
     test("filtered indices reject when the error scopes catch an error, and resolve otherwise", async () => {
