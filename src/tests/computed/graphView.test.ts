@@ -258,6 +258,15 @@ describe("graphViewModel", () => {
         expect(node.state.kind === "cantRun" && node.state.message).toMatch(/size/);
     });
 
+    test("an older version's params that the op's schema refuses say to make the node again", () => {
+        const { model } = setup({ ...tilesNode("grid", { size: -5 }), opVersion: 1 });
+        expect(model().nodes[0].state).toEqual({
+            kind: "cantRun",
+            reason: "olderVersion",
+            message: '"tiles" version 1 was made by an earlier MDV: remove it and add it again',
+        });
+    });
+
     test("a node whose op this MDV doesn't have lists its stored params and can't run", () => {
         const { model } = setup({ ...tilesNode("grid", { size: 1, extra: "x" }), op: "fromTheFuture" });
         const node = model().nodes[0];

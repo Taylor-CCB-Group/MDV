@@ -41,7 +41,7 @@ export type NodeState =
     | { kind: "failed"; error: string; stale: boolean }
     /** A node run per sample (`spec.partition`): each sample pulled, or kept from a pull, with its state. */
     | { kind: "perSample"; samples: { sample: string; state: SampleState }[] }
-    | { kind: "cantRun"; reason: "missingOp" | "newerVersion" | "invalidParams"; message: string };
+    | { kind: "cantRun"; reason: "missingOp" | "newerVersion" | "olderVersion" | "invalidParams"; message: string };
 
 /** One sample's run of a node run per sample. */
 export type SampleState = Exclude<NodeState, { kind: "perSample" } | { kind: "cantRun" }>;
@@ -159,6 +159,14 @@ function nodeState(
             kind: "cantRun",
             reason: "newerVersion",
             message: `"${spec.op}" version ${spec.opVersion} was made by a newer MDV (this one has ${op.version})`,
+        };
+    }
+    if (paramsError && spec.opVersion < op.version) {
+        // what an earlier MDV saved isn't migrated (#803): its params are only a symptom
+        return {
+            kind: "cantRun",
+            reason: "olderVersion",
+            message: `"${spec.op}" version ${spec.opVersion} was made by an earlier MDV: remove it and add it again`,
         };
     }
     if (paramsError) return { kind: "cantRun", reason: "invalidParams", message: paramsError };
