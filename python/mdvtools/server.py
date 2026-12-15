@@ -15,6 +15,7 @@ from mdvtools.server_utils import (
     add_safe_headers,
 )
 from mdvtools.entry_assets import register_entry_assets
+from mdvtools.repository_proxy import register_repository_routes
 from mdvtools.ucsc_proxy_extension import UcscProxyServerExtension
 
 import webbrowser
@@ -257,6 +258,9 @@ def create_app(
 
     for extension in options.extensions:
         extension.register_routes(project, project_bp)
+
+    # The object proxy the browser's Icechunk storage talks to (ADR-0032).
+    register_repository_routes(project, project_bp)
 
 
     @project_bp.route("/")

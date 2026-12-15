@@ -29,6 +29,8 @@ from mdvtools.server_utils import (
     add_safe_headers,
 )
 from mdvtools.entry_assets import register_entry_assets
+from mdvtools.project_router import SingleProjectShim
+from mdvtools.repository_proxy import register_repository_routes
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +193,10 @@ def create_app(
             success = False
         return jsonify(save_state_response(success, state))
         
+    # The object proxy the browser's Icechunk storage talks to (ADR-0032).
+    # The shim drops the routes' access_level, which plain Flask doesn't take.
+    register_repository_routes(project, SingleProjectShim(app))
+
     # Register app-wide `/ucsc_proxy` via the extension.
     UcscProxyServerExtension().register_global_routes(app, app.config)
     return app

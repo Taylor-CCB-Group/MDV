@@ -55,3 +55,9 @@ _Avoid_: support (for the mask), tissue (for masks in general)
 **Coarse preview**:
 **Derived data** computed from a coarser resolution of an **Image source** than full resolution: fast, and marked as provisional until it is computed again at full resolution.
 _Avoid_: draft, approximation
+
+### Storage
+
+**Repository**:
+A project's versioned store of what MDV writes, such as **Analyses**, kept beside the source data MDV only reads. Each save is a commit to it.
+_Avoid_: store (for the repository as a whole), database

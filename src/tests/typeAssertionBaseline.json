@@ -99,6 +99,7 @@
     "src/react/spatialdata/render_stack_observe.ts": 4,
     "src/react/spatialdata/table_association.ts": 1,
     "src/react/workspace/legacy/convertPaneView.ts": 1,
+    "src/repository/proxyStorage.ts": 2,
     "src/table/TagModel.ts": 3,
     "src/tests/categoryDimension.multitext.test.ts": 6,
     "src/tests/chartConfigStandaloneMethods.test.ts": 53,

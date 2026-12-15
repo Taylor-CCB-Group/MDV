@@ -2,7 +2,9 @@
 
 **Status:** proposed. The jobs ADRs on `feature/dge_poc_local` (0004, 0012, 0014) assume HDF5 and
 are to be amended alongside this before that branch merges. Numbered 0023 because branches
-already use 0004–0022.
+already use 0004–0022. Partly superseded by
+[ADR-0033](0033-serve-the-project-repository-through-a-generic-object-proxy.md): commits go
+through a server-side object proxy, so the server no longer serialises commits itself.
 
 ## Context
 

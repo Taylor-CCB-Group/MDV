@@ -55,8 +55,10 @@ def add_safe_headers(resp):
     # headers required if serving endpoints for another server e,g dev server
     resp.headers["Access-Control-Allow-Origin"] = "*"
     # range requests for parquet (& OME-TIFF/other things, but noticing issues with points parquet)
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range"
-    resp.headers["Access-Control-Expose-Headers"] = "Content-Range, Content-Length, Accept-Ranges"
+    # If-None-Match and ETag: conditional reads of a project's repository (repository_proxy).
+    # Its writes (PUT, DELETE, If-Match, X-Copy-Source) stay same-origin.
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range, If-None-Match"
+    resp.headers["Access-Control-Expose-Headers"] = "Content-Range, Content-Length, Accept-Ranges, ETag"
     resp.headers["Access-Control-Max-Age"] = "86400"
     #required for vite dev
     resp.headers["Cross-Origin-Resource-Policy"] ="cross-origin"
