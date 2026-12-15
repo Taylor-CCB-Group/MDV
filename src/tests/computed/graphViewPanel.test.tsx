@@ -65,7 +65,9 @@ const tune = testOp({
     }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
-const ops = new Map<string, AnyComputedOp>([grid, stats, sampled, tune, zonalStatsOp, anchorScreenOp].map((op) => [op.name, op]));
+const ops = new Map<string, AnyComputedOp>(
+    [grid, stats, sampled, tune, zonalStatsOp, anchorScreenOp].map((op) => [op.name, op]),
+);
 
 const sampledNode = (only?: string[]): ComputedNodeSpec => ({
     id: "sampled_1",
@@ -133,6 +135,7 @@ const env: InputEnv = {
             planes: {},
             toAnalysis: [],
             unit: "µm",
+            space: "store/global",
             channel: notUsed,
         }),
     }),
@@ -560,7 +563,15 @@ describe("Editing a node's params in the inspector", () => {
     test("zonal statistics' channels are picked by OME label, and its table gains their columns", async () => {
         const p = setup(graphOf(gridNode(), zonalNode));
         act(() => p.graphView.show({ node: "zonal_1" }));
-        const channels = await params().findByRole("combobox", { name: "Channels" });
+        // the picker opens once the image's channel labels have loaded
+        const channels = await waitFor(
+            () => {
+                const c = params().getByRole("combobox", { name: "Channels" });
+                expect(c.getAttribute("aria-disabled")).toBeNull();
+                return c;
+            },
+            { timeout: 3000 },
+        );
         fireEvent.mouseDown(channels);
         fireEvent.click(await screen.findByRole("option", { name: "Ki-67" }));
         // the menu stays open for more ticks until it's closed
@@ -576,9 +587,10 @@ describe("Editing a node's params in the inspector", () => {
         const p = setup(graphOf(gridNode(), zonalNode));
         act(() => p.graphView.show({ node: "zonal_1" }));
         fireEvent.mouseDown(await params().findByRole("combobox", { name: "Resolution" }));
-        fireEvent.click(await screen.findByRole("option", { name: /pyramid level 2/ }));
+        // the levels come from the image, once it has loaded
+        fireEvent.click(await screen.findByRole("option", { name: /Pyramid level 2/ }, { timeout: 5000 }));
         expect(paramsOf(p, "zonal_1")?.level).toBe(2);
-        expect(screen.queryByRole("option", { name: /pyramid level 3/ })).toBeNull();
+        expect(screen.queryByRole("option", { name: /Pyramid level 3/ })).toBeNull();
     });
 
     /** A screen over a zonal node of three channels and two statistics. */

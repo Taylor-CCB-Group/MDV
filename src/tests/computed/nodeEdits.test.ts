@@ -60,6 +60,25 @@ describe("editNodeParams", () => {
         expect(runtime.spec("grid")?.output).toEqual(before);
     });
 
+    test("an edit to a node run per sample keeps its partition, and the sample it reads", () => {
+        const samples = { kind: "samples" as const, datasource: "cells" };
+        const perSampleGrid = patchGridNodeSpec({
+            id: "grid",
+            name: "cells_patches",
+            cells: "cells",
+            x: "x",
+            y: "y",
+            size: 300,
+            partition: samples,
+        });
+        const runtime = setup(perSampleGrid, { ...stats, partition: { ...samples, only: ["R"] } });
+        expect(editNodeParams(runtime, "stats", { stats: ["mean"] }).ok).toBe(true);
+        expect(runtime.spec("stats")?.partition).toEqual({ kind: "samples", datasource: "cells", only: ["R"] });
+        expect(fields(runtime, "stats")).toEqual(["imc_cd3_mean", "imc_cd8_mean"]);
+        expect(editNodeParams(runtime, "grid", { size: 200 }).ok).toBe(true);
+        expect(runtime.spec("grid")?.partition).toEqual({ kind: "samples", datasource: "cells" });
+    });
+
     test("changing zonal statistics' channels or stats rewrites the columns it writes", () => {
         const runtime = setup(grid, stats);
         const images = { imc: { channels: ["CD3", "CD8", "Ki-67"], acquiredArea: true } };
@@ -87,7 +106,7 @@ describe("editNodeParams", () => {
         const columns = spec?.output.kind === "datasource" ? spec.output.columns : [];
         expect(columns?.[0]).toMatchObject({
             field: "imc_cd3_median",
-            name: "imc_cd3_median (coarse preview, 1/4)",
+            name: "imc_cd3_median (coarse preview, pyramid level 2)",
         });
         expect(spec?.label).toBe("Zonal statistics of imc: CD3, CD8 (coarse preview)");
     });
