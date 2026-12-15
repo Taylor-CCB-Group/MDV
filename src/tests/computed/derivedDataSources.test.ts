@@ -443,3 +443,27 @@ describe("derived datasources", () => {
         expect(binding.error).toMatch(/extra failed/);
     });
 });
+
+describe("taking the stored analyses", () => {
+    /** A store whose stored version of the analysis no longer has these nodes. */
+    const deletedElsewhere = (remove: string[]) => ({
+        save: vi.fn(),
+        reload: async () => ({ remove, add: [] }),
+        revert: vi.fn(),
+        analyses: () => [],
+        hasChanges: () => false,
+    });
+
+    test("an analysis deleted elsewhere leaves the runtime, and its table is unregistered", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }), extraNode());
+        await project.acquire("derived").binding.ready;
+        project.attachAnalyses(deletedElsewhere(["make_derived", "extra_derived"]), {
+            graph: runtime.toJSON(),
+            analyses: [],
+            legacyNotice: false,
+        });
+        await project.reloadAnalyses(["a1"]);
+        expect(runtime.toJSON().nodes).toEqual([]);
+        expect(host.stores.has("derived")).toBe(false);
+    });
+});
