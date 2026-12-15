@@ -27,7 +27,7 @@ import { getRandomString } from "../utilities/Utilities";
 import { useChartManagerContext } from "./chartManagerContext";
 import type { SelectionDialogConfig } from "./components/SelectionDialogReact";
 import type { VivRoiConfig } from "./components/VivMDVReact";
-import { useChart, useDataStore } from "./context";
+import { useChart, useChartHost, useDataStore } from "./context";
 import { shouldRefreshFilteredIndices } from "./filteredIndicesUtils";
 import { useRegionScale } from "./scatter_state";
 
@@ -262,7 +262,7 @@ export function useParamColumns(): LoadedDataColumn<DataType>[] {
  */
 export function useFieldSpecs(specs?: FieldSpecs | FieldSpec) {
     const chart = useChart();
-    const chartManager = useChartManager();
+    const host = useChartHost();
     // consider different loading strategies, lazy vs eager column data
     //todo generic type with corresponding check when loaded
     const [columns, setColumns] = useState<DataColumn<any>[]>([]);
@@ -287,7 +287,7 @@ export function useFieldSpecs(specs?: FieldSpecs | FieldSpec) {
             // we could fix it upstream - although there'll always be some async...
             // but then that's generally the case with setState etc
             // console.log("loading columns", fieldNames);
-            chartManager.loadColumnSet(fieldNames, chart.dataStore.name, () => {
+            host.columns.load(chart.dataStore.name, fieldNames, () => {
                 if (!active || request !== latestRequest) return;
                 const { columnIndex } = chart.dataStore;
                 const columns = fieldNames.map((f) => columnIndex[f]).filter(notEmpty);
@@ -298,7 +298,7 @@ export function useFieldSpecs(specs?: FieldSpecs | FieldSpec) {
             active = false;
             dispose();
         };
-    }, [specs, chart.dataStore, chartManager]);
+    }, [specs, chart.dataStore, host]);
     return columns;
 }
 export function useFieldSpec(spec?: FieldSpec) {
@@ -312,7 +312,7 @@ export function useFieldSpec(spec?: FieldSpec) {
 /** version of {@link useParamColumns} that only returns columns once they've been loaded */
 export function useParamColumnsExperimental(): LoadedDataColumn<DataType>[] {
     const chart = useChart();
-    const chartManager = useChartManager();
+    const host = useChartHost();
     const { columnIndex } = chart.dataStore;
     const [columns, setColumns] = useState<LoadedDataColumn<DataType>[]>([]);
     // const columns = useMemo(() => {
@@ -326,14 +326,14 @@ export function useParamColumnsExperimental(): LoadedDataColumn<DataType>[] {
                 return;
             }
             const renderedParam = param.flatMap((p) => (typeof p === "string" ? p : p.fields));
-            chartManager.loadColumnSet(renderedParam, dsName, () => {
+            host.columns.load(dsName, renderedParam, () => {
                 const cols = renderedParam.map((name) => columnIndex[name]).filter(notEmpty);
                 if (!allColumnsLoaded(cols)) throw "bad column state";
                 setColumns(cols);
             });
             return;
         });
-    }, [chart.config.param, columnIndex, chart.dataStore, chartManager]);
+    }, [chart.config.param, columnIndex, chart.dataStore, host]);
     return columns;
 }
 
@@ -344,7 +344,7 @@ export function useOrderedParamColumns<
     T extends { order?: Record<string, number> } = SelectionDialogConfig,
 >(): LoadedDataColumn<DataType>[] {
     const chart = useChart();
-    const chartManager = useChartManager();
+    const host = useChartHost();
     const { columnIndex } = chart.dataStore;
     const config = useConfig<T>();
     const [orderedParams, setOrderedParams] = useState<LoadedDataColumn<DataType>[]>([]);
@@ -359,7 +359,7 @@ export function useOrderedParamColumns<
                 return;
             }
             const renderedParam = param.flatMap((p) => (typeof p === "string" ? p : p.fields));
-            chartManager.loadColumnSet(renderedParam, dsName, () => {
+            host.columns.load(dsName, renderedParam, () => {
                 // Get the loaded columns
                 const cols = renderedParam.map((name) => columnIndex[name]).filter(notEmpty);
                 if (!allColumnsLoaded(cols)) throw "bad column state";
@@ -384,7 +384,7 @@ export function useOrderedParamColumns<
 
         // Cleanup the disposer
         return () => disposer();
-    }, [config.param, config.order, columnIndex, chart.dataStore, chartManager]);
+    }, [config.param, config.order, columnIndex, chart.dataStore, host]);
 
     return orderedParams;
 }
@@ -439,7 +439,7 @@ function useFilteredIndicesRefreshVersion() {
 
 export function useChartScopeFilterPredicate() {
     const dataStore = useDataStore();
-    const chartManager = useChartManager();
+    const host = useChartHost();
     const config = useConfig<ChartScopeConfig>();
     const activeFilters = getActiveChartScopeFilters(config);
     const filterKey = getChartScopeFilterKey(activeFilters);
@@ -453,7 +453,7 @@ export function useChartScopeFilterPredicate() {
 
         let cancelled = false;
         const filterColumns = activeFilters.map(({ column }) => column);
-        const columnPromise = chartManager._getColumnsAsync(dataStore.name, filterColumns);
+        const columnPromise = host.columns.ensure(dataStore.name, filterColumns);
 
         if (!columnPromise) {
             setLoadedFilterKey(filterKey);
@@ -472,7 +472,7 @@ export function useChartScopeFilterPredicate() {
         return () => {
             cancelled = true;
         };
-    }, [chartManager, dataStore.name, filterKey]);
+    }, [host, dataStore.name, filterKey]);
 
     const predicate = useMemo<RowScopePredicate | null>(() => {
         if (activeFilters.length === 0) {
@@ -716,7 +716,7 @@ export function useImgUrl(): string {
  * which will require more careful consideration (as of this writing it's mostly ChartManager._init() that mutates dataSources).
  */
 export function useDataSources() {
-    return useChartManager().dataSources;
+    return useChartHost().dataSources.all();
 }
 
 /**

@@ -1,7 +1,7 @@
 import { runInAction } from "mobx";
 import { useEffect } from "react";
-import { useDataStore } from "../react/context";
-import { useChartID, useChartManager, useDataSources } from "../react/hooks";
+import { useChartHost, useDataStore } from "../react/context";
+import { useChartID, useDataSources } from "../react/hooks";
 import type { CrossPcfConfig } from "./CrossPcfChart";
 import { defaultTypeColumn } from "./crossPcf";
 import { crossPcfFollowPatch, interactionSourcesInto, legacyInteractionRow } from "./legacyInteractions";
@@ -12,14 +12,13 @@ type HighlightEvent = { indexes?: number[] };
  * Point the chart at the pair (and, for a per-region table, the region) of a row highlighted in any
  * legacy interactions table linked to its datasource, while `config.follow_interactions` is on.
  *
- * The chart subscribes itself, so nothing outside it needs to know cross-PCF charts exist. Column
- * loading still goes through `loadColumnSet`, as the field hooks' does, until a host context
- * provides it.
+ * The chart subscribes itself, so nothing outside it needs to know cross-PCF charts exist. Columns
+ * load through the chart's host.
  */
 export function useFollowLegacyInteractions(config: CrossPcfConfig) {
     const dataStore = useDataStore();
     const dataSources = useDataSources();
-    const chartManager = useChartManager();
+    const host = useChartHost();
     const chartId = useChartID();
 
     useEffect(() => {
@@ -44,7 +43,7 @@ export function useFollowLegacyInteractions(config: CrossPcfConfig) {
                 if (index === undefined || config.follow_interactions === false) return;
                 const [c1, c2] = link.interaction_columns;
                 const columns = [c1, c2, link.pivot_column];
-                chartManager.loadColumnSet(columns, table.name, () => {
+                host.columns.load(table.name, columns, () => {
                     // the setting can be turned off while the columns load
                     if (!active || request !== latest || config.follow_interactions === false) return;
                     const values = table.getRowAsObject(index, columns);
@@ -69,5 +68,5 @@ export function useFollowLegacyInteractions(config: CrossPcfConfig) {
             active = false;
             for (const { dataStore: table } of sources) table.removeListener(key);
         };
-    }, [dataStore, dataSources, chartManager, chartId, config]);
+    }, [dataStore, dataSources, host, chartId, config]);
 }

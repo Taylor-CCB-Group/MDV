@@ -55,7 +55,7 @@ class TableChart extends BaseChart {
                 }
                 cols.push(col);
             }
-            window.mdv.chartManager.loadColumnSet(config.param, dataStore.name, () => {
+            this.host.columns.load(dataStore.name, config.param, () => {
                 this.grid?.setColumns(cols);
                 this.dataModel?.setColumns(config.param);
                 this.grid?.render();

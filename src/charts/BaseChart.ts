@@ -499,7 +499,7 @@ class BaseChart<T extends BaseConfig> {
         //this fails if we're still in chart construction
         //return window.mdv.chartManager.charts[this.config.id].dataSource;
         const name = this.dataStore.name;
-        const ds = window.mdv.chartManager.dataSources.find((ds) => ds.name === name);
+        const ds = this.host.dataSources.get(name);
         if (!ds) {
             throw new Error(`failed to find dataSource ${name}`);
         }

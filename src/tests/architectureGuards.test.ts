@@ -39,13 +39,37 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
 
     test("chart code moved to the chart host does not reach for ChartManager again", () => {
         // grows as each need moves to ChartHost (docs/design/workspace/chartmanager-audit.md, step 2b)
-        const movedFiles = ["src/spatial_stats/domainSourceEnv.ts", "src/spatial_stats/CrossPcfChartComponent.tsx"];
+        const movedFiles = [
+            "src/spatial_stats/domainSourceEnv.ts",
+            "src/spatial_stats/CrossPcfChartComponent.tsx",
+            "src/spatial_stats/useFollowLegacyInteractions.ts",
+            "src/react/chartLinkHooks.ts",
+            "src/react/spatialdata/table_association.ts",
+        ];
         for (const rel of movedFiles) {
             const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, rel), "utf8"));
             expect(code, `${rel} must use its chart's host, not window.mdv.chartManager`).not.toMatch(
                 /\bmdv\.chartManager\b/,
             );
             expect(code, `${rel} must use useChartHost(), not useChartManager()`).not.toMatch(/\buseChartManager\s*\(/);
+        }
+    });
+
+    test("chart code finds datasources and loads columns through its host", () => {
+        // files that still use ChartManager for other needs (theme, the computed graph) until those move
+        const files = [
+            "src/charts/BaseChart.ts",
+            "src/charts/TableChart.js",
+            "src/charts/GenomeBrowser.js",
+            "src/react/components/SpatialDataMDVReact.tsx",
+            "src/react/components/HighlightedFeatureComponent.tsx",
+            "src/react/hooks.ts",
+        ];
+        const dataNeeds =
+            /\b(chartManager|cm)\??\.(dataSources|dsIndex|getDataSource|loadColumnSet|loadColumnSetAsync|_getColumnsAsync)\b/;
+        for (const rel of files) {
+            const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, rel), "utf8"));
+            expect(code, `${rel} must use its host's dataSources and columns`).not.toMatch(dataNeeds);
         }
     });
 

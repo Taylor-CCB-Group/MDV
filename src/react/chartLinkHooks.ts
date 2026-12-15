@@ -105,7 +105,7 @@ export function useRowsAsColumnsLinks() {
     // if it was possible for user to edit this at runtime, we'd want this to be reactive
     //nb, not making this async because of how it's used for deserisation...
     //! we could check initPromise of each link & only return resolved ones...
-    return getRowsAsColumnsLinks(dataStore);
+    return getRowsAsColumnsLinks(dataStore, useChartHost().dataSources.all());
 }
 
 /** What if the linkIndex might be able to change at runtime?
@@ -142,6 +142,7 @@ export function useHighlightedForeignRowsAsColumns(max = 10, filter = "", linkIn
     const { link } = useMemo(() => racLink || { link: null }, [racLink]);
     const [columns, setColumns] = useState<DataColumn<DataType>[]>([]);
     const ds = useDataStore();
+    const host = useChartHost();
     useEffect(() => {
         // todo - check whether checking link for null here means we can clean up ForeignRows component
         // (which currently breaks rules of hooks)
@@ -152,7 +153,6 @@ export function useHighlightedForeignRowsAsColumns(max = 10, filter = "", linkIn
             setColumns([]);
             return;
         }
-        const cm = window.mdv.chartManager;
         // Resolve virtual columns for the requested rows_as_columns subgroup (defaults to first key).
         const sgKeys = Object.keys(link.subgroups);
         const sg = subgroupName && link.subgroups[subgroupName] ? subgroupName : (sgKeys[0] ?? "");
@@ -168,10 +168,10 @@ export function useHighlightedForeignRowsAsColumns(max = 10, filter = "", linkIn
         // that could be implemented relatively easily, but would lack some batching of requests,
         // which may or may not be useful.
         const cFields = c.map((col) => col.field);
-        cm.loadColumnSet(cFields, ds.name, () => {
+        host.columns.load(ds.name, cFields, () => {
             setColumns(c);
         });
         return; //could consider cancelling any pending requests...
-    }, [cols, max, link, ds, filter, subgroupName]);
+    }, [cols, max, link, ds, filter, subgroupName, host]);
     return columns;
 }
