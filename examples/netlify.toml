@@ -12,6 +12,14 @@
         Cross-Origin-Embedder-Policy = "require-corp"
         Cross-Origin-Opener-Policy = "same-origin"
 
+# Everything the `dev_pt` build puts under assets/ has a Vite content hash in its name,
+# so a file there never changes. Netlify's default (max-age=0, must-revalidate) costs a
+# round trip for every worker start and lazy chunk. Both rules apply to /assets/*.
+[[headers]]
+    for = "/assets/*"
+    [headers.values]
+        Cache-Control = "public, max-age=31536000, immutable"
+
 [[redirects]]
     from = "/project/:projectId"
     to = "/index.html"
