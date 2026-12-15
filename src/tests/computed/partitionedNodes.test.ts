@@ -617,7 +617,12 @@ describe("image inputs per sample", () => {
             resolveFrame: async () => identityFrame(),
             image: (source, datasource) => {
                 read.push({ ...source, ...(datasource ? { datasource } : {}) });
-                return { key: `image:${source.region}/${source.element}`, load: async () => ({}) as never };
+                return {
+                    key: `image:${source.region}/${source.element}`,
+                    load: async () => {
+                        throw new Error("not loaded");
+                    },
+                };
             },
             ...(sample ? { sample } : {}),
         };
