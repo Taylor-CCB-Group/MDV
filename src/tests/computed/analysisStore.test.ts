@@ -166,6 +166,44 @@ describe("validating analyses one by one", () => {
     });
 });
 
+describe("analyses saved at an older schema version", () => {
+    /** A single-region patch grid, as schema version 1 wrote it. */
+    const v1Grid = {
+        id: "grid",
+        op: "patchGrid",
+        opVersion: 1,
+        inputs: {
+            x: { kind: "column", datasource: "cells", field: "x" },
+            y: { kind: "column", datasource: "cells", field: "y" },
+            regionColumn: { kind: "column", datasource: "cells", field: "sample" },
+            frame: { kind: "frame", datasource: "cells", region: "R" },
+        },
+        params: { size: 300, minCells: 10, region: "R" },
+        output: {
+            kind: "element",
+            elementType: "shapes",
+            name: "patches",
+            coordinates: { datasource: "cells", region: "R" },
+            table: { name: "patches", key: "patch_id", columns: [{ field: "patch_id", datatype: "unique" }] },
+        },
+    };
+
+    test("load converted, and the next save writes them at the current version", async () => {
+        const { proxy, open } = project();
+        await writeRaw(proxy, { a1: { schemaVersion: 1, nodes: [v1Grid] } });
+        const mine = open();
+        const loaded = await mine.load();
+        expect(loaded.analyses).toEqual([{ id: "a1", nodes: ["grid"], state: "valid" }]);
+        expect(loaded.graph.nodes[0]?.partition).toEqual({ kind: "samples", datasource: "cells", only: ["R"] });
+        expect(mine.hasChanges(loaded.graph)).toBe(true);
+        expect((await mine.save(loaded.graph)).ok).toBe(true);
+
+        const theirs = await open().load();
+        expect(theirs.graph).toEqual(loaded.graph);
+        expect(mine.hasChanges(loaded.graph)).toBe(false);
+    });
+});
+
 describe("the notice for projects saved before analyses", () => {
     test("shown when computed_graph.json exists and the repository has no analyses", async () => {
         expect((await project({ legacyFile: true }).open().load()).legacyNotice).toBe(true);
