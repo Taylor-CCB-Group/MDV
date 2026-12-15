@@ -5,7 +5,12 @@ import { initSync } from "@earthmover/icechunk/web/init";
 import { beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
 import { AnalysisStore } from "@/computed/analysisStore";
-import type { ComputedGraph, ComputedNodeSpec, InputRef } from "@/computed/computedSpec";
+import {
+    COMPUTED_GRAPH_SCHEMA_VERSION,
+    type ComputedGraph,
+    type ComputedNodeSpec,
+    type InputRef,
+} from "@/computed/computedSpec";
 import { registerOps } from "@/computed/opRegistry";
 import { defineOp } from "@/computed/ops";
 import { openRepositoryDocuments } from "@/repository/repositoryDocuments";
@@ -41,7 +46,10 @@ function node(id: string, opts: { from?: string; table?: string; n?: unknown } =
     };
 }
 
-const graph = (...nodes: ComputedNodeSpec[]): ComputedGraph => ({ schemaVersion: 1, nodes });
+const graph = (...nodes: ComputedNodeSpec[]): ComputedGraph => ({
+    schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION,
+    nodes,
+});
 const nodeIds = (g: ComputedGraph) => g.nodes.map((n) => n.id).sort();
 
 /** One project's repository behind a fake proxy; each `open` is another person's browser. */
@@ -66,7 +74,7 @@ async function writeRaw(proxy: FakeProxy, docs: Record<string, unknown>) {
             kind: "analysis" as const,
             id,
             expected: existing.get(id) ?? null,
-            summary: { schemaVersion: 1, nodes: [], tables: [], created: "2026-01-01" },
+            summary: { schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [], tables: [], created: "2026-01-01" },
             body: typeof body === "string" ? body : JSON.stringify(body),
         })),
         "raw",
