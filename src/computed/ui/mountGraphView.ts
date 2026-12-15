@@ -1,6 +1,7 @@
 import { reaction } from "mobx";
 import { createElement } from "react";
 import type ChartManager from "@/charts/ChartManager";
+import type { GraphViewState } from "@/computed/graphViewState";
 import { createMdvPortal } from "@/react/react_utils";
 import { GraphViewPanel } from "./GraphViewPanel";
 
@@ -28,13 +29,20 @@ export function mountGraphView(cm: ChartManager) {
     place();
     window.addEventListener("resize", place);
     cm.containerDiv.appendChild(host);
-    // shown from a chart or datasource that is fullscreen, it would open behind it
-    reaction(
-        () => project.graphView.open && project.graphView.selected,
-        (showing) => {
+    leaveFullscreenWhenShown(project.graphView, host);
+    createMdvPortal(createElement(GraphViewPanel, { project }), host, undefined, cm);
+}
+
+/**
+ * Shown from a chart or datasource that is fullscreen, the view would open behind it: leave
+ * fullscreen on each show, including one of the item already shown. Returns the disposer.
+ */
+export function leaveFullscreenWhenShown(view: GraphViewState, host: HTMLElement) {
+    return reaction(
+        () => view.shows,
+        () => {
             const full = document.fullscreenElement;
-            if (showing !== false && full && !full.contains(host)) void document.exitFullscreen();
+            if (full && !full.contains(host)) void document.exitFullscreen();
         },
     );
-    createMdvPortal(createElement(GraphViewPanel, { project }), host, undefined, cm);
 }

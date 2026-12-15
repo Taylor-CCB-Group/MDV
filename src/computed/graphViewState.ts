@@ -29,6 +29,8 @@ export class GraphViewState {
     chain: string | undefined = undefined;
     maximised = false;
     height = DEFAULT_GRAPH_VIEW_HEIGHT;
+    /** Counts each show, so a request to show what is already shown can still be answered. */
+    shows = 0;
 
     constructor() {
         makeObservable(this, {
@@ -36,6 +38,7 @@ export class GraphViewState {
             selected: observable,
             chain: observable,
             maximised: observable,
+            shows: observable,
             height: observable,
             show: action,
             setOpen: action,
@@ -53,6 +56,7 @@ export class GraphViewState {
         this.selected = itemKey(item);
         this.chain = chain;
         this.open = true;
+        this.shows++;
     }
 
     setOpen(open: boolean) {

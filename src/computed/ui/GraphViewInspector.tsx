@@ -115,8 +115,9 @@ export const readOnlyParamRenderers: Record<ParamKind, ParamRenderer> = {
     integer: Scalar,
     string: Scalar,
     enum: Scalar,
+    // a stored value the schema refuses keeps the schema's kind, but is shown as it was stored
     boolean: ({ field }) =>
-        field.value === undefined ? <Scalar field={field} /> : <span>{field.value ? "yes" : "no"}</span>,
+        typeof field.value === "boolean" ? <span>{field.value ? "yes" : "no"}</span> : <Scalar field={field} />,
     array: ({ field }) =>
         Array.isArray(field.value) ? (
             <span className="gv-chips">

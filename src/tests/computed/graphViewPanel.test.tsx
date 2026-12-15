@@ -27,7 +27,7 @@ const grid = defineOp({
 const stats = defineOp({
     id: "stats",
     version: 1,
-    params: z.object({ level: z.number().int().default(0) }),
+    params: z.object({ level: z.number().int().default(0), exact: z.boolean().default(true) }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
 const sampled = defineOp({
@@ -180,6 +180,15 @@ describe("GraphViewPanel", () => {
         act(() => p.graphView.show({ node: "patches_1" }));
         expect(within(inspector()).getByText(/can't run/i)).toBeTruthy();
         expect(within(inspector()).getByText(/size:/)).toBeTruthy();
+    });
+
+    test("a stored value the schema refuses is shown as stored, not read as the schema's kind", () => {
+        const p = setup(graphOf(gridNode(), { ...statsNode, params: { exact: "false" } }));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        const panel = within(inspector());
+        expect(panel.getByText(/exact:/)).toBeTruthy();
+        expect(panel.getByText("false")).toBeTruthy();
+        expect(panel.queryByText("yes")).toBeNull();
     });
 
     test("Show in graph on a table shows its key and which node makes each column", () => {
