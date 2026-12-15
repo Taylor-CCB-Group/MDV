@@ -3,7 +3,7 @@ import { levelToLevel0 } from "intraspatial/datasource";
 import type { ZonalTiledOptions, ZonalTiledResult } from "intraspatial/gpu/spatial/zonalTiled";
 import { type PolygonDomain, polygonDomain } from "intraspatial/spatial/domain";
 import { z } from "zod";
-import type { ColumnSpec, ComputedNodeSpec, InputRef } from "@/computed/computedSpec";
+import type { ColumnSpec, ComputedNodeSpec, InputRef, Partition } from "@/computed/computedSpec";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { frameInput, nodeInput, type ResolvedInputs, rasterInput } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
@@ -204,6 +204,8 @@ export const zonalStatsOp = defineOp<ZonalStatsParams, DerivedTable>({
     id: "zonalStats",
     version: 1,
     params: ZonalStatsParamsSchema,
+    // a sample's patches over that sample's images
+    perSample: true,
     sizeOf: (r) => typedArrayBytes(r.columns) + r.size * 32,
     run: { gpu: (ctx, inputs, params) => zonalStatsRun(ctx, inputs, params) },
 });
@@ -228,6 +230,8 @@ export type ZonalStatsNodeOptions = {
     minSupportFraction?: number;
     valid?: ZonalStatsParams["valid"];
     bins?: number;
+    /** The regions node's partition, with `only` the samples whose images `channels` name. */
+    partition?: Partition;
 };
 
 /** The columns a zonal node adds to the regions' table. */
@@ -262,5 +266,6 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
             regionKey: o.key,
         },
         output: { kind: "datasource", name: o.table, key: o.key, columns: zonalStatsColumns(channels, stats) },
+        ...(o.partition ? { partition: o.partition } : {}),
     };
 }

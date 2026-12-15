@@ -119,3 +119,34 @@ export function updateDerivedDataStore(store: DataStore, ds: DerivedDataSource, 
     );
     return true;
 }
+
+/**
+ * Tables with the same columns, one after another: a partitioned node's samples, stacked. Text
+ * columns stay strings; numbers become a Float64Array.
+ */
+export function concatDerivedTables(tables: readonly DerivedTable[], fields: readonly string[]): DerivedTable {
+    const size = tables.reduce((n, t) => n + t.size, 0);
+    const columns: DerivedTable["columns"] = {};
+    for (const field of fields) {
+        const parts = tables.map((t) => t.columns[field]);
+        const text = parts.some((p) => p !== undefined && p.length > 0 && typeof p[0] === "string");
+        if (text) {
+            const out: string[] = [];
+            for (let i = 0; i < tables.length; i++) {
+                const p = parts[i];
+                for (let r = 0; r < tables[i].size; r++) out.push(p ? String(p[r]) : "");
+            }
+            columns[field] = out;
+            continue;
+        }
+        const out = new Float64Array(size);
+        let o = 0;
+        for (let i = 0; i < tables.length; i++) {
+            const p = parts[i];
+            for (let r = 0; r < tables[i].size; r++) out[o + r] = p ? Number(p[r]) : Number.NaN;
+            o += tables[i].size;
+        }
+        columns[field] = out;
+    }
+    return { size, columns };
+}

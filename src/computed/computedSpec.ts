@@ -100,6 +100,21 @@ export const OutputSpecSchema = z.discriminatedUnion("kind", [
     }),
 ]);
 
+/**
+ * How a node runs per sample: once for each sample, each run reading only that sample's inputs
+ * (docs/design/analyses-across-regions.md, Q1). Until a samples table is declared, the samples
+ * are the regions of `datasource`. A sample is computed only when something pulls it (a layer
+ * drawing its region, say), never all at once.
+ */
+export const PartitionSchema = z.object({
+    kind: z.literal("samples"),
+    /** The datasource whose regions are the samples. */
+    datasource: z.string(),
+    /** Only these samples are in scope; absent, every sample is. */
+    only: z.array(z.string()).optional(),
+});
+export type Partition = z.infer<typeof PartitionSchema>;
+
 export const ComputedNodeSpecSchema = z.object({
     id: z.string().min(1),
     label: z.string().optional(),
@@ -110,6 +125,12 @@ export const ComputedNodeSpecSchema = z.object({
     /** Validated by the op's own schema; plain JSON here. */
     params: z.record(z.string(), z.unknown()),
     output: OutputSpecSchema,
+    /**
+     * Run once per sample. Region-dependent inputs then resolve for the sample being run: a
+     * `frame` with no `region` is that sample's, and `column` / `columns` on the partition's
+     * datasource read that sample's rows only. A ref that names a `region` keeps it, as a fixed one.
+     */
+    partition: PartitionSchema.optional(),
     /** `snapshot` (default): the row selection is captured, not followed. */
     live: z.object({ filters: z.enum(["snapshot", "follow"]) }).optional(),
     /** Set when the result was written to the project repository (ADR-0023). */
@@ -120,7 +141,7 @@ export const ComputedNodeSpecSchema = z.object({
 export type ComputedNodeSpec = z.infer<typeof ComputedNodeSpecSchema>;
 
 /** Newest computed-graph schema this runtime reads. Bump when the shape changes. */
-export const COMPUTED_GRAPH_SCHEMA_VERSION = 1;
+export const COMPUTED_GRAPH_SCHEMA_VERSION = 2;
 
 /**
  * Every computed node in a project, in one registry beside the datasources list rather than in
@@ -134,6 +155,96 @@ export const ComputedGraphSchema = z.object({
 });
 export type ComputedGraph = z.infer<typeof ComputedGraphSchema>;
 
+/** Whether two nodes run over the same samples (`only` aside, which narrows one node's scope). */
+export function samePartition(a: Partition | undefined, b: Partition | undefined): boolean {
+    if (!a || !b) return a === b;
+    return a.kind === b.kind && a.datasource === b.datasource;
+}
+
+/**
+ * Version 1 to 2: a patch grid over one region becomes a node partitioned by sample with only
+ * that sample in scope, and what reads it takes the same partition (docs/design/
+ * analyses-across-regions.md, Migrating single-region nodes). Its rows are unchanged. A node the
+ * transform cannot map is left as it was, and the graph check reports it.
+ */
+function partitionSingleRegionGrids(graph: ComputedGraph): ComputedGraph {
+    const nodes = graph.nodes.map((n): ComputedNodeSpec => {
+        if (n.op !== "patchGrid") return n;
+        const { regionColumn, ...inputs } = n.inputs;
+        const { region, ...params } = n.params;
+        const migrated: ComputedNodeSpec = { ...n, opVersion: Math.max(n.opVersion, 2), inputs, params };
+        if (regionColumn?.kind !== "column" || typeof region !== "string") return migrated;
+        const datasource = regionColumn.datasource;
+        const frame = inputs.frame;
+        if (frame?.kind === "frame" && frame.datasource === datasource && frame.region === region) {
+            const { region: _, ...rest } = frame;
+            migrated.inputs = { ...inputs, frame: rest };
+        }
+        if (migrated.output.kind === "element") {
+            const { region: _, ...coordinates } = migrated.output.coordinates;
+            migrated.output = { ...migrated.output, coordinates };
+        }
+        migrated.partition = { kind: "samples", datasource, only: [region] };
+        return migrated;
+    });
+    // downstream takes its upstream's partition, in evaluation order so it reaches every level
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    let order: ComputedNodeSpec[];
+    try {
+        order = evaluationOrder(nodes);
+    } catch {
+        return { schemaVersion: 2, nodes };
+    }
+    for (const n of order) {
+        const node = byId.get(n.id);
+        if (!node || node.partition) continue;
+        const partitions = nodeInputs(node).flatMap((id) => {
+            const p = byId.get(id)?.partition;
+            return p ? [p] : [];
+        });
+        if (partitions.length === 0) continue;
+        byId.set(n.id, { ...node, partition: partitions[0] });
+    }
+    return { schemaVersion: 2, nodes: nodes.map((n) => byId.get(n.id) ?? n) };
+}
+
+/** A stored graph as read: the current schema, or an older one transformed to it. */
+const StoredComputedGraphSchema = z.union([
+    ComputedGraphSchema.extend({ schemaVersion: z.literal(COMPUTED_GRAPH_SCHEMA_VERSION) }),
+    ComputedGraphSchema.extend({ schemaVersion: z.literal(1) }).transform(partitionSingleRegionGrids),
+]);
+
+/**
+ * Every `node` edge joins nodes with the same partition: a run for one sample reads its upstream's
+ * run for the same sample. A node with no partition reading a partitioned one would gather every
+ * sample, which is not supported yet; nor is a partitioned node reading an unpartitioned one.
+ */
+function checkPartitions(nodes: readonly ComputedNodeSpec[]) {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    // the writers of one table join row by row, so sample by sample
+    const tables = new Map<string, ComputedNodeSpec>();
+    for (const n of nodes) {
+        const name = outputTable(n)?.name;
+        if (name === undefined) continue;
+        const first = tables.get(name);
+        if (!first) tables.set(name, n);
+        else if (!samePartition(first.partition, n.partition)) {
+            throw new Error(`Computed nodes "${first.id}" and "${n.id}" write "${name}" over different samples`);
+        }
+    }
+    for (const n of nodes) {
+        for (const dep of nodeInputs(n)) {
+            const up = byId.get(dep);
+            if (!up || samePartition(n.partition, up.partition)) continue;
+            const per = (s: ComputedNodeSpec) =>
+                s.partition ? `runs per sample of "${s.partition.datasource}"` : "runs once";
+            throw new Error(
+                `Computed node "${n.id}" ${per(n)} but reads "${dep}", which ${per(up)}: nodes joined by an edge must run over the same samples`,
+            );
+        }
+    }
+}
+
 /** A derived datasource (or an element's table), assembled from the nodes that write it, joined on `key`. */
 export type DerivedDataSource = {
     name: string;
@@ -144,6 +255,7 @@ export type DerivedDataSource = {
 };
 
 export type ComputedGraphParse =
+    /** `graph` is at the current schema version, transformed from an older one if need be. */
     | { ok: true; graph: ComputedGraph; derived: Map<string, DerivedDataSource> }
     | { ok: false; reason: "newer"; schemaVersion: number }
     | { ok: false; reason: "invalid"; error: Error };
@@ -274,12 +386,13 @@ export function parseComputedGraph(json: unknown): ComputedGraphParse {
     if (head.success && head.data.schemaVersion > COMPUTED_GRAPH_SCHEMA_VERSION) {
         return { ok: false, reason: "newer", schemaVersion: head.data.schemaVersion };
     }
-    const parsed = ComputedGraphSchema.safeParse(json);
+    const parsed = StoredComputedGraphSchema.safeParse(json);
     if (!parsed.success) return { ok: false, reason: "invalid", error: parsed.error };
     try {
         evaluationOrder(parsed.data.nodes); // missing nodes and cycles
         const derived = derivedDataSources(parsed.data.nodes);
         checkReads(parsed.data.nodes);
+        checkPartitions(parsed.data.nodes);
         return { ok: true, graph: parsed.data, derived };
     } catch (e) {
         return { ok: false, reason: "invalid", error: e instanceof Error ? e : new Error(String(e)) };
@@ -365,11 +478,20 @@ export function contentKeys(
     return keys;
 }
 
-/** One node's key from its inputs' keys, by port. */
+/**
+ * One node's key from its inputs' keys, by port. A partitioned node's run for one sample names
+ * the sample, which its op may read (`RunContext.sample`) beyond what its inputs hold.
+ */
 export function nodeKey(
     node: Pick<ComputedNodeSpec, "op" | "opVersion"> & { params: unknown },
     inputs: Record<string, string>,
+    sample?: string,
 ): NodeKey {
-    const recipe = stableJSON({ op: `${node.op}@${node.opVersion}`, params: node.params, inputs });
+    const recipe = stableJSON({
+        op: `${node.op}@${node.opVersion}`,
+        params: node.params,
+        inputs,
+        ...(sample !== undefined ? { sample } : {}),
+    });
     return { key: digest(recipe), recipe };
 }

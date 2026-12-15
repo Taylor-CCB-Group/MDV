@@ -46,7 +46,7 @@ function setup() {
                 cells: "cells",
                 x: "x",
                 y: "y",
-                region: "R",
+                partition: { kind: "samples", datasource: "cells" },
                 size: 300,
             }),
         ],
@@ -63,6 +63,16 @@ const collagen = {
 } as const;
 
 describe("patch statistics edits", () => {
+    test("statistics over a grid partitioned by sample cover the sample whose images they read", () => {
+        const runtime = setup();
+        addZonalChannel(runtime, "grid", collagen);
+        const zonal = zonalNodesFor(runtime, "grid")[0];
+        expect(zonal.partition).toEqual({ kind: "samples", datasource: "cells", only: ["R"] });
+        expect(() => addZonalChannel(runtime, "grid", { ...collagen, region: "S", channel: "Ki-67" })).toThrow(
+            /read R's images/,
+        );
+    });
+
     test("port names read as column prefixes", () => {
         expect(portName("imc_processed", "Collagen I")).toBe("imc_processed_collagen_i");
         expect(portName("imc_roi_label_map", "")).toBe("imc_roi_label_map");
@@ -192,6 +202,7 @@ describe("patch statistics edits", () => {
                 channels: [{ port: "cu", raster: cu }],
                 valid: { cu: "positive" },
                 bins: 256,
+                partition: { kind: "samples", datasource: "cells", only: ["R"] },
             }),
         );
         setMinSupportFraction(runtime, "z", 0.5);
@@ -385,7 +396,7 @@ describe("removing the screen", () => {
                 cells: "cells",
                 x: "x",
                 y: "y",
-                region: "R",
+                partition: { kind: "samples", datasource: "cells" },
                 size: 300,
             }),
         );

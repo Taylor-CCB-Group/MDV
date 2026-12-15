@@ -1,4 +1,4 @@
-import type { ComputedNodeSpec, InputRef } from "../computedSpec";
+import type { ComputedNodeSpec, InputRef, Partition } from "../computedSpec";
 import { outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import { stableJSON } from "../digest";
@@ -37,6 +37,12 @@ export type ZonalEdit = {
     /** Not edited here, but kept: a node made elsewhere may set them. */
     valid: ZonalStatsParams["valid"];
     bins?: number;
+    /**
+     * The patch grid's partition, with `only` the one sample whose images the rasters name: a
+     * raster ref names its region, so statistics cover that sample until image inputs resolve per
+     * sample (#809). Other samples' rows have no statistics.
+     */
+    partition?: Partition;
 };
 
 /** A port name from parts: lower case, `_` for anything else, so it reads well as a column prefix. */
@@ -91,6 +97,7 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
         valid: params.data.valid,
         // only when the node says: the schema's default is not written back into specs that left it out
         ...(typeof spec.params.bins === "number" ? { bins: params.data.bins } : {}),
+        ...(spec.partition ? { partition: spec.partition } : {}),
     };
 }
 
@@ -190,6 +197,10 @@ export function addZonalChannel(
         channel: a.channel,
         ...(level ? { level } : {}),
     };
+    const scope = patches.partition?.only;
+    if (scope && !scope.includes(a.region)) {
+        throw new Error(`The patches cover only ${scope.join(", ")}: statistics can't read ${a.region}'s images`);
+    }
     const support = supportRefs(add);
     const frame = patches.inputs.frame;
     const e: ZonalEdit = existing ?? {
@@ -206,7 +217,12 @@ export function addZonalChannel(
         valid: {},
         // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
         minSupportFraction: 0.5,
+        ...(patches.partition ? { partition: { ...patches.partition, only: [a.region] } } : {}),
     };
+    const only = e.partition?.only;
+    if (only && !only.includes(a.region)) {
+        throw new Error(`These statistics read ${only.join(", ")}'s images: remove them to read ${a.region}'s instead`);
+    }
     if (e.channels.some((c) => c.port === port)) throw new Error(`"${port}" is already summarised`);
     // against the node and against each other: an image's channels can make one port between them
     const adding: ZonalChannelRef[] = [];
@@ -354,6 +370,7 @@ export function screenNodeSpec(
         samples: sampleNode ? { node: sampleNode, field: "sample" } : undefined,
         filtered: choice.filtered,
         permutations: choice.permutations,
+        partition: zonal.partition,
         ...(kept?.success ? { seed: kept.data.seed, minFinite: kept.data.minFinite } : {}),
     });
     const spec = keptSamples ? { ...built, inputs: { ...built.inputs, samples: keptSamples } } : built;

@@ -24,6 +24,8 @@ export type ElementTableSummary =
           tableName: string;
           nodeId: string;
           rows: number | undefined;
+          /** For a node partitioned by sample: how many samples its table holds so far. */
+          samples?: number;
           state: "computing" | "ready" | "error";
           error?: string;
       };
@@ -37,13 +39,28 @@ export function computedTableSummary(
     const spec = computed?.runtime.spec(nodeId);
     const table = spec && outputTable(spec);
     if (!computed || !table) return null;
+    const rows = dsIndex[table.name]?.dataStore.size;
+    if (spec.partition) {
+        // computed sample by sample, as charts show them: the table is the samples so far
+        const binding = computed.binding(table.name);
+        const running = computed.runtime.sampleRuns(nodeId).some(([, r]) => r.status === "running");
+        return {
+            status: "computed",
+            tableName: table.name,
+            nodeId,
+            rows,
+            samples: binding?.samplesApplied,
+            state: binding?.status === "error" ? "error" : running || !binding ? "computing" : "ready",
+            error: binding?.error,
+        };
+    }
     const run = computed.runtime.run(nodeId);
     const state = run?.error ? "error" : run?.status === "done" ? "ready" : "computing";
     return {
         status: "computed",
         tableName: table.name,
         nodeId,
-        rows: dsIndex[table.name]?.dataStore.size,
+        rows,
         state,
         error: run?.error,
     };
@@ -104,7 +121,8 @@ export function elementTableDescription(summary: ElementTableSummary): string {
         case "resolved":
             return `Annotated by datasource '${summary.dataSourceName}' (table '${summary.tableName}'): colour by its columns and show them in tooltips.`;
         case "computed": {
-            const rows = summary.rows === undefined ? "" : `, ${summary.rows.toLocaleString()} rows`;
+            const samples = summary.samples === undefined ? "" : ` over ${summary.samples.toLocaleString()} samples`;
+            const rows = summary.rows === undefined ? "" : `, ${summary.rows.toLocaleString()} rows${samples}`;
             const state =
                 summary.state === "computing"
                     ? " Computing…"
@@ -167,6 +185,7 @@ export const ComputedTableSummary = observer(function ComputedTableSummary({ nod
             <Typography variant="body2" sx={{ minWidth: 0 }}>
                 Computed table <b>{summary.tableName}</b>
                 {summary.rows !== undefined && ` · ${summary.rows.toLocaleString()} rows`}
+                {summary.samples !== undefined && ` over ${summary.samples.toLocaleString()} samples so far`}
                 {summary.state === "computing" && " · computing…"}
             </Typography>
             {summary.state === "error" && (
