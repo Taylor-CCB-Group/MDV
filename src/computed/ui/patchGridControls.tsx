@@ -106,12 +106,6 @@ export function cellsPartition(cells: Cells): Partition | undefined {
     return cells.regionField && cells.regions.length > 0 ? { kind: "samples", datasource: cells.name } : undefined;
 }
 
-export function uniqueName(base: string, taken: (name: string) => boolean) {
-    let name = base;
-    for (let i = 2; taken(name); i++) name = `${base}_${i}`;
-    return name;
-}
-
 /** The unit of the frame a datasource's region is analysed in: µm only when the store says so. */
 export function useFrameUnit(cells: string | undefined, region: string | undefined) {
     const [unit, setUnit] = useState("µm");

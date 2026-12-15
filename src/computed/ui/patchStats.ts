@@ -3,6 +3,7 @@ import { outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import { stableJSON } from "../digest";
 import type { ComputedGraphRuntime } from "../graphRuntime";
+import { uniqueName } from "../names";
 import { AnchorScreenParamsSchema, anchorScreenNodeSpec, anchorScreenOp } from "../ops/anchorScreen";
 import {
     type ChannelRef,
@@ -19,7 +20,6 @@ import {
     zonalStatsOp,
 } from "../ops/zonalStats";
 import { usedByOtherViews, type ViewSource } from "../pruneNodes";
-import { uniqueName } from "./patchGridControls";
 
 /** A zonal node over a patch grid, read back into the parts the layer panel edits. */
 export type ZonalEdit = {
