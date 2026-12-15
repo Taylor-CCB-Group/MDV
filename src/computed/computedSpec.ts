@@ -57,8 +57,10 @@ export const InputRefSchema = z.discriminatedUnion("kind", [
      * An image source: one image or labels element of a region's SpatialData store. Its channels,
      * levels and placement are read from the store; which channels, at what level and where pixels
      * count are the reading node's params (read options), so two nodes can read one image differently.
+     * With no `region`, a node partitioned by sample reads the element of each sample's store, as a
+     * frame with no region is the sample's frame.
      */
-    z.object({ kind: z.literal("image"), region: z.string(), element: z.string() }),
+    z.object({ kind: z.literal("image"), region: z.string().optional(), element: z.string() }),
     /** One channel of a raster, as earlier MDVs saved it. Kept so their graphs parse; not read. */
     z.object({
         kind: z.literal("raster"),

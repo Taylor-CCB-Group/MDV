@@ -47,8 +47,9 @@ export type InputEnv = {
      * A SpatialData image or labels element, by region key and element. Synchronous for its key
      * (the store's path, the coordinate system and the element: source stores are never written,
      * ADR-0023); `load` opens it. Which channels and level are read are the node's params.
+     * `datasource`, for a sample's image, is the partition's: its region entry is the one read.
      */
-    image?(ref: ImageRef): { key: string; load(signal: AbortSignal): Promise<ImageInput> };
+    image?(source: ImageSource, datasource?: string): { key: string; load(signal: AbortSignal): Promise<ImageInput> };
     /**
      * A derived datasource of the graph, by name. A `rows` input on one selects by its key; a
      * `column` or `columns` input naming one is refused, since node-made columns are read
@@ -68,6 +69,17 @@ export type InputEnv = {
 };
 
 export type ImageRef = Extract<InputRef, { kind: "image" }>;
+/** An image element of one region's store: an image ref with its region resolved. */
+export type ImageSource = { region: string; element: string };
+
+/**
+ * The element `ref` names in `sample`'s store: its own region if it names one, else the sample's.
+ * What a partitioned node reads for that sample, and what a picker describing it should load.
+ */
+export function imageSource(ref: Pick<ImageRef, "region" | "element">, sample?: string): ImageSource | undefined {
+    const region = ref.region ?? sample;
+    return region === undefined ? undefined : { region, element: ref.element };
+}
 
 /** What a `node` input reads of the node it names: observable, so binding re-runs when it settles. */
 export type UpstreamNode = {
@@ -281,7 +293,15 @@ export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec)
             );
         case "image": {
             if (!env.image) throw new Error("Computed inputs: images are not available here");
-            const source = env.image(ref);
+            // no region: the sample's, from the partition's datasource
+            const sample = ref.region === undefined ? spec?.partition && env.sample : undefined;
+            const at = imageSource(ref, sample);
+            if (!at) {
+                throw new Error(
+                    `Computed inputs: the image "${ref.element}" names no region, so it is read per sample, and this node does not run per sample`,
+                );
+            }
+            const source = env.image(at, sample === undefined ? undefined : spec?.partition?.datasource);
             return {
                 load: async (signal) => ({ kind: "image", key: source.key, ...(await source.load(signal)) }),
             };

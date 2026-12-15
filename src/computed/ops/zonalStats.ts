@@ -385,12 +385,15 @@ export type ZonalStatsNodeOptions = {
     key: string;
     /** The regions' analysis frame, to check the image is in the same unit. */
     frame?: Extract<InputRef, { kind: "frame" }>;
-    /** The image, on a port named after its element unless `port` says. */
-    image: { region: string; element: string; port?: string };
+    /**
+     * The image, on a port named after its element unless `port` says. With no region, each
+     * sample's run reads the element of that sample's store (the node is partitioned).
+     */
+    image: { region?: string; element: string; port?: string };
     channels: ChannelRef[];
     acquiredArea?: boolean;
     /** A mask (a labels element or another image), on a port named after it unless `port` says. */
-    mask?: { region: string; element: string; port?: string };
+    mask?: { region?: string; element: string; port?: string };
     support?: Record<string, ChannelRef[]>;
     valid?: ImageRead["valid"];
     level?: number;
@@ -398,9 +401,14 @@ export type ZonalStatsNodeOptions = {
     exact?: boolean;
     minSupportFraction?: number;
     bins?: number;
-    /** The regions node's partition, with `only` the samples whose images `image` names. */
+    /** The regions node's partition. */
     partition?: Partition;
 };
+
+/** An image ref, with its region only if it names one. */
+function imageRef(i: { region?: string; element: string }): ImageRef {
+    return { kind: "image", ...(i.region !== undefined ? { region: i.region } : {}), element: i.element };
+}
 
 /** The zonal node's own inputs: an image port of the same name would replace them. */
 export const RESERVED_PORTS: ReadonlySet<string> = new Set(["regions", "frame"]);
@@ -439,7 +447,7 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
         }
     }
     if (maskPort === port) throw new Error(`The mask cannot be the image itself ("${port}")`);
-    const image: ImageRef = { kind: "image", region: o.image.region, element: o.image.element };
+    const image = imageRef(o.image);
     const support = Object.fromEntries(Object.entries(o.support ?? {}).filter(([, s]) => s.length));
     const valid = o.valid ?? {};
     return {
@@ -451,9 +459,7 @@ export function zonalStatsNodeSpec(o: ZonalStatsNodeOptions): ComputedNodeSpec {
             regions: { kind: "node", node: o.regionsNode },
             ...(o.frame ? { frame: o.frame } : {}),
             [port]: image,
-            ...(o.mask && maskPort
-                ? { [maskPort]: { kind: "image", region: o.mask.region, element: o.mask.element } }
-                : {}),
+            ...(o.mask && maskPort ? { [maskPort]: imageRef(o.mask) } : {}),
         },
         params: {
             images: {

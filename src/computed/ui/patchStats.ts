@@ -30,10 +30,11 @@ export type ZonalEdit = {
     frame?: Extract<InputRef, { kind: "frame" }>;
     /** The image's port: its columns' prefix. */
     port: string;
-    image: { region: string; element: string };
+    /** No region: each sample's own store (statistics over a grid partitioned by sample). */
+    image: { region?: string; element: string };
     channels: ChannelRef[];
     acquiredArea: boolean;
-    mask?: { region: string; element: string; port: string };
+    mask?: { region?: string; element: string; port: string };
     /** Not edited here, but kept: a node made elsewhere may set them. */
     support: Record<string, ChannelRef[]>;
     valid: ImageRead["valid"];
@@ -43,9 +44,8 @@ export type ZonalEdit = {
     minSupportFraction: number;
     bins?: number;
     /**
-     * The patch grid's partition, with `only` the one sample whose image the node reads: an image
-     * ref names its region, so statistics cover that sample until image refs follow the sample.
-     * Other samples' rows have no statistics.
+     * The patch grid's partition. Statistics an earlier build made read one sample's images, with
+     * `only` that sample, so other samples' rows have none.
      */
     partition?: Partition;
 };
@@ -84,11 +84,17 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
         regionsNode: regions.node,
         frame: frame?.kind === "frame" ? frame : undefined,
         port,
-        image: { region: image.region, element: image.element },
+        image: { ...(image.region !== undefined ? { region: image.region } : {}), element: image.element },
         channels: read.channels,
         acquiredArea: read.acquiredArea,
         ...(read.mask && mask?.kind === "image"
-            ? { mask: { region: mask.region, element: mask.element, port: read.mask } }
+            ? {
+                  mask: {
+                      ...(mask.region !== undefined ? { region: mask.region } : {}),
+                      element: mask.element,
+                      port: read.mask,
+                  },
+              }
             : {}),
         support: read.support,
         valid: read.valid,
@@ -120,7 +126,10 @@ function edit(runtime: ComputedGraphRuntime, zonalNode: string, change: (e: Zona
     if (e) runtime.replaceNode(rebuild(change(e)));
 }
 
-/** A channel of an image to summarise: the image by region and element, the channel by label or index. */
+/**
+ * A channel of an image to summarise: the image by element, in the store of `region` (the sample
+ * it was picked from), the channel by label or index.
+ */
 export type AddChannel = { region: string; element: string; channel: ChannelRef };
 
 /**
@@ -146,12 +155,19 @@ export function addZonalChannel(
     const edits = zonalNodesFor(runtime, patchNode)
         .map(zonalEdit)
         .filter((e) => e !== undefined);
-    // a table's writers share a partition: one sample's images until image refs follow the sample
-    const only = edits.map((e) => e.partition?.only).find((o) => o && !o.includes(a.region));
-    if (only) {
-        throw new Error(`These statistics read ${only.join(", ")}'s images: remove them to read ${a.region}'s instead`);
+    // over a grid partitioned by sample, statistics read each sample's own store; an earlier build
+    // fixed them to one sample's images
+    const fixed = patches.partition
+        ? edits.find((e) => e.image.region !== undefined && e.image.region !== a.region)
+        : undefined;
+    if (fixed) {
+        throw new Error(
+            `These statistics read only ${fixed.image.region}'s images: remove them and add them again to read every sample's`,
+        );
     }
-    const existing = edits.find((e) => e.image.region === a.region && e.image.element === a.element);
+    const existing = edits.find(
+        (e) => (e.image.region === undefined || e.image.region === a.region) && e.image.element === a.element,
+    );
     // a node keeps the port it was saved with; a new one is named after the element
     const port = existing?.port ?? portName(a.element);
     if (!port || RESERVED_PORTS.has(port)) {
@@ -179,7 +195,8 @@ export function addZonalChannel(
             regionsNode: patchNode,
             frame: frame?.kind === "frame" ? frame : undefined,
             port,
-            image: { region: a.region, element: a.element },
+            // per sample over a partitioned grid: the element of each sample's store
+            image: patches.partition ? { element: a.element } : { region: a.region, element: a.element },
             channels: [a.channel],
             acquiredArea: true,
             support: {},
@@ -189,7 +206,7 @@ export function addZonalChannel(
             exact: true,
             // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
             minSupportFraction: 0.5,
-            ...(patches.partition ? { partition: { ...patches.partition, only: [a.region] } } : {}),
+            ...(patches.partition ? { partition: patches.partition } : {}),
         }),
     );
     return prefix;
@@ -248,7 +265,7 @@ export function setAcquiredArea(runtime: ComputedGraphRuntime, zonalNode: string
     edit(runtime, zonalNode, (e) => ({ ...e, acquiredArea: on }));
 }
 
-/** Count a pixel only where `element` (of the image's region) is non-zero; undefined for no mask. */
+/** Count a pixel only where `element` (of the image's store) is non-zero; undefined for no mask. */
 export function setZonalMask(runtime: ComputedGraphRuntime, zonalNode: string, element: string | undefined) {
     edit(runtime, zonalNode, (e) => ({
         ...e,
@@ -340,7 +357,7 @@ export function screenNodeSpec(
         samples: sampleNode ? { node: sampleNode, field: "sample" } : undefined,
         filtered: choice.filtered,
         permutations: choice.permutations,
-        // its edges' partition: the statistics it reads cover one sample
+        // its edges' partition: a run screens one sample
         partition: runtime.spec(tableNode)?.partition,
         ...(kept?.success ? { seed: kept.data.seed, minFinite: kept.data.minFinite } : {}),
     });

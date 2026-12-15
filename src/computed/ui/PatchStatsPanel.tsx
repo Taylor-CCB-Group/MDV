@@ -180,8 +180,9 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
         .map(zonalEdit)
         .filter((e) => e !== undefined);
     const earlier = earlierZonalNodes(runtime, patchNode);
-    // statistics already made read their sample's images; new ones, the chart's sample
-    const sample = nodes.find((e) => e.partition?.only)?.partition?.only?.[0] ?? region;
+    // statistics follow the chart's sample, unless they cover only one (an earlier build's, or a
+    // grid over one sample)
+    const sample = nodes.find((e) => e.partition?.only?.length === 1)?.partition?.only?.[0] ?? region;
     const partitioned = nodes.some((e) => e.partition);
     const { region: storeRegion, store, error: storeError } = useStoreImages(cells, sample);
     const [element, setElement] = useState("");
@@ -194,7 +195,7 @@ export const PatchStatsPanel = observer(function PatchStatsPanel({
     }
 
     const image = store?.images.find((i) => i.name === element);
-    const node = nodes.find((e) => e.image.region === storeRegion && e.image.element === element);
+    const node = nodes.find((e) => (e.image.region ?? storeRegion) === storeRegion && e.image.element === element);
     const run = node ? runtime.run(node.id, node.partition ? sample : undefined) : undefined;
 
     const attempt = (f: () => void) => {

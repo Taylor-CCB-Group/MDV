@@ -6,7 +6,7 @@ import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec, parseComputedGrap
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
-import { columnInput, frameInput, type InputEnv, nodeInput } from "@/computed/inputs";
+import { bindInput, columnInput, frameInput, type InputEnv, nodeInput } from "@/computed/inputs";
 import { type AnyComputedOp, defineOp } from "@/computed/ops";
 import { SamplePulls } from "@/computed/samplePulls";
 import type DataStore from "@/datastore/DataStore";
@@ -591,5 +591,53 @@ describe("a view's pulls", () => {
         runtime.setParams("sum", { scale: 3 });
         await until(() => pulls.ask?.declined === false);
         pulls.dispose();
+    });
+});
+
+describe("image inputs per sample", () => {
+    const spec = (partition?: ComputedNodeSpec["partition"]): ComputedNodeSpec => ({
+        id: "zonal",
+        op: "zonalStats",
+        opVersion: 2,
+        inputs: {},
+        params: {},
+        output: { kind: "datasource", name: "t", key: "id", columns: [] },
+        ...(partition ? { partition } : {}),
+    });
+    const imageEnv = (sample?: string) => {
+        const read: { region: string; element: string; datasource?: string }[] = [];
+        const env: InputEnv = {
+            dataStore: () => cells(),
+            domainEnv: () => {
+                throw new Error("not used");
+            },
+            loadColumn: async () => {
+                throw new Error("not used");
+            },
+            resolveFrame: async () => identityFrame(),
+            image: (source, datasource) => {
+                read.push({ ...source, ...(datasource ? { datasource } : {}) });
+                return { key: `image:${source.region}/${source.element}`, load: async () => ({}) as never };
+            },
+            ...(sample ? { sample } : {}),
+        };
+        return { env, read };
+    };
+
+    test("an image with no region is the element of each sample's store", () => {
+        const { env, read } = imageEnv("B");
+        bindInput({ kind: "image", element: "he" }, env, spec({ kind: "samples", datasource: "cells" }));
+        expect(read).toEqual([{ region: "B", element: "he", datasource: "cells" }]);
+    });
+
+    test("an image naming its region reads that region in every sample", () => {
+        const { env, read } = imageEnv("B");
+        bindInput({ kind: "image", region: "A", element: "he" }, env, spec({ kind: "samples", datasource: "cells" }));
+        expect(read).toEqual([{ region: "A", element: "he" }]);
+    });
+
+    test("an image with no region is refused for a node that runs once", () => {
+        const { env } = imageEnv();
+        expect(() => bindInput({ kind: "image", element: "he" }, env, spec())).toThrow(/does not run per sample/);
     });
 });

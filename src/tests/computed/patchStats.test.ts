@@ -89,11 +89,49 @@ function addScreen(runtime: ComputedGraphRuntime, anchor: string, features: stri
 }
 
 describe("patch statistics edits", () => {
-    test("statistics over a grid partitioned by sample cover the sample whose images they read", () => {
+    test("statistics over a grid partitioned by sample read each sample's own images", () => {
         const runtime = setup();
         addZonalChannel(runtime, "grid", collagen);
-        expect(nodeOf(runtime).partition).toEqual({ kind: "samples", datasource: "cells", only: ["R"] });
-        expect(() => addZonalChannel(runtime, "grid", { ...la("Cu"), region: "S" })).toThrow(/read R's images/);
+        expect(nodeOf(runtime).partition).toEqual({ kind: "samples", datasource: "cells" });
+        expect(nodeOf(runtime).image).toEqual({ element: "imc_processed" });
+        // picked from another sample's store, the same element joins the same node
+        addZonalChannel(runtime, "grid", { ...imc("Ki-67"), region: "S" });
+        addZonalChannel(runtime, "grid", { ...la("Cu"), region: "S" });
+        expect(zonalNodesFor(runtime, "grid")).toHaveLength(2);
+        expect(nodeOf(runtime).channels).toEqual(["Collagen I", "Ki-67"]);
+    });
+
+    test("statistics an earlier build fixed to one sample's images refuse another sample's", () => {
+        const runtime = setup();
+        runtime.addNode(
+            zonalStatsNodeSpec({
+                id: "fixed",
+                regionsNode: "grid",
+                table: "cells_patches",
+                key: "patch_id",
+                image: { region: "R", element: "imc_processed" },
+                channels: ["Collagen I"],
+                partition: { kind: "samples", datasource: "cells", only: ["R"] },
+            }),
+        );
+        addZonalChannel(runtime, "grid", imc("Ki-67"));
+        expect(nodeOf(runtime).channels).toEqual(["Collagen I", "Ki-67"]);
+        expect(() => addZonalChannel(runtime, "grid", { ...la("Cu"), region: "S" })).toThrow(
+            /read only R's images: remove them/,
+        );
+    });
+
+    test("an unpartitioned grid's statistics name the region they read", () => {
+        const runtime = new ComputedGraphRuntime(env);
+        runtime.load({
+            schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION,
+            nodes: [
+                patchGridNodeSpec({ id: "grid", name: "cells_patches", cells: "cells", x: "x", y: "y", size: 300 }),
+            ],
+        });
+        addZonalChannel(runtime, "grid", collagen);
+        expect(nodeOf(runtime).image).toEqual({ region: "R", element: "imc_processed" });
+        expect(nodeOf(runtime).partition).toBeUndefined();
     });
 
     test("the first channel of an image makes a node reading it, with acquired area on, writing to the patch table", () => {
@@ -103,7 +141,7 @@ describe("patch statistics edits", () => {
         expect(spec.opVersion).toBe(2);
         expect(spec.output).toMatchObject({ kind: "datasource", name: "cells_patches", key: "patch_id" });
         expect(spec.inputs.frame).toEqual(runtime.spec("grid")?.inputs.frame);
-        expect(spec.inputs.imc_processed).toEqual({ kind: "image", region: "R", element: "imc_processed" });
+        expect(spec.inputs.imc_processed).toEqual({ kind: "image", element: "imc_processed" });
         expect(spec.params).toMatchObject({
             images: { imc_processed: { channels: ["Collagen I"], acquiredArea: true } },
             level: 0,
@@ -165,7 +203,6 @@ describe("patch statistics edits", () => {
         expect(e).toMatchObject({ acquiredArea: false, level: 2 });
         expect(runtime.spec(id)?.inputs.imc_roi_label_map).toEqual({
             kind: "image",
-            region: "R",
             element: "imc_roi_label_map",
         });
         expect(runtime.spec(id)?.params.images).toMatchObject({ imc_processed: { mask: "imc_roi_label_map" } });
@@ -178,12 +215,11 @@ describe("patch statistics edits", () => {
         setZonalMask(runtime, id, "laicpmsi_processed");
         expect(runtime.spec(id)?.inputs.laicpmsi_processed).toEqual({
             kind: "image",
-            region: "R",
             element: "laicpmsi_processed",
         });
         expect(runtime.spec(id)?.params.images).toMatchObject({ imc_processed: { mask: "laicpmsi_processed" } });
+        // the mask follows the sample, as the image does
         expect(nodeOf(runtime).mask).toEqual({
-            region: "R",
             element: "laicpmsi_processed",
             port: "laicpmsi_processed",
         });
