@@ -1,14 +1,29 @@
 /* The read-only graph view (#784, variant A): a panel over the bottom of the view. */
+
+/*
+ * Outside the workspace there are no workspace tokens, so the graph view sets the ones it uses from the legacy
+ * variables. The Tailwind `lab-*` utilities in `GraphViewInspector.tsx` read these too.
+ */
+.gv-root:not(.lab-root *) {
+    --lab-surface: var(--dlg_background_color, #fff);
+    --lab-canvas: var(--main_panel_color, #f8fafc);
+    --lab-border-strong: var(--border_menu_bar_color, #d4d4d8);
+    --lab-fg: var(--text_color, #18181b);
+    --lab-muted: color-mix(in srgb, var(--lab-fg) 62%, transparent);
+    --lab-accent: #2563eb;
+    /* a neutral tint here; inside the workspace it is the accent's */
+    --lab-accent-soft: color-mix(in srgb, var(--lab-fg) 7%, transparent);
+}
+/* the names the rest of this file uses */
 .gv-root {
-    --gv-bg: var(--dlg_background_color, #fff);
-    --gv-panel: var(--main_panel_color, #f8fafc);
-    --gv-line: var(--border_menu_bar_color, #d4d4d8);
-    --gv-text: var(--text_color, #18181b);
-    --gv-muted: color-mix(in srgb, var(--gv-text) 62%, transparent);
-    --gv-accent: #2563eb;
+    --gv-bg: var(--lab-surface);
+    --gv-panel: var(--lab-canvas);
+    --gv-line: var(--lab-border-strong);
+    --gv-text: var(--lab-fg);
+    --gv-muted: var(--lab-muted);
+    --gv-accent: var(--lab-accent);
     --gv-table: #0f766e;
     --gv-source: #64748b;
-    --gv-soft: color-mix(in srgb, var(--gv-text) 7%, transparent);
     position: absolute;
     inset: 0;
     /* over a workspace card shown full (z-index 30) */
@@ -64,32 +79,6 @@
     cursor: pointer;
     font: inherit;
     text-decoration: underline;
-}
-.gv-port {
-    font-family: ui-monospace, Menlo, monospace;
-    font-size: 11px;
-    background: var(--gv-soft);
-    border-radius: 4px;
-    padding: 0 4px;
-    margin: 0 4px;
-}
-.gv-tag {
-    font-size: 10.5px;
-    color: var(--gv-muted);
-    border: 1px solid var(--gv-line);
-    border-radius: 4px;
-    padding: 0 4px;
-    margin-left: 6px;
-}
-.gv-chips {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-.gv-chip {
-    background: var(--gv-soft);
-    border-radius: 4px;
-    padding: 0 5px;
 }
 
 .gv-status {
@@ -249,40 +238,6 @@
 .gv-board .react-flow__attribution a {
     color: var(--gv-muted);
 }
-/* An op's category: a chip on node cards and in the inspector's header. */
-.gv-category {
-    justify-self: start;
-    font-size: 10.5px;
-    color: var(--gv-accent);
-    border: 1px solid color-mix(in srgb, var(--gv-accent) 35%, transparent);
-    border-radius: 999px;
-    padding: 0 6px;
-}
-.gv-op {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 2px 0;
-}
-.gv-op-label {
-    font-weight: 600;
-}
-.gv-prose {
-    margin: 4px 0;
-    line-height: 1.4;
-}
-.gv-prose code {
-    font-size: 11px;
-    background: var(--gv-soft);
-    border-radius: 4px;
-    padding: 0 3px;
-}
-.gv-math {
-    display: block;
-    overflow-x: auto;
-    margin: 6px 0;
-}
 .gv-port-label {
     font-weight: 500;
 }
@@ -346,22 +301,6 @@
     display: grid;
     gap: 6px;
 }
-.gv-inspector .gv-title {
-    margin: 0;
-    font-size: 16px;
-}
-.gv-inspector summary {
-    cursor: pointer;
-    margin: 6px 0 2px;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--gv-muted);
-}
-.gv-inspector .gv-section {
-    border-top: 1px solid var(--gv-line);
-    padding-top: 4px;
-}
 .gv-links {
     list-style: none;
     margin: 0;
@@ -389,14 +328,7 @@
     word-break: break-all;
 }
 
-/* in the v2 workspace: its tokens, light and dark */
+/* in the v2 workspace: its font (its tokens, light and dark, come from `.lab-root`) */
 .lab-root .gv-root {
-    --gv-bg: var(--lab-surface);
-    --gv-panel: var(--lab-canvas);
-    --gv-line: var(--lab-border-strong);
-    --gv-text: var(--lab-fg);
-    --gv-muted: var(--lab-muted);
-    --gv-accent: var(--lab-accent);
-    --gv-soft: var(--lab-accent-soft);
     font-family: inherit;
 }

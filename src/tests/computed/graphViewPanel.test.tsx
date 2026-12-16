@@ -194,19 +194,19 @@ describe("GraphViewPanel", () => {
         act(() => p.graphView.show({ node: "patches_1" }));
         const summary = () => within(inspector()).getByText("Help");
         act(() => fireEvent.click(summary()));
-        await waitFor(() => expect(inspector().querySelector(".gv-math")).not.toBeNull());
+        await waitFor(() => expect(inspector().querySelector("[data-math]")).not.toBeNull());
         act(() => fireEvent.click(summary()));
         await waitFor(() => expect(summary().closest("details")?.open).toBe(false));
         act(() => p.graphView.show({ node: "patches_2" }));
         expect(summary().closest("details")?.open).toBe(false);
-        expect(inspector().querySelector(".gv-math")).toBeNull();
+        expect(inspector().querySelector("[data-math]")).toBeNull();
     });
 
     test("help written as maths waits for Help to open, then shows its LaTeX source and the rendered maths", async () => {
         const p = setup(graphOf(gridNode()));
         act(() => p.graphView.show({ node: "patches_1" }));
         // folded, nothing of the maths is mounted, so KaTeX isn't loaded yet
-        expect(inspector().querySelector(".gv-math")).toBeNull();
+        expect(inspector().querySelector("[data-math]")).toBeNull();
         const summary = within(inspector()).getByText("Help");
         act(() => fireEvent.click(summary));
         await waitFor(() => expect(within(inspector()).getByText("n_{\\text{cells}} \\ge m")).toBeTruthy());

@@ -1,5 +1,6 @@
 import { observer } from "mobx-react-lite";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 import type { InputRef, Partition } from "../computedSpec";
 import type {
     GraphViewItem,
@@ -48,18 +49,80 @@ function samplesSummary(samples: { state: SampleState }[]): { text: string; tone
     return { text: `Done · ${plural(pulled)}`, tone: "done" };
 }
 
+/*
+ * The header, chips, sections and help below are styled with Tailwind utilities on the workspace's tokens
+ * (`lab-*` in `tailwind-theme.css`); the rest of the graph view is still styled by `graphView.css`, which also
+ * sets those tokens when the graph view is shown outside the workspace.
+ */
+
+/** A small label on the soft tint: a param value, an input's name, a name in help. */
+const tinted = "rounded-sm bg-lab-accent-soft";
+const mono = "font-mono text-[12px]";
+const prose = "my-1 leading-[1.4]";
+
 /** An op's category, as a chip. */
 export function CategoryChip({ category }: { category: string }) {
-    return <span className="gv-category">{category}</span>;
+    return (
+        <span className="justify-self-start rounded-full border border-lab-accent/35 px-1.5 text-[10.5px] text-lab-accent">
+            {category}
+        </span>
+    );
+}
+
+/** An input's name, as a chip. */
+function PortChip({ name }: { name: string }) {
+    return <span className={cn(tinted, "mx-1 px-1 font-mono text-[11px]")}>{name}</span>;
+}
+
+/** A note after a param's value, such as "default". */
+function Tag({ children }: { children: ReactNode }) {
+    return (
+        <span className="ml-1.5 rounded-sm border border-lab-line-strong px-1 text-[10.5px] text-lab-muted">
+            {children}
+        </span>
+    );
+}
+
+/** The inspector's heading: the selected item's name. */
+function Title({ children }: { children: ReactNode }) {
+    return <h3 className="m-0 text-[16px]">{children}</h3>;
+}
+
+/** A foldable part of the inspector, open unless `open` is false. */
+function Section({
+    title,
+    open = true,
+    onToggle,
+    children,
+}: {
+    title: string;
+    open?: boolean;
+    onToggle?: (e: SyntheticEvent<HTMLDetailsElement>) => void;
+    children: ReactNode;
+}) {
+    return (
+        <details open={open} onToggle={onToggle} className="border-t border-lab-line-strong pt-1">
+            <summary className="mt-1.5 mb-0.5 cursor-pointer text-[11px] uppercase tracking-[0.06em] text-lab-muted">
+                {title}
+            </summary>
+            {children}
+        </details>
+    );
 }
 
 /** Help prose, with `backticked` names (params, inputs) set as code. */
 function Prose({ text }: { text: string }) {
     return (
-        <p className="gv-prose">
+        <p className={prose}>
             {text.split("`").map((part, i) =>
-                // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
-                i % 2 ? <code key={i}>{part}</code> : part,
+                i % 2 ? (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
+                    <code key={i} className={cn(tinted, "px-0.75 text-[11px]")}>
+                        {part}
+                    </code>
+                ) : (
+                    part
+                ),
             )}
         </p>
     );
@@ -88,8 +151,12 @@ function MathBlock({ tex }: { tex: string }) {
     }, [tex]);
     return (
         <>
-            <div ref={target} className="gv-math" hidden={!rendered} />
-            {!rendered && <code className="gv-math gv-mono">{tex}</code>}
+            <div ref={target} data-math className="my-1.5 block overflow-x-auto" hidden={!rendered} />
+            {!rendered && (
+                <code data-math className={cn("my-1.5 block overflow-x-auto", mono)}>
+                    {tex}
+                </code>
+            )}
         </>
     );
 }
@@ -98,11 +165,10 @@ function MathBlock({ tex }: { tex: string }) {
 function HelpSection({ detail, math }: { detail?: string; math?: string }) {
     const [opened, setOpened] = useState(false);
     return (
-        <details className="gv-section" onToggle={(e) => e.currentTarget.open && setOpened(true)}>
-            <summary>Help</summary>
+        <Section title="Help" open={false} onToggle={(e) => e.currentTarget.open && setOpened(true)}>
             {detail && <Prose text={detail} />}
             {math && opened && <MathBlock tex={math} />}
-        </details>
+        </Section>
     );
 }
 
@@ -178,10 +244,10 @@ export const readOnlyParamRenderers: Record<ParamKind, ParamRenderer> = {
         typeof field.value === "boolean" ? <span>{field.value ? "yes" : "no"}</span> : <Scalar field={field} />,
     array: ({ field }) =>
         Array.isArray(field.value) ? (
-            <span className="gv-chips">
+            <span className="inline-flex flex-wrap gap-1">
                 {field.value.map((v, i) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: values may repeat; their order is what identifies them
-                    <span key={i} className="gv-chip gv-mono">
+                    <span key={i} className={cn(tinted, "px-1.25", mono)}>
                         {json(v)}
                     </span>
                 ))}
@@ -228,8 +294,8 @@ export function ParamList({
                         <dt>{field.key}</dt>
                         <dd>
                             <Render field={field} />
-                            {field.fromDefault && <span className="gv-tag">default</span>}
-                            {field.unknown && <span className="gv-tag">not in the op's schema</span>}
+                            {field.fromDefault && <Tag>default</Tag>}
+                            {field.unknown && <Tag>not in the op's schema</Tag>}
                         </dd>
                     </div>
                 );
@@ -301,16 +367,16 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
     const badge = stateBadge(node.state);
     return (
         <>
-            <h3 className="gv-title">{itemTitle(node)}</h3>
-            {spec.label && <div className="gv-muted gv-mono">{spec.id}</div>}
-            <div className="gv-op">
-                {op && <span className="gv-op-label">{op.label}</span>}
+            <Title>{itemTitle(node)}</Title>
+            {spec.label && <div className={cn(mono, "text-lab-muted")}>{spec.id}</div>}
+            <div className="my-0.5 flex flex-wrap items-center gap-1.5">
+                {op && <span className="font-semibold">{op.label}</span>}
                 <CategoryChip category={node.category} />
             </div>
-            <div className="gv-mono">
+            <div className={mono}>
                 {spec.op} v{spec.opVersion}
             </div>
-            {op?.describe && <p className="gv-prose">{op.describe}</p>}
+            {op?.describe && <p className={prose}>{op.describe}</p>}
             {node.olderVersion !== undefined && op && (
                 <div className="gv-muted">
                     Saved with version {node.olderVersion} of its op; this MDV runs version {op.version}.
@@ -336,13 +402,12 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
             {(op?.help?.detail || op?.help?.math) && (
                 <HelpSection key={node.spec.id} detail={op.help.detail} math={op.help.math} />
             )}
-            <details open className="gv-section">
-                <summary>Inputs</summary>
+            <Section title="Inputs">
                 {node.inputs.length ? (
                     <ul className="gv-links">
                         {node.inputs.map((input) => (
                             <li key={input.name}>
-                                <span className="gv-port">{input.name}</span>
+                                <PortChip name={input.name} />
                                 {input.port?.label && input.port.label !== input.name && (
                                     <span className="gv-port-label"> {input.port.label}</span>
                                 )}
@@ -358,13 +423,11 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                 ) : (
                     <div className="gv-muted">None</div>
                 )}
-            </details>
-            <details open className="gv-section">
-                <summary>Params</summary>
+            </Section>
+            <Section title="Params">
                 <ParamList fields={node.params} />
-            </details>
-            <details open className="gv-section">
-                <summary>Output</summary>
+            </Section>
+            <Section title="Output">
                 {table ? (
                     <div>
                         writes <Link model={model} itemKey={table} onSelect={onSelect} />
@@ -374,7 +437,7 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                         {spec.output.kind === "value" ? `a ${spec.output.type} value` : spec.output.kind}
                     </div>
                 )}
-            </details>
+            </Section>
         </>
     );
 }
@@ -400,13 +463,12 @@ function TableInspector({
     const tone = table.binding?.status === "error" ? "error" : table.binding?.status === "ready" ? "done" : "idle";
     return (
         <>
-            <h3 className="gv-title">{table.name}</h3>
+            <Title>{table.name}</Title>
             <div className="gv-muted">
                 Derived table · key <span className="gv-mono">{table.keyColumn}</span>
             </div>
             <div className={`gv-status gv-${tone}`}>{tableStatus(table)}</div>
-            <details open className="gv-section">
-                <summary>Columns</summary>
+            <Section title="Columns">
                 <ul className="gv-links">
                     {table.columns.map((c) => (
                         <li key={c.field}>
@@ -416,7 +478,7 @@ function TableInspector({
                         </li>
                     ))}
                 </ul>
-            </details>
+            </Section>
         </>
     );
 }
@@ -438,24 +500,23 @@ function SourceInspector({
 }) {
     return (
         <>
-            <h3 className="gv-title">{source.title}</h3>
+            <Title>{source.title}</Title>
             <div className="gv-muted">
                 {SOURCE_KIND[source.source]}
                 {source.region && ` in ${source.region}`}
                 {source.eachSample && ", each sample's"}
             </div>
-            <details open className="gv-section">
-                <summary>Read by</summary>
+            <Section title="Read by">
                 <ul className="gv-links">
                     {source.reads.map((r) => (
                         <li key={`${r.node}\0${r.input}`}>
                             <Link model={model} itemKey={`node:${r.node}`} onSelect={onSelect} />
-                            <span className="gv-port">{r.input}</span>
+                            <PortChip name={r.input} />
                             <span className="gv-muted"> · {describeRef(r.ref, partitionOf(model, r.node))}</span>
                         </li>
                     ))}
                 </ul>
-            </details>
+            </Section>
         </>
     );
 }
