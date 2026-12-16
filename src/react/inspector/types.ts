@@ -13,6 +13,10 @@ export type DataSourceSummary = {
      * no rows yet (`filtered` and `total` are 0) until `computeDataSource` computes it.
      */
     computed: boolean;
+    /** Not computed, and computed per sample by the views that show them, never all at once here. */
+    perSample?: boolean;
+    /** Computed, but some of the nodes writing it failed, so their columns are empty. */
+    error?: string;
     filtered: number;
     total: number;
 };

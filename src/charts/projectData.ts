@@ -1,3 +1,4 @@
+import { observable, runInAction } from "mobx";
 import type DataStore from "@/datastore/DataStore";
 import type { RebuildOutcome } from "./dataStoreReplacement";
 
@@ -22,6 +23,12 @@ export interface DataSourceEntry {
      * store changes, so a reaction to `dataStore` can await it. See `replaceDataStore`.
      */
     readonly rebuilding: Promise<RebuildOutcome> | undefined;
+    /**
+     * Why a derived datasource is incomplete: some of the nodes writing it failed, so the store
+     * holds their columns empty. Set by a failed `compute`, or by whatever holds it now; cleared by
+     * a `compute` that succeeds. Undefined for a stored datasource.
+     */
+    readonly error: string | undefined;
 }
 
 /**
@@ -32,6 +39,11 @@ export interface DataSourceEntry {
 export interface UncomputedDataSource {
     readonly name: string;
     readonly columnCount: number;
+    /**
+     * Computed one sample at a time, for the samples views show (`SamplePulls`), never all at
+     * once unasked: `compute` refuses it, since it would register no rows.
+     */
+    readonly perSample: boolean;
 }
 
 /**
@@ -48,7 +60,9 @@ export interface ProjectData {
     get(name: string): DataSourceEntry | undefined;
     /**
      * Compute a derived datasource, so it is registered with its rows and moves from `uncomputed`
-     * to `dataSources`. Rejects if its node fails. The store stays registered afterwards.
+     * to `dataSources`. The store stays registered afterwards. Rejects if any node writing it fails,
+     * even when the others made a table: that table stays registered, with the failure as its
+     * entry's `error`, and calling `compute` again retries. Rejects for a table computed per sample.
      */
     compute(name: string): Promise<void>;
 }
@@ -70,7 +84,17 @@ type ComputedSource = {
             keys(): Iterable<string>;
         };
     };
-    acquire(name: string): { binding: { readonly ready: Promise<void> }; release: () => void };
+    acquire(name: string): { binding: ComputedBinding; release: () => void };
+    binding(name: string): ComputedBinding | undefined;
+    /** Defined for a table computed per sample (its samples, given each region's); see `samplesOf`. */
+    samplesOf(name: string, regionsOf: (datasource: string) => readonly string[]): readonly string[] | undefined;
+};
+
+/** A `DerivedDataSourceBinding`: what `compute` reads of it. */
+type ComputedBinding = {
+    readonly ready: Promise<void>;
+    readonly status: "computing" | "ready" | "error";
+    readonly error: string | undefined;
 };
 
 const STORED: DataSourceOrigin = { kind: "stored" };
@@ -78,7 +102,13 @@ const DERIVED: DataSourceOrigin = { kind: "derived" };
 
 /** Reads through to the record, so a replaced store or a rebuild in progress is seen as it happens. */
 class RecordEntry implements DataSourceEntry {
-    constructor(private readonly record: DataSourceRecord) {}
+    constructor(
+        private readonly record: DataSourceRecord,
+        private readonly errorOf: (name: string) => string | undefined,
+    ) {}
+    get error() {
+        return this.record.derived ? this.errorOf(this.record.name) : undefined;
+    }
     get name() {
         return this.record.name;
     }
@@ -107,11 +137,18 @@ export function chartManagerProjectData(cm: {
 }): ProjectData {
     let project = projects.get(cm);
     if (project) return project;
+    /** The last `compute` of each derived datasource that failed. */
+    const failures = observable.map<string, string>();
+    const errorOf = (name: string) => {
+        const live = cm.computed?.binding(name);
+        return failures.get(name) ?? (live?.status === "error" ? live.error : undefined);
+    };
+    const perSample = (name: string) => cm.computed?.samplesOf(name, () => []) !== undefined;
     const entries = new WeakMap<DataSourceRecord, DataSourceEntry>();
     const entryOf = (record: DataSourceRecord) => {
         let entry = entries.get(record);
         if (!entry) {
-            entry = new RecordEntry(record);
+            entry = new RecordEntry(record, errorOf);
             entries.set(record, entry);
         }
         return entry;
@@ -126,18 +163,31 @@ export function chartManagerProjectData(cm: {
             const registered = new Set(cm.dataSources.map(({ name }) => name));
             return [...derived.keys()]
                 .filter((name) => !registered.has(name))
-                .map((name) => ({ name, columnCount: derived.get(name)?.columns.length ?? 0 }));
+                .map((name) => ({
+                    name,
+                    columnCount: derived.get(name)?.columns.length ?? 0,
+                    perSample: perSample(name),
+                }));
         },
         get(name) {
             const record = cm.dataSources.find((ds) => ds.name === name);
             return record && entryOf(record);
         },
         async compute(name) {
-            if (!cm.computed?.runtime.derived.has(name)) throw new Error(`No derived datasource "${name}"`);
+            const computed = cm.computed;
+            if (!computed?.runtime.derived.has(name)) throw new Error(`No derived datasource "${name}"`);
+            if (perSample(name)) {
+                throw new Error(`"${name}" is computed per sample, for the samples a view shows`);
+            }
             // held only until it is registered: a registered store stays, with its rows
-            const { binding, release } = cm.computed.acquire(name);
+            const { binding, release } = computed.acquire(name);
             try {
+                // rejects when the base node fails: nothing is registered, so nothing is remembered
                 await binding.ready;
+                // registered, but a writer other than the base failed: its columns are empty
+                const failed = binding.status === "error" ? (binding.error ?? "Some columns failed") : undefined;
+                runInAction(() => (failed ? failures.set(name, failed) : failures.delete(name)));
+                if (failed) throw new Error(failed);
             } finally {
                 release();
             }

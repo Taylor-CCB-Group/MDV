@@ -1,7 +1,15 @@
 import { observable, reaction, runInAction } from "mobx";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
+import { z } from "zod";
 import { chartManagerProjectData } from "@/charts/projectData";
+import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
+import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
+import type { DerivedTable } from "@/computed/derivedTable";
+import { ComputedGraphRuntime } from "@/computed/graphRuntime";
+import type { InputEnv } from "@/computed/inputs";
+import type { AnyComputedOp } from "@/computed/ops";
 import type DataStore from "@/datastore/DataStore";
+import { testOp } from "../computed/testOp";
 import { createStore } from "../datastore/dimensionHarness";
 
 type FakeRecord = { name: string; dataStore: DataStore; derived?: boolean };
@@ -10,11 +18,6 @@ type FakeRecord = { name: string; dataStore: DataStore; derived?: boolean };
 function store(_name: string, size = 3) {
     return createStore(size, []);
 }
-
-function records(...list: FakeRecord[]): FakeRecord[] {
-    return list;
-}
-const noRecords = () => records();
 
 /** ChartManager's datasource list as it keeps it: shallow observable, changed in place. */
 function fakeChartManager(...records: FakeRecord[]) {
@@ -78,77 +81,151 @@ describe("ProjectData backed by ChartManager", () => {
         dispose();
         expect(seen).toEqual([5]);
     });
+});
 
-    test("lists the derived datasources the graph defines that are not computed yet", () => {
-        const derived = observable.map<string, { columns: unknown[] }>(
-            [
-                ["patches", { columns: [1, 2] }],
-                ["patches_2", { columns: [1, 2, 3] }],
-            ],
-            { deep: false },
-        );
-        const cm = observable(
-            {
-                dataSources: records({ name: "cells", dataStore: store("cells") }),
-                computed: {
-                    runtime: { derived },
-                    acquire: () => ({ binding: { ready: Promise.resolve() }, release: () => {} }),
-                },
+describe("ProjectData's derived datasources, with the project's computed graph", () => {
+    const notUsed = (): never => {
+        throw new Error("not used");
+    };
+    const env: InputEnv = { dataStore: notUsed, domainEnv: notUsed, loadColumn: notUsed, resolveFrame: notUsed };
+    /** Whether the statistics writer fails, as a zonal-stats node can while the grid succeeds. */
+    let statsFail = false;
+    const rowsOp = testOp({
+        name: "rows",
+        version: 1,
+        params: z.object({}),
+        run: { main: async (): Promise<DerivedTable> => ({ size: 2, columns: { id: ["a", "b"] } }) },
+    });
+    const statsOp = testOp({
+        name: "stats",
+        version: 1,
+        params: z.object({}),
+        run: {
+            main: async (): Promise<DerivedTable> => {
+                if (statsFail) throw new Error("no image");
+                return { size: 2, columns: { id: ["a", "b"], mean: [1, 2] } };
             },
-            { dataSources: observable.shallow, computed: false },
-        );
-        const data = chartManagerProjectData(cm);
+        },
+    });
+    const perSampleOp = testOp({
+        name: "perSample",
+        version: 1,
+        perSample: true,
+        params: z.object({}),
+        run: { main: async (): Promise<DerivedTable> => ({ size: 0, columns: { id: [] } }) },
+    });
+    const ops = new Map<string, AnyComputedOp>([rowsOp, statsOp, perSampleOp].map((op) => [op.name, op]));
+
+    const nodes: ComputedNodeSpec[] = [
+        {
+            id: "grid",
+            op: "rows",
+            opVersion: 1,
+            inputs: {},
+            params: {},
+            output: { kind: "datasource", name: "patches", key: "id", columns: [{ field: "id", datatype: "unique" }] },
+        },
+        {
+            id: "stats",
+            op: "stats",
+            opVersion: 1,
+            inputs: { rows: { kind: "node", node: "grid" } },
+            params: {},
+            output: {
+                kind: "datasource",
+                name: "patches",
+                key: "id",
+                columns: [{ field: "mean", datatype: "double" }],
+            },
+        },
+        {
+            id: "per_sample",
+            op: "perSample",
+            opVersion: 1,
+            inputs: {},
+            params: {},
+            partition: { kind: "samples", datasource: "cells" },
+            output: {
+                kind: "datasource",
+                name: "sample_patches",
+                key: "id",
+                columns: [{ field: "id", datatype: "unique" }],
+            },
+        },
+    ];
+
+    let project: ProjectComputed | undefined;
+    afterEach(() => {
+        project?.dispose();
+        project = undefined;
+        statsFail = false;
+    });
+
+    /** ChartManager as it registers derived datasources: in its own observable list. */
+    function setup() {
+        for (const op of ops.values()) op.cache.clear();
+        const runtime = new ComputedGraphRuntime(env, (id) => ops.get(id));
+        const loaded = runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
+        if (!loaded.ok) throw new Error(runtime.loadError);
+        const dataSources = observable.array<FakeRecord>([{ name: "cells", dataStore: store("cells") }], {
+            deep: false,
+        });
+        const host: DerivedDataSourceHost = {
+            derivedDataStore: (name) => dataSources.find((ds) => ds.name === name)?.dataStore,
+            addDerivedDataSource: (dataStore) =>
+                runInAction(() => dataSources.push({ name: dataStore.name, dataStore, derived: true })),
+            replaceDataStore: async (name, dataStore) => {
+                const i = dataSources.findIndex((ds) => ds.name === name);
+                runInAction(() => dataSources.splice(i, 1, { name, dataStore, derived: true }));
+            },
+            removeDerivedDataSource: (name) =>
+                runInAction(() => dataSources.replace(dataSources.filter((ds) => ds.name !== name))),
+        };
+        project = new ProjectComputed(runtime, host);
+        return { data: chartManagerProjectData({ dataSources, computed: project }), dataSources };
+    }
+
+    test("lists the ones not computed yet, and which are computed per sample", () => {
+        const { data } = setup();
         expect(data.uncomputed).toEqual([
-            { name: "patches", columnCount: 2 },
-            { name: "patches_2", columnCount: 3 },
+            { name: "patches", columnCount: 2, perSample: false },
+            { name: "sample_patches", columnCount: 1, perSample: true },
         ]);
+    });
+
+    test("compute registers the table with its rows and every writer's columns", async () => {
+        const { data } = setup();
         const seen: string[][] = [];
         const dispose = reaction(
             () => data.uncomputed.map(({ name }) => name),
             (names) => seen.push(names),
         );
-        // computed: registered, so no longer listed as uncomputed
-        runInAction(() => cm.dataSources.push({ name: "patches", dataStore: store("patches"), derived: true }));
-        // a new node defines another
-        runInAction(() => derived.set("patches_3", { columns: [] }));
-        dispose();
-        expect(seen).toEqual([["patches_2"], ["patches_2", "patches_3"]]);
-        expect(data.dataSources.map(({ name }) => name)).toEqual(["cells", "patches"]);
-    });
-
-    test("compute holds the datasource until it is registered, then lets it go", async () => {
-        const calls: string[] = [];
-        const cm = {
-            dataSources: noRecords(),
-            computed: {
-                runtime: { derived: new Map([["patches", { columns: [] }]]) },
-                acquire: (name: string) => {
-                    calls.push(`acquire ${name}`);
-                    return { binding: { ready: Promise.resolve() }, release: () => calls.push(`release ${name}`) };
-                },
-            },
-        };
-        const data = chartManagerProjectData(cm);
         await data.compute("patches");
-        expect(calls).toEqual(["acquire patches", "release patches"]);
-        await expect(data.compute("genes")).rejects.toThrow('No derived datasource "genes"');
+        dispose();
+        const patches = data.get("patches");
+        expect(patches?.origin).toEqual({ kind: "derived" });
+        expect(patches?.dataStore.size).toBe(2);
+        expect(patches?.dataStore.columnIndex.mean).toBeDefined();
+        expect(patches?.error).toBeUndefined();
+        expect(seen).toEqual([["sample_patches"]]);
     });
 
-    test("compute rejects, and lets go, when the node fails", async () => {
-        let released = false;
-        const cm = {
-            dataSources: noRecords(),
-            computed: {
-                runtime: { derived: new Map([["patches", { columns: [] }]]) },
-                acquire: () => ({
-                    binding: { ready: Promise.reject(new Error("patch grid failed")) },
-                    release: () => {
-                        released = true;
-                    },
-                }),
-            },
-        };
-        await expect(chartManagerProjectData(cm).compute("patches")).rejects.toThrow("patch grid failed");
-        expect(released).toBe(true);
+    test("a writer that fails rejects compute, and the partial table says why until a retry succeeds", async () => {
+        const { data } = setup();
+        statsFail = true;
+        await expect(data.compute("patches")).rejects.toThrow("no image");
+        // the grid's rows are registered, the statistics' columns are not filled
+        expect(data.get("patches")?.dataStore.size).toBe(2);
+        expect(data.get("patches")?.error).toContain("no image");
+        statsFail = false;
+        await data.compute("patches");
+        expect(data.get("patches")?.error).toBeUndefined();
+    });
+
+    test("a table computed per sample is not computed all at once", async () => {
+        const { data } = setup();
+        await expect(data.compute("sample_patches")).rejects.toThrow("computed per sample");
+        expect(data.get("sample_patches")).toBeUndefined();
+        await expect(data.compute("genes")).rejects.toThrow('No derived datasource "genes"');
     });
 });
