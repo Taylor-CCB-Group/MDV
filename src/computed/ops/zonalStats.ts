@@ -68,7 +68,10 @@ export const ZonalStatsParamsSchema = z.object({
         .record(z.string().min(1), ImageReadSchema)
         .refine((r) => Object.keys(r).length === 1, "Zonal statistics read exactly one image")
         .meta({ label: "Image", widget: "imageRead" }),
-    /** The pyramid level every image of the node is read at: 0 is full resolution, above it a coarse preview. */
+    /**
+     * The pyramid level every image of the node is read at: 0 is full resolution, above it a coarse
+     * preview. An image with fewer levels is read at its coarsest.
+     */
     level: z.number().int().nonnegative().default(0).meta({ label: "Resolution", widget: "pyramidLevel" }),
     stats: z
         .array(z.enum(ZONAL_STATS))
@@ -247,10 +250,9 @@ export async function zonalStatsRun(
     const second = Object.keys(inputs).find((p) => p !== port && p !== read.mask && inputs[p].kind === "image");
     if (second !== undefined) throw new Error(`Zonal statistics read one image; "${second}" is a second`);
     checkOnePlane(image);
-    const level = params.level;
-    if (level >= image.levelCount) {
-        throw new Error(`${image.element} has ${image.levelCount} level(s); there is no level ${level}`);
-    }
+    // samples' pyramids stop once small enough, so one node's images can have different level
+    // counts: one with fewer levels than asked for is read at its coarsest
+    const level = Math.min(params.level, image.levelCount - 1);
     const channels = read.channels.map((ref) => ({
         ref,
         index: channelIndex(image, ref),

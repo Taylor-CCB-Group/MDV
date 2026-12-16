@@ -726,9 +726,26 @@ describe("zonal statistics op", () => {
         expect(image.kind === "image" && placed.ms).toBe(image.kind === "image" && image.channel(0).ms);
         const tile = await placed.loader.getChunk({ level: 1, x: 0, y: 0, z: 0 });
         expect(tile.dims).toEqual([4, 4, 1]);
-        const { tissue: _, ...unmasked } = inputs;
-        await expect(zonalStatsRun(ctx(), unmasked, read({ channels: ["c"] }, { level: 2 }), cpuZonal)).rejects.toThrow(
-            /no level 2/,
-        );
+    });
+
+    test("an image whose pyramid stops sooner than the level asked for is read at its coarsest level", async () => {
+        // samples' pyramids end when small enough, so they have different level counts
+        let seen: ZonalTiledOptions | undefined;
+        const capture: ZonalFn = async (opts) => {
+            seen = opts;
+            throw new Error("captured");
+        };
+        const inputs: ResolvedInputs = {
+            regions: patches(),
+            img: imageIn({ c: () => 1 }, { pyramid: pyramid(twice) }),
+            tissue: imageIn({ t: () => 1 }, { element: "tissue", pyramid: pyramid(twice) }),
+        };
+        const params = read({ channels: ["c"], mask: "tissue", acquiredArea: false }, { level: 3 });
+        await expect(zonalStatsRun(ctx(), inputs, params, capture)).rejects.toThrow("captured");
+        expect(seen?.level).toBe(1);
+        // the mask lies on the image's pixels at that level, so it is read as it is
+        const support = seen?.channels[0].support;
+        const supports: readonly TiledRaster[] = support === undefined ? [] : [support].flat();
+        expect(supports[0]).toBe(inputs.tissue.kind === "image" && inputs.tissue.channel(0));
     });
 });
