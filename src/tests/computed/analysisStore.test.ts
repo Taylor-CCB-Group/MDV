@@ -15,9 +15,9 @@ import { forkComputedLayers } from "@/computed/forkNodes";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { registerOps } from "@/computed/opRegistry";
-import { defineOp } from "@/computed/ops";
 import { openRepositoryDocuments } from "@/repository/repositoryDocuments";
 import { type FakeProxy, fakeProxy } from "../repository/fakeProxy";
+import { testOp } from "./testOp";
 
 const BASE = "/project/p/repository";
 
@@ -25,8 +25,8 @@ beforeAll(() => {
     const require = createRequire(import.meta.url);
     initSync({ module: readFileSync(require.resolve("@earthmover/icechunk/web/icechunk_js_bg.wasm")) });
     registerOps(
-        defineOp<{ n: number }, number>({
-            id: "storeTest",
+        testOp({
+            name: "storeTest",
             version: 1,
             params: z.object({ n: z.number() }),
             run: { main: async (_ctx, _inputs, p) => p.n },
