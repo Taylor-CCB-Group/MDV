@@ -1,27 +1,12 @@
 node_modules
-_tests/
-_dev/
-mlv.config.js
-avocato.config.js
-mlv.dev.config.js
-mlv.dev.stream.js
 .vscode
 *.obsidian
-_mlv/
-_avocato/
-project1/
 .DS_Store
 .pnpm-store/**
-_test.py
 __pycache__
 vite-dist
 dist
-dist/_mlv
-dist/_avocato
 .env
-*.spec
-python/build
-python/data
 python/mdvtools/dbutils/__pycache__
 python/mdvtools/llm/key.json
 python/mdvtools/llm/temp_code_3.py
@@ -38,22 +23,16 @@ docs/typedoc/
 docs/maindocs/_build/
 docs/maindocs/autoapi/
 
-venv/
 venv
 docsenv/
 data/
 
 .idea
-xvenv/
 secrets/
 app_logs/
 docker-secrets-local.yml
 
-LLM/cache
-LLM/key.json
-
 timing_results.log
-docker-local-chat.yml
 chat_log.json
 chatlog.json
 python/chat_debug.log
@@ -80,9 +59,6 @@ CLAUDE.md
 .claude/
 .cocoindex_code/
 
-
-# Generated test data
-e2e/test-data/temp/
 
 # Generated schema outputs (JSON & Python)
 /schemas/chart-config-schema.json
