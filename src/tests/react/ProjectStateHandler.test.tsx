@@ -54,6 +54,19 @@ describe("saving a project commits its analyses, then the view", () => {
         expect(postMock).not.toHaveBeenCalled();
     });
 
+    test("a reload that fails or is refused is reported", async () => {
+        chartManager.computed.saveAnalyses.mockResolvedValue({
+            ok: false,
+            kind: "conflict",
+            documents: ["a1"],
+            reason: "Changed by someone else since it was loaded: a1",
+        });
+        chartManager.computed.reloadAnalyses.mockResolvedValue({ ok: false, message: "Other changes depend on it" });
+        save();
+        fireEvent.click(await screen.findByRole("button", { name: /reload their version/i }));
+        expect((await screen.findAllByText(/Other changes depend on it/)).length).toBeGreaterThan(0);
+    });
+
     test("a wrong clock stops the save and says how far off it is", async () => {
         chartManager.computed.saveAnalyses.mockResolvedValue({
             ok: false,

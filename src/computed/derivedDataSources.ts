@@ -1,7 +1,21 @@
 import { action, comparer, makeObservable, observable, reaction, runInAction, when } from "mobx";
 import type DataStore from "@/datastore/DataStore";
-import type { AnalysisEntry, AnalysisLoad, AnalysisStore, RevertResult, SaveResult } from "./analysisStore";
-import { type ComputedNodeSpec, type DerivedDataSource, evaluationOrder, outputTable } from "./computedSpec";
+import type {
+    AnalysisEntry,
+    AnalysisLoad,
+    AnalysisStore,
+    ReloadResult,
+    RevertResult,
+    SaveResult,
+} from "./analysisStore";
+import {
+    COMPUTED_GRAPH_SCHEMA_VERSION,
+    type ComputedNodeSpec,
+    type DerivedDataSource,
+    evaluationOrder,
+    outputTable,
+    parseComputedGraph,
+} from "./computedSpec";
 import {
     baseNode,
     concatDerivedTables,
@@ -531,12 +545,29 @@ export class ProjectComputed {
         return result;
     }
 
-    /** Discard my changes to these analyses and take the stored versions. */
-    async reloadAnalyses(ids: string[]) {
-        if (!this.store) return;
-        const { remove, add } = await this.store.reload(ids);
-        this.applyNodes(remove, add);
+    /**
+     * Discard my changes to these analyses, with my unsaved nodes joined to them, and take the
+     * stored versions. Refused, changing nothing, when other nodes I have depend on what it removes.
+     */
+    async reloadAnalyses(ids: string[]): Promise<ReloadResult> {
+        if (!this.store) return { ok: true };
+        const result = await this.store.reload(ids, this.runtime.toJSON(), (remove, add) =>
+            this.applyReload(remove, add),
+        );
         this.refreshNotices();
+        return result;
+    }
+
+    /** Put a reload into the runtime if the graph it leaves checks; else say why not. */
+    private applyReload(remove: string[], add: ComputedNodeSpec[]): string | undefined {
+        const replaced = new Set([...remove, ...add.map((n) => n.id)]);
+        const nodes = [...this.runtime.toJSON().nodes.filter((n) => !replaced.has(n.id)), ...add];
+        const parsed = parseComputedGraph({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
+        if (!parsed.ok) {
+            const why = parsed.reason === "invalid" ? parsed.error.message : "unexpected schema version";
+            return `Other changes of yours depend on these analyses (${why})`;
+        }
+        return this.applyNodes(remove, add);
     }
 
     /** Revert an invalid analysis to its last valid version, and load it. */
@@ -560,19 +591,21 @@ export class ProjectComputed {
 
     /**
      * Take nodes out of the runtime, downstream first, unregistering the tables nothing writes any
-     * more; then put others in, upstream first.
+     * more (those `add` writes again keep their store and binding); then put others in, upstream
+     * first. Returns why, if a node couldn't be taken out.
      */
-    private applyNodes(remove: string[], add: ComputedNodeSpec[]) {
+    private applyNodes(remove: string[], add: ComputedNodeSpec[]): string | undefined {
         const removing = remove.flatMap((id) => this.runtime.spec(id) ?? []);
-        this.removeNodes(
-            evaluationOrder(removing)
-                .map((spec) => spec.id)
-                .reverse(),
-        );
+        const order = evaluationOrder(removing)
+            .map((spec) => spec.id)
+            .reverse();
+        const kept = new Set(add.flatMap((n) => outputTable(n)?.name ?? []));
+        if (this.removeNodes(order, kept).length < order.length) return "Some nodes couldn't be taken out";
         for (const spec of evaluationOrder(add)) {
             if (this.runtime.spec(spec.id)) this.runtime.replaceNode(spec);
             else this.runtime.addNode(spec);
         }
+        return undefined;
     }
 
     /**
@@ -684,7 +717,11 @@ export class ProjectComputed {
      * left with no node writing them: their bindings stop and their stores are unregistered.
      * Returns the ids removed; stops at the first that cannot be removed, leaving the rest.
      */
-    removeNodes(ids: readonly string[]): string[] {
+    removeNodes(
+        ids: readonly string[],
+        /** Tables about to be written again: their stores and bindings stay. */
+        keep: ReadonlySet<string> = new Set(),
+    ): string[] {
         const removed: string[] = [];
         const tables = new Set<string>();
         for (const id of ids) {
@@ -700,7 +737,7 @@ export class ProjectComputed {
             removed.push(id);
             if (table) tables.add(table);
         }
-        this.dropUnwritten(tables);
+        this.dropUnwritten(tables, keep);
         return removed;
     }
 
@@ -716,10 +753,13 @@ export class ProjectComputed {
         if (table && table !== outputTable(spec)?.name) this.dropUnwritten([table]);
     }
 
-    /** Stop and unregister the tables of `names` that no node writes, so their names are free. */
-    private dropUnwritten(names: Iterable<string>) {
+    /**
+     * Stop and unregister the tables of `names` that no node writes, so their names are free;
+     * those in `keep`, about to be written again, stay.
+     */
+    private dropUnwritten(names: Iterable<string>, keep: ReadonlySet<string> = new Set()) {
         for (const name of names) {
-            if (this.isDerived(name)) continue;
+            if (this.isDerived(name) || keep.has(name)) continue;
             this.viewHolds.get(name)?.();
             this.viewHolds.delete(name);
             const held = this.bindings.get(name);

@@ -462,25 +462,51 @@ describe("derived datasources", () => {
 });
 
 describe("taking the stored analyses", () => {
-    /** A store whose stored version of the analysis no longer has these nodes. */
-    const deletedElsewhere = (remove: string[]) => ({
+    /** A store whose stored versions replace `remove` with `add`. */
+    const storedAs = (remove: string[], add: ComputedNodeSpec[]) => ({
         save: vi.fn(),
-        reload: async () => ({ remove, add: [] }),
+        reload: async (
+            _ids: string[],
+            _graph: unknown,
+            apply: (r: string[], a: ComputedNodeSpec[]) => string | undefined,
+        ) => {
+            const refused = apply(remove, add);
+            return refused === undefined ? { ok: true as const } : { ok: false as const, message: refused };
+        },
         revert: vi.fn(),
         analyses: () => [],
         hasChanges: () => false,
     });
+    const load = (runtime: ComputedGraphRuntime) => ({ graph: runtime.toJSON(), analyses: [], legacyNotice: false });
 
     test("an analysis deleted elsewhere leaves the runtime, and its table is unregistered", async () => {
         const { runtime, host, project } = setup(node({ n: 3 }), extraNode());
         await project.acquire("derived").binding.ready;
-        project.attachAnalyses(deletedElsewhere(["make_derived", "extra_derived"]), {
-            graph: runtime.toJSON(),
-            analyses: [],
-            legacyNotice: false,
-        });
-        await project.reloadAnalyses(["a1"]);
+        project.attachAnalyses(storedAs(["make_derived", "extra_derived"], []), load(runtime));
+        expect(await project.reloadAnalyses(["a1"])).toEqual({ ok: true });
         expect(runtime.toJSON().nodes).toEqual([]);
         expect(host.stores.has("derived")).toBe(false);
+    });
+
+    test("a reload that would leave a node reading a removed one is refused, changing nothing", async () => {
+        const { runtime, project } = setup(node({ n: 3 }), extraNode());
+        project.attachAnalyses(storedAs(["make_derived"], []), load(runtime));
+        const result = await project.reloadAnalyses(["a1"]);
+        expect(result.ok).toBe(false);
+        expect(
+            runtime
+                .toJSON()
+                .nodes.map((n) => n.id)
+                .sort(),
+        ).toEqual(["extra_derived", "make_derived"]);
+    });
+
+    test("a table the view shows keeps its binding through a reload, and shows the stored rows", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }));
+        await project.prepareView(["derived"]);
+        project.attachAnalyses(storedAs(["make_derived"], [node({ n: 5 })]), load(runtime));
+        expect(await project.reloadAnalyses(["a1"])).toEqual({ ok: true });
+        expect(project.binding("derived")).toBeDefined();
+        await until(() => host.stores.get("derived")?.size === 5);
     });
 });

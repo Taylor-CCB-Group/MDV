@@ -6,7 +6,7 @@ import type {
     RepositoryDocumentsApi,
     StoredDocument,
 } from "@/repository/repositoryDocuments";
-import { type AnalysisOrigins, splitAnalyses } from "./analyses";
+import { type AnalysisOrigins, analysisComponents, splitAnalyses } from "./analyses";
 import {
     COMPUTED_GRAPH_SCHEMA_VERSION,
     type ComputedGraph,
@@ -49,6 +49,12 @@ export type RevertResult =
 
 /** Opens the repository: undefined if the project has none and `create` is false. */
 export type RepositoryAccess = { open(create: boolean): Promise<RepositoryDocumentsApi | undefined> };
+
+/** How a reload went: taken into the runtime, or refused with why. */
+export type ReloadResult = { ok: true } | { ok: false; message: string };
+
+/** Puts a reload into the runtime: returns why it can't, or undefined once it has. */
+export type ApplyReload = (remove: string[], add: ComputedNodeSpec[]) => string | undefined;
 
 export type AnalysisStoreOptions = {
     /** Whether the project still has a `computed_graph.json` (from before analyses). */
@@ -280,29 +286,65 @@ export class AnalysisStore {
     }
 
     /**
-     * Discard my changes to these analyses: read them from the repository again. Returns the nodes
-     * to take out of the runtime and the nodes to put in.
+     * Discard my changes to these analyses and take their stored versions. `graph` is what the
+     * runtime holds now; `apply` puts the reload into it, or says why it can't. Only once it has
+     * are the stored versions taken as what the next save is made against.
      */
-    reload(ids: string[]): Promise<{ remove: string[]; add: ComputedNodeSpec[] }> {
-        return this.serial(() => this.reloadNow(ids));
+    reload(ids: string[], graph: ComputedGraph, apply: ApplyReload): Promise<ReloadResult> {
+        return this.serial(() => this.reloadNow(ids, graph, apply));
     }
 
-    private async reloadNow(ids: string[]): Promise<{ remove: string[]; add: ComputedNodeSpec[] }> {
-        const remove = [...this.nodeAnalysis].filter(([, a]) => ids.includes(a)).map(([n]) => n);
-        const add: ComputedNodeSpec[] = [];
-        if (!this.repo) return { remove, add };
+    private async reloadNow(ids: string[], graph: ComputedGraph, apply: ApplyReload): Promise<ReloadResult> {
+        if (!this.repo) return { ok: true };
         const { documents } = await this.repo.read("analysis");
-        for (const id of ids) {
-            this.forget(id);
-            const doc = documents.find((d) => d.id === id);
-            if (!doc) continue;
-            this.bodies.set(id, doc.body);
-            const checked = checkAnalysis(id, doc.body, this.takenExcept([id]));
-            if (checked.state !== "valid") continue;
-            this.adopt(id, checked.nodes, summaryOf(doc).created ?? "");
-            add.push(...checked.nodes);
+        const selected = new Set(ids);
+        // what to take out: the analyses' nodes, and my unsaved nodes joined to them
+        const owned = new Set([...this.nodeAnalysis].filter(([, a]) => selected.has(a)).map(([n]) => n));
+        const remove = new Set(owned);
+        for (const component of analysisComponents(graph.nodes)) {
+            if (!component.some((n) => owned.has(n.id))) continue;
+            for (const n of component) if (!this.nodeAnalysis.has(n.id)) remove.add(n.id);
         }
-        return { remove, add };
+        // the stored versions, checked against everything outside the selection, as a load would
+        const taken = this.takenExcept(ids);
+        const stored = documents.filter((d) => selected.has(d.id));
+        for (const doc of stored) {
+            for (const t of tablesOf(doc.body)) if (!taken.writers.has(t)) taken.writers.set(t, doc.id);
+        }
+        const results = stored.map((doc) => {
+            const checked = checkAnalysis(doc.id, doc.body, taken);
+            if (checked.state === "valid") {
+                for (const n of checked.nodes) {
+                    taken.nodes.add(n.id);
+                    const t = outputTable(n)?.name;
+                    if (t) taken.tables.set(t, doc.id);
+                }
+            }
+            return { doc, checked };
+        });
+        const add = results.flatMap(({ checked }) => (checked.state === "valid" ? checked.nodes : []));
+        const refused = apply([...remove], add);
+        if (refused !== undefined) return { ok: false, message: refused };
+
+        for (const id of ids) this.forget(id);
+        this.entries = this.entries.filter((e) => !selected.has(e.id));
+        for (const { doc, checked } of results) {
+            const summary = summaryOf(doc);
+            this.bodies.set(doc.id, doc.body);
+            if (checked.state === "valid") {
+                this.adopt(doc.id, checked.nodes, summary.created ?? "");
+                this.entries.push({
+                    id: doc.id,
+                    nodes: checked.nodes.map((n) => n.id),
+                    label: summary.label,
+                    state: "valid",
+                });
+            } else {
+                this.entries.push({ id: doc.id, label: summary.label, ...checked });
+            }
+        }
+        this.entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        return { ok: true };
     }
 
     /**

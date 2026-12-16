@@ -313,6 +313,81 @@ describe("one browser saving twice at once", () => {
     });
 });
 
+/** Stands in for the runtime a reload is applied to: records what it was asked to do. */
+function applied(refuse?: string) {
+    const calls: { remove: string[]; add: [string, unknown][] }[] = [];
+    const apply = (remove: string[], add: ComputedNodeSpec[]) => {
+        calls.push({ remove: [...remove].sort(), add: add.map((n) => [n.id, n.params]) });
+        return refuse;
+    };
+    return { calls, apply };
+}
+
+describe("taking their version after a conflict", () => {
+    test("reloading two analyses someone else joined adopts the joined one", async () => {
+        const p = project();
+        const first = p.open();
+        await first.load();
+        await first.save(graph(node("A")));
+        await first.save(graph(node("A"), node("B")));
+        const mine = p.open();
+        const theirs = p.open();
+        await mine.load();
+        await theirs.load();
+        const join = { ...node("join"), inputs: { a: { kind: "node", node: "A" }, b: { kind: "node", node: "B" } } };
+        expect((await theirs.save(graph(node("A"), node("B"), join as ComputedNodeSpec))).ok).toBe(true);
+
+        const mineNow = graph(node("A", { n: 2 }), node("B", { n: 2 }));
+        const result = await mine.save(mineNow);
+        expect(result).toMatchObject({ ok: false, kind: "conflict" });
+        const runtime = applied();
+        expect(await mine.reload(["a1", "a2"], mineNow, runtime.apply)).toEqual({ ok: true });
+        expect(runtime.calls[0]?.add.map(([id]) => id).sort()).toEqual(["A", "B", "join"]);
+        expect(mine.analyses()).toEqual([{ id: "a1", nodes: ["A", "B", "join"], state: "valid" }]);
+    });
+
+    test("an analysis deleted elsewhere is taken out with my unsaved nodes joined to it", async () => {
+        const p = project();
+        const first = p.open();
+        await first.load();
+        await first.save(graph(node("grid")));
+        const mine = p.open();
+        const theirs = p.open();
+        await mine.load();
+        await theirs.load();
+        expect((await theirs.save(graph())).ok).toBe(true);
+
+        const mineNow = graph(node("grid"), node("stats", { from: "grid" }), node("unrelated"));
+        expect(await mine.save(mineNow)).toMatchObject({ ok: false, kind: "conflict", documents: ["a1"] });
+        const runtime = applied();
+        expect(await mine.reload(["a1"], mineNow, runtime.apply)).toEqual({ ok: true });
+        expect(runtime.calls).toEqual([{ remove: ["grid", "stats"], add: [] }]);
+        expect(mine.analyses()).toEqual([]);
+        // nothing of the deleted analysis comes back with the next save
+        expect(await mine.save(graph(node("unrelated")))).toEqual({ ok: true, committed: true });
+        expect(nodeIds((await p.open().load()).graph)).toEqual(["unrelated"]);
+    });
+
+    test("a reload the runtime can't apply changes nothing", async () => {
+        const p = project();
+        const first = p.open();
+        await first.load();
+        await first.save(graph(node("grid")));
+        const mine = p.open();
+        const theirs = p.open();
+        await mine.load();
+        await theirs.load();
+        await theirs.save(graph(node("grid", { n: 2 })));
+
+        const mineNow = graph(node("grid", { n: 3 }));
+        const before = mine.analyses();
+        expect(await mine.reload(["a1"], mineNow, applied("blocked").apply)).toEqual({ ok: false, message: "blocked" });
+        expect(mine.analyses()).toEqual(before);
+        // still saved against the version it loaded: a conflict, not a silent overwrite
+        expect(await mine.save(mineNow)).toMatchObject({ ok: false, kind: "conflict" });
+    });
+});
+
 describe("two people saving one project", () => {
     async function twoBrowsers() {
         const p = project();
@@ -353,7 +428,10 @@ describe("two people saving one project", () => {
             { ok: true, committed: true },
             { ok: true, committed: true },
         ]);
-        expect(nodeIds((await open().load()).graph)).toEqual(["grid", "mine", "other", "theirs"]);
+        const loaded = await open().load();
+        expect(nodeIds(loaded.graph)).toEqual(["grid", "mine", "other", "theirs"]);
+        expect(loaded.graph.nodes.find((n) => n.id === "grid")?.params).toEqual({ n: 5 });
+        expect(loaded.graph.nodes.find((n) => n.id === "other")?.params).toEqual({ n: 2 });
     });
 
     test("changes to the same analysis: the second save is a conflict, and reloading takes theirs", async () => {
@@ -362,9 +440,10 @@ describe("two people saving one project", () => {
         const result = await mine.save(graph(node("grid", { table: "patches", n: 3 }), node("other")));
         expect(result).toMatchObject({ ok: false, kind: "conflict", documents: ["a1"] });
 
-        const reloaded = await mine.reload(["a1"]);
-        expect(reloaded.remove).toEqual(["grid"]);
-        expect(reloaded.add.map((n) => [n.id, n.params])).toEqual([["grid", { n: 2 }]]);
+        const runtime = applied();
+        const mineNow = graph(node("grid", { table: "patches", n: 3 }), node("other"));
+        expect(await mine.reload(["a1"], mineNow, runtime.apply)).toEqual({ ok: true });
+        expect(runtime.calls).toEqual([{ remove: ["grid"], add: [["grid", { n: 2 }]] }]);
         expect(await mine.save(graph(node("grid", { table: "patches", n: 4 }), node("other")))).toEqual({
             ok: true,
             committed: true,

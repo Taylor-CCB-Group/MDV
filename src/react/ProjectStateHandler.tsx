@@ -52,6 +52,15 @@ const ProjectStateHandler = ({ root, data, staticFolder, permission }: ProjectSt
         [cm],
     );
 
+    const showError = useCallback((err: unknown) => {
+        setError(
+            err instanceof Error
+                ? { message: err.message, stack: err.stack }
+                : { message: "An error occurred while saving state. Please try again later.", stack: `${err}` },
+        );
+        setErrorDialogOpen(true);
+    }, []);
+
     const saveState = useCallback(async () => {
         if (staticFolder) return;
         try {
@@ -65,20 +74,9 @@ const ProjectStateHandler = ({ root, data, staticFolder, permission }: ProjectSt
                 throw new Error("An error occurred while saving state. Please try again later.");
             }
         } catch (err) {
-            setError(
-                err instanceof Error
-                    ? {
-                          message: err.message,
-                          stack: err?.stack,
-                      }
-                    : {
-                          message: "An error occurred while saving state. Please try again later.",
-                          stack: `${err}`,
-                      },
-            );
-            setErrorDialogOpen(true);
+            showError(err);
         }
-    }, [cm, staticFolder, data, root, analysesSaved]);
+    }, [cm, staticFolder, data, root, analysesSaved, showError]);
 
     useEffect(() => {
         setError(null);
@@ -145,10 +143,16 @@ const ProjectStateHandler = ({ root, data, staticFolder, permission }: ProjectSt
                 isAlertErrorComponent
                 isConfirmButton
                 confirmText="Reload their version"
-                onConfirmClick={() => {
+                onConfirmClick={async () => {
                     const documents = conflict?.documents ?? [];
                     setConflict(null);
-                    void cm.computed?.reloadAnalyses(documents);
+                    try {
+                        const reloaded = await cm.computed?.reloadAnalyses(documents);
+                        if (reloaded && !reloaded.ok)
+                            showError(new Error(`Their version wasn't loaded: ${reloaded.message}`));
+                    } catch (e) {
+                        showError(e);
+                    }
                 }}
             />
 
