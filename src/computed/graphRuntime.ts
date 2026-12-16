@@ -17,6 +17,8 @@ type Entry = {
     id: string;
     /** The sample this run is for, when the node is partitioned. */
     sample: string | undefined;
+    /** The datasource whose region `sample` is: the node's partition's when the run was made. */
+    partitionOf?: string;
     run: ComputedNodeRun<z.ZodObject, unknown>;
     observers: number;
     /** Stops tracking, releases upstream nodes and aborts the run in flight. */
@@ -48,6 +50,9 @@ const entryKey = (id: string, sample: string | undefined) => (sample === undefin
  * - **A partitioned node runs per sample.** `observe(id, sample)` pulls one sample's run, which
  *   reads its inputs for that sample and its upstream nodes' runs for the same sample. Nothing
  *   pulls every sample; what is pulled is what something on screen (or an explicit request) holds.
+ *   A sample's run belongs to the partition it was pulled under: once the node's partition moves
+ *   to another datasource, or its `only` leaves the sample out, the run is out of scope. It is no
+ *   longer one of `sampleRuns`, and is dropped as soon as nothing observes it.
  *
  * The graph is replaced as a whole by `load` and edited by `addNode` / `setParams` /
  * `removeNode`, each checked by `parseComputedGraph` before it is applied, so an invalid edit
@@ -158,7 +163,7 @@ export class ComputedGraphRuntime {
             this.entries.delete(k);
             dropped ||= e.sample !== undefined;
         }
-        if (dropped) runInAction(() => this.runsChanged.set(this.runsChanged.get() + 1));
+        if (dropped) this.bumpRuns();
     }
 
     private apply(nodes: ComputedNodeSpec[]) {
@@ -167,6 +172,25 @@ export class ComputedGraphRuntime {
             throw parsed.reason === "invalid" ? parsed.error : new Error("Computed graph: unexpected schema version");
         }
         this.graph = parsed.graph;
+        // sample runs the edit took out of scope, that nothing holds
+        let dropped = false;
+        for (const [k, e] of this.entries) {
+            if (e.observers > 0 || this.inScope(e)) continue;
+            this.entries.delete(k);
+            dropped = true;
+        }
+        if (dropped) this.bumpRuns();
+    }
+
+    /**
+     * Whether a sample's run is still one of its node's samples: the node runs per sample of the
+     * datasource the run was pulled under, with the sample in scope. A node's own run always is.
+     */
+    private inScope(e: Entry): boolean {
+        if (e.sample === undefined) return true;
+        const partition = this.spec(e.id)?.partition;
+        if (!partition || partition.datasource !== e.partitionOf) return false;
+        return !partition.only || partition.only.includes(e.sample);
     }
 
     /**
@@ -178,13 +202,16 @@ export class ComputedGraphRuntime {
     }
 
     /**
-     * Every sample's run of a partitioned node that has been pulled, observed or not: the ones
-     * that hold a result are what a table of the samples computed so far is made of. Observable.
+     * Every sample's run of a partitioned node that has been pulled, observed or not, while it is
+     * in scope: the ones that hold a result are what a table of the samples computed so far is
+     * made of. Observable.
      */
     sampleRuns(id: string): [string, ComputedNodeRun<z.ZodObject, unknown>][] {
         this.runsChanged.get();
         const out: [string, ComputedNodeRun<z.ZodObject, unknown>][] = [];
-        for (const e of this.entries.values()) if (e.id === id && e.sample !== undefined) out.push([e.sample, e.run]);
+        for (const e of this.entries.values()) {
+            if (e.id === id && e.sample !== undefined && this.inScope(e)) out.push([e.sample, e.run]);
+        }
         return out;
     }
 
@@ -230,9 +257,10 @@ export class ComputedGraphRuntime {
         }
         if (!e && create) {
             const op = (spec && this.ops(spec.op)) ?? missingOp(spec?.op ?? id);
-            e = { id, sample, run: new ComputedNodeRun(op, this.envFor(sample)), observers: 0 };
+            const partitionOf = sample === undefined ? undefined : spec?.partition?.datasource;
+            e = { id, sample, partitionOf, run: new ComputedNodeRun(op, this.envFor(sample)), observers: 0 };
             this.entries.set(k, e);
-            if (sample !== undefined) runInAction(() => this.runsChanged.set(this.runsChanged.get() + 1));
+            if (sample !== undefined) this.bumpRuns();
         }
         return e;
     }
@@ -258,9 +286,19 @@ export class ComputedGraphRuntime {
             if (e.observers === 0) {
                 e.stop?.();
                 e.stop = undefined;
+                // held past an edit that took it out of scope: nothing will read it again
+                const k = entryKey(id, sample);
+                if (!this.inScope(e) && this.entries.get(k) === e) {
+                    this.entries.delete(k);
+                    this.bumpRuns();
+                }
                 this.bumpObserved();
             }
         };
+    }
+
+    private bumpRuns() {
+        runInAction(() => this.runsChanged.set(this.runsChanged.get() + 1));
     }
 
     private bumpObserved() {

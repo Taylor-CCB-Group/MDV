@@ -30,6 +30,16 @@ function cells(): DataStore {
     return ds;
 }
 
+/** Other cells, in samples D (x = 10) and E (x = 20, 30): what a grid's cells can be switched to. */
+function otherCells(): DataStore {
+    const ds = createStore(3, [
+        { field: "x", datatype: "double", data: [10, 20, 30] },
+        { field: "sample", datatype: "text", data: ["D", "E", "E"] },
+    ]);
+    ds.regions = { region_field: "sample", all_regions: { D: {}, E: {} } };
+    return ds;
+}
+
 const calls: { op: string; sample?: string }[] = [];
 
 function table(v: unknown): DerivedTable {
@@ -127,6 +137,18 @@ const sumNode = (scale = 1, only?: string[]): ComputedNodeSpec => ({
     },
 });
 
+/** `node` over the other cells: its inputs and partition switched to them, as a grid's cells are. */
+const onOtherCells = (node: ComputedNodeSpec): ComputedNodeSpec => ({
+    ...node,
+    inputs: Object.fromEntries(
+        Object.entries(node.inputs).map(([port, ref]) => [
+            port,
+            "datasource" in ref && ref.datasource === "cells" ? { ...ref, datasource: "other" } : ref,
+        ]),
+    ),
+    partition: { kind: "samples", datasource: "other" },
+});
+
 const doubleNode = (only?: string[]): ComputedNodeSpec => ({
     id: "double",
     op: "sampleDouble",
@@ -154,9 +176,16 @@ class FakeHost implements DerivedDataSourceHost {
 }
 
 function setup(...nodes: ComputedNodeSpec[]) {
-    const ds = cells();
+    const stores = new Map([
+        ["cells", cells()],
+        ["other", otherCells()],
+    ]);
     const env: InputEnv = {
-        dataStore: () => ds,
+        dataStore: (name) => {
+            const ds = stores.get(name);
+            if (!ds) throw new Error(`no datasource "${name}"`);
+            return ds;
+        },
         domainEnv: () => {
             throw new Error("not used");
         },
@@ -487,6 +516,69 @@ describe("a partitioned table", () => {
         const again = project.pull("sums", "A");
         await until(() => !binding.staleSamples.has("A") && column(host.stores.get("sums"), "sum")[0] === 60);
         again();
+        release();
+    });
+
+    test("switched to other cells, holds only their samples", async () => {
+        const { project, runtime, host } = setup(sumNode());
+        const { binding, release } = project.acquire("sums");
+        const pulls = ["A", "B"].map((s) => project.pull("sums", s));
+        await until(() => binding.appliedSamples.size === 2);
+        for (const p of pulls) p();
+        runtime.replaceNode(onOtherCells(sumNode()));
+        const pullD = project.pull("sums", "D");
+        await until(() => binding.appliedSamples.has("D"));
+        expect(column(host.stores.get("sums"), "sample")).toEqual(["D"]);
+        expect([...binding.appliedSamples.keys()]).toEqual(["D"]);
+        expect(binding.staleSamples.size).toBe(0);
+        pullD();
+        release();
+    });
+
+    test("a binding made after a switch of cells takes none of the old cells' samples", async () => {
+        const { project, runtime, host } = setup(sumNode());
+        const first = project.acquire("sums");
+        const pullA = project.pull("sums", "A");
+        await until(() => first.binding.appliedSamples.has("A"));
+        pullA();
+        first.release();
+        runtime.replaceNode(onOtherCells(sumNode()));
+        const { binding, release } = project.acquire("sums");
+        await binding.ready;
+        expect(host.stores.get("sums")?.size).toBe(0);
+        const pullE = project.pull("sums", "E");
+        await until(() => binding.appliedSamples.has("E"));
+        expect(column(host.stores.get("sums"), "sum")).toEqual([50]);
+        pullE();
+        release();
+    });
+
+    test("a sample still pulled when the cells switch leaves the table", async () => {
+        const { project, runtime, host } = setup(sumNode());
+        const { binding, release } = project.acquire("sums");
+        const pullA = project.pull("sums", "A");
+        await until(() => binding.appliedSamples.has("A"));
+        runtime.replaceNode(onOtherCells(sumNode()));
+        const pullD = project.pull("sums", "D");
+        await until(() => binding.appliedSamples.has("D"));
+        expect(column(host.stores.get("sums"), "sample")).toEqual(["D"]);
+        // nor is it reported as a sample the other cells lack
+        expect(binding.error).toBeUndefined();
+        pullA();
+        expect(column(host.stores.get("sums"), "sample")).toEqual(["D"]);
+        pullD();
+        release();
+    });
+
+    test("a sample taken out of scope leaves the table", async () => {
+        const { project, runtime, host } = setup(sumNode());
+        const { binding, release } = project.acquire("sums");
+        const pulls = ["A", "B"].map((s) => project.pull("sums", s));
+        await until(() => binding.appliedSamples.size === 2);
+        for (const p of pulls) p();
+        runtime.replaceNode(sumNode(1, ["B"]));
+        await until(() => binding.appliedSamples.size === 1);
+        expect(column(host.stores.get("sums"), "sample")).toEqual(["B"]);
         release();
     });
 
