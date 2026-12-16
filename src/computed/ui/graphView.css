@@ -360,6 +360,8 @@
     border-left: 1px solid var(--gv-line);
     background: var(--gv-bg);
     overflow: auto;
+    /* room for the scrollbar always, so a tab or item that overflows doesn't narrow what's shown */
+    scrollbar-gutter: stable;
     padding: 10px 14px 24px;
 }
 
