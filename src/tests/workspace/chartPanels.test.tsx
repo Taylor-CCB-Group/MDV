@@ -16,7 +16,7 @@ import { LegacyChartAdapter } from "@/react/workspace/legacy/LegacyChartAdapter"
 afterEach(cleanup);
 
 /** Just enough of ChartManager, with one chart, for the adapter to host it. */
-function fakeChartManager(panels: ChartPanel[], dataSources: object[] = []) {
+function fakeChartManager(panels: ChartPanel[], dataSources: object[] = [], computed?: object) {
     const div = document.createElement("div");
     document.body.appendChild(div);
     const host: { panelHost?: { open(panelId: string): void } } = {};
@@ -33,6 +33,7 @@ function fakeChartManager(panels: ChartPanel[], dataSources: object[] = []) {
         charts: { c1: { chart, dataSource: { name: "cells" } } },
         dsIndex: {},
         dataSources,
+        computed,
         viewManager: { current_view: "main", all_views: ["main"], checkAndChangeView: () => {} },
         addListener: () => {},
     };
@@ -74,6 +75,23 @@ describe("LegacyChartAdapter data sources", () => {
         expect(events).toEqual(["data-changed"]);
         runInAction(() => dataSources.splice(0, 1));
         expect(events).toEqual(["data-changed", "data-changed"]);
+    });
+
+    test("a graph edit to the columns of a table not computed yet tells the workspace", () => {
+        // the computed graph's derived tables, as `ProjectData` reads them
+        const derived = observable.map<string, { columns: readonly unknown[] }>([["patches", { columns: ["id"] }]], {
+            deep: false,
+        });
+        const computed = { runtime: { derived }, samplesOf: () => undefined };
+        const { cm } = fakeChartManager([], observableList(), computed);
+        const adapter = new LegacyChartAdapter(cm);
+        const events: string[] = [];
+        adapter.subscribe((event) => events.push(event.type));
+        runInAction(() => derived.set("patches", { columns: ["id", "mean"] }));
+        expect(events).toEqual(["data-changed"]);
+        expect(adapter.dataSourceSummaries().map(({ name, columnCount }) => [name, columnCount])).toEqual([
+            ["patches", 2],
+        ]);
     });
 
     test("a derived table registered after the view loaded reports its store being replaced", () => {

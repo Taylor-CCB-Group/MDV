@@ -87,9 +87,10 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             },
             { fireImmediately: true },
         );
-        // a derived datasource defined in the computed graph is listed before anything computes it
+        // a derived datasource defined in the computed graph is listed before anything computes it,
+        // and a graph edit can change its columns
         reaction(
-            () => this.data.uncomputed.map(({ name, perSample }) => `${name}${perSample ? " per sample" : ""}`),
+            () => this.data.uncomputed.map(({ name, columnCount, perSample }) => [name, columnCount, perSample]),
             () => this.emit({ type: "data-changed" }),
             { equals: comparer.structural },
         );
