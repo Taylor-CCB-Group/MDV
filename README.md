@@ -60,7 +60,7 @@ docker compose -f docker-compose.dev.yml up -d --build   # server on http://loca
 
 The first build takes a few minutes. With VS Code, the [dev container](#dev-container-optional) does the same in one step.
 
-Front-end work also needs **Node.js 20.19+ or 22.12+** (what Vite 8 supports; the image uses 22) and **pnpm** on the host. `corepack enable` provides the pnpm version pinned in `package.json`. Node.js 25 and later no longer include Corepack: install it with `npm install -g corepack`, or install pnpm directly.
+Front-end work also needs **Node.js 20.19+ or 22.12+** (what Vite 8 supports; CI reads `.node-version`, currently 24, and the Dockerfile uses the same major) and **pnpm** on the host. `corepack enable` provides the pnpm version pinned in `package.json`. Node.js 25 and later no longer include Corepack: install it with `npm install -g corepack`, or install pnpm directly.
 
 Then:
 

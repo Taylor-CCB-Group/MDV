@@ -12,23 +12,25 @@
 FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
 
 # --- Frontend: install JS dependencies and build the assets Flask serves ---
-FROM nikolaik/python-nodejs:python3.12-nodejs22@sha256:8323fd9df51122564169c9c2024e464a7b12995ec5584488543a92d5206f8df7 AS frontend
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS frontend
 
-USER pn
+RUN corepack enable && mkdir -p /build && chown node:node /build
+
+USER node
 WORKDIR /build
 
 # Copy package manager metadata first so the install is cached until it changes.
-COPY --chown=pn:pn package.json pnpm-lock.yaml ./
+COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # The pnpm store is a BuildKit cache, not part of any layer. It is set explicitly
 # because pnpm moves the store next to the project when it can't hard link from it.
 ENV npm_config_store_dir=/pnpm-store
 RUN --mount=type=cache,target=/pnpm-store,uid=1000,gid=1000 \
-    corepack enable && pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile
 
 # Only the files the frontend build needs, so other changes don't invalidate it
-COPY --chown=pn:pn src/ ./src/
-COPY --chown=pn:pn vite.config.mts tsconfig.json index.html postcss.config.js biome.jsonc ./
-COPY --chown=pn:pn public/ ./public/
+COPY --chown=node:node src/ ./src/
+COPY --chown=node:node vite.config.mts tsconfig.json index.html postcss.config.js biome.jsonc ./
+COPY --chown=node:node public/ ./public/
 
 # Build information, passed in by CI and the dev container and shown in the app.
 # Declared here, just before the build, so new values don't invalidate the

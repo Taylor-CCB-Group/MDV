@@ -12,6 +12,7 @@ on:
       - 'docker-compose.dev.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
       - 'python/pyproject.toml'
       - 'python/uv.lock'
       - '.github/workflows/dev_image.yml'

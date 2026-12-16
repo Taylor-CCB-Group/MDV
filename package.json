@@ -4,7 +4,7 @@
   "description": "Multi Dimensional Viewer (MDV) is tool for analyzing, annotating  and sharing multi dimensional data.  It is inspired by [dc charts](https://dc-js.github.io/dc.js/) and [crossfilter](https://square.github.io/crossfilter/), but is performant with over 10 million data items due to the use of web workers, shared array buffers and native arrays.   &nbsp; ![summary](images/summary.png)",
   "main": "index.js",
   "type": "module",
-  "packageManager": "pnpm@10.21.0",
+  "packageManager": "pnpm@12.29.0",
   "directories": {
     "example": "examples"
   },
@@ -241,49 +241,5 @@
     "vite": "8.0.11",
     "vite-plugin-glsl": "^1.5.6",
     "vitest": "4.1.5"
-  },
-  "pnpm": {
-    "overrides": {
-      "@deck.gl/mesh-layers": "9.4.2",
-      "@luma.gl/gltf": "9.4.2",
-      "lodash": "4.18.1",
-      "mdast-util-to-hast": "13.2.1",
-      "brace-expansion": "5.0.6",
-      "fast-xml-parser": "5.7.0",
-      "postcss": "8.5.14",
-      "preact": "10.29.1",
-      "protocol-buffers-schema": "3.6.1",
-      "socket.io-parser": "4.2.6",
-      "uuid": "11.1.1",
-      "ws": "8.20.1",
-      "yaml": "2.8.4"
-    },
-    "onlyBuiltDependencies": [
-      "@biomejs/biome",
-      "@vaadin/vaadin-usage-statistics",
-      "esbuild"
-    ],
-    "packageExtensions": {
-      "@loaders.gl/gis": {
-        "dependencies": {
-          "apache-arrow": "^21.2.0"
-        }
-      },
-      "@loaders.gl/geoarrow": {
-        "dependencies": {
-          "@loaders.gl/schema-utils": "~4.4.3"
-        }
-      },
-      "@loaders.gl/mvt": {
-        "dependencies": {
-          "@loaders.gl/schema-utils": "~4.4.3"
-        }
-      },
-      "@loaders.gl/terrain": {
-        "dependencies": {
-          "@loaders.gl/schema-utils": "~4.4.3"
-        }
-      }
-    }
   }
 }
