@@ -47,7 +47,7 @@ export async function generateProjectOffShare(
         try {
             await fs.rename(stagingProjectPath, projectPath);
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EXDEV") {
+            if (!(error instanceof Error && "code" in error && error.code === "EXDEV")) {
                 throw error;
             }
             await fs.cp(stagingProjectPath, projectPath, { recursive: true });
