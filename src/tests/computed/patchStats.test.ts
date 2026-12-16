@@ -1,6 +1,7 @@
 import { when } from "mobx";
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
+import { TableChartReactConfigSchema } from "@/charts/schemas/ChartConfigSchema";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import type { DerivedDataSourceHost } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
@@ -15,6 +16,7 @@ import {
     addZonalStatistics,
     earlierZonalNodes,
     removeScreen,
+    screenCharts,
     screenNodeFor,
     screenNodeSpec,
     setZonalMask,
@@ -621,5 +623,16 @@ describe("removing the screen", () => {
         expect(await removeScreen(computed, screen, { paneShown: () => false, views })).toMatch(/Not removed/);
         expect(runtime.spec(screen.id)).toBeDefined();
         computed.dispose();
+    });
+});
+
+describe("the screen's table", () => {
+    test("shows ρ with a diverging bar from −1 to 1, sorted by |ρ|, largest first", () => {
+        const [table] = screenCharts("cells_patches_screen");
+        const config = TableChartReactConfigSchema.parse({ id: "t", legend: "", ...table });
+        expect(config.param).toContain("rho");
+        expect(config.param).not.toContain("abs_rho");
+        expect(config.sort).toEqual({ columnId: "rho", ascending: false, absolute: true });
+        expect(config.column_display).toEqual({ rho: { mode: "diverging", limit: 1 } });
     });
 });

@@ -405,3 +405,21 @@ export async function removeScreen(
     // another node reading one refuses its removal: say so rather than report it gone
     return kept.length ? `Not removed: ${kept.join(", ")} (another node reads it)` : undefined;
 }
+
+/**
+ * The screen's table as it opens: ρ with a diverging bar from −1 to 1, sorted by |ρ|, largest
+ * first. (`abs_rho` stays a column of the screen, for other charts.)
+ */
+export function screenCharts(name: string) {
+    return [
+        {
+            type: "table_chart_react",
+            title: name,
+            param: ["feature", "sample", "rho", "p", "n_finite", "skip"],
+            sort: { columnId: "rho", ascending: false, absolute: true },
+            column_display: { rho: { mode: "diverging", limit: 1 } },
+            position: [10, 10],
+            size: [520, 420],
+        },
+    ];
+}

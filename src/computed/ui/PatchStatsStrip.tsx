@@ -32,6 +32,7 @@ import {
     addZonalStatistics,
     earlierZonalNodes,
     removeScreen,
+    screenCharts,
     screenChoice,
     screenNodeFor,
     screenNodeSpec,
@@ -568,17 +569,3 @@ const ScreenControls = observer(function ScreenControls({
         </div>
     );
 });
-
-/** The screen's table, sorted by |ρ|, as it opens. */
-function screenCharts(name: string) {
-    return [
-        {
-            type: "table_chart_react",
-            title: name,
-            param: ["feature", "sample", "rho", "p", "n_finite", "skip", "abs_rho"],
-            sort: { columnId: "abs_rho", ascending: false },
-            position: [10, 10],
-            size: [520, 420],
-        },
-    ];
-}
