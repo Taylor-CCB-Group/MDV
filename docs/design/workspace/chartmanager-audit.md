@@ -133,8 +133,8 @@ None of these belongs in the host context. They move with the concern that owns 
 
 - **Views:** `ViewManager` and the Add, Save, Save As and Delete view dialogs, the view selector,
   thumbnails and the gallery. They move with saving and view operations (runtime-plan.md step 4).
-- **Saving and project state:** `getState`, `saveState`, `setAllColumnsClean` (in
-  `ProjectStateHandler`, `FileUploadDialog`). They move with saving.
+- **Saving and project state:** `getState`, `saveState`, `setStateSaved` (in
+  `ProjectStateHandler`). They move with saving.
 - **Project config:** `config.permission`, `config.all_views`, chat settings. These are read
   through `ProjectContext` already in some places. That context is the natural home.
 - **Diagnostics:** `validationFindings`. Project-level; can stay where it is.

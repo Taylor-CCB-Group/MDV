@@ -123,7 +123,8 @@ export async function addChartViaUi(page: Page, chartName: string, title: string
     await expect(dialog).toBeVisible();
 
     await dialog.getByRole("combobox", { name: "Chart Type" }).click();
-    await page.getByRole("option", { name: chartName, exact: true }).click();
+    // a preview chart's option also carries the "Preview" chip in its name
+    await page.getByRole("option", { name: new RegExp(`^${escapeRegex(chartName)}( Preview)?$`) }).click();
     await dialog.getByRole("textbox", { name: "Title", exact: true }).fill(title);
     await dialog.getByRole("button", { name: "Add Chart", exact: true }).click();
 
@@ -187,9 +188,25 @@ export async function waitForViewUnsavedState(page: Page, expected: boolean) {
     }, expected);
 }
 
+/** The app does not wait for the server when it saves a view, so wait for it before reloading. */
+export async function waitForSaveStateResponse(page: Page, save: () => Promise<void>) {
+    const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/save_state"));
+    await save();
+    const response = await (await request).response();
+    // the server answers 200 with success: false when it cannot save
+    expect(await response?.json()).toMatchObject({ success: true });
+}
+
 export async function saveCurrentView(page: Page) {
-    await page.getByRole("button", { name: "Save View", exact: true }).click();
+    await waitForSaveStateResponse(page, () => page.getByRole("button", { name: "Save View", exact: true }).click());
     await waitForViewUnsavedState(page, false);
+}
+
+/** A view with no image is saved once after it loads; wait for that save to have taken its state. */
+export async function waitForInitialViewSave(page: Page) {
+    await page.waitForFunction(
+        "Boolean(window.mdv.chartManager.viewData?.viewImage || window.mdv.chartManager.viewManager.lastSavedState)",
+    );
 }
 
 export type ColorLegendItem = {

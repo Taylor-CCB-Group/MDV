@@ -4,6 +4,7 @@ import {
     getAvailableAddableChartTypes,
     getChartSummaries,
     waitForChartByTitle,
+    waitForInitialViewSave,
     waitForViewUnsavedState,
 } from "../../utils/helpers";
 import { createSharedSyntheticAnndataSuite, type SharedSyntheticAnndataSuiteHandle } from "../../utils/projectFixtures";
@@ -37,7 +38,13 @@ test.describe("Chart Creation", () => {
             throw new Error("Shared synthetic AnnData project was not initialized.");
         }
 
+        // offer every chart type, including those the Add Chart dialog hides by default
+        await page.addInitScript(() => {
+            localStorage.setItem("mdv.settings.legacyCharts", "show");
+            localStorage.setItem("mdv.settings.featurePreviews", "show");
+        });
         await sharedProjectHandle.openProjectPage(page);
+        await waitForInitialViewSave(page);
 
         const availableChartTypes = await getAvailableAddableChartTypes(page);
         expect(availableChartTypes.length).toBeGreaterThan(0);

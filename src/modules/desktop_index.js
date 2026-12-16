@@ -56,7 +56,7 @@ function _mdvInit(routeFromTemplate) {
                             cm.createInfoAlert("Data Saved", {
                                 duration: 2000,
                             });
-                            cm.setAllColumnsClean();
+                            cm.setStateSaved(data);
                         } else {
                             cm.createInfoAlert("UnableToSaveData", {
                                 duration: 3000,
