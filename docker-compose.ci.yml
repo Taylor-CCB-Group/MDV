@@ -1,16 +1,70 @@
-# Docker Compose override for CI - adds Playwright test service
-# This file is only used in CI workflows, not in local development
+# Runs the Playwright tests against the image that gets deployed. It is complete
+# on its own: do not combine it with another compose file. See e2e/README.md.
+
+# Its own project name, so `down -v` here cannot remove the dev stack's containers.
+name: mdv-playwright
 
 services:
+  mdv_app:
+    build: .
+    environment:
+      DB_BACKEND: postgres
+      DB_HOST: mdv_db
+      DB_USER: mdv
+      DB_PASSWORD: mdv
+      DB_NAME: mdv
+      ENABLE_AUTH: "0"
+    # The fixtures create projects as root. Sharing its group lets the app save
+    # to them, whichever user the image runs as.
+    group_add: ["0"]
+    volumes:
+      - mdv-projects:/app/mdv
+    depends_on:
+      - mdv_db
+
+  mdv_db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: mdv
+      POSTGRES_PASSWORD: mdv
+      POSTGRES_DB: mdv
+
   playwright_test:
-    image: mcr.microsoft.com/playwright:v1.57.0-noble
+    build:
+      dockerfile_inline: |
+        FROM mcr.microsoft.com/playwright:v1.57.0-noble
+        COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
+        RUN corepack enable
+    # Browsers only allow SharedArrayBuffer over http on localhost, so the tests
+    # share the app's network and reach it at the default http://localhost:5055.
+    network_mode: service:mdv_app
+    ipc: host
+    init: true
+    working_dir: /app
+    environment:
+      CI: "true"
+      npm_config_store_dir: /root/.pnpm-store
+      UV_LINK_MODE: copy
     volumes:
       - .:/app
-    working_dir: /app
-    command: sh -c "pnpm install --frozen-lockfile && sleep infinity"
+      - node-modules:/app/node_modules
+      - python-venv:/app/python/.venv
+      - mdv-projects:/root/mdv
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        umask 002
+        pnpm install --frozen-lockfile
+        (cd python && uv sync --frozen --no-dev)
+        curl -fsS -o /dev/null --retry 60 --retry-delay 2 --retry-connrefused http://localhost:5055/
+        exec "$$@"
+      - bash
+    command: pnpm run playwright:test --reporter=list,html
     depends_on:
       - mdv_app
-    networks:
-      - default
-    init: true
 
+volumes:
+  mdv-projects:
+  node-modules:
+  python-venv:

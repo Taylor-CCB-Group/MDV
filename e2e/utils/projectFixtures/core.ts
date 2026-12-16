@@ -30,7 +30,8 @@ export async function ensurePlaywrightMdvRoot() {
  * it growing afterwards, so a project written straight into the shared `~/mdv` (h5 files are
  * created small and grown in place) reads as truncated in the container and `/rescan_projects`
  * fails to register it. The staging folder sits beside the shared folder so the rename stays on
- * one filesystem.
+ * one filesystem. Where `~/mdv` is itself a mount, as in `docker-compose.ci.yml`, a rename cannot
+ * reach it and the finished project is copied in.
  */
 export async function generateProjectOffShare(
     projectPath: string,
@@ -43,7 +44,14 @@ export async function generateProjectOffShare(
         const stagingProjectPath = path.join(stagingRoot, path.basename(projectPath));
         await generate(stagingProjectPath);
         await fs.rm(projectPath, { recursive: true, force: true });
-        await fs.rename(stagingProjectPath, projectPath);
+        try {
+            await fs.rename(stagingProjectPath, projectPath);
+        } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "EXDEV")) {
+                throw error;
+            }
+            await fs.cp(stagingProjectPath, projectPath, { recursive: true });
+        }
     } finally {
         await fs.rm(stagingRoot, { recursive: true, force: true });
     }
