@@ -252,9 +252,8 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
         });
     };
 
-    // the mask's levels bound the image's: both are read at the one level
-    const maskLevels = [...(store?.images ?? []), ...(store?.labels ?? [])].find((m) => m.name === draft.mask)?.levels;
-    const levelCounts = image ? [image.levels, ...(maskLevels ? [maskLevels] : [])] : [];
+    // the image's levels alone: a mask with fewer is read at its own level nearest the image's
+    const levelCounts = image ? [image.levels] : [];
     const level = draft.level ?? previewLevel(Math.min(...levelCounts));
 
     const toggle = (ref: ChannelRef, on: boolean) =>
@@ -276,7 +275,9 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
             const made = spec && zonalEdit(spec);
             const channel = draft.channels[0];
             if (first && made && channel !== undefined) onColorBy(`${made.port}_${channelName(channel)}_median`);
-            pick("");
+            // the image now has statistics: the strip shows its mask, the graph view its params
+            pick(image.name);
+            computed.graphView.show({ node: id });
         });
 
     return (
@@ -335,7 +336,12 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
                         store={store}
                         image={node.image.element}
                         value={node.mask?.element}
-                        onChange={(m) => attempt(() => setZonalMask(runtime, node.id, m))}
+                        onChange={(m) =>
+                            attempt(() => {
+                                setZonalMask(runtime, node.id, m);
+                                computed.graphView.show({ node: node.id });
+                            })
+                        }
                     />
                     <div>
                         <EditInGraph computed={computed} node={node.id}>
@@ -418,15 +424,18 @@ const ScreenControls = observer(function ScreenControls({
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>();
     // choices of columns since removed fall away: until chosen, the anchor is the first median.
-    // The features are the screen's own (edited in the computed graph) where they are this
-    // image's columns, else every other median
+    // The features are the screen's own (edited in the computed graph, and kept even when none)
+    // while they come from the image it reads; a new screen, or another image, takes every other median
     const anchorNow = columns.includes(anchor) ? anchor : (medians[0] ?? "");
     // until chosen, the features come from the first image with a median other than the anchor
     const hasFeature = (id: string) => statColumns(computed, id).some((m) => m.endsWith("_median") && m !== anchorNow);
     const fromNode = nodes.find((n) => n.id === featuresFrom) ?? nodes.find((n) => hasFeature(n.id)) ?? nodes[0];
     const featureColumns = fromNode ? statColumns(computed, fromNode.id) : [];
     const picked = (saved?.features ?? []).filter((f) => f !== anchorNow && featureColumns.includes(f));
-    const chosen = picked.length ? picked : featureColumns.filter((m) => m.endsWith("_median") && m !== anchorNow);
+    const chosen =
+        existing && fromNode?.id === savedTable
+            ? picked
+            : featureColumns.filter((m) => m.endsWith("_median") && m !== anchorNow);
     const table = existing && outputTable(existing)?.name;
     const run = existing ? runtime.run(existing.id, sample) : undefined;
     // the screen of a partitioned table is computed for its sample while this panel is open
@@ -470,7 +479,8 @@ const ScreenControls = observer(function ScreenControls({
         }
     };
 
-    if (medians.length < 2) {
+    // a screen that exists keeps its controls, whatever its columns now: it can be removed or updated
+    if (!existing && medians.length < 2) {
         return (
             <Typography variant="caption" color="text.secondary">
                 Add two or more channels to screen one against the others.
