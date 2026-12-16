@@ -95,10 +95,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
             return;
         }
         runInAction(() => {
-            config.imageChannelPresets = upsertChannelDisplayPreset(
-                toJS(config.imageChannelPresets ?? []),
-                preset,
-            );
+            config.imageChannelPresets = upsertChannelDisplayPreset(toJS(config.imageChannelPresets ?? []), preset);
         });
         setSelectedName(preset.name);
         setDraftName(preset.name);
@@ -109,10 +106,7 @@ const ChannelPresetsBar = observer(function ChannelPresetsBar() {
         if (!selectedName) return;
         const removed = selectedName;
         runInAction(() => {
-            config.imageChannelPresets = removeChannelDisplayPreset(
-                toJS(config.imageChannelPresets ?? []),
-                removed,
-            );
+            config.imageChannelPresets = removeChannelDisplayPreset(toJS(config.imageChannelPresets ?? []), removed);
         });
         setSelectedName(null);
         setDraftName("");
