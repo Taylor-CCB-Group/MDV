@@ -305,12 +305,15 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
                 </Alert>
             ))}
             {nodes.length > 0 && (
-                <div className="flex flex-wrap gap-1">
+                <div className="flex min-w-0 flex-wrap gap-1">
                     {nodes.map((e) => (
                         <Chip
                             key={e.id}
                             size="small"
                             label={describeNode(e)}
+                            // a long list of channels is cut short with an ellipsis; the whole of it on hover
+                            title={describeNode(e)}
+                            sx={{ maxWidth: "100%" }}
                             color={e.image.element === element ? "primary" : "default"}
                             onClick={() => pick(e.image.element)}
                             // from the saved node alone, so statistics stay removable when the store can't be read
