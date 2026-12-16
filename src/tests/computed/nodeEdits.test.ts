@@ -126,6 +126,26 @@ describe("editNodeParams", () => {
         expect(runtime.spec("stats")).toBe(before);
     });
 
+    test("dropping a column a screen reads as a feature is refused; dropping one nothing reads is not", () => {
+        const runtime = setup(grid, stats, screen);
+        const before = runtime.spec("stats");
+        // CD3 stays (the anchor), CD8 goes: the screen's feature imc_cd8_median with it
+        const result = editNodeParams(runtime, "stats", { images: { imc: { channels: ["CD3"] } } });
+        expect(result.ok).toBe(false);
+        expect(!result.ok && result.error).toMatch(/screen.*imc_cd8_median/);
+        expect(runtime.spec("stats")).toBe(before);
+        // the IQRs are read by nothing
+        expect(editNodeParams(runtime, "stats", { stats: ["median"] }).ok).toBe(true);
+    });
+
+    test("a param edited to undefined is left out again, so the op's own rule applies", () => {
+        const runtime = setup(grid);
+        expect(editNodeParams(runtime, "grid", { stride: 100 }).ok).toBe(true);
+        expect(runtime.spec("grid")?.params.stride).toBe(100);
+        expect(editNodeParams(runtime, "grid", { stride: undefined }).ok).toBe(true);
+        expect(runtime.spec("grid")?.params).not.toHaveProperty("stride");
+    });
+
     test("params the op's schema refuses are refused, saying which", () => {
         const runtime = setup(grid, stats);
         const before = runtime.spec("stats");

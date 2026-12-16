@@ -1,6 +1,7 @@
 import type { z } from "zod";
-import type { ComputedNodeSpec } from "./computedSpec";
+import { type ComputedNodeSpec, outputTable } from "./computedSpec";
 import type { ComputedGraphRuntime } from "./graphRuntime";
+import { AnchorScreenParamsSchema } from "./ops/anchorScreen";
 import { ZonalStatsParamsSchema, zonalStatsOutput } from "./ops/zonalStats";
 
 /**
@@ -19,6 +20,39 @@ const over =
 const OUTPUT_FNS: Record<string, OutputFn> = {
     zonalStats: over(ZonalStatsParamsSchema, zonalStatsOutput),
 };
+
+/**
+ * The columns a node's params name in the result of one of its node edges, by the node's `op`:
+ * the graph checks the columns port edges read, but not these. (MDV's until port groups make
+ * them ports, xinaesthete/intraspatial#98.)
+ */
+const PARAM_COLUMN_READS: Record<string, (spec: ComputedNodeSpec) => { input: string; fields: readonly string[] }> = {
+    anchorScreen: (spec) => ({
+        input: "table",
+        fields: AnchorScreenParamsSchema.safeParse(spec.params).data?.features ?? [],
+    }),
+};
+
+const fieldsOf = (spec: ComputedNodeSpec) => new Set(outputTable(spec)?.columns.map((c) => c.field));
+
+/** Why replacing node `before` by `after` breaks a node whose params name a column it drops. */
+function droppedParamColumns(
+    runtime: ComputedGraphRuntime,
+    before: ComputedNodeSpec,
+    after: ComputedNodeSpec,
+): string | undefined {
+    const kept = fieldsOf(after);
+    const dropped = [...fieldsOf(before)].filter((f) => !kept.has(f));
+    if (!dropped.length) return undefined;
+    for (const n of runtime.graph.nodes) {
+        const reads = PARAM_COLUMN_READS[n.op]?.(n);
+        const edge = reads && n.inputs[reads.input];
+        if (edge?.kind !== "node" || edge.node !== before.id) continue;
+        const used = reads.fields.filter((f) => dropped.includes(f));
+        if (used.length) return `${n.label ?? n.id} reads ${used.join(", ")}: change it first`;
+    }
+    return undefined;
+}
 
 export type NodeEditResult = { ok: true } | { ok: false; error: string };
 
@@ -43,7 +77,7 @@ export function nodeEditRefusal(runtime: ComputedGraphRuntime, id: string): stri
  * Merge `params` into node `id`'s params, as the graph view's inspector edits them. The op's
  * schema checks them, its output function (if it has one) rewrites the node's output, and the
  * graph checks the result, refusing, say, to drop a column another node reads through a port
- * edge. A refused edit changes nothing and says why. Edits are saved with the view.
+ * edge or names in its params. A refused edit changes nothing and says why. Edits are saved with the view.
  */
 export function editNodeParams(
     runtime: ComputedGraphRuntime,
@@ -54,7 +88,8 @@ export function editNodeParams(
     const spec = runtime.spec(id);
     const op = runtime.opOf(id);
     if (refusal || !spec || !op) return { ok: false, error: refusal ?? `No computed node "${id}"` };
-    const next = { ...spec.params, ...params };
+    // a param edited to undefined is left out again, so the op's default or its own rule applies
+    const next = Object.fromEntries(Object.entries({ ...spec.params, ...params }).filter(([, v]) => v !== undefined));
     const parsed = op.params.safeParse(next);
     if (!parsed.success) {
         const issues = parsed.error.issues.map((i) =>
@@ -66,7 +101,10 @@ export function editNodeParams(
         const output = OUTPUT_FNS[spec.op];
         // stored as edited, not as parsed: defaults the node left out stay out
         const edited: ComputedNodeSpec = { ...spec, params: next };
-        runtime.replaceNode(output ? { ...edited, ...output(spec, next) } : edited);
+        const replacement = output ? { ...edited, ...output(spec, next) } : edited;
+        const broken = droppedParamColumns(runtime, spec, replacement);
+        if (broken) return { ok: false, error: broken };
+        runtime.replaceNode(replacement);
         return { ok: true };
     } catch (e) {
         return { ok: false, error: message(e) };

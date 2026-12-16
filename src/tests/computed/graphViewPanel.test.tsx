@@ -52,6 +52,7 @@ const tune = testOp({
     version: 1,
     params: z.object({
         size: z.number().positive().meta({ label: "Patch size", units: "µm", help: "Side of a patch" }),
+        stride: z.number().positive().optional().meta({ label: "Stride" }),
         mode: z.enum(["fast", "exact"]).default("fast"),
         exact: z.boolean().default(true),
         stats: z
@@ -559,6 +560,20 @@ describe("Editing a node's params in the inspector", () => {
         expect(paramsOf(p, "tune_1")?.size).toBe(200);
     });
 
+    test("an optional number emptied is left out again; a required one emptied is refused", () => {
+        const p = setup(graphOf(tuneNode({ size: 300, stride: 100 })));
+        act(() => p.graphView.show({ node: "tune_1" }));
+        const stride = params().getByRole("spinbutton", { name: "Stride" });
+        fireEvent.change(stride, { target: { value: "" } });
+        fireEvent.blur(stride);
+        expect(paramsOf(p, "tune_1")).not.toHaveProperty("stride");
+        const size = params().getByRole("spinbutton", { name: "Patch size" });
+        fireEvent.change(size, { target: { value: "" } });
+        fireEvent.blur(size);
+        expect(paramsOf(p, "tune_1")?.size).toBe(300);
+        expect(params().getByRole("alert").textContent).toMatch(/enter a number/);
+    });
+
     test("booleans, enums and lists of enum options apply at once", () => {
         const p = setup(graphOf(tuneNode()));
         act(() => p.graphView.show({ node: "tune_1" }));
@@ -578,6 +593,10 @@ describe("Editing a node's params in the inspector", () => {
         fireEvent.keyDown(size, { key: "Enter" });
         expect(paramsOf(p, "tune_1")?.size).toBe(300);
         expect(params().getByRole("alert").textContent).toMatch(/size/);
+        // put back as it was, the field says nothing more
+        fireEvent.change(size, { target: { value: "300" } });
+        fireEvent.blur(size);
+        expect(params().queryByRole("alert")).toBeNull();
         // the last stat can't be unticked: the schema wants one
         fireEvent.click(params().getByRole("checkbox", { name: "median" }));
         expect(paramsOf(p, "tune_1")?.stats).toBeUndefined();

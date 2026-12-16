@@ -1,5 +1,6 @@
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useState } from "react";
+import { z } from "zod";
 import { type ComputedNodeSpec, type InputRef, outputTable } from "../computedSpec";
 import type { ComputedGraphRuntime } from "../graphRuntime";
 import { editNodeParams } from "../nodeEdits";
@@ -21,8 +22,8 @@ type EditorProps = {
     runtime: ComputedGraphRuntime;
     /** Edit the field's value; refused edits show their reason. */
     apply(value: unknown): void;
-    /** Say why a value can't be applied, without trying it. */
-    refuse(error: string): void;
+    /** Say why a value can't be applied, without trying it; with no reason, clear what was said. */
+    refuse(error: string | undefined): void;
 };
 type Editor = (props: EditorProps) => ReactNode;
 
@@ -39,12 +40,17 @@ function useDraft(value: unknown) {
     return { draft, setDraft, changed: draft !== shown };
 }
 
+/** Whether a field may be left out: optional, or with a default it then takes. */
+const omittable = (field: ParamField) => field.schema !== undefined && z.safeParse(field.schema, undefined).success;
+
 const NumberEditor: Editor = ({ field, label, apply, refuse }) => {
     const { draft, setDraft, changed } = useDraft(field.value);
     const commit = () => {
         if (!changed) return;
         const v = Number(draft);
-        if (draft.trim() === "" || !Number.isFinite(v)) refuse(`${label}: enter a number`);
+        // emptied: an optional number goes back to being left out (a patch grid's stride, say)
+        if (draft.trim() === "" && omittable(field)) apply(undefined);
+        else if (draft.trim() === "" || !Number.isFinite(v)) refuse(`${label}: enter a number`);
         else apply(v);
     };
     return (
@@ -57,7 +63,10 @@ const NumberEditor: Editor = ({ field, label, apply, refuse }) => {
                 min={field.min}
                 max={field.max}
                 step={field.meta.step ?? (field.kind === "integer" ? 1 : "any")}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                    setDraft(e.target.value);
+                    refuse(undefined);
+                }}
                 onBlur={commit}
                 onKeyDown={(e) => e.key === "Enter" && commit()}
             />
@@ -66,7 +75,7 @@ const NumberEditor: Editor = ({ field, label, apply, refuse }) => {
     );
 };
 
-const StringEditor: Editor = ({ field, label, apply }) => {
+const StringEditor: Editor = ({ field, label, apply, refuse }) => {
     const { draft, setDraft, changed } = useDraft(field.value);
     const commit = () => changed && apply(draft);
     return (
@@ -75,7 +84,10 @@ const StringEditor: Editor = ({ field, label, apply }) => {
             className="gv-input"
             aria-label={label}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+                setDraft(e.target.value);
+                refuse(undefined);
+            }}
             onBlur={commit}
             onKeyDown={(e) => e.key === "Enter" && commit()}
         />
