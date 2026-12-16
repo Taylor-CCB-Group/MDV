@@ -75,6 +75,7 @@ type Props = {
     appEnd?: ReactNode;
 };
 
+// TODO: Extract the logic into custom hooks so this is not too bloated
 export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const [session] = useState(() => new WorkspaceSession(runtime.snapshot()));
     const computed = runtime.computed;
@@ -285,6 +286,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
     // saving writes the charts and their settings in the old layout: the workspace's arrangement has no saved form yet
     const OLD_LAYOUT = "Saves the old layout, not this workspace";
+    // TODO: Update this in future
     const menus: AppMenu[] = [
         {
             name: "File",
@@ -340,7 +342,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             groups: [
                 [
                     {
-                        label: "Chart settings",
+                        label: "Show Chart settings",
                         icon: SlidersHorizontalIcon,
                         disabled: noChart,
                         run: () => openInspector("chart"),
@@ -400,9 +402,9 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                     { label: "Hide chart", icon: EyeOffIcon, disabled: noChart, run: () => toggleHidden(selectedId) },
                 ],
                 [
-                    { label: "Inspector", checked: inspectorOpen, run: () => setInspectorOpen(!inspectorOpen) },
-                    { label: "Charts", icon: ListIcon, run: () => openInspector("charts") },
-                    { label: "Dark theme", checked: theme === "dark", run: toggleTheme },
+                    { label: "Toggle Inspector", checked: inspectorOpen, run: () => setInspectorOpen(!inspectorOpen) },
+                    { label: "Show Charts Tab", icon: ListIcon, run: () => openInspector("charts") },
+                    { label: "Toggle theme", checked: theme === "dark", run: toggleTheme },
                 ],
             ],
         },
@@ -411,12 +413,13 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             groups: [
                 runtime.chartSources().map(({ name, label }, _, sources) => ({
                     label: sources.length > 1 ? `Chart from ${label}…` : "Chart…",
+                    searchLabel: "Add chart",
                     icon: ChartColumnIcon,
                     disabled: loading,
                     run: () => runtime.openAddChart(name),
                 })),
                 runtime.editable
-                    ? [{ label: "New view…", icon: FilePlusIcon, disabled: loading, run: () => runtime.addView() }]
+                    ? [{ label: "Add new view…", icon: FilePlusIcon, disabled: loading, run: () => runtime.addView() }]
                     : [],
             ],
         },
@@ -430,7 +433,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         disabled: loading || !filtered,
                         run: () => runtime.resetFilters(),
                     },
-                    { label: "Data sources", icon: DatabaseIcon, run: () => openInspector("data") },
+                    { label: "Show Data Tab", icon: DatabaseIcon, run: () => openInspector("data") },
                     ...(computed && hasGraph
                         ? [{ label: "Computed graph", icon: WorkflowIcon, run: () => computed.graphView.setOpen(true) }]
                         : []),

@@ -18,6 +18,8 @@ export type AppMenuItem = {
     /** given only for an item that is on or off */
     checked?: boolean;
     run(at: Point): void;
+    /** the name quick search lists it under, if not its label: items that share one are listed once */
+    searchLabel?: string;
 };
 /** A menu's items, in groups set apart by a line. */
 export type AppMenu = { name: string; groups: AppMenuItem[][] };

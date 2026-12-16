@@ -22,15 +22,31 @@ const MENU_KEYWORDS: Record<string, string> = {
     Data: "clear",
 };
 
-/** Every menu item that can be run now, in menu order. */
+/** What an item acts on, from its name: a chart, then the view, then the rest. Listed in that order. */
+function topic(label: string): number {
+    if (/\bchart\b/i.test(label)) return 0;
+    if (/\b(view|layout|tile)\b/i.test(label)) return 1;
+    return 2;
+}
+
+/**
+ * Every menu item that can be run now: those about a chart, then the view, then the rest, each
+ * starting with what Insert adds and otherwise in menu order. Items sharing a search label are listed
+ * once, and run the first of them.
+ */
 export function menuActions(menus: readonly AppMenu[]): SearchAction[] {
-    return menus.flatMap(({ name, groups }) =>
-        groups
-            .flat()
-            .flatMap(({ label, note, disabled, run }) =>
-                disabled ? [] : [{ label, group: name, keywords: `${MENU_KEYWORDS[name] ?? ""} ${note ?? ""}`, run }],
-            ),
+    const seen = new Set<string>();
+    const actions = menus.flatMap(({ name, groups }) =>
+        groups.flat().flatMap(({ label: menuLabel, searchLabel, note, disabled, run }) => {
+            const label = searchLabel ?? menuLabel;
+            if (disabled || seen.has(label)) return [];
+            seen.add(label);
+            return [{ label, group: name, keywords: `${MENU_KEYWORDS[name] ?? ""} ${note ?? ""}`, run }];
+        }),
     );
+    const rank = ({ label, group }: SearchAction) => topic(label) * 2 + (group === "Insert" ? 0 : 1);
+    // a stable sort, so items alike keep their menu order
+    return actions.sort((a, b) => rank(a) - rank(b));
 }
 
 /** The actions every word of `query` is found in: in the label, the group or the keywords. */
