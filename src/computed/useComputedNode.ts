@@ -1,4 +1,5 @@
 import { type DependencyList, useEffect, useState } from "react";
+import type { z } from "zod";
 import { appInputEnv } from "./appInputEnv";
 import type { ComputedNodeSpec } from "./computedSpec";
 import { ComputedNodeRun } from "./executor";
@@ -10,7 +11,7 @@ import type { ComputedOp } from "./ops";
  * reaction, so it should read the observable config it builds the spec from; `deps` are the
  * non-observable values it closes over. Read the returned run's fields from an `observer`.
  */
-export function useComputedNode<P, R>(
+export function useComputedNode<P extends z.ZodObject, R>(
     op: ComputedOp<P, R>,
     getSpec: () => ComputedNodeSpec | undefined,
     deps: DependencyList,

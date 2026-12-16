@@ -5,7 +5,7 @@ import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedD
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import { columnValues, type InputEnv, type ResolvedInput, type ResolvedInputs } from "@/computed/inputs";
-import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import type { AnyComputedOp } from "@/computed/ops";
 import {
     AnchorScreenParamsSchema,
     anchorScreenNodeSpec,
@@ -17,6 +17,7 @@ import { anchorScreenCompute, screenRowKey } from "@/computed/ops/anchorScreenCo
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { stubWorker } from "../datastore/dimensionHarness";
+import { testOp } from "./testOp";
 
 /**
  * The anchor screen as a node: it reads columns of a derived table that two nodes write through
@@ -25,8 +26,8 @@ import { stubWorker } from "../datastore/dimensionHarness";
  */
 
 /** Regions r0…r(n−1) in two samples, anchor `a` = i. */
-const regionsOp = defineOp({
-    id: "regions",
+const regionsOp = testOp({
+    name: "regions",
     version: 1,
     params: z.object({ n: z.number().int() }),
     run: {
@@ -42,8 +43,8 @@ const regionsOp = defineOp({
 });
 
 /** Features of the regions it reads, joined on `id`: `up` rises with `a`, `down` falls. */
-const featuresOp = defineOp({
-    id: "features",
+const featuresOp = testOp({
+    name: "features",
     version: 1,
     params: z.object({}),
     run: {
@@ -66,8 +67,8 @@ const featuresOp = defineOp({
 });
 
 /** Another writer of the table, whose columns the screen does not read: it fails. */
-const brokenOp = defineOp({
-    id: "broken",
+const brokenOp = testOp({
+    name: "broken",
     version: 1,
     params: z.object({}),
     run: {
@@ -78,8 +79,8 @@ const brokenOp = defineOp({
 });
 
 /** The real screen, on the main thread (the app runs it in the compute worker). */
-const screenOp = defineOp({
-    id: "anchorScreen",
+const screenOp = testOp({
+    name: "anchorScreen",
     version: anchorScreenOp.version,
     params: AnchorScreenParamsSchema,
     run: {
@@ -183,7 +184,7 @@ function setup(filtered = false, extra: ComputedNodeSpec[] = []) {
         },
         resolveFrame: async () => identityFrame("µm"),
     };
-    const ops = new Map<string, AnyComputedOp>([regionsOp, featuresOp, screenOp, brokenOp].map((o) => [o.id, o]));
+    const ops = new Map<string, AnyComputedOp>([regionsOp, featuresOp, screenOp, brokenOp].map((o) => [o.name, o]));
     for (const op of ops.values()) op.cache.clear();
     const runtime = new ComputedGraphRuntime(env, (id) => ops.get(id));
     runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [...nodes(filtered), ...extra] });

@@ -78,7 +78,7 @@ export function sameSampleRegion(source: DataStore, chart: DataStore, region: st
 export function patchGridOptions(computed: ProjectComputed, nodeId: string): PatchGridNodeOptions | undefined {
     const spec = computed.runtime.spec(nodeId);
     const table = spec && outputTable(spec);
-    if (!spec || spec.op !== patchGridOp.id || !table) return undefined;
+    if (!spec || spec.op !== patchGridOp.name || !table) return undefined;
     const { x, y, frame } = spec.inputs;
     const coordinates = spec.output.kind === "element" ? spec.output.coordinates : undefined;
     const params = PatchGridParamsSchema.safeParse(spec.params);

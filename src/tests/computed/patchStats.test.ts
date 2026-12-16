@@ -6,7 +6,6 @@ import type { DerivedDataSourceHost } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { getOp } from "@/computed/opRegistry";
-import { defineOp } from "@/computed/ops";
 import { patchGridNodeSpec, patchGridOp } from "@/computed/ops/patchGrid";
 import { zonalStatsNodeSpec } from "@/computed/ops/zonalStats";
 import { createProjectComputed } from "@/computed/projectComputedApp";
@@ -25,6 +24,7 @@ import {
     zonalEdit,
     zonalNodesFor,
 } from "@/computed/ui/patchStats";
+import { testOp } from "./testOp";
 
 /** The layer panel's edits to a patch grid's statistics and screen, checked by the graph runtime. */
 
@@ -513,10 +513,10 @@ describe("zonal nodes made by an earlier MDV", () => {
     });
 
     /** The patch grid as a stub, so it computes without a datastore. */
-    const gridOp = defineOp({
-        id: "patchGrid",
+    const gridOp = testOp({
+        name: "patchGrid",
         version: patchGridOp.version,
-        params: z.unknown(),
+        params: z.looseObject({}),
         perSample: true,
         run: { main: async () => ({ size: 0, geometry: new Float32Array(0), columns: { patch_id: [] } }) },
     });

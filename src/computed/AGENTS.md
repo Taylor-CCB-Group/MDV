@@ -5,10 +5,13 @@ Direction: `docs/design/computed-columns.md` and the wayfinder map
 MDV's graph is converging with intraspatial's, so new code here should not add MDV-only shapes
 that the shared model will have to undo.
 
-- **Ops:** define them with `defineOp`, with zod v4 params and a required integer `version`. Bump
-  the version when the same params and inputs would give a different result.
-- **No MDV op descriptor type.** intraspatial owns the op descriptor (label, category, help,
-  ports, params). Don't add an interim one here; wait for the upstream one and import it.
+- **Ops:** zod v4 object params and a required integer `version`. Bump the version when the same
+  params and inputs would give a different result.
+- **Ops are intraspatial op descriptors.** Make each with `defineOp(descriptor, runtime)`: the
+  descriptor (`intraspatial/graph/descriptor`) gives name, version, label, one-line `describe`,
+  `category` (`OP_CATEGORIES` where one fits), `help`, and the inputs whose names are fixed, each
+  with a label and description; the runtime is MDV's (`run`, `sizeOf`). Don't add an MDV
+  descriptor type or fields beside the descriptor's. Param UI metadata goes in zod `.meta()`.
 - **Edges for graph data:** when a node uses data another node makes, give it a `node` input to
   that node, with `port` naming a column. `column` and `columns` inputs that name a derived
   datasource are refused when inputs are bound; only a `rows` input may name one, to follow its

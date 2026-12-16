@@ -53,7 +53,7 @@ export type ZonalEdit = {
 /** The zonal-stats nodes summarising `patchNode`'s regions, made by this MDV or an earlier one. */
 export function zonalNodesFor(runtime: ComputedGraphRuntime, patchNode: string): ComputedNodeSpec[] {
     return runtime.graph.nodes.filter(
-        (n) => n.op === zonalStatsOp.id && n.inputs.regions?.kind === "node" && n.inputs.regions.node === patchNode,
+        (n) => n.op === zonalStatsOp.name && n.inputs.regions?.kind === "node" && n.inputs.regions.node === patchNode,
     );
 }
 
@@ -67,7 +67,7 @@ export function earlierZonalNodes(runtime: ComputedGraphRuntime, patchNode: stri
 
 /** The parts of a zonal node, or undefined if it is not one this MDV reads. */
 export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
-    if (spec.op !== zonalStatsOp.id || spec.opVersion !== zonalStatsOp.version) return undefined;
+    if (spec.op !== zonalStatsOp.name || spec.opVersion !== zonalStatsOp.version) return undefined;
     const params = ZonalStatsParamsSchema.safeParse(spec.params);
     const table = outputTable(spec);
     const regions = spec.inputs.regions;
@@ -218,7 +218,7 @@ function readByScreens(runtime: ComputedGraphRuntime, patchNode: string): Map<st
     const zonal = new Set(zonalNodesFor(runtime, patchNode).map((n) => n.id));
     const read = new Map<string, Set<string>>();
     for (const n of runtime.graph.nodes) {
-        if (n.op !== anchorScreenOp.id) continue;
+        if (n.op !== anchorScreenOp.name) continue;
         const overGrid = Object.values(n.inputs).some((i) => i.kind === "node" && zonal.has(i.node));
         const choice = overGrid ? screenChoice(n) : undefined;
         if (choice) read.set(n.id, new Set([choice.anchor, ...choice.features]));
@@ -277,7 +277,7 @@ export function setZonalMask(runtime: ComputedGraphRuntime, zonalNode: string, e
 export function screenNodeFor(runtime: ComputedGraphRuntime, patchNode: string): ComputedNodeSpec | undefined {
     const zonal = new Set(zonalNodesFor(runtime, patchNode).map((n) => n.id));
     return runtime.graph.nodes.find(
-        (n) => n.op === anchorScreenOp.id && n.inputs.table?.kind === "node" && zonal.has(n.inputs.table.node),
+        (n) => n.op === anchorScreenOp.name && n.inputs.table?.kind === "node" && zonal.has(n.inputs.table.node),
     );
 }
 

@@ -41,29 +41,45 @@ export const PATCH_COLUMNS = [
  *
  * Version 2: the sample comes from the partition, not a `region` param over a `regionColumn`.
  */
-export const patchGridOp = defineOp<PatchGridParams, PatchGridResponse>({
-    id: "patchGrid",
-    version: 2,
-    params: PatchGridParamsSchema,
-    perSample: true,
-    sizeOf: (r) => r.size * 104,
-    run: {
-        worker: (ctx, inputs, params) => {
-            const x = columnInput(inputs, "x");
-            const request: PatchGridRequest = {
-                x: numericData(x),
-                y: numericData(columnInput(inputs, "y")),
-                affine: affine2(frameInput(inputs, "frame")),
-                sample: ctx.sample ?? x.name,
-                size: params.size,
-                stride: params.stride ?? params.size / 2,
-                minCells: params.minCells,
-                resolution: params.resolution,
-            };
-            return runInWorker("patchGrid", request, ctx.signal);
+export const patchGridOp = defineOp<typeof PatchGridParamsSchema, PatchGridResponse>(
+    {
+        name: "patchGrid",
+        version: 2,
+        label: "Patch grid",
+        describe: "SIMBA's grid of square patches over a sample's cells, keeping the patches with enough cells.",
+        category: "Image & grid",
+        help: {
+            detail: "Lays square patches of side `size` µm over the cells' bounding box, their origins `stride` µm apart (by default half the size, so neighbouring patches overlap by half, as SIMBA's do). A patch is kept when it holds at least `minCells` cells. Gives the patches as shapes in the cells' analysis frame, with a table of one row per kept patch: its id, sample, corners, centre, whether it touches the edge, and its cell count. Run per sample, each sample's patches are gridded on their own.",
+        },
+        inputs: [
+            { name: "x", kind: "column", label: "x", describe: "The cells' x position." },
+            { name: "y", kind: "column", label: "y", describe: "The cells' y position." },
+            { name: "frame", kind: "frame", label: "Analysis frame", describe: "Maps the cells' positions to µm." },
+        ],
+        outputs: [{ name: "patches", kind: "shapes", label: "Patches", describe: "Patch rectangles and their table." }],
+        params: PatchGridParamsSchema,
+    },
+    {
+        perSample: true,
+        sizeOf: (r) => r.size * 104,
+        run: {
+            worker: (ctx, inputs, params) => {
+                const x = columnInput(inputs, "x");
+                const request: PatchGridRequest = {
+                    x: numericData(x),
+                    y: numericData(columnInput(inputs, "y")),
+                    affine: affine2(frameInput(inputs, "frame")),
+                    sample: ctx.sample ?? x.name,
+                    size: params.size,
+                    stride: params.stride ?? params.size / 2,
+                    minCells: params.minCells,
+                    resolution: params.resolution,
+                };
+                return runInWorker("patchGrid", request, ctx.signal);
+            },
         },
     },
-});
+);
 
 export type PatchGridNodeOptions = {
     id: string;
@@ -99,7 +115,7 @@ export function patchGridNodeSpec(o: PatchGridNodeOptions): ComputedNodeSpec {
     return {
         id: o.id,
         label: "Patch grid",
-        op: patchGridOp.id,
+        op: patchGridOp.name,
         opVersion: patchGridOp.version,
         inputs: {
             x: { kind: "column", datasource: o.cells, field: o.x },
