@@ -98,13 +98,13 @@
     font-variant-numeric: tabular-nums;
 }
 /* a status that changes as a node computes: two lines, always, so nothing below it moves */
+/* one line while it computes, cut short (its full text on hover), so what's below doesn't move */
 .gv-status-steady {
     line-height: 1.4;
-    height: 2.8em;
+    height: 1.4em;
     overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 /* on a card, or a sample's state in the inspector, one line: a card that grows moves its edges */
 .gv-status-line,
@@ -365,11 +365,27 @@
 
 .gv-inspector {
     display: grid;
+    gap: 3px;
+}
+/* the title, and the node's id beside it when it has a label */
+.gv-heading {
+    display: flex;
+    align-items: baseline;
     gap: 6px;
+    min-width: 0;
+}
+.gv-heading > .gv-mono {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 .gv-inspector .gv-title {
     margin: 0;
-    font-size: 16px;
+    font-size: 14px;
+    flex: none;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 .gv-inspector summary {
     cursor: pointer;
@@ -380,6 +396,43 @@
     color: var(--gv-muted);
 }
 .gv-inspector .gv-section {
+    border-top: 1px solid var(--gv-line);
+    padding-top: 4px;
+}
+/* the node inspector's tabs: params first, the rest a click away */
+.gv-node-tabs {
+    display: flex;
+    gap: 2px;
+    border-bottom: 1px solid var(--gv-line);
+    margin-top: 4px;
+}
+.gv-node-tab {
+    font: inherit;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--gv-muted);
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.gv-node-tab[aria-selected="true"] {
+    color: var(--gv-text);
+    border-bottom-color: var(--gv-accent);
+}
+.gv-node-tab:focus-visible {
+    outline: 2px solid var(--gv-accent);
+    outline-offset: -2px;
+}
+.gv-node-tabpanel {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+.gv-output {
     border-top: 1px solid var(--gv-line);
     padding-top: 4px;
 }

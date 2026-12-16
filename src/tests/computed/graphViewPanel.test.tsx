@@ -187,6 +187,8 @@ function setup(graph: unknown) {
 
 const graphOf = (...nodes: ComputedNodeSpec[]) => ({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
 const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
+/** Choose a tab of the node inspector. */
+const openTab = (name: string) => fireEvent.click(within(inspector()).getByRole("tab", { name }));
 const board = () => screen.getByTestId("graph-view-board");
 const chainPicker = () => {
     const picker = screen.getByRole("combobox", { name: "Chain" });
@@ -202,13 +204,15 @@ describe("GraphViewPanel", () => {
         expect(screen.getByRole("region", { name: "Computed graph" })).toBeTruthy();
         const panel = within(inspector());
         expect(panel.getByRole("heading", { name: "stats_1" })).toBeTruthy();
-        expect(panel.getByText("stats v1")).toBeTruthy();
+        expect(panel.getByText("level")).toBeTruthy();
+        expect(panel.getByText(/not pulled/i)).toBeTruthy();
+        openTab("Inputs");
         expect(panel.getByText("regions")).toBeTruthy();
         expect(panel.getByRole("button", { name: "patches_1" })).toBeTruthy();
         // the image source the `imc` input reads
         expect(panel.getByRole("button", { name: "imc" })).toBeTruthy();
-        expect(panel.getByText("level")).toBeTruthy();
-        expect(panel.getByText(/not pulled/i)).toBeTruthy();
+        openTab("About");
+        expect(panel.getByText("stats v1")).toBeTruthy();
     });
 
     test("a node's card shows its op's label and category", () => {
@@ -220,12 +224,14 @@ describe("GraphViewPanel", () => {
         expect(within(card).getByText("Image & grid")).toBeTruthy();
     });
 
-    test("the inspector's header shows the op's label, category and description, with its help folded", () => {
+    test("the inspector's header shows the op's label and category; About, its op and version, description, and help folded", () => {
         const p = setup(graphOf(gridNode(), statsNode));
         act(() => p.graphView.show({ node: "patches_1" }));
         const panel = within(inspector());
         expect(panel.getByText("Patch grid")).toBeTruthy();
         expect(panel.getByText("Image & grid")).toBeTruthy();
+        expect(panel.queryByText("grid v2")).toBeNull();
+        openTab("About");
         expect(panel.getByText("grid v2")).toBeTruthy();
         expect(panel.getByText("Square patches over cells.")).toBeTruthy();
         const help = panel.getByText("Help").closest("details");
@@ -236,6 +242,7 @@ describe("GraphViewPanel", () => {
     test("selecting another node folds its Help again, with its maths unmounted until opened", async () => {
         const p = setup(graphOf(gridNode(), gridNode({ size: 100 }, "patches_2", "patches_2")));
         act(() => p.graphView.show({ node: "patches_1" }));
+        openTab("About");
         const summary = () => within(inspector()).getByText("Help");
         act(() => fireEvent.click(summary()));
         await waitFor(() => expect(inspector().querySelector(".gv-math")).not.toBeNull());
@@ -249,6 +256,7 @@ describe("GraphViewPanel", () => {
     test("help written as maths waits for Help to open, then shows its LaTeX source and the rendered maths", async () => {
         const p = setup(graphOf(gridNode()));
         act(() => p.graphView.show({ node: "patches_1" }));
+        openTab("About");
         // folded, nothing of the maths is mounted, so KaTeX isn't loaded yet
         expect(inspector().querySelector(".gv-math")).toBeNull();
         const summary = within(inspector()).getByText("Help");
@@ -262,6 +270,7 @@ describe("GraphViewPanel", () => {
     test("an input row shows the label and description of the port its op declares", () => {
         const p = setup(graphOf(gridNode(), statsNode));
         act(() => p.graphView.show({ node: "patches_1" }));
+        openTab("Inputs");
         expect(within(inspector()).getByText("Cells")).toBeTruthy();
         expect(within(inspector()).getByText("The cells to grid.")).toBeTruthy();
     });
@@ -282,9 +291,10 @@ describe("GraphViewPanel", () => {
     test("an input's link in the inspector selects the node it comes from", () => {
         const p = setup(graphOf(gridNode(), statsNode));
         act(() => p.graphView.show({ node: "stats_1" }));
+        openTab("Inputs");
         fireEvent.click(within(inspector()).getByRole("button", { name: "patches_1" }));
         expect(within(inspector()).getByRole("heading", { name: "patches_1" })).toBeTruthy();
-        expect(within(inspector()).getByText("grid v2")).toBeTruthy();
+        expect(within(inspector()).getByText("Patch grid")).toBeTruthy();
     });
 
     test("a node that can't run says why", () => {
@@ -374,6 +384,7 @@ describe("GraphViewPanel", () => {
         const card = within(board());
         expect(card.getByText("sampled v1 · per sample of cells")).toBeTruthy();
         expect(card.getByText("Not pulled")).toBeTruthy();
+        openTab("Samples");
         expect(within(inspector()).getByText(/Runs once per sample of cells/)).toBeTruthy();
         let release = () => {};
         await act(async () => {
@@ -392,6 +403,7 @@ describe("GraphViewPanel", () => {
         const p = setup(graphOf(sampledNode(["Leap034"])));
         act(() => p.graphView.show({ node: "sampled_1" }));
         expect(within(board()).getByText("sampled v1 · only Leap034")).toBeTruthy();
+        openTab("Samples");
         expect(within(inspector()).getByText(/only Leap034/)).toBeTruthy();
     });
 
@@ -399,16 +411,43 @@ describe("GraphViewPanel", () => {
         const p = setup(graphOf({ ...sampledNode(), inputs: { imc: { kind: "image", element: "imc" } } }));
         act(() => p.graphView.show({ node: "sampled_1" }));
         expect(within(board()).getByText("image, each sample's")).toBeTruthy();
+        openTab("Inputs");
         expect(within(inspector()).getByText(/image imc, each sample's/)).toBeTruthy();
     });
 
-    test("the inspector's sections fold", () => {
+    test("a node opens on its params, with its inputs and its op's description behind tabs", () => {
         const p = setup(graphOf(gridNode(), statsNode));
         act(() => p.graphView.show({ node: "stats_1" }));
-        const params = within(inspector()).getByText("Params").closest("details");
-        expect(params?.open).toBe(true);
-        fireEvent.click(within(inspector()).getByText("Params"));
-        expect(params?.open).toBe(false);
+        const panel = within(inspector());
+        expect(panel.getByRole("tab", { name: "Params" }).getAttribute("aria-selected")).toBe("true");
+        expect(within(panel.getByRole("tabpanel")).getByText("level")).toBeTruthy();
+        expect(panel.queryByRole("button", { name: "patches_1" })).toBeNull();
+        fireEvent.click(panel.getByRole("tab", { name: "Inputs" }));
+        expect(within(panel.getByRole("tabpanel")).getByRole("button", { name: "patches_1" })).toBeTruthy();
+        expect(panel.queryByText("level")).toBeNull();
+        // the title and state stay above the tabs
+        expect(panel.getByRole("heading", { name: "stats_1" })).toBeTruthy();
+        expect(panel.getByText(/not pulled/i)).toBeTruthy();
+    });
+
+    test("the tab chosen stays as another node is selected", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        fireEvent.click(within(inspector()).getByRole("tab", { name: "About" }));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        const panel = within(inspector());
+        expect(panel.getByRole("tab", { name: "About" }).getAttribute("aria-selected")).toBe("true");
+        expect(within(panel.getByRole("tabpanel")).getByText("Square patches over cells.")).toBeTruthy();
+    });
+
+    test("only a node run per sample has a Samples tab; on another node, that choice falls back to Params", () => {
+        const p = setup(graphOf(sampledNode(), gridNode()));
+        act(() => p.graphView.show({ node: "sampled_1" }));
+        fireEvent.click(within(inspector()).getByRole("tab", { name: "Samples" }));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        const panel = within(inspector());
+        expect(panel.queryByRole("tab", { name: "Samples" })).toBeNull();
+        expect(panel.getByRole("tab", { name: "Params" }).getAttribute("aria-selected")).toBe("true");
     });
 });
 
@@ -503,7 +542,7 @@ describe("Editing a node's params in the inspector", () => {
         opVersion,
     });
     const paramsOf = (p: ProjectComputed, id: string) => p.runtime.spec(id)?.params;
-    const params = () => within(within(inspector()).getByText("Params").closest("details") ?? inspector());
+    const params = () => within(within(inspector()).getByRole("tabpanel"));
 
     test("a typed number applies on Enter, labelled and with units from its .meta()", () => {
         const p = setup(graphOf(tuneNode()));
