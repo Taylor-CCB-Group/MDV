@@ -11,6 +11,7 @@ import {
     zonalTable,
 } from "intraspatial/spatial/zonal";
 import { describe, expect, test } from "vitest";
+import { outputTable } from "@/computed/computedSpec";
 import type { ResolvedInputs } from "@/computed/inputs";
 import {
     regionPolygons,
@@ -627,8 +628,22 @@ describe("zonal statistics op", () => {
         });
         expect(spec.label).toMatch(/coarse preview/);
         expect(spec.output).toMatchObject({
-            columns: [{ field: "laicpmsi_cu_median", name: "laicpmsi_cu_median (coarse preview, pyramid level 2)" }],
+            columns: [
+                { field: "laicpmsi_cu_median", name: "laicpmsi_cu_median (coarse preview, pyramid level 2)" },
+                // samples with fewer levels are read finer: each says which level it was read at
+                { field: "laicpmsi_level", datatype: "integer" },
+            ],
         });
+        const full = zonalStatsNodeSpec({
+            id: "stats",
+            regionsNode: "patches",
+            table: "cells_patches",
+            key: "patch_id",
+            image: { region: "r", element: "laicpmsi" },
+            channels: ["Cu"],
+            stats: ["median"],
+        });
+        expect(outputTable(full)?.columns.map((c) => c.field)).toEqual(["laicpmsi_cu_median"]);
     });
 
     /** A 9 × 9 → 4 × 4 pyramid, its level 1 declared or not. */
@@ -747,5 +762,27 @@ describe("zonal statistics op", () => {
         const support = seen?.channels[0].support;
         const supports: readonly TiledRaster[] = support === undefined ? [] : [support].flat();
         expect(supports[0]).toBe(inputs.tissue.kind === "image" && inputs.tissue.channel(0));
+    });
+
+    test("above level 0, each region records the level its image was read at", async () => {
+        // two levels over the fixture's own pixels, which the golden reads at level 0
+        const twoLevels = (r: TiledRaster): TiledRaster => ({
+            ...r,
+            ms: {
+                ...r.ms,
+                levelCount: 2,
+                levelDims: [
+                    [W, H, 1],
+                    [W / 2, H / 2, 1],
+                ],
+                levelTransforms: [undefined, twice],
+            },
+        });
+        const inputs: ResolvedInputs = { regions: patches(), img: imageIn({ c: () => 1 }, { pyramid: twoLevels }) };
+        const atLevel0: ZonalFn = (opts) => cpuZonal({ ...opts, level: 0 });
+        const asked = await zonalStatsRun(ctx(), inputs, read({ channels: ["c"] }, { level: 3 }), atLevel0);
+        expect(num(asked, "img_level")).toEqual([1, 1]);
+        const full = await zonalStatsRun(ctx(), inputs, read({ channels: ["c"] }), atLevel0);
+        expect(full.columns).not.toHaveProperty("img_level");
     });
 });

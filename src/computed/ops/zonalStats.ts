@@ -70,7 +70,7 @@ export const ZonalStatsParamsSchema = z.object({
         .meta({ label: "Image", widget: "imageRead" }),
     /**
      * The pyramid level every image of the node is read at: 0 is full resolution, above it a coarse
-     * preview. An image with fewer levels is read at its coarsest.
+     * preview. An image with fewer levels is read at its coarsest, finer than asked.
      */
     level: z.number().int().nonnegative().default(0).meta({ label: "Resolution", widget: "pyramidLevel" }),
     stats: z
@@ -251,7 +251,8 @@ export async function zonalStatsRun(
     if (second !== undefined) throw new Error(`Zonal statistics read one image; "${second}" is a second`);
     checkOnePlane(image);
     // samples' pyramids stop once small enough, so one node's images can have different level
-    // counts: one with fewer levels than asked for is read at its coarsest
+    // counts: one with fewer levels than asked for is read at its coarsest, finer than asked.
+    // Above level 0 the level read is recorded per region (`zonalStatsColumns`)
     const level = Math.min(params.level, image.levelCount - 1);
     const channels = read.channels.map((ref) => ({
         ref,
@@ -318,6 +319,7 @@ export async function zonalStatsRun(
     // the key as the regions have it: the join compares keys strictly, so 1 is not "1"
     const columns: DerivedTable["columns"] = { [params.regionKey]: keys };
     const n = keys.length;
+    if (params.level > 0) columns[levelField(port)] = new Float64Array(n).fill(level);
     // resolved before any early return, so a support channel the image lacks fails with no patches too
     const support = channels.map((c) => supportOf(c.ref));
     if (n === 0) {
@@ -392,7 +394,7 @@ export const zonalStatsOp = defineOp<typeof ZonalStatsParamsSchema, DerivedTable
         describe: "Statistics of an image's channels over each region of another node, such as each patch of a grid.",
         category: "Statistics",
         help: {
-            detail: "For each region (a patch, say) and each chosen channel of the image, summarises the pixels inside it: median, IQR, mean, min, max, counts, and how much of the region was supported. A pixel counts only where the image was acquired (on by default), inside the mask when there is one, and where the channel's support channels are non-zero, as SIMBA counts metals only on tissue. A region less supported than `minSupportFraction` gets empty statistics, but keeps its counts. Reading above pyramid level 0 is a quick coarse preview: its columns say so. The image and mask inputs are named by the `images` param until port groups replace it. Adds one column per channel and statistic to the regions' table, joined on its key.",
+            detail: "For each region (a patch, say) and each chosen channel of the image, summarises the pixels inside it: median, IQR, mean, min, max, counts, and how much of the region was supported. A pixel counts only where the image was acquired (on by default), inside the mask when there is one, and where the channel's support channels are non-zero, as SIMBA counts metals only on tissue. A region less supported than `minSupportFraction` gets empty statistics, but keeps its counts. Reading above pyramid level 0 is a quick coarse preview: its columns say so, and one more column gives the level each region was read at, since a sample whose pyramid stops sooner is read at its coarsest level, finer than asked. The image and mask inputs are named by the `images` param until port groups replace it. Adds one column per channel and statistic to the regions' table, joined on its key.",
         },
         inputs: [
             {
@@ -460,9 +462,13 @@ function imageRef(i: { region?: string; element: string }): ImageRef {
 /** The zonal node's own inputs: an image port of the same name would replace them. */
 export const RESERVED_PORTS: ReadonlySet<string> = new Set(["regions", "frame"]);
 
+/** The column saying which pyramid level each region's image was read at. */
+const levelField = (port: string) => `${port}_level`;
+
 /**
  * The columns a zonal node adds to the regions' table. Above level 0 each is named as a coarse
- * preview; its field stays the same, so readers of it are unaffected.
+ * preview; its field stays the same, so readers of it are unaffected. Above level 0 there is also
+ * the level each region was read at: a sample whose pyramid stops sooner is read finer than asked.
  */
 export function zonalStatsColumns(
     port: string,
@@ -470,7 +476,7 @@ export function zonalStatsColumns(
     stats: readonly ZonalStat[],
     level = 0,
 ): ColumnSpec[] {
-    return channels.flatMap((c) =>
+    const stat = channels.flatMap((c) =>
         stats.map((s): ColumnSpec => {
             const field = `${port}_${channelName(c)}_${s}`;
             return {
@@ -480,6 +486,8 @@ export function zonalStatsColumns(
             };
         }),
     );
+    const read: ColumnSpec = { field: levelField(port), name: `${port} pyramid level read`, datatype: "integer" };
+    return level > 0 ? [...stat, read] : stat;
 }
 
 /** A zonal node's label, unless someone writes another. */
