@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # The images in the Dockerfile are pinned by digest. This proposes new digests for the same
+  # tags, which is how security fixes in the base images arrive, and new versions of uv.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    # One pull request for all the images, so the full and slim Python images move together.
+    groups:
+      base-images:
+        patterns:
+          - "*"
+    # A newer Python is a change to make by hand, in every stage together.
+    ignore:
+      - dependency-name: python
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor

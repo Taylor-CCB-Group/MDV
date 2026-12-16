@@ -5,8 +5,14 @@
 # compose file mounts the checkout over /app, so anything installed there would be
 # hidden, and keeping it in volumes instead lets it drift from the lockfiles (#804).
 
+# Images are pinned by digest, so they change only when this file does.
+# Dependabot (.github/dependabot.yml) proposes new digests and uv versions.
+
+# uv, at least the minimum in python/pyproject.toml (tool.uv.required-version)
+FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
+
 # --- Frontend: install JS dependencies and build the assets Flask serves ---
-FROM nikolaik/python-nodejs:python3.12-nodejs22 AS frontend
+FROM nikolaik/python-nodejs:python3.12-nodejs22@sha256:8323fd9df51122564169c9c2024e464a7b12995ec5584488543a92d5206f8df7 AS frontend
 
 USER pn
 WORKDIR /build
@@ -44,10 +50,9 @@ RUN pnpm run build:flask-docker
 
 # --- Python dependencies: shared by the dev and production images ---
 # The full Python image has the compilers that packages without a wheel need.
-FROM python:3.12-trixie AS python-deps
+FROM python:3.12-trixie@sha256:b6c8b3cdda79aab46623f5a2c4a2262cc0f01d430dd5aab7f704c6f39d4bb1ba AS python-deps
 
-# At least the minimum in python/pyproject.toml (tool.uv.required-version).
-RUN pip install --no-cache-dir "uv>=0.11.14"
+COPY --from=uv /uv /usr/local/bin/uv
 
 # uid 1000 owns the files in existing project volumes.
 RUN useradd --create-home --uid 1000 --shell /bin/bash pn \
@@ -99,7 +104,7 @@ EXPOSE 5055
 CMD ["uv", "run", "--", "gunicorn", "-k", "gevent", "-t", "0", "-w", "1", "-b", "0.0.0.0:5055", "--reload", "--capture-output", "--log-level", "info", "mdvtools.dbutils.safe_mdv_app:app"]
 
 # --- Production: what the server runs, without Node, compilers, uv or dev tools ---
-FROM python:3.12-slim-trixie AS production
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS production
 
 # libgomp1: numba's OpenMP threading layer loads it. media-types: without its
 # /etc/mime.types, Python does not know file types such as .webp and .woff2, and Flask
@@ -126,7 +131,7 @@ COPY --from=frontend --chown=pn:pn /build/dist/flask /opt/mdv/static
 COPY --chown=pn:pn python/ ./
 
 # Install mdvtools itself into the copied venv. uv is mounted for this step only.
-RUN --mount=type=bind,from=python-deps,source=/usr/local/bin/uv,target=/usr/local/bin/uv \
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=cache,target=/home/pn/.cache/uv,uid=1000,gid=1000 \
     UV_PROJECT_ENVIRONMENT=/opt/mdv/venv UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
     uv sync --frozen --no-dev --extra app --extra genomics
