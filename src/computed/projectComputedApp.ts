@@ -1,10 +1,7 @@
 import { appInputEnv } from "./appInputEnv";
 import { type DerivedDataSourceHost, ProjectComputed } from "./derivedDataSources";
 import { ComputedGraphRuntime } from "./graphRuntime";
-import { MDV_OPS } from "./mdvOps";
-import { registerOps } from "./opRegistry";
-
-registerOps(...MDV_OPS);
+import "./registerMdvOps";
 
 /**
  * The running app's computed graph: the valid analyses from the project's repository, which

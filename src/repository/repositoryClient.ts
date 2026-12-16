@@ -34,6 +34,8 @@ export type RepositoryResponse = { id: number } & (RepositoryAnswer | { error: s
 export function repositoryAccess(repositoryUrl: string): RepositoryAccess {
     const baseUrl = new URL(repositoryUrl, location.href).href;
     let worker: Worker | undefined;
+    /** Whether the repository was opened, so a replacement Worker opens it too. */
+    let opened = false;
     let nextId = 0;
     const pending = new Map<number, { settle: (answer: RepositoryAnswer) => void; reject: (e: Error) => void }>();
 
@@ -47,9 +49,13 @@ export function repositoryAccess(repositoryUrl: string): RepositoryAccess {
             else p.settle(e.data);
         };
         w.onerror = (e) => {
+            // a Worker that failed (its script didn't load) never answers: the next call starts another
+            if (worker === w) worker = undefined;
             for (const p of pending.values()) p.reject(new Error(e.message || "The repository Worker failed"));
             pending.clear();
         };
+        // a replacement for a failed Worker opens the repository again before any other call
+        if (opened) w.postMessage({ method: "open", baseUrl, create: false, id: ++nextId } satisfies RepositoryRequest);
         return w;
     }
 
@@ -84,10 +90,11 @@ export function repositoryAccess(repositoryUrl: string): RepositoryAccess {
     return {
         open: async (create) => {
             if (!create && !(await repositoryExists(baseUrl))) return undefined;
-            const opened = await send({ method: "open", baseUrl, create }, (a) =>
+            const exists = await send({ method: "open", baseUrl, create }, (a) =>
                 a.method === "open" ? { value: a.result } : undefined,
             );
-            return opened ? api : undefined;
+            if (exists) opened = true;
+            return exists ? api : undefined;
         },
     };
 }

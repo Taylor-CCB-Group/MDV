@@ -9,15 +9,32 @@ import { openRepositoryDocuments, type RepositoryDocuments } from "./repositoryD
  */
 
 let ready: Promise<unknown> | undefined;
-let documents: RepositoryDocuments | undefined;
+/** The repository once opened; while an open is in progress, calls wait for it. */
+let opening: Promise<RepositoryDocuments | undefined> | undefined;
+
+/** Load the WASM once; a failed load (a lost request) is tried again by the next call. */
+function loadWasm(): Promise<unknown> {
+    ready ??= init({ module_or_path: wasmUrl }).catch((e) => {
+        ready = undefined;
+        throw e;
+    });
+    return ready;
+}
+
+async function open(baseUrl: string, create: boolean): Promise<RepositoryDocuments | undefined> {
+    const previous = await opening?.catch(() => undefined);
+    if (previous) return previous;
+    await loadWasm();
+    return openRepositoryDocuments(baseUrl, { create });
+}
 
 async function handle(req: RepositoryRequest): Promise<RepositoryAnswer> {
     if (req.method === "open") {
-        ready ??= init({ module_or_path: wasmUrl });
-        await ready;
-        documents ??= await openRepositoryDocuments(req.baseUrl, { create: req.create });
-        return { method: "open", result: documents !== undefined };
+        const attempt = open(req.baseUrl, req.create);
+        opening = attempt;
+        return { method: "open", result: (await attempt) !== undefined };
     }
+    const documents = await opening?.catch(() => undefined);
     if (!documents) throw new Error("The project repository is not open");
     switch (req.method) {
         case "read":

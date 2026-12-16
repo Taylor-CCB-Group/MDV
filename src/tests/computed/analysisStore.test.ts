@@ -153,6 +153,56 @@ describe("validating analyses one by one", () => {
         ]);
     });
 
+    test("a newer analysis is newer whatever its nodes look like; a version that isn't whole is invalid", async () => {
+        const { open, proxy } = project();
+        await writeRaw(proxy, {
+            a1: JSON.stringify({ schemaVersion: 99, nodes: [null] }),
+            a2: JSON.stringify({ schemaVersion: 99.5, nodes: [] }),
+        });
+        const loaded = await open().load();
+        expect(loaded.analyses.map((a) => [a.id, a.state])).toEqual([
+            ["a1", "newer"],
+            ["a2", "invalid"],
+        ]);
+    });
+
+    test("settings are checked against ops registered while the project loads", async () => {
+        const { proxy } = project();
+        await writeRaw(proxy, { a1: graph({ ...node("late"), op: "lateTest", params: { n: "not a number" } }) });
+        const opsReady = new Promise<void>((resolve) =>
+            setTimeout(() => {
+                registerOps(
+                    testOp({
+                        name: "lateTest",
+                        version: 1,
+                        params: z.object({ n: z.number() }),
+                        run: { main: async () => 0 },
+                    }),
+                );
+                resolve();
+            }, 10),
+        );
+        const store = new AnalysisStore(
+            { open: (create) => openRepositoryDocuments(BASE, { fetch: proxy.fetch, create }) },
+            { legacyGraphExists: async () => false, opsReady: () => opsReady },
+        );
+        const loaded = await store.load();
+        expect(loaded.analyses.map((a) => [a.id, a.state])).toEqual([["a1", "invalid"]]);
+    });
+
+    test("an invalid analysis doesn't keep a valid one from writing the same table", async () => {
+        const { open, proxy } = project();
+        await writeRaw(proxy, {
+            a1: graph(node("bad", { table: "patches", n: "not a number" })),
+            a2: graph(node("good", { table: "patches" })),
+        });
+        const loaded = await open().load();
+        expect(loaded.analyses.map((a) => [a.id, a.state])).toEqual([
+            ["a1", "invalid"],
+            ["a2", "valid"],
+        ]);
+    });
+
     test("an analysis that reuses a node id or table of an earlier one is invalid", async () => {
         const { open, proxy } = project();
         await writeRaw(proxy, {

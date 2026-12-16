@@ -53,7 +53,11 @@ const noAnalyses = (legacyNotice: boolean): AnalysisLoad => ({
 async function loadAnalyses(root: string, isStatic: boolean): Promise<ProjectAnalyses> {
     const legacyGraphExists = () => fileExists(`${root}/computed_graph.json`);
     if (isStatic) return { load: noAnalyses(await legacyGraphExists()) };
-    const store = new AnalysisStore(repositoryAccess(`${root}/repository`), { legacyGraphExists });
+    const store = new AnalysisStore(repositoryAccess(`${root}/repository`), {
+        legacyGraphExists,
+        // the ops, without the rest of the app, so saved settings are checked however the load races
+        opsReady: () => import("@/computed/registerMdvOps"),
+    });
     try {
         return { store, load: await store.load() };
     } catch (e) {

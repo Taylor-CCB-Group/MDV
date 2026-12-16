@@ -53,31 +53,33 @@ export type RepositoryAccess = { open(create: boolean): Promise<RepositoryDocume
 export type AnalysisStoreOptions = {
     /** Whether the project still has a `computed_graph.json` (from before analyses). */
     legacyGraphExists: () => Promise<boolean>;
+    /** Settles once the ops are registered: node settings are checked against them. */
+    opsReady?: () => Promise<unknown>;
     newId?: () => string;
     now?: () => string;
 };
 
 const emptyGraph = (): ComputedGraph => ({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [] });
 
-/** What other analyses already use: node ids, and derived tables with the analysis that writes each. */
-type Taken = { nodes: Set<string>; tables: Map<string, string> };
+/**
+ * What other analyses use: the node ids and derived tables of those accepted, with the analysis
+ * owning each table; and every table any stored analysis writes, with its first writer, so reading
+ * another analysis's table is refused even when that analysis is invalid.
+ */
+type Taken = { nodes: Set<string>; tables: Map<string, string>; writers: Map<string, string> };
 
 type Checked =
     | { state: "valid"; nodes: ComputedNodeSpec[] }
     | { state: "invalid"; reason: string; nodes: string[] }
     | { state: "newer"; schemaVersion: number; nodes: string[] };
 
-/** What can be read from a body that may not validate: its schema version and node ids. */
-const BodyHeadSchema = z.object({
-    schemaVersion: z.unknown().optional(),
-    nodes: z.array(z.looseObject({ id: z.unknown() })).optional(),
-});
-
-function bodyHead(json: unknown): { version: unknown; ids: string[] } {
-    const head = BodyHeadSchema.safeParse(json);
-    if (!head.success) return { version: undefined, ids: [] };
-    const ids = (head.data.nodes ?? []).flatMap((n) => (typeof n.id === "string" ? [n.id] : []));
-    return { version: head.data.schemaVersion, ids };
+/** The node ids that can be read from a body that may not validate. */
+function bodyIds(json: unknown): string[] {
+    const nodes = z.object({ nodes: z.array(z.unknown()) }).safeParse(json).data?.nodes ?? [];
+    return nodes.flatMap((n) => {
+        const id = z.object({ id: z.string() }).safeParse(n).data?.id;
+        return id === undefined ? [] : [id];
+    });
 }
 
 /** The summary fields that parse; a summary another MDV wrote may lack some. */
@@ -107,13 +109,13 @@ function checkAnalysis(id: string, body: string, taken: Taken): Checked {
     } catch {
         return { state: "invalid", reason: "Its saved body isn't JSON", nodes: [] };
     }
-    const { version, ids } = bodyHead(json);
-    if (typeof version === "number" && version > COMPUTED_GRAPH_SCHEMA_VERSION) {
-        return { state: "newer", schemaVersion: version, nodes: ids };
-    }
+    const ids = bodyIds(json);
     const invalid = (reason: string): Checked => ({ state: "invalid", reason, nodes: ids });
+    // a newer version is recognised before its nodes are parsed: their layout may have changed
     const parsed = parseComputedGraph(json);
-    if (!parsed.ok) return invalid(parsed.reason === "invalid" ? parsed.error.message : "Unexpected schema version");
+    if (!parsed.ok && parsed.reason === "newer")
+        return { state: "newer", schemaVersion: parsed.schemaVersion, nodes: ids };
+    if (!parsed.ok) return invalid(parsed.error.message);
     const nodes = parsed.graph.nodes;
     const own = new Set(nodes.map((n) => n.id));
     const ownTables = new Set(nodes.flatMap((n) => outputTable(n)?.name ?? []));
@@ -128,7 +130,7 @@ function checkAnalysis(id: string, body: string, taken: Taken): Checked {
                 return invalid(`Node "${n.id}" reads "${ref.node}", which isn't in this analysis`);
             }
             if (ref.kind !== "column" && ref.kind !== "columns" && ref.kind !== "rows") continue;
-            const writer = taken.tables.get(ref.datasource);
+            const writer = taken.writers.get(ref.datasource);
             if (writer !== undefined && writer !== id && !ownTables.has(ref.datasource)) {
                 return invalid(`Node "${n.id}" reads table "${ref.datasource}" from analysis ${writer}`);
             }
@@ -169,23 +171,19 @@ export class AnalysisStore {
         this.created.clear();
         this.nodeAnalysis.clear();
         this.entries = [];
-        this.repo = await this.access.open(false);
+        const [repo] = await Promise.all([this.access.open(false), this.options.opsReady?.()]);
+        this.repo = repo;
         const documents = this.repo ? (await this.repo.read("analysis")).documents : [];
         const graph = emptyGraph();
-        const taken: Taken = { nodes: new Set(), tables: new Map() };
-        // derived tables by the analysis whose (parseable) body writes them, for the closure check
+        const taken: Taken = { nodes: new Set(), tables: new Map(), writers: new Map() };
+        // derived tables by the first analysis whose (parseable) body writes them, for the closure check
         for (const doc of documents) {
-            for (const name of tablesOf(doc.body)) if (!taken.tables.has(name)) taken.tables.set(name, doc.id);
+            for (const name of tablesOf(doc.body)) if (!taken.writers.has(name)) taken.writers.set(name, doc.id);
         }
-        const written = new Map(taken.tables);
-        taken.tables.clear();
         for (const doc of documents) {
             this.bodies.set(doc.id, doc.body);
             const summary = summaryOf(doc);
-            let checked = checkAnalysis(doc.id, doc.body, {
-                nodes: taken.nodes,
-                tables: new Map([...written, ...taken.tables]),
-            });
+            let checked = checkAnalysis(doc.id, doc.body, taken);
             if (checked.state === "valid") {
                 // together with those already loaded, so the runtime's graph always checks
                 const together = parseComputedGraph({ ...graph, nodes: [...graph.nodes, ...checked.nodes] });
@@ -299,7 +297,7 @@ export class AnalysisStore {
             const doc = documents.find((d) => d.id === id);
             if (!doc) continue;
             this.bodies.set(id, doc.body);
-            const checked = checkAnalysis(id, doc.body, this.takenExcept(id));
+            const checked = checkAnalysis(id, doc.body, this.takenExcept([id]));
             if (checked.state !== "valid") continue;
             this.adopt(id, checked.nodes, summaryOf(doc).created ?? "");
             add.push(...checked.nodes);
@@ -321,7 +319,7 @@ export class AnalysisStore {
         if (!repo || expected === undefined) {
             return { ok: false, kind: "no-valid-version", message: `No stored analysis ${id}` };
         }
-        const taken = this.takenExcept(id);
+        const taken = this.takenExcept([id]);
         let found: StoredDocument | undefined;
         let seen = false;
         for (const snapshot of await repo.history()) {
@@ -369,16 +367,19 @@ export class AnalysisStore {
         for (const [n, a] of [...this.nodeAnalysis]) if (a === id) this.nodeAnalysis.delete(n);
     }
 
-    /** What the valid analyses other than `id` use. */
-    private takenExcept(id: string): Taken {
-        const taken: Taken = { nodes: new Set(), tables: new Map() };
+    /** What the analyses other than `ids` use: as `load` builds it, from what is held now. */
+    private takenExcept(ids: readonly string[]): Taken {
+        const taken: Taken = { nodes: new Set(), tables: new Map(), writers: new Map() };
         for (const e of this.entries) {
-            if (e.id === id || e.state !== "valid") continue;
+            if (ids.includes(e.id) || e.state !== "valid") continue;
             for (const n of e.nodes) taken.nodes.add(n);
         }
         for (const [analysis, body] of this.bodies) {
-            if (analysis === id || !this.created.has(analysis)) continue;
-            for (const t of tablesOf(body)) taken.tables.set(t, analysis);
+            if (ids.includes(analysis)) continue;
+            for (const t of tablesOf(body)) {
+                if (!taken.writers.has(t)) taken.writers.set(t, analysis);
+                if (this.created.has(analysis)) taken.tables.set(t, analysis);
+            }
         }
         return taken;
     }
