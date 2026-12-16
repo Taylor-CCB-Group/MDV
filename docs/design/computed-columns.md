@@ -325,7 +325,9 @@ Both are observable, so a node that binds an input re-keys when it changes.
   **analyses** (#782, #811): one group per closed connected component of nodes, its body that
   component's `{ schemaVersion, nodes }`, committed from the browser through the repository proxy
   (ADR-0033). The runtime holds one flat graph; it is split into analyses when saved, and each
-  analysis is validated on its own when loaded, so an invalid one blanks only itself. It sits
+  analysis is validated on its own when loaded, so an invalid one blanks only itself. A save
+  commits the graph captured with the view, before the view is posted; a static build reads a
+  copied repository but doesn't save to it. It sits
   apart from the datasources list rather than in it; why is explained under schema versions,
   below. Node ids are unique across the project, so any node can be the end of an edge, wherever
   its output lands. `computed_graph.json`, the first cut, is no longer read or written.

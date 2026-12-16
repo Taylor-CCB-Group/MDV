@@ -364,8 +364,11 @@ describe("taking their version after a conflict", () => {
         const theirs = p.open();
         await mine.load();
         await theirs.load();
-        const join = { ...node("join"), inputs: { a: { kind: "node", node: "A" }, b: { kind: "node", node: "B" } } };
-        expect((await theirs.save(graph(node("A"), node("B"), join as ComputedNodeSpec))).ok).toBe(true);
+        const join: ComputedNodeSpec = {
+            ...node("join"),
+            inputs: { a: { kind: "node", node: "A" }, b: { kind: "node", node: "B" } },
+        };
+        expect((await theirs.save(graph(node("A"), node("B"), join))).ok).toBe(true);
 
         const mineNow = graph(node("A", { n: 2 }), node("B", { n: 2 }));
         const result = await mine.save(mineNow);
