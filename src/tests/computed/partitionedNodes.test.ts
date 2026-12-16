@@ -7,11 +7,12 @@ import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedD
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import { bindInput, columnInput, frameInput, type InputEnv, nodeInput } from "@/computed/inputs";
-import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import type { AnyComputedOp } from "@/computed/ops";
 import { SamplePulls } from "@/computed/samplePulls";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore, stubWorker } from "../datastore/dimensionHarness";
+import { testOp } from "./testOp";
 
 /**
  * Nodes partitioned by sample (docs/design/analyses-across-regions.md): one run per sample
@@ -37,8 +38,8 @@ function table(v: unknown): DerivedTable {
 }
 
 /** One row per sample: its `sample`, the sum of its `x`, and the frame's scale it was run in. */
-const sumOp = defineOp({
-    id: "sampleSum",
+const sumOp = testOp({
+    name: "sampleSum",
     version: 1,
     perSample: true,
     params: z.object({ scale: z.number() }),
@@ -61,8 +62,8 @@ const sumOp = defineOp({
 });
 
 /** Adds `double` = sum × 2, joined on `id`: a second writer, as zonal statistics are. */
-const doubleOp = defineOp({
-    id: "sampleDouble",
+const doubleOp = testOp({
+    name: "sampleDouble",
     version: 1,
     perSample: true,
     params: z.object({}),
@@ -77,8 +78,8 @@ const doubleOp = defineOp({
 
 /** Waits for the test to let it finish: for what computes at once. */
 const gate = { open: Promise.withResolvers<void>(), running: 0, most: 0 };
-const slowOp = defineOp({
-    id: "slow",
+const slowOp = testOp({
+    name: "slow",
     version: 1,
     perSample: true,
     params: z.object({}),
@@ -94,8 +95,8 @@ const slowOp = defineOp({
 });
 
 /** Not separable by sample. */
-const pooledOp = defineOp({
-    id: "pooled",
+const pooledOp = testOp({
+    name: "pooled",
     version: 1,
     params: z.object({}),
     run: { main: async () => 0 },
@@ -171,7 +172,7 @@ function setup(...nodes: ComputedNodeSpec[]) {
             return { ...f, toAnalysis: [s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
         },
     };
-    const ops = new Map<string, AnyComputedOp>([sumOp, doubleOp, pooledOp, slowOp].map((op) => [op.id, op]));
+    const ops = new Map<string, AnyComputedOp>([sumOp, doubleOp, pooledOp, slowOp].map((op) => [op.name, op]));
     for (const op of ops.values()) op.cache.clear();
     calls.length = 0;
     const runtime = new ComputedGraphRuntime(env, (id) => ops.get(id));

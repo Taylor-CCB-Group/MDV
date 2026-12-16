@@ -25,29 +25,61 @@ export type CrossPcfNodeParams = z.infer<typeof CrossPcfParamsSchema>;
  * restricted to a region. The domain and the cells go through the same frame, and the frame's key
  * is its matrix, so changing where the µm scale comes from invalidates the result.
  */
-export const crossPcfOp = defineOp<CrossPcfNodeParams, CrossPcfResult>({
-    id: "crossPcf",
-    version: 1,
-    params: CrossPcfParamsSchema,
-    sizeOf: typedArrayBytes,
-    run: {
-        worker: (ctx, inputs, { region, ...params }) => {
-            const regionColumn = inputs.regionColumn ? columnInput(inputs, "regionColumn") : undefined;
-            return runCrossPcf(
-                {
-                    x: columnInput(inputs, "x"),
-                    y: columnInput(inputs, "y"),
-                    type: columnInput(inputs, "type"),
-                    region: regionColumn && region !== undefined ? { column: regionColumn, value: region } : undefined,
-                    source: domainInput(inputs, "domain"),
-                    frame: frameInput(inputs, "frame"),
-                },
-                params,
-                ctx.signal,
-            );
+export const crossPcfOp = defineOp<typeof CrossPcfParamsSchema, CrossPcfResult>(
+    {
+        name: "crossPcf",
+        version: 1,
+        label: "Cross-PCF",
+        describe: "Cross pair-correlation functions between cell types, inside a region of interest.",
+        category: "Spatial & TDA",
+        help: {
+            detail: "For each pair of cell types, how much more (above 1) or less (below 1) often cells of the second type sit at distance r from cells of the first than they would if placed at random, for r up to rMax in nBins steps. Only cells inside the domain (a gate or selection) count. Distances are in the analysis frame's unit (µm when the data says how big a unit is). With edge correction, each cell's ring is clipped to the domain, so cells near its boundary aren't undercounted.",
+            math: "g_{ab}(r) = \\frac{|W|}{n_a\\, n_b} \\sum_{i \\in a} \\sum_{j \\in b} \\frac{\\mathbf{1}[\\,r \\le d_{ij} < r + \\Delta r\\,]}{|A_i(r)|}",
+        },
+        inputs: [
+            { name: "x", kind: "column", label: "x", describe: "The cells' x position." },
+            { name: "y", kind: "column", label: "y", describe: "The cells' y position." },
+            { name: "type", kind: "column", label: "Cell type", describe: "Each cell's type." },
+            {
+                name: "regionColumn",
+                kind: "column",
+                label: "Region column",
+                describe: "Each cell's region, to count only the cells of the region the `region` param names.",
+                optional: true,
+            },
+            { name: "domain", kind: "domain", label: "Domain", describe: "The gate or selection whose cells count." },
+            {
+                name: "frame",
+                kind: "frame",
+                label: "Analysis frame",
+                describe: "Maps the cells' positions, and the domain, to the unit distances are in.",
+            },
+        ],
+        outputs: [{ name: "pcf", kind: "value", label: "Cross-PCF matrix" }],
+        params: CrossPcfParamsSchema,
+    },
+    {
+        sizeOf: typedArrayBytes,
+        run: {
+            worker: (ctx, inputs, { region, ...params }) => {
+                const regionColumn = inputs.regionColumn ? columnInput(inputs, "regionColumn") : undefined;
+                return runCrossPcf(
+                    {
+                        x: columnInput(inputs, "x"),
+                        y: columnInput(inputs, "y"),
+                        type: columnInput(inputs, "type"),
+                        region:
+                            regionColumn && region !== undefined ? { column: regionColumn, value: region } : undefined,
+                        source: domainInput(inputs, "domain"),
+                        frame: frameInput(inputs, "frame"),
+                    },
+                    params,
+                    ctx.signal,
+                );
+            },
         },
     },
-});
+);
 
 export type CrossPcfNodeOptions = {
     id: string;
@@ -73,7 +105,7 @@ export function crossPcfNodeSpec(o: CrossPcfNodeOptions): ComputedNodeSpec {
     const regionField = region !== undefined ? o.regionField : undefined;
     return {
         id: o.id,
-        op: crossPcfOp.id,
+        op: crossPcfOp.name,
         opVersion: crossPcfOp.version,
         inputs: {
             x: { kind: "column", datasource: ds, field: x },

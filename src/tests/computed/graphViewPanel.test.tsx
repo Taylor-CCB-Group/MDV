@@ -1,43 +1,49 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
-import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import type { AnyComputedOp } from "@/computed/ops";
 import { GraphViewPanel } from "@/computed/ui/GraphViewPanel";
 import CardHeader from "@/react/chartCard/CardHeader";
 import type { CardRuntime } from "@/react/chartCard/types";
 import ChartTab from "@/react/inspector/ChartTab";
 import DataTab from "@/react/inspector/DataTab";
 import type { InspectorRuntime } from "@/react/inspector/types";
+import { testOp } from "./testOp";
 
 /**
  * The graph view panel, from the project's `graphView` state: "Show in graph" opens it with an
  * item selected, the inspector shows that item, and its links select the items they name.
  */
 
-const grid = defineOp({
-    id: "grid",
+const grid = testOp({
+    name: "grid",
     version: 2,
+    label: "Patch grid",
+    describe: "Square patches over cells.",
+    category: "Image & grid",
+    help: { detail: "Keeps the patches with at least `minCells` cells.", math: "n_{\\text{cells}} \\ge m" },
+    inputs: [{ name: "cells", kind: "rows", label: "Cells", describe: "The cells to grid." }],
     params: z.object({ size: z.number().positive(), minCells: z.number().int().default(1) }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
-const stats = defineOp({
-    id: "stats",
+const stats = testOp({
+    name: "stats",
     version: 1,
     params: z.object({ level: z.number().int().default(0), exact: z.boolean().default(true) }),
     run: { main: async () => ({ size: 0, columns: {} }) },
 });
-const sampled = defineOp({
-    id: "sampled",
+const sampled = testOp({
+    name: "sampled",
     version: 1,
     perSample: true,
     params: z.object({}),
     run: { main: async (ctx) => ({ size: 1, columns: { id: [ctx.sample ?? ""] } }) },
 });
-const ops = new Map<string, AnyComputedOp>([grid, stats, sampled].map((op) => [op.id, op]));
+const ops = new Map<string, AnyComputedOp>([grid, stats, sampled].map((op) => [op.name, op]));
 
 const sampledNode = (only?: string[]): ComputedNodeSpec => ({
     id: "sampled_1",
@@ -159,6 +165,68 @@ describe("GraphViewPanel", () => {
         expect(panel.getByRole("button", { name: "imc" })).toBeTruthy();
         expect(panel.getByText("level")).toBeTruthy();
         expect(panel.getByText(/not pulled/i)).toBeTruthy();
+    });
+
+    test("a node's card shows its op's label and category", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        const card = within(board()).getByText("patches_1").closest(".gv-card");
+        if (!(card instanceof HTMLElement)) throw new Error("no card");
+        expect(within(card).getByText("Patch grid v2")).toBeTruthy();
+        expect(within(card).getByText("Image & grid")).toBeTruthy();
+    });
+
+    test("the inspector's header shows the op's label, category and description, with its help folded", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        const panel = within(inspector());
+        expect(panel.getByText("Patch grid")).toBeTruthy();
+        expect(panel.getByText("Image & grid")).toBeTruthy();
+        expect(panel.getByText("grid v2")).toBeTruthy();
+        expect(panel.getByText("Square patches over cells.")).toBeTruthy();
+        const help = panel.getByText("Help").closest("details");
+        expect(help?.open).toBe(false);
+        expect(within(help ?? document.body).getByText("minCells").tagName).toBe("CODE");
+    });
+
+    test("selecting another node folds its Help again, with its maths unmounted until opened", async () => {
+        const p = setup(graphOf(gridNode(), gridNode({ size: 100 }, "patches_2", "patches_2")));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        const summary = () => within(inspector()).getByText("Help");
+        act(() => fireEvent.click(summary()));
+        await waitFor(() => expect(inspector().querySelector(".gv-math")).not.toBeNull());
+        act(() => fireEvent.click(summary()));
+        await waitFor(() => expect(summary().closest("details")?.open).toBe(false));
+        act(() => p.graphView.show({ node: "patches_2" }));
+        expect(summary().closest("details")?.open).toBe(false);
+        expect(inspector().querySelector(".gv-math")).toBeNull();
+    });
+
+    test("help written as maths waits for Help to open, then shows its LaTeX source and the rendered maths", async () => {
+        const p = setup(graphOf(gridNode()));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        // folded, nothing of the maths is mounted, so KaTeX isn't loaded yet
+        expect(inspector().querySelector(".gv-math")).toBeNull();
+        const summary = within(inspector()).getByText("Help");
+        act(() => fireEvent.click(summary));
+        await waitFor(() => expect(within(inspector()).getByText("n_{\\text{cells}} \\ge m")).toBeTruthy());
+        await waitFor(() => expect(inspector().querySelector(".katex")).not.toBeNull());
+        // the source is gone, but for KaTeX's own MathML annotation of it
+        expect(within(inspector()).queryByText("n_{\\text{cells}} \\ge m", { selector: "code" })).toBeNull();
+    });
+
+    test("an input row shows the label and description of the port its op declares", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        expect(within(inspector()).getByText("Cells")).toBeTruthy();
+        expect(within(inspector()).getByText("The cells to grid.")).toBeTruthy();
+    });
+
+    test("a node whose op this MDV doesn't have is filed under Other", () => {
+        const p = setup(graphOf({ ...gridNode(), op: "fromTheFuture" }));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        expect(within(inspector()).getByText("Other")).toBeTruthy();
+        expect(within(inspector()).getByText(/can't run/i)).toBeTruthy();
     });
 
     test("the launcher opens the panel", () => {

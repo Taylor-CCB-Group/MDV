@@ -130,12 +130,17 @@ type InputRef =
 
 ### Params belong to the op
 
-Each op registers a zod schema for its params, and `ParamSpec`-style metadata for the UI: units,
-range, warp. The spec stores the params as plain JSON and the op validates them. That gives a
-discriminated union by `op` without every op's schema living in `ChartConfigSchema`.
+Each op registers a zod schema for its params. The spec stores the params as plain JSON and the
+op validates them. That gives a discriminated union by `op` without every op's schema living in
+`ChartConfigSchema`.
 
-Where intraspatial already has a `ParamSpec`, MDV uses it. A patch size is `units: "µm"` with an
-`"exp"` warp, so the slider spends its travel evenly over 50–600 µm.
+An MDV op is intraspatial's **op descriptor** (`intraspatial/graph/descriptor`, intraspatial
+ADR-0026) plus MDV's host runtime: `defineOp(descriptor, runtime)`. The descriptor gives the op's
+name, version, label, category, help, declared ports and params; the runtime says where it runs
+and how its results are cached. A param's UI metadata (label, help, units, warp, step, widget) is
+its zod `.meta()`, which intraspatial's `paramsJSONSchema` carries into the params' JSON form. A
+patch size is `units: "µm"` with an `"exp"` warp, so the slider spends its travel evenly over
+50–600 µm. MDV and intraspatial share one zod, so they share one meta registry.
 
 ### The output schema is known before running
 

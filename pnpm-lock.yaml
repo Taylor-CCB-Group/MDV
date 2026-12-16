@@ -280,6 +280,9 @@ importers:
       jszip:
         specifier: ^3.10.1
         version: 3.10.1
+      katex:
+        specifier: ^0.16.45
+        version: 0.16.45
       lil-gui:
         specifier: ^0.18.1
         version: 0.18.2

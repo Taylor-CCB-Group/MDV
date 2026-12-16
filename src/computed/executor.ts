@@ -1,4 +1,5 @@
 import { action, makeObservable, observable, reaction } from "mobx";
+import type { z } from "zod";
 import { type ComputedNodeSpec, type NodeKey, nodeKey, stableJSON } from "./computedSpec";
 import { type BoundInput, bindInputs, type InputEnv, type ResolvedInputs } from "./inputs";
 import { type ComputedOp, pickRuntime, type RunProgress } from "./ops";
@@ -34,7 +35,7 @@ export function specKey(spec: ComputedNodeSpec): string {
  * to work is decided by the key, not by which observable changed. Until the key is known the
  * result on screen is marked stale, since it may be superseded.
  */
-export class ComputedNodeRun<P, R> {
+export class ComputedNodeRun<P extends z.ZodObject, R> {
     status: NodeStatus = "idle";
     /** The last result: for `key`, or for an older key while `stale`. */
     result: R | undefined = undefined;
@@ -126,7 +127,7 @@ export class ComputedNodeRun<P, R> {
     }
 
     /** The run for `key`: the one in flight if it is for this key, else a new one replacing it. */
-    private runFor(key: string, inputs: ResolvedInputs, params: P) {
+    private runFor(key: string, inputs: ResolvedInputs, params: z.output<P>) {
         if (this.running?.key === key) return this.running;
         this.abortRun();
         const op = this.op;
@@ -173,7 +174,7 @@ export class ComputedNodeRun<P, R> {
         try {
             const { spec } = bound;
             const op = this.op;
-            if (spec.op !== op.id) throw new Error(`Node "${spec.id}" runs "${spec.op}", not "${op.id}"`);
+            if (spec.op !== op.name) throw new Error(`Node "${spec.id}" runs "${spec.op}", not "${op.name}"`);
             if (spec.opVersion > op.version) {
                 throw new Error(
                     `"${spec.op}" version ${spec.opVersion} was made by a newer MDV (this one has ${op.version})`,
@@ -202,7 +203,7 @@ export class ComputedNodeRun<P, R> {
             );
             if (!current()) return;
             const keys = Object.fromEntries(Object.entries(inputs).map(([port, i]) => [port, i.key]));
-            const key = nodeKey({ op: op.id, opVersion: op.version, params }, keys, this.env.sample);
+            const key = nodeKey({ op: op.name, opVersion: op.version, params }, keys, this.env.sample);
 
             if (key.key === this.key?.key) {
                 this.abortRun();

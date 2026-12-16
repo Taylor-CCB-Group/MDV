@@ -26,7 +26,7 @@ import {
 import type { ProjectComputed } from "../derivedDataSources";
 import { chainView, type GraphViewItem, type GraphViewModel, graphViewModel } from "../graphView";
 import { type GraphViewItemRef, MIN_GRAPH_VIEW_HEIGHT } from "../graphViewState";
-import { GraphViewInspector, itemTitle, partitionText, stateBadge } from "./GraphViewInspector";
+import { CategoryChip, GraphViewInspector, itemTitle, partitionText, stateBadge } from "./GraphViewInspector";
 import { edgePairs, layoutGraph, type Point, type Size } from "./graphLayout";
 import "./graphView.css";
 
@@ -49,7 +49,8 @@ function lineage(model: GraphViewModel, key: string): Set<string> {
 
 function subtitle(item: GraphViewItem): string {
     if (item.kind === "node") {
-        const { op, opVersion, partition } = item.spec;
+        const { opVersion, partition } = item.spec;
+        const op = item.op?.label ?? item.spec.op;
         return `${op} v${opVersion}${partition ? ` · ${partitionText(partition)}` : ""}`;
     }
     if (item.kind === "table") {
@@ -281,7 +282,8 @@ function ItemCard({ id }: NodeProps) {
                 onClick={() => ctx?.onSelect(id)}
             >
                 <span className="gv-card-title">{itemTitle(item)}</span>
-                <span className="gv-muted gv-mono">{subtitle(item)}</span>
+                <span className="gv-muted">{subtitle(item)}</span>
+                {item.kind === "node" && <CategoryChip category={item.category} />}
                 {badge && <span className={`gv-status gv-${badge.tone}`}>{badge.text}</span>}
             </button>
             <Handle type="source" position={Position.Right} isConnectable={false} className="gv-handle" />

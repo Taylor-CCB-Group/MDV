@@ -1,4 +1,5 @@
 import { action, computed, makeObservable, observable, reaction, runInAction } from "mobx";
+import type { z } from "zod";
 import {
     COMPUTED_GRAPH_SCHEMA_VERSION,
     type ComputedGraph,
@@ -16,7 +17,7 @@ type Entry = {
     id: string;
     /** The sample this run is for, when the node is partitioned. */
     sample: string | undefined;
-    run: ComputedNodeRun<unknown, unknown>;
+    run: ComputedNodeRun<z.ZodObject, unknown>;
     observers: number;
     /** Stops tracking, releases upstream nodes and aborts the run in flight. */
     stop?: () => void;
@@ -172,7 +173,7 @@ export class ComputedGraphRuntime {
      * A node's evaluation (for a partitioned node, one sample's), if it has been observed. Read
      * its fields from an observer.
      */
-    run(id: string, sample?: string): ComputedNodeRun<unknown, unknown> | undefined {
+    run(id: string, sample?: string): ComputedNodeRun<z.ZodObject, unknown> | undefined {
         return this.entry(id, sample)?.run;
     }
 
@@ -180,9 +181,9 @@ export class ComputedGraphRuntime {
      * Every sample's run of a partitioned node that has been pulled, observed or not: the ones
      * that hold a result are what a table of the samples computed so far is made of. Observable.
      */
-    sampleRuns(id: string): [string, ComputedNodeRun<unknown, unknown>][] {
+    sampleRuns(id: string): [string, ComputedNodeRun<z.ZodObject, unknown>][] {
         this.runsChanged.get();
-        const out: [string, ComputedNodeRun<unknown, unknown>][] = [];
+        const out: [string, ComputedNodeRun<z.ZodObject, unknown>][] = [];
         for (const e of this.entries.values()) if (e.id === id && e.sample !== undefined) out.push([e.sample, e.run]);
         return out;
     }
@@ -223,7 +224,7 @@ export class ComputedGraphRuntime {
         let e = this.entries.get(k);
         const spec = this.spec(id);
         // a node re-added under the same id with another op gets a new run, once nothing observes the old one
-        if (create && e && e.observers === 0 && spec && spec.op !== e.run.op.id) {
+        if (create && e && e.observers === 0 && spec && spec.op !== e.run.op.name) {
             this.entries.delete(k);
             e = undefined;
         }
@@ -287,7 +288,7 @@ export class ComputedGraphRuntime {
         const stopRun = e.run.track(() => {
             const spec = this.spec(id);
             // an op this runtime has not got, or one replaced under the same id, needs a new run
-            if (spec && spec.op !== e.run.op.id) throw new Error(`Node "${id}" changed op; it must be re-added`);
+            if (spec && spec.op !== e.run.op.name) throw new Error(`Node "${id}" changed op; it must be re-added`);
             return spec;
         });
         return () => {
