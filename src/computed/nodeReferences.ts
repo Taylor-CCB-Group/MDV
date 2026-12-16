@@ -4,6 +4,9 @@ import { outputTable } from "./computedSpec";
 /** A saved or current view, as far as references go: its panes, and anything in its charts. */
 export type ViewLike = { dataSources?: Record<string, unknown>; initialCharts?: Record<string, unknown> };
 
+/** The tables a view shows as panes: a view from before panes were listed shows those its charts are under. */
+export const viewPanes = (view: ViewLike) => Object.keys(view.dataSources ?? view.initialCharts ?? {});
+
 const PREFIX = "computed:";
 
 /**

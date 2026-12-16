@@ -14,15 +14,16 @@ import {
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useState } from "react";
 import { type PatchGridNodeOptions, patchGridNodeSpec } from "@/computed/ops/patchGrid";
+import { appViewSource } from "@/computed/pruneNodes";
 import { PatchStatsPanel } from "@/computed/ui/PatchStatsPanel";
 import {
-    cellsPartition,
     PatchGridParamFields,
     patchGridOptions,
     patchGridSources,
     sameSampleRegion,
     useFrameUnit,
 } from "@/computed/ui/patchGridControls";
+import { setPatchGridCells } from "@/computed/ui/patchGridLayer";
 import { zonalNodesFor } from "@/computed/ui/patchStats";
 import { DEFAULT_COMPUTED_COLOR_BY } from "@/react/spatialdata/computed_element_layers";
 import { useRenderStackEntry } from "@/react/spatialdata/render_stack_control";
@@ -95,10 +96,14 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
             setError(e instanceof Error ? e.message : String(e));
         }
     };
+    // the table is named after the new cells while it has the name it was given
     const setSource = (e: SelectChangeEvent) => {
         const next = sources.find((s) => s.name === e.target.value);
         if (!next) return;
-        update({ cells: next.name, x: next.x, y: next.y, partition: cellsPartition(next) });
+        setPatchGridCells(computed, nodeId, next, { views: appViewSource(cm), exists: (n) => !!cm.dsIndex[n] }).then(
+            () => setError(undefined),
+            (e) => setError(e instanceof Error ? e.message : String(e)),
+        );
     };
     const only = options.partition?.only;
 
