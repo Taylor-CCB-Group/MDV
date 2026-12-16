@@ -76,7 +76,56 @@ describe("finding menu items", () => {
     });
 });
 
+test("ranks a label with every word before one with fewer, even when that one starts with the first word", () => {
+    const run = vi.fn();
+    const list: AppMenu[] = [
+        { name: "Insert", groups: [[{ label: "Chart from cells…", run }]] },
+        { name: "Edit", groups: [[{ label: "Quick add chart", run }]] },
+    ];
+    // "Chart from cells…" starts with "chart" and is found by Insert's "add"; "Quick add chart" has both words
+    expect(matchActions(menuActions(list), "chart add").map(({ label }) => label)).toEqual([
+        "Quick add chart",
+        "Chart from cells…",
+    ]);
+    // between labels that both have every word, the one that starts with the first comes first
+    const alike: AppMenu[] = [
+        {
+            name: "Edit",
+            groups: [
+                [
+                    { label: "Duplicate chart", run },
+                    { label: "Chart duplicate", run },
+                ],
+            ],
+        },
+    ];
+    expect(matchActions(menuActions(alike), "chart").map(({ label }) => label)).toEqual([
+        "Chart duplicate",
+        "Duplicate chart",
+    ]);
+});
+
 describe("the quick search", () => {
+    test("is a dialog named Search actions", () => {
+        render(<QuickSearch menus={menus().list} />);
+        fireEvent.keyDown(window, { key: "k", metaKey: true });
+        expect(screen.queryByRole("dialog", { name: "Search actions" })).not.toBeNull();
+    });
+
+    test("leaves Enter and the arrows to an input method while it composes", () => {
+        const { list, run } = menus();
+        render(<QuickSearch menus={list} />);
+        fireEvent.keyDown(window, { key: "k", metaKey: true });
+        const input = screen.getByRole("combobox");
+        fireEvent.keyDown(input, { key: "ArrowDown", isComposing: true });
+        fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+        fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+        expect(run.save).not.toHaveBeenCalled();
+        expect(screen.getAllByRole("option")[0].getAttribute("aria-selected")).toBe("true");
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(run.save).toHaveBeenCalledTimes(1);
+    });
+
     test("opens with ⌘K, filters as you type, and runs the item picked with Enter", () => {
         const { list, run } = menus();
         render(<QuickSearch menus={list} />);

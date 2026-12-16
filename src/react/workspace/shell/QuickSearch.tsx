@@ -41,12 +41,14 @@ export function matchActions(actions: readonly SearchAction[], query: string): S
         const label = action.label.toLowerCase();
         const text = `${label} ${action.group} ${action.keywords ?? ""}`.toLowerCase();
         if (!words.every((word) => text.includes(word))) return [];
-        // actions whose label has the words come first, then those found by their group or keywords
         const inLabel = words.filter((word) => label.includes(word)).length;
-        return [{ action, score: inLabel + (label.startsWith(words[0]) ? 1 : 0) }];
+        return [{ action, all: inLabel === words.length, inLabel, prefix: label.startsWith(words[0]) }];
     });
-    // a stable sort, so actions that score the same keep their order
-    return scored.sort((a, b) => b.score - a.score).map(({ action }) => action);
+    // actions whose label has every word come first; then those with more of them in the label; then, among
+    // those alike, a label that starts with the first word. A stable sort keeps the rest in menu order
+    return scored
+        .sort((a, b) => Number(b.all) - Number(a.all) || b.inLabel - a.inLabel || Number(b.prefix) - Number(a.prefix))
+        .map(({ action }) => action);
 }
 
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
@@ -95,7 +97,8 @@ export default function QuickSearch({ menus }: { menus: readonly AppMenu[] }) {
                 container={container}
                 // the search field takes focus itself: the dialog's own would move it to the dialog's frame
                 disableAutoFocus
-                PaperProps={{ className: "workspace-search-paper" }}
+                // the paper is the element with role="dialog", so it carries the name
+                PaperProps={{ className: "workspace-search-paper", "aria-label": "Search actions" }}
             >
                 {open && (
                     <SearchPanel
@@ -127,6 +130,9 @@ function SearchPanel({ actions, onRun }: { actions: readonly SearchAction[]; onR
     }, [listId, current]);
 
     const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+        // keys that compose text (an input method's Enter confirms a character) are the input's, not the list's;
+        // Safari reports the confirming Enter only by its key code
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             if (shown.length === 0) return;
