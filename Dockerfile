@@ -23,7 +23,7 @@ WORKDIR /build
 COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # The pnpm store is a BuildKit cache, not part of any layer. It is set explicitly
 # because pnpm moves the store next to the project when it can't hard link from it.
-ENV npm_config_store_dir=/pnpm-store
+ENV pnpm_config_store_dir=/pnpm-store
 RUN --mount=type=cache,target=/pnpm-store,uid=1000,gid=1000 \
     pnpm install --frozen-lockfile
 
