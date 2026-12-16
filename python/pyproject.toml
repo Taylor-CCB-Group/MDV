@@ -128,7 +128,7 @@ build-backend = "uv_build"
 # `app` extra above; the old backend/llm/auth groups are folded into it.)
 [dependency-groups]
 dev = [
-    "pyright>=1.1.402,<2",
+    "pyright[nodejs]>=1.1.402,<2",
     "pytest>=8.1.1,<9",
     "ome-types>=0.5.0,<0.6",
     "jupyterlab==4.4.9",
