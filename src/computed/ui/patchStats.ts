@@ -125,6 +125,86 @@ function edit(runtime: ComputedGraphRuntime, zonalNode: string, change: (e: Zona
     if (e) runtime.replaceNode(rebuild(change(e)));
 }
 
+const DEFAULT_STATS: ZonalStat[] = ["median", "iqr", "supportFraction"];
+
+/**
+ * Where statistics of `element` (picked in `region`'s store) go over `patchNode`'s grid: the node
+ * already reading that image, if any, and the port its columns are named after. Throws where
+ * they can't go: earlier statistics to remove first, a sample the grid doesn't cover, or a port
+ * name taken or reserved.
+ */
+function zonalTarget(runtime: ComputedGraphRuntime, patchNode: string, region: string, element: string) {
+    const patches = runtime.spec(patchNode);
+    const table = patches && outputTable(patches);
+    if (!patches || !table) throw new Error(`No patch grid "${patchNode}"`);
+    if (earlierZonalNodes(runtime, patchNode).length) {
+        throw new Error("These statistics were made by an earlier MDV: remove them before adding more");
+    }
+    const scope = patches.partition?.only;
+    if (scope && !scope.includes(region)) {
+        throw new Error(`The patches cover only ${scope.join(", ")}: statistics can't read ${region}'s images`);
+    }
+    const edits = zonalNodesFor(runtime, patchNode)
+        .map(zonalEdit)
+        .filter((e) => e !== undefined);
+    // over a grid partitioned by sample, statistics read each sample's own store; an earlier build
+    // fixed them to one sample's images
+    const fixed = patches.partition
+        ? edits.find((e) => e.image.region !== undefined && e.image.region !== region)
+        : undefined;
+    if (fixed) {
+        throw new Error(
+            `These statistics read only ${fixed.image.region}'s images: remove them and add them again to read every sample's`,
+        );
+    }
+    const existing = edits.find(
+        (e) => (e.image.region === undefined || e.image.region === region) && e.image.element === element,
+    );
+    // a node keeps the port it was saved with; a new one is named after the element
+    const port = existing?.port ?? portName(element);
+    if (!port || RESERVED_PORTS.has(port)) {
+        throw new Error(`"${port}" is not a name an image can take here; rename the element to read it`);
+    }
+    // its columns are named after the port: two images making one port would make one column
+    const taken = edits.find((e) => e !== existing && e.port === port);
+    if (taken) {
+        throw new Error(`"${port}" already stands for ${taken.image.element}; rename the element to read it`);
+    }
+    return { patches, table, existing, port };
+}
+
+/** A new zonal node over `patchNode`'s grid, reading `element` at `port` with acquired area on. */
+function newZonalNode(
+    runtime: ComputedGraphRuntime,
+    patchNode: string,
+    { patches, table, port }: { patches: ComputedNodeSpec; table: { name: string; key: string }; port: string },
+    o: { region: string; element: string; channels: ChannelRef[]; mask?: string; level: number; stats: ZonalStat[] },
+): ComputedNodeSpec {
+    const frame = patches.inputs.frame;
+    // per sample over a partitioned grid: the elements of each sample's store
+    const at = (element: string) => (patches.partition ? { element } : { region: o.region, element });
+    return rebuild({
+        id: uniqueName(`${patchNode}_${port}_stats`, (n) => runtime.spec(n) !== undefined),
+        table: table.name,
+        key: table.key,
+        regionsNode: patchNode,
+        frame: frame?.kind === "frame" ? frame : undefined,
+        port,
+        image: at(o.element),
+        channels: o.channels,
+        acquiredArea: true,
+        ...(o.mask ? { mask: { ...at(o.mask), port: portName(o.mask) } } : {}),
+        support: {},
+        valid: {},
+        level: o.level,
+        stats: o.stats,
+        exact: true,
+        // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
+        minSupportFraction: 0.5,
+        ...(patches.partition ? { partition: patches.partition } : {}),
+    });
+}
+
 /**
  * A channel of an image to summarise: the image by element, in the store of `region` (the sample
  * it was picked from), the channel by label or index.
@@ -139,44 +219,10 @@ export function addZonalChannel(
     runtime: ComputedGraphRuntime,
     patchNode: string,
     a: AddChannel,
-    stats: ZonalStat[] = ["median", "iqr", "supportFraction"],
+    stats: ZonalStat[] = DEFAULT_STATS,
 ): string {
-    const patches = runtime.spec(patchNode);
-    const table = patches && outputTable(patches);
-    if (!patches || !table) throw new Error(`No patch grid "${patchNode}"`);
-    if (earlierZonalNodes(runtime, patchNode).length) {
-        throw new Error("These statistics were made by an earlier MDV: remove them before adding more");
-    }
-    const scope = patches.partition?.only;
-    if (scope && !scope.includes(a.region)) {
-        throw new Error(`The patches cover only ${scope.join(", ")}: statistics can't read ${a.region}'s images`);
-    }
-    const edits = zonalNodesFor(runtime, patchNode)
-        .map(zonalEdit)
-        .filter((e) => e !== undefined);
-    // over a grid partitioned by sample, statistics read each sample's own store; an earlier build
-    // fixed them to one sample's images
-    const fixed = patches.partition
-        ? edits.find((e) => e.image.region !== undefined && e.image.region !== a.region)
-        : undefined;
-    if (fixed) {
-        throw new Error(
-            `These statistics read only ${fixed.image.region}'s images: remove them and add them again to read every sample's`,
-        );
-    }
-    const existing = edits.find(
-        (e) => (e.image.region === undefined || e.image.region === a.region) && e.image.element === a.element,
-    );
-    // a node keeps the port it was saved with; a new one is named after the element
-    const port = existing?.port ?? portName(a.element);
-    if (!port || RESERVED_PORTS.has(port)) {
-        throw new Error(`"${port}" is not a name an image can take here; rename the element to read it`);
-    }
-    // its columns are named after the port: two images making one port would make one column
-    const taken = edits.find((e) => e !== existing && e.port === port);
-    if (taken) {
-        throw new Error(`"${port}" already stands for ${taken.image.element}; rename the element to read it`);
-    }
+    const target = zonalTarget(runtime, patchNode, a.region, a.element);
+    const { existing, port } = target;
     const prefix = `${port}_${channelName(a.channel)}`;
     if (existing) {
         if (existing.channels.some((c) => `${port}_${channelName(c)}` === prefix)) {
@@ -185,30 +231,44 @@ export function addZonalChannel(
         runtime.replaceNode(rebuild({ ...existing, channels: [...existing.channels, a.channel] }));
         return prefix;
     }
-    const frame = patches.inputs.frame;
     runtime.addNode(
-        rebuild({
-            id: uniqueName(`${patchNode}_${port}_stats`, (n) => runtime.spec(n) !== undefined),
-            table: table.name,
-            key: table.key,
-            regionsNode: patchNode,
-            frame: frame?.kind === "frame" ? frame : undefined,
-            port,
-            // per sample over a partitioned grid: the element of each sample's store
-            image: patches.partition ? { element: a.element } : { region: a.region, element: a.element },
+        newZonalNode(runtime, patchNode, target, {
+            region: a.region,
+            element: a.element,
             channels: [a.channel],
-            acquiredArea: true,
-            support: {},
-            valid: {},
             level: 0,
             stats,
-            exact: true,
-            // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
-            minSupportFraction: 0.5,
-            ...(patches.partition ? { partition: patches.partition } : {}),
         }),
     );
     return prefix;
+}
+
+/**
+ * Statistics of one image as the layer panel drafts them before adding: its channels, an optional
+ * mask (an element of the same store) and the pyramid level to read.
+ */
+export type ZonalDraft = { region: string; element: string; channels: ChannelRef[]; mask?: string; level: number };
+
+/**
+ * Add a drafted image's statistics to a patch grid as one new node, writing to the patch table.
+ * An image that already has statistics is refused: they are edited in the computed graph. Returns
+ * the node's id.
+ */
+export function addZonalStatistics(
+    runtime: ComputedGraphRuntime,
+    patchNode: string,
+    d: ZonalDraft,
+    stats: ZonalStat[] = DEFAULT_STATS,
+): string {
+    if (d.channels.length === 0) throw new Error("Pick a channel to summarise");
+    if (d.mask === d.element) throw new Error("The mask can't be the image itself");
+    const target = zonalTarget(runtime, patchNode, d.region, d.element);
+    if (target.existing) {
+        throw new Error(`${d.element} already has statistics: edit them in the computed graph`);
+    }
+    const spec = newZonalNode(runtime, patchNode, target, { ...d, stats });
+    runtime.addNode(spec);
+    return spec.id;
 }
 
 /** Count a pixel only where `element` (of the image's store) is non-zero; undefined for no mask. */

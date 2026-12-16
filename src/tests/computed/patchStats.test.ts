@@ -12,6 +12,7 @@ import { createProjectComputed } from "@/computed/projectComputedApp";
 import { channelOptions, levelLabel, levelOptions, maskOptions } from "@/computed/ui/imageReadOptions";
 import {
     addZonalChannel,
+    addZonalStatistics,
     earlierZonalNodes,
     removeScreen,
     screenNodeFor,
@@ -136,6 +137,37 @@ describe("patch statistics edits", () => {
         expect(runtime.derived.get("cells_patches")?.columns.map((c) => c.field)).toContain(
             "imc_processed_collagen_i_median",
         );
+    });
+
+    test("statistics drafted in the strip make one node at once: its channels, mask and level", () => {
+        const runtime = setup();
+        const id = addZonalStatistics(runtime, "grid", {
+            region: "R",
+            element: "imc_processed",
+            channels: ["Collagen I", "Ki-67"],
+            mask: "imc_roi_label_map",
+            level: 2,
+        });
+        expect(zonalNodesFor(runtime, "grid").map((n) => n.id)).toEqual([id]);
+        const e = nodeOf(runtime);
+        expect(e.channels).toEqual(["Collagen I", "Ki-67"]);
+        expect(e.level).toBe(2);
+        expect(e.mask).toEqual({ element: "imc_roi_label_map", port: "imc_roi_label_map" });
+        expect(e.acquiredArea).toBe(true);
+        // a coarse preview's columns say so
+        const column = runtime.derived
+            .get("cells_patches")
+            ?.columns.find((c) => c.field === "imc_processed_ki_67_median");
+        expect(column?.name).toBe("imc_processed_ki_67_median (coarse preview, pyramid level 2)");
+    });
+
+    test("a draft with no channels, or for an image that already has statistics, is refused", () => {
+        const runtime = setup();
+        const draft = { region: "R", element: "imc_processed", channels: ["Collagen I"], level: 0 };
+        expect(() => addZonalStatistics(runtime, "grid", { ...draft, channels: [] })).toThrow(/channel/);
+        addZonalStatistics(runtime, "grid", draft);
+        expect(() => addZonalStatistics(runtime, "grid", draft)).toThrow(/already/);
+        expect(zonalNodesFor(runtime, "grid")).toHaveLength(1);
     });
 
     test("more channels of an image join its node; another image gets a node of its own on the same table", () => {

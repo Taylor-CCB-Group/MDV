@@ -23,13 +23,13 @@ import { sharedSpatialDataReader } from "@/react/spatialdata/spatial_data_reader
 import { spatialRegionKeys } from "@/spatial_stats/regionSpatialData";
 import { type ComputedNodeSpec, outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
-import type { ChannelRef } from "../ops/zonalStats";
+import { type ChannelRef, channelName } from "../ops/zonalStats";
 import { appViewSource } from "../pruneNodes";
 import { type RasterElementLike, rasterFrame } from "../raster/spatialDataRaster";
-import { ChannelChecklist, ImagePicker, MaskPicker } from "./ImageReadPickers";
+import { ChannelChecklist, ImagePicker, LevelPicker, MaskPicker } from "./ImageReadPickers";
 import { type ElementGrid, levelLabel, type StoreImages } from "./imageReadOptions";
 import {
-    addZonalChannel,
+    addZonalStatistics,
     earlierZonalNodes,
     removeScreen,
     screenChoice,
@@ -148,6 +148,15 @@ function describeNode(e: ZonalEdit) {
     }`;
 }
 
+/** A new image's statistics as drafted, before they're added: nothing is made or computed until then. */
+type Draft = { channels: ChannelRef[]; mask?: string; level?: number };
+
+/**
+ * The level a draft reads at until one is picked: a coarse preview two levels up the pyramid (or
+ * the coarsest the image has), so the first pass is quick; full resolution is a pick away.
+ */
+const previewLevel = (levelCount: number) => Math.min(2, Math.max(0, levelCount - 1));
+
 /** A button opening the computed graph on a node, where its params are edited. */
 function EditInGraph({ computed, node, children }: { computed: ProjectComputed; node: string; children: ReactNode }) {
     return (
@@ -198,12 +207,18 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
     // with no sample from the chart, the one whose images are shown
     const runSample = sample ?? storeRegion;
     const [element, setElement] = useState("");
+    const [draft, setDraft] = useState<Draft>({ channels: [] });
     const [error, setError] = useState<string>();
+    const pick = (next: string) => {
+        setElement(next);
+        setDraft({ channels: [] });
+    };
     // the choice belongs to one store: another cells datasource or region starts it again
     const [choiceFor, setChoiceFor] = useState(storeRegion);
     if (choiceFor !== storeRegion) {
         setChoiceFor(storeRegion);
         setElement("");
+        setDraft({ channels: [] });
     }
 
     const image = store?.images.find((i) => i.name === element);
@@ -237,21 +252,31 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
         });
     };
 
-    // the first channel of an image makes its node; more are picked in the computed graph
-    const addFirst = (ref: ChannelRef, on: boolean) =>
+    // the mask's levels bound the image's: both are read at the one level
+    const maskLevels = [...(store?.images ?? []), ...(store?.labels ?? [])].find((m) => m.name === draft.mask)?.levels;
+    const levelCounts = image ? [image.levels, ...(maskLevels ? [maskLevels] : [])] : [];
+    const level = draft.level ?? previewLevel(Math.min(...levelCounts));
+
+    const toggle = (ref: ChannelRef, on: boolean) =>
+        setDraft((d) => ({ ...d, channels: on ? [...d.channels, ref] : d.channels.filter((c) => c !== ref) }));
+
+    // the drafted statistics become a node; their params are edited in the computed graph from then on
+    const add = () =>
         attempt(() => {
-            if (!on || !storeRegion || !image || node) return;
-            const prefix = addZonalChannel(runtime, patchNode, {
+            if (!storeRegion || !image) return;
+            const first = nodes.length === 0;
+            const id = addZonalStatistics(runtime, patchNode, {
                 region: storeRegion,
                 element: image.name,
-                channel: ref,
+                ...draft,
+                level,
             });
-            // the first statistics colour the layer; later ones leave the choice alone
-            if (nodes.length === 0) onColorBy(`${prefix}_median`);
-            const made = zonalNodesFor(runtime, patchNode)
-                .map(zonalEdit)
-                .find((e) => e?.image.region === storeRegion && e.image.element === image.name);
-            if (made) computed.graphView.show({ node: made.id });
+            // the first statistics colour the layer, which computes them; later ones leave the choice alone
+            const spec = runtime.spec(id);
+            const made = spec && zonalEdit(spec);
+            const channel = draft.channels[0];
+            if (first && made && channel !== undefined) onColorBy(`${made.port}_${channelName(channel)}_median`);
+            pick("");
         });
 
     return (
@@ -259,8 +284,8 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
             <Typography variant="subtitle2">Statistics per patch</Typography>
             <Typography variant="caption" color="text.secondary">
                 Median, IQR and supported fraction of an image's channels in each patch (zonal statistics on the GPU),
-                as columns of the patch table. Add an image here; pick its channels, statistics and resolution in the
-                computed graph.
+                as columns of the patch table. Pick an image, its channels and a resolution, then add them; edit them
+                later in the computed graph.
             </Typography>
             {storeError && <Alert severity="warning">{storeError}</Alert>}
             {earlier.map((n) => (
@@ -285,7 +310,7 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
                             size="small"
                             label={describeNode(e)}
                             color={e.image.element === element ? "primary" : "default"}
-                            onClick={() => setElement(e.image.element)}
+                            onClick={() => pick(e.image.element)}
                             // from the saved node alone, so statistics stay removable when the store can't be read
                             onDelete={() =>
                                 attempt(() => {
@@ -301,32 +326,50 @@ export const PatchStatsStrip = observer(function PatchStatsStrip({
                 </div>
             )}
             {store && earlier.length === 0 && (
-                <div className="grid grid-cols-2 gap-2">
-                    <ImagePicker id={`${patchNode}-image`} store={store} value={element} onChange={setElement} />
-                    {node ? (
-                        <MaskPicker
-                            id={`${patchNode}-mask`}
-                            store={store}
-                            image={node.image.element}
-                            value={node.mask?.element}
-                            onChange={(m) => attempt(() => setZonalMask(runtime, node.id, m))}
-                        />
-                    ) : (
-                        <ChannelChecklist
-                            id={`${patchNode}-channels`}
-                            labels={image?.channels ?? []}
-                            value={[]}
-                            onToggle={addFirst}
-                            disabled={!image}
-                        />
-                    )}
+                <ImagePicker id={`${patchNode}-image`} store={store} value={element} onChange={pick} />
+            )}
+            {store && earlier.length === 0 && node && (
+                <div className="grid grid-cols-2 items-center gap-2">
+                    <MaskPicker
+                        id={`${patchNode}-mask`}
+                        store={store}
+                        image={node.image.element}
+                        value={node.mask?.element}
+                        onChange={(m) => attempt(() => setZonalMask(runtime, node.id, m))}
+                    />
+                    <div>
+                        <EditInGraph computed={computed} node={node.id}>
+                            Edit in the graph
+                        </EditInGraph>
+                    </div>
                 </div>
             )}
-            {node && (
-                <div>
-                    <EditInGraph computed={computed} node={node.id}>
-                        Edit {node.image.element}'s statistics in the graph
-                    </EditInGraph>
+            {store && earlier.length === 0 && image && !node && (
+                <div className="grid grid-cols-2 items-center gap-2">
+                    <ChannelChecklist
+                        id={`${patchNode}-channels`}
+                        labels={image.channels}
+                        value={draft.channels}
+                        onToggle={toggle}
+                    />
+                    <MaskPicker
+                        id={`${patchNode}-mask`}
+                        store={store}
+                        image={image.name}
+                        value={draft.mask}
+                        onChange={(mask) => setDraft((d) => ({ ...d, mask }))}
+                    />
+                    <LevelPicker
+                        id={`${patchNode}-level`}
+                        levelCounts={levelCounts}
+                        value={level}
+                        onChange={(l) => setDraft((d) => ({ ...d, level: l }))}
+                    />
+                    <div>
+                        <Button size="small" variant="contained" onClick={add} disabled={draft.channels.length === 0}>
+                            Add statistics
+                        </Button>
+                    </div>
                 </div>
             )}
             {error && <Alert severity="error">{error}</Alert>}
