@@ -11,6 +11,7 @@ import {
     useFieldSpecs,
     useOwnedFilteredIndices,
 } from "@/react/hooks";
+import { useNewestAnswer } from "@/react/hooks/useNewestAnswer";
 import { escapeHtml } from "@/utilities/Utilities";
 import { useChartArrayGrid } from "../../hooks/useChartArrayGrid";
 import ChartArrayLayout from "../ChartArrayLayout";
@@ -47,20 +48,23 @@ type DensityState = { inputs: DensityInputs; densities: MultiLineDensities | nul
 
 function useDensities(inputs: DensityInputs | undefined, rows: Uint32Array, dataVersion: number) {
     const [state, setState] = useState<DensityState | null>(null);
+    const ask = useNewestAnswer();
     // biome-ignore lint/correctness/useExhaustiveDependencies: dataVersion changes when column data is edited in place
     useEffect(() => {
         if (!inputs) return;
+        const apply = ask();
         const controller = new AbortController();
         const { domain: _, ...request } = inputs;
-        queryMultiLineDensities({ ...request, rows }, controller.signal)
-            .then((densities) => setState({ inputs, densities, error: null }))
+        // a superseded query that is already running still answers, so the curves keep up while brushing
+        queryMultiLineDensities({ ...request, rows }, { signal: controller.signal, finishIfRunning: true })
+            .then((densities) => apply(() => setState({ inputs, densities, error: null })))
             .catch((error: unknown) => {
                 if (controller.signal.aborted) return;
                 const message = error instanceof Error ? error.message : String(error);
-                setState({ inputs, densities: null, error: message });
+                apply(() => setState({ inputs, densities: null, error: message }));
             });
         return () => controller.abort();
-    }, [inputs, rows, dataVersion]);
+    }, [ask, inputs, rows, dataVersion]);
     // keep drawing the last result while the next one is computed, unless the inputs are different
     // in kind: another value column or trim (the old curves would be on the wrong axis) or another
     // category column (they would get the wrong labels and colours)

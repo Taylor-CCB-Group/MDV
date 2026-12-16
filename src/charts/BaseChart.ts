@@ -1,5 +1,6 @@
 import { action, autorun, type IAutorunOptions, type IReactionDisposer, makeAutoObservable } from "mobx";
 import tippy, { type Instance as TippyInstance } from "tippy.js";
+import { forkChartCopyLayers } from "@/computed/forkNodes";
 import type DataStore from "@/datastore/DataStore";
 import type Dimension from "@/datastore/Dimension";
 import { ColumnQueryMapper, decorateChartColumnMethods, loadColumnData } from "@/datastore/decorateColumnMethod";
@@ -332,7 +333,8 @@ class BaseChart<T extends BaseConfig> {
             const newConfig = JSON.parse(JSON.stringify(this.getConfig()));
             newConfig.id = getRandomString();
             newConfig.title = `${newConfig.title} copy`;
-            window.mdv.chartManager.addChart(this.dataStore.name, newConfig);
+            const cm = window.mdv.chartManager;
+            cm.addChart(this.dataStore.name, forkChartCopyLayers(cm, newConfig));
         });
 
         //info icon

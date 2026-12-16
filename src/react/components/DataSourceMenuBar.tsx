@@ -148,6 +148,25 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
                     onClick={() => new PatchGridDialog(dataStore)}
                 />
             )}
+            {dataSource.derived && computed?.isDerived(name) && (
+                // a button, unlike the icons beside it, so it can be reached by keyboard; the tooltip
+                // stays on its wrapper, where the legacy microtip styles look for it
+                <span
+                    role="tooltip"
+                    aria-label="Show in computed graph"
+                    data-microtip-size="small"
+                    data-microtip-position="bottom"
+                >
+                    <button
+                        type="button"
+                        className="mdv-ds-menu-button"
+                        aria-label="Show in computed graph"
+                        onClick={() => computed.graphView.show({ table: name })}
+                    >
+                        <i className="ciview-menu-icon fas fa-project-diagram" style={{ fontSize: "18px" }} />
+                    </button>
+                </span>
+            )}
             <div className="mdv-ds-menu-info">
                 <span className={isEditable ? "mdv-ds-name mdv-ds-name--editable" : "mdv-ds-name"}>
                     {/* the tooltip carries the full name, which is truncated when space is short */}

@@ -1,5 +1,4 @@
-import { computeDotPlotStats, type DotPlotStatsRequest } from "./dotPlotStats";
+import { serveWorkerQueries } from "@/lib/workerPool";
+import { computeDotPlotStats } from "./dotPlotStats";
 
-self.onmessage = (event: MessageEvent<DotPlotStatsRequest>) => {
-    self.postMessage(computeDotPlotStats(event.data));
-};
+serveWorkerQueries(computeDotPlotStats);

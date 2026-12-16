@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { observable, runInAction } from "mobx";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ChartPanel } from "@/charts/BaseChart";
 import type ChartManager from "@/charts/ChartManager";
@@ -15,7 +16,7 @@ import { LegacyChartAdapter } from "@/react/workspace/legacy/LegacyChartAdapter"
 afterEach(cleanup);
 
 /** Just enough of ChartManager, with one chart, for the adapter to host it. */
-function fakeChartManager(panels: ChartPanel[]) {
+function fakeChartManager(panels: ChartPanel[], dataSources: object[] = []) {
     const div = document.createElement("div");
     document.body.appendChild(div);
     const host: { panelHost?: { open(panelId: string): void } } = {};
@@ -31,7 +32,7 @@ function fakeChartManager(panels: ChartPanel[]) {
     const fake = {
         charts: { c1: { chart, dataSource: { name: "cells" } } },
         dsIndex: {},
-        dataSources: [],
+        dataSources,
         viewManager: { current_view: "main", all_views: ["main"], checkAndChangeView: () => {} },
         addListener: () => {},
     };
@@ -56,6 +57,44 @@ describe("LegacyChartAdapter chart panels", () => {
         expect(events).toEqual([{ type: "panel-requested", chartId: "c1", panel: "layers" }]);
         hosted.release();
         expect(chart.panelHost).toBeUndefined();
+    });
+});
+
+describe("LegacyChartAdapter data sources", () => {
+    /** ChartManager's datasource list as it keeps it: shallow observable, changed in place. */
+    const observableList = () => observable.array<object>([], { deep: false });
+
+    // a layer acquiring its patch table, say, after the view loaded: the Data tab shouldn't wait for a filter
+    test("registering or removing a derived table tells the workspace its data sources changed", () => {
+        const dataSources = observableList();
+        const { cm } = fakeChartManager([], dataSources);
+        const events: string[] = [];
+        new LegacyChartAdapter(cm).subscribe((event) => events.push(event.type));
+        runInAction(() => dataSources.push({ name: "patches", dataStore: {}, derived: true }));
+        expect(events).toEqual(["data-changed"]);
+        runInAction(() => dataSources.splice(0, 1));
+        expect(events).toEqual(["data-changed", "data-changed"]);
+    });
+
+    test("a derived table registered after the view loaded reports its store being replaced", () => {
+        const dataSources = observableList();
+        const { cm } = fakeChartManager([], dataSources);
+        const events: string[] = [];
+        new LegacyChartAdapter(cm).subscribe((event) => events.push(event.type));
+        // a table with no chart on it, registered after the adapter started
+        const table: { name: string; dataStore: object; derived: true; rebuilding?: Promise<void> } = {
+            name: "other",
+            dataStore: {},
+            derived: true,
+        };
+        const other = observable(table, { dataStore: observable.ref, rebuilding: observable.ref });
+        runInAction(() => dataSources.push(other));
+        // its store replaced, as a new patch size does
+        runInAction(() => {
+            other.rebuilding = new Promise(() => {});
+            other.dataStore = {};
+        });
+        expect(events).toContain("data-source-rebuilding");
     });
 });
 

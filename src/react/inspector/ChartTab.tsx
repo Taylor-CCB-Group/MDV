@@ -1,5 +1,7 @@
+import { WorkflowIcon } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 import { ErrorBoundary } from "react-error-boundary";
+import { ShowInGraphButton } from "@/computed/ui/ShowInGraphButton";
 import { chartIcon } from "@/react/chartCard/chartIcon";
 import type { ChartSummary } from "@/react/chartCard/types";
 import type { InspectorRuntime } from "./types";
@@ -18,6 +20,13 @@ export default function ChartTab({ chart, runtime }: { chart?: ChartSummary; run
                 <Icon aria-hidden="true" />
                 <strong title={shown.title}>{shown.title}</strong>
                 <span className="workspace-card-ds">{shown.dataSource}</span>
+                <ShowInGraphButton
+                    computed={runtime.computed}
+                    dataSource={shown.dataSource}
+                    className="workspace-inspector-graph"
+                >
+                    <WorkflowIcon aria-hidden="true" />
+                </ShowInGraphButton>
             </div>
             <ErrorBoundary
                 key={shown.id}

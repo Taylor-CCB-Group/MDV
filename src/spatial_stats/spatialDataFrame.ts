@@ -64,5 +64,8 @@ export function spatialDataRegionFrame(
         const stated = unit && unit !== "unit" ? unit : "unit unstated";
         return frameFromMatrix(toCs, `${cs} units (${stated})`, provenance);
     }
-    return frameFromMatrix(new Matrix4().scale([um, um, um]).multiplyRight(toCs), "µm", provenance);
+    return {
+        ...frameFromMatrix(new Matrix4().scale([um, um, um]).multiplyRight(toCs), "µm", provenance),
+        systemUnit: unit,
+    };
 }

@@ -1,3 +1,5 @@
+import type { ProjectComputed } from "@/computed/derivedDataSources";
+
 /** What a chart's card shows, and what it needs from the runtime its chart belongs to. */
 
 export type Point = { x: number; y: number };
@@ -33,4 +35,6 @@ export interface CardRuntime {
     hostChart(chartId: string, slot: HTMLElement): HostedChart;
     /** Reports changes to a chart's title and filtering state; returns how to stop. */
     watchChart(chartId: string): () => void;
+    /** The project's computed graph, for "Show in graph" on charts of its derived tables. */
+    readonly computed?: ProjectComputed;
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ColumnSpec, ComputedNodeSpec } from "@/computed/computedSpec";
+import type { ColumnSpec, ComputedNodeSpec, Partition } from "@/computed/computedSpec";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { nodeInput, type ResolvedInputs, rowsInput } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
@@ -130,6 +130,8 @@ export const anchorScreenOp = defineOp<AnchorScreenParams, AnchorScreenResponse>
     id: "anchorScreen",
     version: 2,
     params: AnchorScreenParamsSchema,
+    // within one sample's patches (pooling samples is a node with no partition: not yet)
+    perSample: true,
     sizeOf: (r) => typedArrayBytes(r.columns) + r.size * 96,
     run: {
         worker: (ctx: RunContext, inputs, params) =>
@@ -157,6 +159,8 @@ export type AnchorScreenNodeOptions = {
     permutations?: number;
     seed?: number;
     minFinite?: number;
+    /** The table node's partition: each sample's patches are screened on their own. */
+    partition?: Partition;
 };
 
 const portEdge = (c: NodeColumn) => ({ kind: "node" as const, node: c.node, port: c.field });
@@ -183,5 +187,6 @@ export function anchorScreenNodeSpec(o: AnchorScreenNodeOptions): ComputedNodeSp
         },
         output: { kind: "datasource", name: o.name, key: "row", columns: SCREEN_COLUMNS },
         ...(o.filtered ? { live: { filters: "follow" } } : {}),
+        ...(o.partition ? { partition: o.partition } : {}),
     };
 }

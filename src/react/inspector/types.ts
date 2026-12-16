@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
 import type { ChartSummary } from "@/react/chartCard/types";
 import type { Layout12, Rect } from "@/react/layout/engine";
 
@@ -31,6 +32,8 @@ export interface InspectorRuntime {
     resetFilters(dataSource?: string): void;
     /** Computes a derived data source that has not been computed yet. Rejects if it fails. */
     computeDataSource(dataSource: string): Promise<void>;
+    /** The project's computed graph, for "Show in graph" on its derived tables. */
+    readonly computed?: ProjectComputed;
 }
 
 /** What the inspector shows: the view's charts, where they are, and its data sources. */

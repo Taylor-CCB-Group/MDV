@@ -37,46 +37,49 @@ describe("a patch-grid node rebuilt from its spec", () => {
         expect(spec).not.toHaveProperty("live");
     });
 
-    test("a grid whose cells are not filtered to a region gains no filter from an edit", () => {
+    test("a grid partitioned by sample keeps its partition, and the samples in scope, across an edit", () => {
         const computed = createProjectComputed(host);
-        const filtered = patchGridNodeSpec({
+        const partition = { kind: "samples" as const, datasource: "cells", only: ["R"] };
+        computed.runtime.addNode(
+            patchGridNodeSpec({ id: "g", name: "patches", cells: "cells", x: "x", y: "y", partition, size: 200 }),
+        );
+        const read = patchGridOptions(computed, "g");
+        expect(read?.partition).toEqual(partition);
+        const edited = read && patchGridNodeSpec({ ...read, size: 300 });
+        expect(edited?.partition).toEqual(partition);
+        expect(edited?.params).toEqual({ size: 300, minCells: 1 });
+        computed.dispose();
+    });
+
+    test("names no region: each sample's run resolves its own frame and cells", () => {
+        const spec = patchGridNodeSpec({
             id: "g",
             name: "patches",
             cells: "cells",
             x: "x",
             y: "y",
-            regionField: "sample",
-            region: "R",
+            partition: { kind: "samples", datasource: "cells" },
             size: 200,
         });
-        // a region column without the region param: every cell, in R's frame
-        const { region: _, ...params } = filtered.params;
-        computed.runtime.addNode({ ...filtered, params });
-        const read = patchGridOptions(computed, "g");
-        expect(read?.region).toBe("R");
-        expect(read && patchGridNodeSpec({ ...read, size: 300 }).params.region).toBeUndefined();
-
-        computed.runtime.replaceNode(filtered);
-        const again = patchGridOptions(computed, "g");
-        expect(again && patchGridNodeSpec({ ...again, size: 300 }).params.region).toBe("R");
-        computed.dispose();
+        expect(spec.inputs).toEqual({
+            x: { kind: "column", datasource: "cells", field: "x" },
+            y: { kind: "column", datasource: "cells", field: "y" },
+            frame: { kind: "frame", datasource: "cells" },
+        });
+        expect(spec.output).toMatchObject({ coordinates: { datasource: "cells" } });
+        expect(spec.output.kind === "element" && spec.output.coordinates).not.toHaveProperty("region");
     });
 
-    test("a size edit keeps a frame that names no region, whatever its element's coordinates say", () => {
-        const computed = createProjectComputed(host);
-        const spec = patchGridNodeSpec({ id: "g", name: "patches", cells: "cells", x: "x", y: "y", size: 200 });
-        if (spec.output.kind !== "element") throw new Error("not an element");
-        computed.runtime.addNode({
-            ...spec,
-            output: { ...spec.output, coordinates: { ...spec.output.coordinates, region: "B" } },
+    test("over another datasource's samples, it is partitioned over its own cells", () => {
+        const spec = patchGridNodeSpec({
+            id: "g",
+            name: "patches",
+            cells: "cells",
+            x: "x",
+            y: "y",
+            partition: { kind: "samples", datasource: "other" },
+            size: 200,
         });
-        const read = patchGridOptions(computed, "g");
-        const edited = read && patchGridNodeSpec({ ...read, size: 300 });
-        expect(edited?.inputs.frame).toEqual({ kind: "frame", datasource: "cells", region: undefined });
-        expect(edited?.output).toMatchObject({ coordinates: { datasource: "cells", region: "B" } });
-        // moved to another region, the grid is drawn in that region's coordinates
-        const moved = read && patchGridNodeSpec({ ...read, region: "C" });
-        expect(moved?.output).toMatchObject({ coordinates: { datasource: "cells", region: "C" } });
-        computed.dispose();
+        expect(spec.partition).toEqual({ kind: "samples", datasource: "cells" });
     });
 });

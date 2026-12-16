@@ -3,7 +3,7 @@ import type { ChartArrayLayoutHandle } from "../components/ChartArrayLayout";
 import type { ChartArrayRect } from "../components/chartArrayUtils";
 import { getChartArrayViewId } from "../components/chartArrayUtils";
 import { type ChartArrayMetrics, useChartArrayMetrics } from "./useChartArrayMetrics";
-import { useChartArrayVisibleIndices } from "./useChartArrayVisibleIndices";
+import { useChartArrayVisibility } from "./useChartArrayVisibleIndices";
 
 export type ChartArrayCell = {
     key: string;
@@ -23,6 +23,11 @@ export type UseChartArrayGridResult = {
     scrollContainerRef: RefObject<HTMLDivElement | null>;
     metrics: ChartArrayMetrics;
     visibleCellIndices: number[];
+    /**
+     * Whether `visibleCellIndices` is what is in view, not every cell while that is not known yet
+     * (see `useChartArrayVisibility`).
+     */
+    visibilityKnown: boolean;
     viewIds: string[];
     visibleViewIds: string[];
     configuredCellCount: number;
@@ -59,7 +64,12 @@ export function useChartArrayGrid({
     // the same number of cells), means observing again
     const cellsKey = `${layoutMounts}\u0001${cellKeys.join("\u0000")}`;
     const metrics = useChartArrayMetrics(layoutRef, cellCount, cellsKey);
-    const visibleCellIndices = useChartArrayVisibleIndices(scrollContainerRef, layoutRef, cellCount, cellsKey);
+    const { indices: visibleCellIndices, known: visibilityKnown } = useChartArrayVisibility(
+        scrollContainerRef,
+        layoutRef,
+        cellCount,
+        cellsKey,
+    );
     const visibleCellIndicesKey = visibleCellIndices.join("\u0000");
     // biome-ignore lint/correctness/useExhaustiveDependencies: a new array only when the indices change
     const stableVisibleCellIndices = useMemo(() => visibleCellIndices, [visibleCellIndicesKey]);
@@ -100,6 +110,7 @@ export function useChartArrayGrid({
         scrollContainerRef,
         metrics,
         visibleCellIndices: stableVisibleCellIndices,
+        visibilityKnown,
         viewIds,
         visibleViewIds,
         configuredCellCount,

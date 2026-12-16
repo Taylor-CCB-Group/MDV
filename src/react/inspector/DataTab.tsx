@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ShowInGraphButton } from "@/computed/ui/ShowInGraphButton";
 import type { ChartSummary } from "@/react/chartCard/types";
 import type { DataSourceSummary, InspectorRuntime } from "./types";
 
@@ -44,6 +45,9 @@ function DataSourceCard({
                 >
                     Reset filters
                 </button>
+                <ShowInGraphButton computed={runtime.computed} dataSource={name} label={label}>
+                    Show in graph
+                </ShowInGraphButton>
             </div>
             {open && (
                 <>
@@ -103,6 +107,9 @@ function UncomputedDataSourceCard({ source, runtime }: { source: DataSourceSumma
                 <button type="button" disabled={state.status === "computing"} onClick={compute}>
                     {state.status === "computing" ? "Computing…" : "Compute"}
                 </button>
+                <ShowInGraphButton computed={runtime.computed} dataSource={name} label={label}>
+                    Show in graph
+                </ShowInGraphButton>
             </div>
         </section>
     );

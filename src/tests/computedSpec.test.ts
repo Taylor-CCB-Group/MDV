@@ -11,13 +11,14 @@ import {
     parseComputedGraph,
 } from "@/computed/computedSpec";
 
-/** The worked example in docs/design/computed-columns.md, abridged to two channels. */
+/** A raster ref as earlier MDVs saved them: still parsed. */
 const raster = (element: string, channel: string | number): InputRef => ({
     kind: "raster",
     region: "Leap034",
     element,
     channel,
 });
+/** The worked example in docs/design/computed-columns.md, abridged to one image and two channels. */
 const workedExample: unknown[] = [
     {
         id: "screen",
@@ -25,8 +26,8 @@ const workedExample: unknown[] = [
         opVersion: 1,
         inputs: {
             table: { kind: "node", node: "patch_stats" },
-            anchor: { kind: "column", datasource: "collagen_patches", field: "imc_collagen_median" },
-            features: { kind: "columns", datasource: "collagen_patches", fields: ["laicpmsi_cu_median"] },
+            anchor: { kind: "column", datasource: "collagen_patches", field: "imc_collagen_i_median" },
+            features: { kind: "columns", datasource: "collagen_patches", fields: ["imc_sma_median"] },
             samples: { kind: "column", datasource: "collagen_patches", field: "sample" },
             patchRows: { kind: "rows", datasource: "collagen_patches", rows: "filtered" },
         },
@@ -46,21 +47,25 @@ const workedExample: unknown[] = [
     {
         id: "patch_stats",
         op: "zonalStats",
-        opVersion: 1,
+        opVersion: 2,
         inputs: {
             regions: { kind: "node", node: "patches" },
-            imc_collagen: raster("imc", "Collagen I"),
-            laicpmsi_cu: raster("laicpms", "Cu"),
-            imc_roi_labels: raster("imc_roi_labels", 0),
+            imc: { kind: "image", region: "Leap034", element: "imc" },
+            imc_roi_labels: { kind: "image", region: "Leap034", element: "imc_roi_labels" },
         },
-        params: { stats: ["median", "iqr"], exact: true, support: { imc_collagen: ["imc_roi_labels"] } },
+        params: {
+            images: { imc: { channels: ["Collagen I", "SMA"], acquiredArea: true, mask: "imc_roi_labels" } },
+            level: 0,
+            stats: ["median"],
+            exact: true,
+        },
         output: {
             kind: "datasource",
             name: "collagen_patches",
             key: "patch_id",
             columns: [
-                { field: "imc_collagen_median", datatype: "double" },
-                { field: "laicpmsi_cu_median", datatype: "double" },
+                { field: "imc_collagen_i_median", datatype: "double" },
+                { field: "imc_sma_median", datatype: "double" },
             ],
         },
     },

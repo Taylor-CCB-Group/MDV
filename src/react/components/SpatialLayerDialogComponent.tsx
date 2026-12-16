@@ -11,6 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
@@ -42,6 +43,7 @@ import { observer } from "mobx-react-lite";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { GridBySpec } from "@/charts/charts";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
 import { appViewSource, pruneComputedNodes } from "@/computed/pruneNodes";
 import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import { addPatchGridNode } from "@/computed/ui/patchGridLayer";
@@ -425,6 +427,15 @@ function useSetEntriesVisible() {
 
 type DragHandleProps = Pick<ReturnType<typeof useSortable>, "attributes" | "listeners">;
 
+/**
+ * Whether "Show in graph" has something to show for a layer's node: the node is in the graph (a
+ * saved layer can outlive its node), or the graph couldn't be loaded, which the view explains.
+ */
+function inGraph(computed: ProjectComputed, nodeId: string): boolean {
+    const { runtime } = computed;
+    return runtime.loadError !== undefined || runtime.graph.nodes.some((n) => n.id === nodeId);
+}
+
 const LayerTreeRow = observer(function LayerTreeRow({
     entryId,
     selected,
@@ -630,6 +641,20 @@ const LayerTreeRow = observer(function LayerTreeRow({
                     title="Ungroup: keep the layers, remove the group"
                 >
                     <LayersClearIcon fontSize="small" />
+                </IconButton>
+            )}
+            {computedNodeId && chartManager.computed && inGraph(chartManager.computed, computedNodeId) && (
+                <IconButton
+                    size="small"
+                    sx={{ flexShrink: 0 }}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        chartManager.computed?.graphView.show({ node: computedNodeId });
+                    }}
+                    aria-label="show in graph"
+                    title="Show in computed graph"
+                >
+                    <AccountTreeOutlinedIcon fontSize="small" />
                 </IconButton>
             )}
             {(entry.kind === "spatial" || computed) && isRemovableRenderStackEntry(entry) && (
@@ -853,8 +878,7 @@ const SpatialLayerDialogComponent = observer(() => {
                       })
                     : [],
             );
-            const nodeId =
-                option.kind === "computed" ? addPatchGridNode(chartManager.computed, chart, config, named) : null;
+            const nodeId = option.kind === "computed" ? addPatchGridNode(chartManager.computed, chart, named) : null;
             mutateStack((current) => {
                 id =
                     option.kind === "group"

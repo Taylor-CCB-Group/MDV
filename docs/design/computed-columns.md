@@ -89,7 +89,7 @@ type InputRef =
     | { kind: "rows"; datasource: string; rows: "all" | "filtered" | { gate: string } }
     | { kind: "domain"; datasource: string; ref: DomainSourceRef } // reused as is
     | { kind: "frame"; datasource: string; region?: string; micrometresPerUnit?: number }
-    | { kind: "raster"; region: string; element: string; channel: string | number; level?: number }
+    | { kind: "image"; region: string; element: string }           // an image source
     | { kind: "regions"; from: "shapes"; region: string; element: string }
     | { kind: "node"; node: string; port?: string };               // another node's output: the edge
 ```
@@ -105,15 +105,19 @@ type InputRef =
 - `frame` is the analysis frame (µm) of a datasource's region: its SpatialData transform, else
   `regions.scale`, with `micrometresPerUnit` applied only when the store leaves its unit unstated.
   Its key is the resolved matrix and unit, not where they came from.
-- `raster` and `regions` name SpatialData elements by region key and element name, the same
-  identity the spatial viewer uses. They never name a URL or a local path.
+- `image` and `regions` name SpatialData elements by region key and element name, the same
+  identity the spatial viewer uses. They never name a URL or a local path. An `image` ref is an
+  **image source**: its channels, levels and placement are read from the store, and the reading
+  node chooses in its params which channels, at which level and where pixels count (its **read
+  options**), so two nodes can read one image differently. Earlier MDVs saved one `raster` ref
+  per channel; those still parse, but binding refuses them.
 - `column` and `columns` take `FieldSpec`s, so an input can itself be a query over stored
   columns, such as a `RowsAsColsQuery`, wherever a chart could use one. A `column` input that
   resolves to more than one column is an error at resolve time. They do not take a
   `ComputedColumns` ref, which belongs to chart config only.
 - **Node-made data is read through edges.** A node reads a column another node made through a
   `node` input to that node, with `port` naming the column. The worked example's `screen` reads
-  `imc_collagen_median` through an edge to `patch_stats`, and `sample` through one to `patches`.
+  `imc_collagen_i_median` through an edge to `patch_stats`, and `sample` through one to `patches`.
   `column` and `columns` take stored columns only: one that names a derived datasource is
   refused when inputs are bound. A `rows` input may still name a derived datasource, to follow
   its filter, but only if the reading node reaches the table's producers through `node` inputs,
@@ -388,6 +392,22 @@ new h5 write path is added for this.
 
 ## Provenance a user can see and edit
 
+**Now:** the **graph view** (#784 variant A, spec #810) is the read-only provenance view. It's a
+panel over the bottom of the view, in the legacy UI and the v2 workspace, opened by "Show in
+graph" on a computed layer's row, in its settings and in a derived table's menu bar, and by a
+launcher tab. It draws one **chain** at a time (nodes joined by edges or by the derived tables
+they write; a source several chains read doesn't join them), with a picker for the others and
+"All chains". React Flow draws it, laid out by depth with ELK's layered algorithm (loaded on
+first use), so sources, nodes and tables sit beside what they connect to rather than in columns
+by kind. Its inspector, in folding sections, shows each node's op and version, inputs, params
+read through the op's zod schema (`paramFields`) and state, without pulling anything
+(`graphView.ts`, `ui/GraphViewPanel.tsx`, `ui/graphLayout.ts`). A node run per sample
+(`partition`, [analyses across regions](analyses-across-regions.md)) says so on its card ("per
+sample of cells", or "only Leap034"), and its inspector lists each sample pulled with its own
+state. Folding big chains, and what the launcher tab should become, are open.
+Value edits in its inspector come with V4 (#796); the rest of this section is the longer-term
+design.
+
 Users do not get a node editor. They get a **provenance panel**, opened from:
 
 - the column header menu ("How was this computed?");
@@ -542,36 +562,43 @@ The Leap034 analysis from the mock-up, as MDV would hold it:
                 { "field": "imc_acquired_fraction", "datatype": "double" },
                 { "field": "n_imc_cells", "datatype": "integer" } ] } }
 
-// 2. Zonal statistics per patch, several channels. Adds columns to the same rows.
-{ "id": "patch_stats", "op": "zonalStats", "opVersion": 1,
+// 2. Zonal statistics per patch, one node per image. Each adds columns to the same rows.
+//    IMC channels count only where it was acquired and the ROI labels are non-zero.
+{ "id": "patch_stats", "op": "zonalStats", "opVersion": 2,
   "inputs": {
     "regions": { "kind": "node", "node": "patches" },
-    "imc_collagen": { "kind": "raster", "region": "Leap034", "element": "imc", "channel": "Collagen I" },
-    "laicpmsi_cu":  { "kind": "raster", "region": "Leap034", "element": "laicpms", "channel": "Cu" },
-    // … laicpmsi_zn, _fe, _mg, _mn and FLIM, the same way
-    "imc_roi_labels": { "kind": "raster", "region": "Leap034", "element": "imc_roi_labels", "channel": 0 }
+    "imc": { "kind": "image", "region": "Leap034", "element": "imc" },
+    "imc_roi_labels": { "kind": "image", "region": "Leap034", "element": "imc_roi_labels" }
   },
-  // Support, by input port: IMC channels count where imc_roi_labels != 0; LA channels where any
-  // of the five metals != 0 (SIMBA's tissue rule). Support rasters are inputs, so they are in the key.
-  "params": { "stats": ["median", "iqr", "supportFraction"], "exact": true,
-              "support": { "imc_collagen": ["imc_roi_labels"],
-                           "laicpmsi_cu": ["laicpmsi_cu", "laicpmsi_zn", "laicpmsi_fe", "laicpmsi_mg", "laicpmsi_mn"] } },
+  // Read options by image port; the level is the whole node's (above 0, a coarse preview).
+  "params": { "images": { "imc": { "channels": ["Collagen I"], "acquiredArea": true, "mask": "imc_roi_labels" } },
+              "level": 0, "stats": ["median", "iqr", "supportFraction"], "exact": true, "minSupportFraction": 0.5 },
   "output": { "kind": "datasource", "name": "collagen_patches", "key": "patch_id",
-              "columns": [
-                { "field": "imc_collagen_median", "datatype": "double" },
-                { "field": "laicpmsi_cu_median", "datatype": "double" } ] } } // … one per channel × stat
+              "columns": [ { "field": "imc_collagen_i_median", "datatype": "double" } ] } } // … one per channel × stat
+
+//    LA-ICP-MS on its own grid: any of its metals non-zero is SIMBA's acquired-area rule, on by default.
+{ "id": "la_stats", "op": "zonalStats", "opVersion": 2,
+  "inputs": {
+    "regions": { "kind": "node", "node": "patches" },
+    "laicpms": { "kind": "image", "region": "Leap034", "element": "laicpms" }
+  },
+  "params": { "images": { "laicpms": { "channels": ["Cu", "Zn", "Fe", "Mg", "Mn"], "acquiredArea": true } },
+              "level": 0, "stats": ["median", "iqr", "supportFraction"], "exact": true, "minSupportFraction": 0.5 },
+  "output": { "kind": "datasource", "name": "collagen_patches", "key": "patch_id",
+              "columns": [ { "field": "laicpms_cu_median", "datatype": "double" } ] } } // … one per channel × stat
 
 // 3. Anchor screen. Output: a new datasource, one row per sample × feature.
 { "id": "screen", "op": "anchorScreen", "opVersion": 2,
   "inputs": {
-    // The features are columns of this edge's result, named in params until port groups land.
-    "table":   { "kind": "node", "node": "patch_stats" },
-    "anchor":  { "kind": "node", "node": "patch_stats", "port": "imc_collagen_median" },
+    // The features are columns of this edge's result (here the LA-ICP-MS node's), named in params
+    // until port groups land. The anchor is an IMC column, from the other image's node.
+    "table":   { "kind": "node", "node": "la_stats" },
+    "anchor":  { "kind": "node", "node": "patch_stats", "port": "imc_collagen_i_median" },
     "samples": { "kind": "node", "node": "patches", "port": "sample" },
     // Which patches are screened: the patch table's own selection, not the cells' one upstream.
     "rows": { "kind": "rows", "datasource": "collagen_patches", "rows": "filtered" }
   },
-  "params": { "features": ["laicpmsi_cu_median", "…"], "regionKey": "patch_id",
+  "params": { "features": ["laicpms_cu_median", "…"], "regionKey": "patch_id",
               "permutations": 999, "minFinite": 3, "seed": 0 },
   "output": { "kind": "datasource", "name": "collagen_screen", "key": "row",
               "columns": [
@@ -584,10 +611,12 @@ The Leap034 analysis from the mock-up, as MDV would hold it:
                 { "field": "skip", "datatype": "text" } ] } }
 ```
 
-Nodes 1 and 2 write the same datasource. The patch table is one datasource whose columns come from
-two nodes, joined on `patch_id`. Each column records which node made it. That is why
-`output.columns` is per node rather than per datasource. The two nodes must agree on the key, and
-no column may come from both.
+Nodes 1 and 2 (both zonal nodes) write the same datasource. The patch table is one datasource
+whose columns come from three nodes, joined on `patch_id`. Each column records which node made
+it. That is why `output.columns` is per node rather than per datasource. The nodes must agree on
+the key, and no column may come from two of them. A zonal node reads one image: the IMC and
+LA-ICP-MS images sit on different grids, so they are two nodes, and the screen takes its anchor
+from one and its features from the other.
 
 `screen` reads every column it uses through an edge to the node that makes it, and matches rows
 across its edges on `patch_id`. Its `rows` input names `collagen_patches` only to follow its
@@ -606,9 +635,9 @@ The ST branch is the same shape with different regions:
 
 | Chart | Datasource | Config |
 |---|---|---|
-| Patch map (the cells' spatial chart, computed patch layer) | `collagen_patches`, as the layer's table | colour by `imc_collagen_median`; image underneath |
+| Patch map (the cells' spatial chart, computed patch layer) | `collagen_patches`, as the layer's table | colour by `imc_collagen_i_median`; image underneath |
 | Anchor screen table | `collagen_screen` | `feature`, `modality`, `rho` (bar display, sort by \|value\|, #723), `p` |
-| Anchor vs feature scatter | `collagen_patches` | x = `imc_collagen_median`; y set by the link below |
+| Anchor vs feature scatter | `collagen_patches` | x = `imc_collagen_i_median`; y set by the link below |
 | ρ per sample strip | `collagen_screen` | `rho` by `sample`, filtered to the selected feature |
 
 The interactions all use existing links:
@@ -629,7 +658,7 @@ The interactions all use existing links:
   - it invalidates all three nodes;
   - it replaces both DataStores (new row counts);
   - it re-initialises the four charts against the new rows.
-  `imc_collagen_median` still exists at the new size, so the configs stay valid.
+  `imc_collagen_i_median` still exists at the new size, so the configs stay valid.
 
 ### Relations
 
@@ -841,6 +870,15 @@ Each step is useful alone:
    be read, every node is kept. A table no node writes any more is unregistered, freeing its
    name. Nodes are not swept otherwise: one just made and not yet placed is left alone.
 
+   Duplicating a chart gives its computed layers nodes of their own (`forkComputedLayers`,
+   `forkNodes.ts`): the node a layer draws and everything that reads it (statistics, a screen)
+   are copied under new ids, writing new tables named as a new grid's are (`cells_patches_2`),
+   and the copy's config names them. Editing either chart's layer leaves the other's. Cloning a
+   view (or saving it as another) does the same for the clone (`forkComputedView`): its layers,
+   and its panes of computed tables, are forked, and the panes show the forks' tables. Nodes
+   shared on purpose between charts or views may come with richer editable graphs; until then a
+   copy is independent.
+
    Making a patch grid is a **feature preview**: "Patch grid…" in the layers panel and "New patch
    table" in the menu bar are offered only while Settings › Preferences › Feature previews is on,
    and are marked Preview, as is the layer's details panel (`canMakePatchGrid`). As with preview
@@ -853,25 +891,38 @@ Each step is useful alone:
    SpatialData coordinate system are not reconciled: both must be in the same frame.
 
    `zonalStats` and `anchorScreen` are done, as the worked example's nodes 2 and 3:
-   - **Raster inputs** (`inputs.ts`, `raster/`): a `raster` input is keyed by the store's path,
-     the element, channel and level. `pixelSourceRaster` adapts the element's pyramid, read
-     through zarrextra's `loadOmeZarrMultiscalesFromStore` on the store sd.js memoises (so the
-     viewer's chunk cache is shared), to intraspatial's `TiledRaster`: raw values, each tile at its
-     real extent, one tile cache per source (`RasterSources`). Its frame is the element's
-     transformation to the region's coordinate system, by the same rule as a region's frame, and
-     the zonal op refuses rasters whose unit differs from the patches'. No published intraspatial
-     module adapts an OME-Zarr pyramid: its playground's `spatialDataLoader` normalises values and
-     places images for display. The adapter is generic and structural (it imports nothing from
-     zarrextra but a type), so it belongs upstream in `intraspatial/datasource`.
-   - **`zonalStats`** (`ops/zonalStats.ts`): patches in the analysis frame become polygons in the
-     rasters' level-0 array space, and `zonalStatsTiled` runs on intraspatial's own device, exact
-     quantiles by default, reporting tile progress (`RunContext.progress`, shown in the layer
-     panel). Support is by channel port, as in the worked example, and `minSupportFraction` leaves
-     a patch's statistics empty under SIMBA's 50 % rule. Its table is joined to the patch table.
-     Abort passes `RunContext.signal` to `zonalStatsTiled` (since intraspatial 0.5.0), which checks
-     it before each block and hands it to the loader, which passes it to the pixel source's
-     `getTile`. Coarse levels are placed by their OME-NGFF transforms (intraspatial 0.6.0). There
-     is no CPU fallback: the CPU golden needs the whole level in memory.
+   - **Image inputs** (`inputs.ts`, `raster/`): an `image` input is keyed by the store's path,
+     the coordinate system and the element; which channels and level are read are the node's
+     params. `pixelSourceRaster` adapts each channel of the element's pyramid, read through
+     zarrextra's `loadOmeZarrMultiscalesFromStore` on the store sd.js memoises (so the viewer's
+     chunk cache is shared), to intraspatial's `TiledRaster`: raw values, each tile at its real
+     extent, one tile cache per channel, kept together per image (`RasterSources`). Its frame is
+     the element's transformation to the region's coordinate system, by the same rule as a
+     region's frame, and the zonal op refuses an image whose unit differs from the patches'. No
+     published intraspatial module adapts an OME-Zarr pyramid: its playground's
+     `spatialDataLoader` normalises values and places images for display. The adapter is generic
+     and structural (it imports nothing from zarrextra but a type), so it belongs upstream in
+     `intraspatial/datasource`.
+   - **`zonalStats`** (`ops/zonalStats.ts`, version 2): one image a node, its channels picked by
+     OME label (by index only where a label is missing or repeated), as
+     `<image port>_<channel>_<stat>` columns. Patches in the analysis frame become polygons in
+     the image's level-0 array space, and `zonalStatsTiled` runs on intraspatial's own device,
+     exact quantiles by default, reporting tile progress (`RunContext.progress`, shown in the
+     layer panel). A pixel counts where every restriction holds: the **acquired area** (any
+     channel non-zero; on by default), a **mask** (a labels element or another image, where any of its
+     channels is non-zero; one not on the image's pixels is placed by its transformation and
+     sampled at each pixel's centre, `placedMask`), and
+     a channel's support channels. intraspatial takes one any-of list of support rasters, so MDV
+     combines them into one 0/1 raster per channel (`allOfAnySupport`) when more than one
+     applies. `minSupportFraction` leaves a patch's statistics empty under SIMBA's 50 % rule. Its
+     table is joined to the patch table. Above level 0 the result is a **coarse preview**, and its
+     columns' names say so. Abort passes `RunContext.signal` to `zonalStatsTiled` (since
+     intraspatial 0.5.0), which checks it before each block and hands it to the loader, which
+     passes it to the pixel source's `getTile`. Coarse levels are placed by their OME-NGFF
+     transforms (intraspatial 0.6.0). There is no CPU fallback: the CPU golden needs the whole
+     level in memory. A version 1 node (a `raster` input per channel) fails with a message to
+     remove it and add it again. An image with several `z` or `t` planes is refused: the adapter reads
+     plane 0 of every axis but x, y and c, and choosing planes is a read option still to come.
    - **`anchorScreen`** (`ops/anchorScreen.ts`): intraspatial's CPU screen in the compute worker,
      one row per sample and feature (`row` = `<sample>|<feature>`, with `|` and `\` escaped in
      each). It reads the patch table's columns through edges (version 2): the features from its
@@ -885,8 +936,8 @@ Each step is useful alone:
      and the minimum supported fraction; "Show screen" picks an anchor and features and opens the
      screen's table in the view. Removing the patch layer removes the stats and screen nodes that
      read it, unless a view still shows their tables. This UI (`ui/PatchStatsPanel.tsx`,
-     `ui/patchStats.ts`) is interim: a read-only graph view with per-node inspectors replaces it
-     (map #777).
+     `ui/patchStats.ts`) is interim: the read-only graph view (#810) now shows the chain, and its
+     inspector takes over these controls when it gains value edits (V4, map #777).
    - **Parity on Leap034** (project `Leap034_v2_aoi`, in the browser): on SIMBA's own 387
      collagen-level patches (from `Leap034_patch_regions.csv`), collagen median, Cu and Zn p50 match
      SIMBA's tables within 6e-8 relative (the CSV's rounding) and the acquired fraction exactly, in

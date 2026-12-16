@@ -11,6 +11,8 @@ import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import { chartManagerProjectData, type DataSourceEntry, type ProjectData } from "@/charts/projectData";
 import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
+import { forkChartCopyLayers } from "@/computed/forkNodes";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
@@ -269,7 +271,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         config.title = `${config.title || config.type} copy`;
         this.copies.set(config.id, chartId);
         try {
-            await this.cm.addChart(state.dataSource.name, config, true);
+            // the copy's computed layers are its own, edited without changing the original's
+            await this.cm.addChart(state.dataSource.name, forkChartCopyLayers(this.cm, config), true);
         } catch (error) {
             console.error(`Could not duplicate chart '${chartId}'`, error);
         } finally {
@@ -410,6 +413,10 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     addView() {
         this.cm.viewManager.checkAndAddView();
+    }
+
+    get computed(): ProjectComputed | undefined {
+        return this.cm.computed;
     }
 
     get hasViews(): boolean {

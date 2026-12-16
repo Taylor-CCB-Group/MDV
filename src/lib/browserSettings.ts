@@ -96,6 +96,26 @@ export const renderBackendSetting = defineChoiceSetting<RenderBackend>({
     legacy: () => (readStorage("MDV_WEBGPU") === "1" ? "webgpu" : undefined),
 });
 
+/**
+ * Where large datasets' range and polygon filters, and the list of rows passing all filters, are
+ * worked out; see `src/datastore/gpuRangeFilter.ts`. Without WebGPU, the workers are used either way.
+ */
+export const gpuFilteringSetting = defineChoiceSetting<"gpu" | "workers">({
+    key: "mdv.settings.gpuFiltering",
+    section: "technical",
+    label: "Filtering",
+    description:
+        "Where range and polygon filters, and the rows passing all filters, are worked out for large datasets " +
+        "(small ones are filtered directly). The GPU is much faster for polygons and large datasets; rows lying " +
+        "exactly on a polygon's edge may occasionally be decided differently. Where WebGPU is unavailable, " +
+        "background workers are used. Applies to the next filter change.",
+    choices: [
+        { value: "gpu", label: "GPU (WebGPU)" },
+        { value: "workers", label: "Background workers" },
+    ],
+    defaultValue: "gpu",
+});
+
 /** Diagnostics for WebGPU validation errors; see `src/react/spatialdata/webgpu_trace.ts`. */
 export const webgpuTraceSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.webgpuTrace",
@@ -225,6 +245,7 @@ export const browserSettings: readonly BrowserSetting[] = [
     workspacePreviewSetting,
     dataQualityNotesSetting,
     renderBackendSetting,
+    gpuFilteringSetting,
     webgpuTraceSetting,
     legacyChartsSetting,
 ];

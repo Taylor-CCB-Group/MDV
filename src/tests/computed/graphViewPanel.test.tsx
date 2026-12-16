@@ -1,0 +1,386 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { z } from "zod";
+import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
+import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
+import { ComputedGraphRuntime } from "@/computed/graphRuntime";
+import type { InputEnv } from "@/computed/inputs";
+import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import { GraphViewPanel } from "@/computed/ui/GraphViewPanel";
+import CardHeader from "@/react/chartCard/CardHeader";
+import type { CardRuntime } from "@/react/chartCard/types";
+import ChartTab from "@/react/inspector/ChartTab";
+import DataTab from "@/react/inspector/DataTab";
+import type { InspectorRuntime } from "@/react/inspector/types";
+
+/**
+ * The graph view panel, from the project's `graphView` state: "Show in graph" opens it with an
+ * item selected, the inspector shows that item, and its links select the items they name.
+ */
+
+const grid = defineOp({
+    id: "grid",
+    version: 2,
+    params: z.object({ size: z.number().positive(), minCells: z.number().int().default(1) }),
+    run: { main: async () => ({ size: 0, columns: {} }) },
+});
+const stats = defineOp({
+    id: "stats",
+    version: 1,
+    params: z.object({ level: z.number().int().default(0), exact: z.boolean().default(true) }),
+    run: { main: async () => ({ size: 0, columns: {} }) },
+});
+const sampled = defineOp({
+    id: "sampled",
+    version: 1,
+    perSample: true,
+    params: z.object({}),
+    run: { main: async (ctx) => ({ size: 1, columns: { id: [ctx.sample ?? ""] } }) },
+});
+const ops = new Map<string, AnyComputedOp>([grid, stats, sampled].map((op) => [op.id, op]));
+
+const sampledNode = (only?: string[]): ComputedNodeSpec => ({
+    id: "sampled_1",
+    op: "sampled",
+    opVersion: 1,
+    inputs: {},
+    params: {},
+    partition: { kind: "samples", datasource: "cells", ...(only ? { only } : {}) },
+    output: { kind: "datasource", name: "per_sample", key: "id", columns: [{ field: "id", datatype: "unique" }] },
+});
+
+const gridNode = (
+    params: Record<string, unknown> = { size: 300 },
+    id = "patches_1",
+    table = "patches",
+): ComputedNodeSpec => ({
+    id,
+    op: "grid",
+    opVersion: 2,
+    inputs: { cells: { kind: "rows", datasource: "cells", rows: "all" } },
+    params,
+    output: {
+        kind: "datasource",
+        name: table,
+        key: "patch_id",
+        columns: [{ field: "patch_id", datatype: "unique" }],
+    },
+});
+const statsNode: ComputedNodeSpec = {
+    id: "stats_1",
+    op: "stats",
+    opVersion: 1,
+    inputs: { regions: { kind: "node", node: "patches_1" }, imc: { kind: "image", region: "r1", element: "imc" } },
+    params: {},
+    output: {
+        kind: "datasource",
+        name: "patches",
+        key: "patch_id",
+        columns: [{ field: "imc_cu_median", datatype: "double" }],
+    },
+};
+
+const host: DerivedDataSourceHost = {
+    derivedDataStore: () => undefined,
+    addDerivedDataSource: () => {},
+    replaceDataStore: async () => {},
+    removeDerivedDataSource: () => {},
+};
+const notUsed = (): never => {
+    throw new Error("not used");
+};
+const env: InputEnv = {
+    dataStore: notUsed,
+    domainEnv: notUsed,
+    loadColumn: notUsed,
+    resolveFrame: notUsed,
+};
+
+// React Flow measures its viewport and nodes; jsdom has none of these (as React Flow's testing guide sets up)
+beforeAll(() => {
+    vi.stubGlobal(
+        "ResizeObserver",
+        class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+    vi.stubGlobal(
+        "DOMMatrixReadOnly",
+        class {
+            m22: number;
+            constructor(transform?: string) {
+                const scale = transform?.match(/scale\(([1-9.])\)/)?.[1];
+                this.m22 = scale === undefined ? 1 : +scale;
+            }
+        },
+    );
+});
+afterAll(() => vi.unstubAllGlobals());
+
+let project: ProjectComputed | undefined;
+afterEach(() => project?.dispose());
+
+function projectOf(graph: unknown) {
+    const runtime = new ComputedGraphRuntime(env, (id) => ops.get(id));
+    runtime.load(graph);
+    project = new ProjectComputed(runtime, host);
+    return project;
+}
+
+function setup(graph: unknown) {
+    const p = projectOf(graph);
+    render(<GraphViewPanel project={p} />);
+    return p;
+}
+
+const graphOf = (...nodes: ComputedNodeSpec[]) => ({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
+const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
+const board = () => screen.getByTestId("graph-view-board");
+const chainPicker = () => {
+    const picker = screen.getByRole("combobox", { name: "Chain" });
+    if (!(picker instanceof HTMLSelectElement)) throw new Error("the chain picker isn't a select");
+    return picker;
+};
+
+describe("GraphViewPanel", () => {
+    test("Show in graph opens the panel on a node, and the inspector shows its op, inputs and params", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        expect(screen.queryByRole("region", { name: "Computed graph" })).toBeNull();
+        act(() => p.graphView.show({ node: "stats_1" }));
+        expect(screen.getByRole("region", { name: "Computed graph" })).toBeTruthy();
+        const panel = within(inspector());
+        expect(panel.getByRole("heading", { name: "stats_1" })).toBeTruthy();
+        expect(panel.getByText("stats v1")).toBeTruthy();
+        expect(panel.getByText("regions")).toBeTruthy();
+        expect(panel.getByRole("button", { name: "patches_1" })).toBeTruthy();
+        // the image source the `imc` input reads
+        expect(panel.getByRole("button", { name: "imc" })).toBeTruthy();
+        expect(panel.getByText("level")).toBeTruthy();
+        expect(panel.getByText(/not pulled/i)).toBeTruthy();
+    });
+
+    test("the launcher opens the panel", () => {
+        setup(graphOf(gridNode()));
+        fireEvent.click(screen.getByRole("button", { name: "Computed graph" }));
+        expect(screen.getByRole("region", { name: "Computed graph" })).toBeTruthy();
+    });
+
+    test("an input's link in the inspector selects the node it comes from", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        fireEvent.click(within(inspector()).getByRole("button", { name: "patches_1" }));
+        expect(within(inspector()).getByRole("heading", { name: "patches_1" })).toBeTruthy();
+        expect(within(inspector()).getByText("grid v2")).toBeTruthy();
+    });
+
+    test("a node that can't run says why", () => {
+        const p = setup(graphOf(gridNode({ size: -1 })));
+        act(() => p.graphView.show({ node: "patches_1" }));
+        expect(within(inspector()).getByText(/can't run/i)).toBeTruthy();
+        expect(within(inspector()).getByText(/size:/)).toBeTruthy();
+    });
+
+    test("a stored value the schema refuses is shown as stored, not read as the schema's kind", () => {
+        const p = setup(graphOf(gridNode(), { ...statsNode, params: { exact: "false" } }));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        const panel = within(inspector());
+        expect(panel.getByText(/exact:/)).toBeTruthy();
+        expect(panel.getByText("false")).toBeTruthy();
+        expect(panel.queryByText("yes")).toBeNull();
+    });
+
+    test("Show in graph on a table shows its key and which node makes each column", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ table: "patches" }));
+        const panel = within(inspector());
+        expect(panel.getByRole("heading", { name: "patches" })).toBeTruthy();
+        expect(panel.getByText("imc_cu_median")).toBeTruthy();
+        expect(panel.getByRole("button", { name: "stats_1" })).toBeTruthy();
+    });
+
+    test("a graph that couldn't be loaded is reported in the panel", () => {
+        const p = setup({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1, nodes: [] });
+        act(() => p.graphView.setOpen(true));
+        expect(screen.getByRole("alert").textContent).toMatch(/newer MDV/);
+    });
+
+    test("Show in graph draws only the chain of the item it shows", () => {
+        const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        expect(within(board()).getByText("stats_1")).toBeTruthy();
+        expect(within(board()).queryByText("patches_2")).toBeNull();
+        expect(chainPicker().selectedOptions[0].textContent).toBe("patches");
+    });
+
+    test("each card is a button that shows its item in the inspector", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        // jsdom measures nothing, so React Flow keeps the cards hidden: found by text, not role
+        const card = within(board()).getByText("patches_1").closest("button");
+        if (!card) throw new Error("the card isn't a button");
+        fireEvent.click(card);
+        expect(within(inspector()).getByRole("heading", { name: "patches_1" })).toBeTruthy();
+    });
+
+    test("a card takes the pointer: React Flow doesn't turn its pointer events off", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        const card = within(board()).getByText("patches_1").closest("button");
+        if (!card) throw new Error("the card isn't a button");
+        // a browser hands the click to whatever is under a box whose pointer-events resolve to none,
+        // and fireEvent doesn't check: the nearest inline value up the tree is the one that counts
+        let at: HTMLElement | null = card;
+        while (at && !at.style.pointerEvents) at = at.parentElement;
+        expect(at?.style.pointerEvents).not.toBe("none");
+    });
+
+    test("a chain picked and then removed falls back to one still there, not all of them", () => {
+        const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        fireEvent.change(chainPicker(), { target: { value: "chain:patches_2" } });
+        act(() => p.runtime.removeNode("patches_2"));
+        expect(chainPicker().value).toBe("chain:patches_1");
+        expect(within(board()).getByText("stats_1")).toBeTruthy();
+    });
+
+    test("the chain picker draws another chain, or all of them", () => {
+        const p = setup(graphOf(gridNode(), statsNode, gridNode({ size: 100 }, "patches_2", "other")));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        fireEvent.change(chainPicker(), { target: { value: "chain:patches_2" } });
+        expect(within(board()).getByText("patches_2")).toBeTruthy();
+        expect(within(board()).queryByText("stats_1")).toBeNull();
+        fireEvent.change(chainPicker(), { target: { value: "all" } });
+        expect(within(board()).getByText("stats_1")).toBeTruthy();
+        expect(within(board()).getByText("patches_2")).toBeTruthy();
+    });
+
+    test("a node run per sample says so on its card, and the inspector lists each sample pulled", async () => {
+        const p = setup(graphOf(sampledNode()));
+        act(() => p.graphView.show({ node: "sampled_1" }));
+        const card = within(board());
+        expect(card.getByText("sampled v1 · per sample of cells")).toBeTruthy();
+        expect(card.getByText("Not pulled")).toBeTruthy();
+        expect(within(inspector()).getByText(/Runs once per sample of cells/)).toBeTruthy();
+        let release = () => {};
+        await act(async () => {
+            release = p.runtime.observe("sampled_1", "A");
+            await new Promise((r) => setTimeout(r, 0));
+        });
+        expect(card.getByText("Done · 1 sample")).toBeTruthy();
+        const samples = within(within(inspector()).getByRole("list", { name: "Samples" }));
+        expect(samples.getByText("A")).toBeTruthy();
+        expect(samples.getByText("Done.")).toBeTruthy();
+        act(() => release());
+        expect(card.getByText("Not pulled · 1 sample kept")).toBeTruthy();
+    });
+
+    test("a node run over some samples names them on its card", () => {
+        const p = setup(graphOf(sampledNode(["Leap034"])));
+        act(() => p.graphView.show({ node: "sampled_1" }));
+        expect(within(board()).getByText("sampled v1 · only Leap034")).toBeTruthy();
+        expect(within(inspector()).getByText(/only Leap034/)).toBeTruthy();
+    });
+
+    test("an image read with no region is drawn as each sample's own", () => {
+        const p = setup(graphOf({ ...sampledNode(), inputs: { imc: { kind: "image", element: "imc" } } }));
+        act(() => p.graphView.show({ node: "sampled_1" }));
+        expect(within(board()).getByText("image, each sample's")).toBeTruthy();
+        expect(within(inspector()).getByText(/image imc, each sample's/)).toBeTruthy();
+    });
+
+    test("the inspector's sections fold", () => {
+        const p = setup(graphOf(gridNode(), statsNode));
+        act(() => p.graphView.show({ node: "stats_1" }));
+        const params = within(inspector()).getByText("Params").closest("details");
+        expect(params?.open).toBe(true);
+        fireEvent.click(within(inspector()).getByText("Params"));
+        expect(params?.open).toBe(false);
+    });
+});
+
+describe("Show in graph where a derived table is used, in the workspace's inspector", () => {
+    const inspectorRuntime = (computed: ProjectComputed): InspectorRuntime => ({
+        settingsPanel: () => null,
+        chartPanels: () => [],
+        columns: () => [],
+        resetFilters: () => {},
+        computeDataSource: async () => {},
+        computed,
+    });
+    const source = (name: string) => ({ name, label: name, columnCount: 1, computed: true, filtered: 1, total: 1 });
+    const chartOn = (dataSource: string) => ({
+        id: "c1",
+        title: "Patches",
+        type: "table",
+        dataSource,
+        description: "",
+        filtering: false,
+    });
+
+    test("a derived table's card in the Data tab shows it in the graph; a stored table's has no button", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        render(
+            <DataTab dataSources={[source("cells"), source("patches")]} charts={[]} runtime={inspectorRuntime(p)} />,
+        );
+        expect(screen.queryByRole("button", { name: "Show cells in the computed graph" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Show patches in the computed graph" }));
+        expect(p.graphView.open).toBe(true);
+        expect(p.graphView.selected).toBe("table:patches");
+    });
+
+    test("a chart on a derived table shows its table in the graph from the chart's inspector", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        const { rerender } = render(<ChartTab chart={chartOn("cells")} runtime={inspectorRuntime(p)} />);
+        expect(screen.queryByRole("button", { name: /in the computed graph/ })).toBeNull();
+        rerender(<ChartTab chart={chartOn("patches")} runtime={inspectorRuntime(p)} />);
+        fireEvent.click(screen.getByRole("button", { name: "Show patches in the computed graph" }));
+        expect(p.graphView.selected).toBe("table:patches");
+    });
+});
+
+describe("Show in graph from the header of a chart on a derived table, in the workspace", () => {
+    const cardRuntime = (computed: ProjectComputed): CardRuntime => ({
+        chartActions: () => [],
+        clearFilter: () => {},
+        duplicateChart: async () => true,
+        deleteChart: () => {},
+        hostChart: () => ({ notifySizeSettled: () => {}, release: () => {} }),
+        watchChart: () => () => {},
+        computed,
+    });
+    const header = (computed: ProjectComputed, dataSource: string) => (
+        <CardHeader
+            chart={{ id: "c1", title: "Patches", type: "table", dataSource, description: "", filtering: false }}
+            runtime={cardRuntime(computed)}
+            locked={false}
+            fullscreen={false}
+            onToggleFullscreen={() => {}}
+            onOpenSettings={() => {}}
+            onHide={() => {}}
+        />
+    );
+
+    test("the data source's name is a link to the graph for a derived table, and plain text otherwise", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        const { rerender } = render(header(p, "cells"));
+        expect(screen.getByText("cells").closest("button")).toBeNull();
+        rerender(header(p, "patches"));
+        fireEvent.click(screen.getByRole("button", { name: "Show patches in the computed graph" }));
+        expect(p.graphView.open).toBe(true);
+        expect(p.graphView.selected).toBe("table:patches");
+    });
+
+    test("the chart's menu shows its derived table in the graph", () => {
+        const p = projectOf(graphOf(gridNode(), statsNode));
+        const { rerender } = render(header(p, "cells"));
+        fireEvent.click(screen.getByRole("button", { name: "More actions for Patches" }));
+        expect(screen.queryByRole("menuitem", { name: "Show in computed graph" })).toBeNull();
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+        rerender(header(p, "patches"));
+        fireEvent.click(screen.getByRole("button", { name: "More actions for Patches" }));
+        fireEvent.click(screen.getByRole("menuitem", { name: "Show in computed graph" }));
+        expect(p.graphView.selected).toBe("table:patches");
+    });
+});

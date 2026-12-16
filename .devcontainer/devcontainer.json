@@ -33,12 +33,10 @@
             ],
             "settings": {
                 "python.analysis.typeCheckingMode": "basic",
-                "python.defaultInterpreterPath": "/app/python/.venv/bin/python",
+                "python.defaultInterpreterPath": "/opt/mdv/venv/bin/python",
                 "typescript.tsdk": "/app/node_modules/typescript/lib"
             }
         }
     },
-    // running this is a bit redundant, but it makes sure that the git info is set correctly when rebuilding.
-    "postCreateCommand": "cd /app && pnpm run build:flask-docker",
     "postStartCommand": "git config --global --add safe.directory /app"
 }

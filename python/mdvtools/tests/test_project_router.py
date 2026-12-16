@@ -316,7 +316,7 @@ def test_request_reports_the_project_route_that_matched():
     finally:
         ProjectBlueprint.blueprints.pop("route-name-test", None)
 
-    expected_methods = {"GET", "HEAD", "OPTIONS", "POST", "PATCH"}
+    expected_methods = {"GET", "HEAD", "OPTIONS", "POST", "PATCH", "PUT", "DELETE"}
     assert response.status_code == 200
     assert seen_in_view == {
         "rule": "/project/<project_id>/tracks/<path:path>",
@@ -386,7 +386,7 @@ def test_request_url_rule_edge_cases():
         ProjectBlueprint.blueprints.pop("proj-a", None)
         ProjectBlueprint.blueprints.pop("proj-b", None)
 
-    project_methods = {"GET", "HEAD", "OPTIONS", "POST", "PATCH"}
+    project_methods = {"GET", "HEAD", "OPTIONS", "POST", "PATCH", "PUT", "DELETE"}
     assert recorded == [
         ("/project/proj-a/", 200, "/project/<project_id>/", project_methods),
         ("/project/proj-a", 200, "/project/<project_id>/", project_methods),
@@ -410,6 +410,89 @@ def test_dispatch_request_works_without_flask_request_context():
         assert bp.dispatch_request("items/alpha", "direct-dispatch-test") == "item:alpha"
     finally:
         ProjectBlueprint.blueprints.pop("direct-dispatch-test", None)
+
+
+@pytest.fixture
+def method_app():
+    """A Flask app with the catch-all route and one project, as the MDV server has them."""
+    from flask import Flask
+
+    app = Flask(__name__)
+    ProjectBlueprint.register_app(app)
+    bp = ProjectBlueprint("method-test", "", "/project/method-test/")
+    yield app, bp
+    ProjectBlueprint.blueprints.pop("method-test", None)
+
+
+def test_routes_sharing_a_rule_dispatch_on_method(method_app):
+    app, bp = method_app
+
+    @bp.route("/objects/<path:key>", methods=["GET"])
+    def read(key):
+        return f"read {key}"
+
+    @bp.route("/objects/<path:key>", methods=["PUT", "DELETE"], access_level="editable")
+    def write(key):
+        return f"write {key}"
+
+    client = app.test_client()
+    assert client.get("/project/method-test/objects/a/b").data == b"read a/b"
+    assert client.head("/project/method-test/objects/a/b").status_code == 200
+    assert client.put("/project/method-test/objects/a/b", data=b"x").data == b"write a/b"
+    assert client.delete("/project/method-test/objects/a/b").data == b"write a/b"
+    assert bp.routes[next(iter(bp.routes))][0] is read
+
+
+def test_a_method_no_matching_route_declares_answers_405(method_app):
+    app, bp = method_app
+
+    @bp.route("/thing", methods=["POST"])
+    def thing():
+        return "ok"
+
+    response = app.test_client().get("/project/method-test/thing")
+    assert response.status_code == 405
+    assert response.headers["Allow"] == "POST"
+
+
+def test_a_405_falls_through_to_a_later_route_that_allows_the_method(method_app):
+    app, bp = method_app
+
+    @bp.route("/<file>.json", methods=["POST"])
+    def post_json(file):
+        return "post"
+
+    @bp.route("/<path:anything>")
+    def fallback(anything):
+        return f"fallback {anything}"
+
+    assert app.test_client().get("/project/method-test/a.json").data == b"fallback a.json"
+
+
+def test_routes_without_declared_methods_still_match_any_method(method_app):
+    app, bp = method_app
+
+    @bp.route("/legacy")
+    def legacy():
+        return "legacy"
+
+    client = app.test_client()
+    assert client.post("/project/method-test/legacy").data == b"legacy"
+    assert client.put("/project/method-test/legacy").data == b"legacy"
+
+
+def test_paths_without_a_trailing_slash_are_not_redirected(method_app):
+    app, bp = method_app
+
+    @bp.route("/objects/<path:key>", methods=["PUT"])
+    def write(key):
+        from flask import request
+
+        return f"{key}={request.get_data().decode()}"
+
+    response = app.test_client().put("/project/method-test/objects/repo", data=b"body")
+    assert response.status_code == 200
+    assert response.data == b"repo=body"
 
 
 if __name__ == "__main__":

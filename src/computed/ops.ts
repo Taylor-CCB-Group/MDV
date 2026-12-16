@@ -7,6 +7,8 @@ export type RunContext = {
     signal: AbortSignal;
     /** How far a long run has got, for the UI: `done` of `total` steps (tiles, say) of `phase`. */
     progress?(done: number, total: number, phase?: string): void;
+    /** The sample a partitioned node's run is for: its inputs hold that sample's data only. */
+    sample?: string;
 };
 
 export type RunProgress = { done: number; total: number; phase?: string };
@@ -32,6 +34,12 @@ export type ComputedOp<P, R> = {
     readonly version: number;
     readonly params: z.ZodType<P>;
     readonly run: Partial<Record<Runtime, RunFn<P, R>>>;
+    /**
+     * One sample's result depends only on that sample's inputs, so a node running the op may be
+     * partitioned by sample. A host runtime property until intraspatial's op descriptor has one
+     * (docs/design/analyses-across-regions.md, Q1).
+     */
+    readonly perSample?: true;
     /** Bytes a result holds, for the cache's budget. */
     sizeOf?(result: R): number;
     /** Results by content key. */

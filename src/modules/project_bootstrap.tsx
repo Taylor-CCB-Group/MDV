@@ -266,6 +266,7 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                 const workspaceModule =
                     workspacePreviewSetting.get() === "on" && !labMode ? import("@/react/workspace") : undefined;
                 let workspaceStarted = false;
+                let graphViewMounted = false;
                 const listener = (type: string, cm: ChartManager, data: any) => {
                     if (type === "state_saved") {
                         if (stateHandlerRoot) {
@@ -294,6 +295,13 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                         if (workspaceModule && !workspaceStarted) {
                             workspaceStarted = true;
                             void workspaceModule.then(({ startWorkspace }) => startWorkspace(cm));
+                        }
+                        // the workspace mounts the graph view in its canvas; the legacy UI gets it here
+                        if (!workspaceModule && !graphViewMounted) {
+                            graphViewMounted = true;
+                            void import("@/computed/ui/mountGraphView").then(({ mountGraphView }) =>
+                                mountGraphView(cm),
+                            );
                         }
                     }
                 };

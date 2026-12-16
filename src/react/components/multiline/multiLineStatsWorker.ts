@@ -1,5 +1,4 @@
-import { computeMultiLineDensities, type MultiLineDensityRequest } from "./multiLineStats";
+import { serveWorkerQueries } from "@/lib/workerPool";
+import { computeMultiLineDensities } from "./multiLineStats";
 
-self.onmessage = (event: MessageEvent<MultiLineDensityRequest>) => {
-    self.postMessage(computeMultiLineDensities(event.data));
-};
+serveWorkerQueries(computeMultiLineDensities);
