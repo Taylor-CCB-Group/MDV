@@ -94,6 +94,18 @@ function MathBlock({ tex }: { tex: string }) {
     );
 }
 
+/** An op's help, folded; its maths (and so KaTeX) mounts only once Help is first opened. */
+function HelpSection({ detail, math }: { detail?: string; math?: string }) {
+    const [opened, setOpened] = useState(false);
+    return (
+        <details className="gv-section" onToggle={(e) => e.currentTarget.open && setOpened(true)}>
+            <summary>Help</summary>
+            {detail && <Prose text={detail} />}
+            {math && opened && <MathBlock tex={math} />}
+        </details>
+    );
+}
+
 /** One line for a node's state, short enough for its card. */
 export function stateBadge(state: NodeState): { text: string; tone: Tone } {
     switch (state.kind) {
@@ -321,13 +333,7 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                     ))}
                 </ul>
             )}
-            {(op?.help?.detail || op?.help?.math) && (
-                <details className="gv-section">
-                    <summary>Help</summary>
-                    {op.help.detail && <Prose text={op.help.detail} />}
-                    {op.help.math && <MathBlock tex={op.help.math} />}
-                </details>
-            )}
+            {(op?.help?.detail || op?.help?.math) && <HelpSection detail={op.help.detail} math={op.help.math} />}
             <details open className="gv-section">
                 <summary>Inputs</summary>
                 {node.inputs.length ? (

@@ -189,10 +189,14 @@ describe("GraphViewPanel", () => {
         expect(within(help ?? document.body).getByText("minCells").tagName).toBe("CODE");
     });
 
-    test("help written as maths shows its LaTeX source, then the rendered maths", async () => {
+    test("help written as maths waits for Help to open, then shows its LaTeX source and the rendered maths", async () => {
         const p = setup(graphOf(gridNode()));
         act(() => p.graphView.show({ node: "patches_1" }));
-        expect(within(inspector()).getByText("n_{\\text{cells}} \\ge m")).toBeTruthy();
+        // folded, nothing of the maths is mounted, so KaTeX isn't loaded yet
+        expect(inspector().querySelector(".gv-math")).toBeNull();
+        const summary = within(inspector()).getByText("Help");
+        act(() => fireEvent.click(summary));
+        await waitFor(() => expect(within(inspector()).getByText("n_{\\text{cells}} \\ge m")).toBeTruthy());
         await waitFor(() => expect(inspector().querySelector(".katex")).not.toBeNull());
         // the source is gone, but for KaTeX's own MathML annotation of it
         expect(within(inspector()).queryByText("n_{\\text{cells}} \\ge m", { selector: "code" })).toBeNull();
