@@ -94,7 +94,7 @@ function MathBlock({ tex }: { tex: string }) {
     );
 }
 
-/** An op's help, folded; its maths (and so KaTeX) mounts only once Help is first opened. */
+/** An op's help, folded; its maths (and so KaTeX) mounts only once Help is first opened. Keyed by node, so each node starts folded. */
 function HelpSection({ detail, math }: { detail?: string; math?: string }) {
     const [opened, setOpened] = useState(false);
     return (
@@ -333,7 +333,9 @@ function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node:
                     ))}
                 </ul>
             )}
-            {(op?.help?.detail || op?.help?.math) && <HelpSection detail={op.help.detail} math={op.help.math} />}
+            {(op?.help?.detail || op?.help?.math) && (
+                <HelpSection key={node.spec.id} detail={op.help.detail} math={op.help.math} />
+            )}
             <details open className="gv-section">
                 <summary>Inputs</summary>
                 {node.inputs.length ? (
