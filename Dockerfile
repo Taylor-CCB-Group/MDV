@@ -3,13 +3,13 @@
 # hidden, and keeping it in volumes instead lets it drift from the lockfiles (#804).
 
 # --- Frontend: install JS dependencies and build the assets Flask serves ---
-FROM nikolaik/python-nodejs:python3.12-nodejs22 AS frontend
+FROM nikolaik/python-nodejs:python3.12-nodejs24 AS frontend
 
 USER pn
 WORKDIR /build
 
 # Copy package manager metadata first so the install is cached until it changes.
-COPY --chown=pn:pn package.json pnpm-lock.yaml ./
+COPY --chown=pn:pn package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # The pnpm store is a BuildKit cache, not part of any layer. It is set explicitly
 # because pnpm moves the store next to the project when it can't hard link from it.
 ENV npm_config_store_dir=/pnpm-store
@@ -40,7 +40,7 @@ ENV VITE_GIT_DIRTY=$GIT_DIRTY
 RUN pnpm run build:flask-docker
 
 # --- App: Python server, with the built frontend copied in ---
-FROM nikolaik/python-nodejs:python3.12-nodejs22 AS app
+FROM nikolaik/python-nodejs:python3.12-nodejs24 AS app
 
 # Install system packages as root (these require root privileges)
 # this layer will change less frequently than the others, so it's good to have it first
