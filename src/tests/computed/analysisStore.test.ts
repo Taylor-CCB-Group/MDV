@@ -11,6 +11,9 @@ import {
     type ComputedNodeSpec,
     type InputRef,
 } from "@/computed/computedSpec";
+import { forkComputedLayers } from "@/computed/forkNodes";
+import { ComputedGraphRuntime } from "@/computed/graphRuntime";
+import type { InputEnv } from "@/computed/inputs";
 import { registerOps } from "@/computed/opRegistry";
 import { defineOp } from "@/computed/ops";
 import { openRepositoryDocuments } from "@/repository/repositoryDocuments";
@@ -328,6 +331,44 @@ describe("two people saving one project", () => {
         expect(result).toMatchObject({ ok: false, kind: "conflict" });
         if (!result.ok && result.kind === "conflict") expect(result.reason).toMatch(/node "dup"/);
         expect((await open().load()).analyses.every((a) => a.state === "valid")).toBe(true);
+    });
+});
+
+describe("two people duplicating one chart before either saves", () => {
+    const unused = () => {
+        throw new Error("not used");
+    };
+    const env: InputEnv = { dataStore: unused, domainEnv: unused, loadColumn: unused, resolveFrame: unused };
+
+    test("each copy's nodes are new to both, so both saves land", async () => {
+        const p = project();
+        const first = p.open();
+        await first.load();
+        await first.save(graph(node("cells_patches_grid", { table: "cells_patches" })));
+        // each browser loads the grid and duplicates a chart drawing it: a fork of its own
+        const copies = await Promise.all(
+            [p.open(), p.open()].map(async (store) => {
+                const runtime = new ComputedGraphRuntime(env);
+                runtime.load((await store.load()).graph);
+                const config = { layer: "computed:cells_patches_grid" };
+                const fork = forkComputedLayers(runtime, config, () => false);
+                return { store, runtime, layer: fork.config.layer, added: fork.added };
+            }),
+        );
+        const [mine, theirs] = copies;
+        expect(mine.added).toHaveLength(1);
+        expect(mine.layer).not.toBe(theirs.layer);
+
+        expect(await theirs.store.save(theirs.runtime.toJSON())).toEqual({ ok: true, committed: true });
+        expect(await mine.store.save(mine.runtime.toJSON())).toEqual({ ok: true, committed: true });
+
+        const loaded = await p.open().load();
+        expect(nodeIds(loaded.graph)).toEqual(["cells_patches_grid", ...mine.added, ...theirs.added].sort());
+        expect(loaded.analyses.map((a) => a.state)).toEqual(["valid", "valid", "valid"]);
+        // each copy's layer draws its own fork, writing a table of its own
+        const tables = loaded.graph.nodes.map((n) => (n.output.kind === "datasource" ? n.output.name : ""));
+        expect(new Set(tables).size).toBe(3);
+        for (const { layer } of copies) expect(nodeIds(loaded.graph)).toContain(layer.replace(/^computed:/, ""));
     });
 });
 

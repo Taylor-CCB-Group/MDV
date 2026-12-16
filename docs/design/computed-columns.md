@@ -885,8 +885,11 @@ Each step is useful alone:
 
    Duplicating a chart gives its computed layers nodes of their own (`forkComputedLayers`,
    `forkNodes.ts`): the node a layer draws and everything that reads it (statistics, a screen)
-   are copied under new ids, writing new tables named as a new grid's are (`cells_patches_2`),
-   and the copy's config names them. Editing either chart's layer leaves the other's. Cloning a
+   are copied under new ids, writing new tables named as a new grid's are (`cells_patches-3kf9q`),
+   and the copy's config names them. A new grid's table, and a fork's, carries a short random part
+   (`names.ts`), and the nodes and tables made from it share that part: two people who each add or
+   duplicate a grid before either saves make names that differ, so both saves land rather than the
+   second being refused for a node or table the other's analysis has. Editing either chart's layer leaves the other's. Cloning a
    view (or saving it as another) does the same for the clone (`forkComputedView`): its layers,
    and its panes of computed tables, are forked, and the panes show the forks' tables. Nodes
    shared on purpose between charts or views may come with richer editable graphs; until then a

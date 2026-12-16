@@ -1,22 +1,18 @@
 import type DataStore from "@/datastore/DataStore";
 import type { ProjectComputed } from "../derivedDataSources";
+import { freshName, nameBase, uniqueName } from "../names";
 import { viewPanes } from "../nodeReferences";
 import { patchGridNodeSpec } from "../ops/patchGrid";
 import type { ViewSource } from "../pruneNodes";
-import {
-    type Cells,
-    cellsOf,
-    cellsPartition,
-    patchGridOptions,
-    patchGridSources,
-    uniqueName,
-} from "./patchGridControls";
+import { type Cells, cellsOf, cellsPartition, patchGridOptions, patchGridSources } from "./patchGridControls";
 
 /**
  * Add a patch-grid node for a spatial chart's new layer. It is laid over the chart's own cells
  * when they have positions, else over the first datasource that has; per sample when the cells
- * have regions, so each region the chart shows pulls its own grid. Its table is named after the source (`<cells>_patches`, made
- * unique). Returns the node's id, or null when no datasource has positions.
+ * have regions, so each region the chart shows pulls its own grid. Its table is named after the
+ * source with a random part (`<cells>_patches-3kf9q`, `freshName`), so two people adding grids
+ * at once don't clash, and its id after the table. Returns the node's id, or null when no
+ * datasource has positions.
  */
 export function addPatchGridNode(
     computed: ProjectComputed | undefined,
@@ -28,7 +24,7 @@ export function addPatchGridNode(
     const cells = cellsOf(chart.dataStore) ?? patchGridSources(cm.dataSources.map((d) => d.dataStore))[0];
     if (!computed || !cells) return null;
     const taken = (n: string) => !!cm.dsIndex[n] || computed.isDerived(n);
-    const name = uniqueName(patchTableBase(cells.name), taken);
+    const name = freshName(patchTableBase(cells.name), taken);
     const id = uniqueName(`${name}_grid`, (n) => computed.runtime.spec(n) !== undefined || reserved.has(n));
     computed.runtime.addNode(
         patchGridNodeSpec({
@@ -45,14 +41,14 @@ export function addPatchGridNode(
     return id;
 }
 
-/** The name a new patch table over `cells` is given, before it is made unique. */
+/** The name a new patch table over `cells` is given, before its random part. */
 const patchTableBase = (cells: string) => `${cells}_patches`;
 
-/** Whether `name` is still the one a table over `cells` was given: `<cells>_patches`, or `_<n>` of it. */
-function isGivenName(name: string, cells: string) {
-    const base = patchTableBase(cells);
-    return name === base || (name.startsWith(`${base}_`) && /^\d+$/.test(name.slice(base.length + 1)));
-}
+/**
+ * Whether `name` is still one a table over `cells` was given: `<cells>_patches` with a random
+ * part, or, from before names had one, `<cells>_patches` or `_<n>` of it.
+ */
+const isGivenName = (name: string, cells: string) => nameBase(name) === patchTableBase(cells);
 
 /**
  * Whether another node names the grid's table, so a new name would leave it behind: one writing
@@ -85,7 +81,7 @@ const renaming = new WeakMap<ProjectComputed, Map<string, { token: object; given
 
 /**
  * Lay a patch grid over other cells. The cells change at once. Its table is then named after them
- * (`<cells>_patches`, made unique) if it still has the name it was given and nothing else names
+ * (`<cells>_patches` with a random part) if it still has the name it was given and nothing else names
  * it; a name the user chose, or one a view or another node uses, is kept. Of changes made while
  * the views are read, the latest decides the name. Returns the table's name after the change, or
  * undefined when `nodeId` is not a patch grid.
@@ -119,10 +115,7 @@ export async function setPatchGridCells(
     const current = patchGridOptions(computed, nodeId);
     if (!current || current.cells !== cells.name || current.name !== options.name) return current?.name;
     if (shown || namedByNodes(computed, nodeId, current.name)) return current.name;
-    const name = uniqueName(
-        patchTableBase(cells.name),
-        (n) => n !== current.name && (exists(n) || computed.isDerived(n)),
-    );
+    const name = freshName(patchTableBase(cells.name), (n) => exists(n) || computed.isDerived(n));
     computed.replaceNode(patchGridNodeSpec({ ...current, name }));
     return name;
 }

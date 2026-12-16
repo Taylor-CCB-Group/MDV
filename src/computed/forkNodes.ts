@@ -1,5 +1,6 @@
 import { type ComputedNodeSpec, evaluationOrder, type InputRef, outputTable } from "./computedSpec";
 import type { ComputedGraphRuntime } from "./graphRuntime";
+import { freshName, nameBase, uniqueName } from "./names";
 
 /** A layer's host id names the node it draws: `computed:<node id>` (see `host_overlay_ids.ts`). */
 const LAYER_PREFIX = "computed:";
@@ -52,21 +53,20 @@ function downstream(nodes: readonly ComputedNodeSpec[], roots: ReadonlySet<strin
 
 /**
  * A new name for `old`: after what it was named after, if that was renamed (a table's
- * `cells_patches_screen` after `cells_patches`), else after its base, a copy's number dropped, so
- * a copy of `cells_patches_2` is `cells_patches_3`. The way `addPatchGridNode` names a new grid.
+ * `cells_patches-3kf9q_screen` after `cells_patches-3kf9q`), which makes it unique already; else
+ * a fresh name after its base (`freshName`), so a copy of `cells_patches-3kf9q` is
+ * `cells_patches-<another random part>`, as `addPatchGridNode` names a new grid.
  */
 function rename(old: string, renamed: ReadonlyMap<string, string>, taken: (name: string) => boolean): string {
-    let base = old.replace(/_\d+$/, "");
     let longest = "";
+    let followed: string | undefined;
     for (const [from, to] of renamed) {
         if (from.length > longest.length && old.startsWith(`${from}_`)) {
             longest = from;
-            base = to + old.slice(from.length);
+            followed = to + old.slice(from.length);
         }
     }
-    let name = base;
-    for (let i = 2; taken(name); i++) name = `${base}_${i}`;
-    return name;
+    return followed !== undefined ? uniqueName(followed, taken) : freshName(nameBase(old), taken);
 }
 
 /** `spec` under its new id, reading and writing the forks of what it read and wrote. */
@@ -129,8 +129,9 @@ type Forks = { ids: Map<string, string>; tables: Map<string, string>; specs: Com
 /**
  * Plan forks of `roots` and everything that reads them (a patch grid's statistics, and a screen
  * over those), each under a new id and writing new tables, named the way `addPatchGridNode` names
- * them. Their params are kept, so a copy draws what the original does; the statistics' columns
- * keep their names, so a layer coloured by one still is. `taken` says which table names other
+ * them: with a random part, so forks made in two browsers before either saves don't clash. Their
+ * params are kept, so a copy draws what the original does; the statistics' columns keep their
+ * names, so a layer coloured by one still is. `taken` says which table names other
  * datasources have.
  */
 function planForks(
