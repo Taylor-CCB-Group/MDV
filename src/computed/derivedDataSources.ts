@@ -10,11 +10,13 @@ import type {
 } from "./analysisStore";
 import {
     COMPUTED_GRAPH_SCHEMA_VERSION,
+    type ComputedGraph,
     type ComputedNodeSpec,
     type DerivedDataSource,
     evaluationOrder,
     outputTable,
     parseComputedGraph,
+    stableJSON,
 } from "./computedSpec";
 import {
     baseNode,
@@ -497,6 +499,8 @@ export class ProjectComputed {
     private store: AnalysesStore | undefined;
     /** Why the analyses couldn't be loaded, if they couldn't: then they aren't saved either. */
     private storeError: string | undefined;
+    /** The graph captured with a view being saved, until its save settles. */
+    private submitted: ComputedGraph | undefined;
     /** How the stored analyses stand, and whether to show the old-file notice: for the notice UI. */
     analysisNotices: AnalysisNotices = { analyses: [], legacyNotice: false };
 
@@ -525,7 +529,18 @@ export class ProjectComputed {
 
     /** Whether a save would write any analysis. */
     hasUnsavedAnalyses() {
-        return this.store?.hasChanges(this.runtime.toJSON()) ?? false;
+        const graph = this.runtime.toJSON();
+        // submitted with a view and still saving: as the view, it counts as saved until it fails
+        if (this.submitted && stableJSON(graph) === stableJSON(this.submitted)) return false;
+        return this.store?.hasChanges(graph) ?? false;
+    }
+
+    /**
+     * Take the graph as a view is submitted for saving: the next `saveAnalyses` commits it, so the
+     * analyses saved are the ones the view was captured with.
+     */
+    captureForSave() {
+        this.submitted = this.runtime.toJSON();
     }
 
     /**
@@ -534,7 +549,8 @@ export class ProjectComputed {
      * could then clash with what's stored.
      */
     async saveAnalyses(): Promise<SaveResult | undefined> {
-        const graph = this.runtime.toJSON();
+        const graph = this.submitted ?? this.runtime.toJSON();
+        this.submitted = undefined;
         if (this.runtime.loadError || this.storeError) {
             if (graph.nodes.length === 0) return undefined;
             return { ok: false, kind: "error", message: this.runtime.loadError ?? this.storeError ?? "" };

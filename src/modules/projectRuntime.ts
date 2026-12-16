@@ -46,20 +46,20 @@ const noAnalyses = (legacyNotice: boolean): AnalysisLoad => ({
 });
 
 /**
- * Load the analyses from the project's repository. `computed_graph.json`, from before analyses,
- * is never read: if it exists and there are no analyses, a notice says its nodes aren't loaded.
- * Static builds don't read the repository yet, so they load no analyses.
+ * Load the analyses from the project's repository at `root`. `computed_graph.json`, from before
+ * analyses, is never read: if it exists and there are no analyses, a notice says its nodes aren't
+ * loaded. A static build reads a copied repository but can't save to it, so it gets no store.
  */
-async function loadAnalyses(root: string, isStatic: boolean): Promise<ProjectAnalyses> {
+export async function loadProjectAnalyses(root: string, isStatic: boolean): Promise<ProjectAnalyses> {
     const legacyGraphExists = () => fileExists(`${root}/computed_graph.json`);
-    if (isStatic) return { load: noAnalyses(await legacyGraphExists()) };
     const store = new AnalysisStore(repositoryAccess(`${root}/repository`), {
         legacyGraphExists,
         // the ops, without the rest of the app, so saved settings are checked however the load races
         opsReady: () => import("@/computed/registerMdvOps"),
     });
     try {
-        return { store, load: await store.load() };
+        const load = await store.load();
+        return isStatic ? { load } : { store, load };
     } catch (e) {
         const error = `The project's analyses could not be loaded: ${e instanceof Error ? e.message : String(e)}`;
         console.warn(error);
@@ -87,8 +87,8 @@ export async function loadProjectRuntime(context: ProjectBootstrapContext): Prom
     const { root, dir, staticFolder, urlParams } = context;
     setProjectRoot(root);
 
-    // started with the rest; a project whose state says it is static discards it below
-    const repositoryAnalyses = staticFolder ? undefined : loadAnalyses(root, false);
+    // started with the rest; a project whose state says it is static drops the store below
+    const repositoryAnalyses = loadProjectAnalyses(root, staticFolder);
     const [datasources, config, views] = await Promise.all([
         fetchJsonConfig<DataSource[]>(`${root}/datasources.json`, root, false),
         fetchJsonConfig(`${root}/state.json`, root, false),
@@ -103,7 +103,8 @@ export async function loadProjectRuntime(context: ProjectBootstrapContext): Prom
     }
 
     const isStatic = staticFolder || config.static || false;
-    const analyses = isStatic || !repositoryAnalyses ? await loadAnalyses(root, true) : await repositoryAnalyses;
+    const loaded = await repositoryAnalyses;
+    const analyses: ProjectAnalyses = isStatic ? { load: loaded.load, error: loaded.error } : loaded;
     // the valid analyses, as one graph: ChartManager reads it from here
     config.computed_graph = analyses.load.graph;
     const dataLoader = getDataLoader(isStatic, datasources, views, dir);

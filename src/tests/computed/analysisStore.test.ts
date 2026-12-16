@@ -257,6 +257,36 @@ describe("analyses saved at an older schema version", () => {
     });
 });
 
+describe("reading a copied repository from a static host", () => {
+    /** Serves the proxy's objects as plain files: GET and HEAD only, no listing, opaque ETags. */
+    const staticHost =
+        (proxy: FakeProxy): typeof fetch =>
+        async (input, init) => {
+            const method = (init?.method ?? "GET").toUpperCase();
+            const url = new URL(String(input), "http://fake");
+            if ((method !== "GET" && method !== "HEAD") || url.pathname === BASE) {
+                return new Response(null, { status: 405 });
+            }
+            const headers = new Headers(init?.headers);
+            headers.delete("If-None-Match");
+            const r = await proxy.fetch(input, { ...init, headers });
+            const out = new Headers(r.headers);
+            if (out.has("ETag")) out.set("ETag", `W/"${r.headers.get("ETag")?.length ?? 0}-static"`);
+            return new Response(r.body, { status: r.status, headers: out });
+        };
+
+    test("its analyses load without the proxy", async () => {
+        const { proxy } = project();
+        await writeRaw(proxy, { a1: graph(node("grid")) });
+        const store = new AnalysisStore(
+            { open: (create) => openRepositoryDocuments(BASE, { fetch: staticHost(proxy), create }) },
+            { legacyGraphExists: async () => false },
+        );
+        const loaded = await store.load();
+        expect(nodeIds(loaded.graph)).toEqual(["grid"]);
+    });
+});
+
 describe("the notice for projects saved before analyses", () => {
     test("shown when computed_graph.json exists and the repository has no analyses", async () => {
         expect((await project({ legacyFile: true }).open().load()).legacyNotice).toBe(true);
@@ -449,6 +479,29 @@ describe("two people saving one project", () => {
             committed: true,
         });
         expect((await open().load()).graph.nodes.find((n) => n.id === "grid")?.params).toEqual({ n: 4 });
+    });
+
+    test("an analysis I hold unchanged that someone else deleted stops my save, even one with nothing to write", async () => {
+        const { mine, theirs } = await twoBrowsers();
+        expect((await theirs.save(graph(node("other")))).ok).toBe(true);
+        const held = graph(node("grid", { table: "patches" }), node("other"));
+        expect(await mine.save(held)).toMatchObject({ ok: false, kind: "conflict", documents: ["a1"] });
+        expect(await mine.save(graph(node("grid", { table: "patches" }), node("other", { n: 7 })))).toMatchObject({
+            ok: false,
+            kind: "conflict",
+            documents: ["a1"],
+        });
+    });
+
+    test("someone else's edit to an analysis I hold unchanged doesn't stop my save", async () => {
+        const { open, mine, theirs } = await twoBrowsers();
+        expect((await theirs.save(graph(node("grid", { table: "patches", n: 2 }), node("other")))).ok).toBe(true);
+        expect(await mine.save(graph(node("grid", { table: "patches" }), node("other", { n: 7 })))).toEqual({
+            ok: true,
+            committed: true,
+        });
+        const loaded = await open().load();
+        expect(loaded.graph.nodes.find((n) => n.id === "grid")?.params).toEqual({ n: 2 });
     });
 
     test("a new node id that someone else has just saved is a conflict, not a duplicate", async () => {

@@ -510,3 +510,43 @@ describe("taking the stored analyses", () => {
         await until(() => host.stores.get("derived")?.size === 5);
     });
 });
+
+describe("saving the analyses a view was saved with", () => {
+    const recording = (result: { ok: boolean }) => {
+        const saved: unknown[] = [];
+        const store = {
+            save: async (graph: unknown) => {
+                saved.push(graph);
+                return result.ok
+                    ? { ok: true as const, committed: true }
+                    : { ok: false as const, kind: "error" as const, message: "no" };
+            },
+            reload: vi.fn(),
+            revert: vi.fn(),
+            analyses: () => [],
+            hasChanges: () => true,
+        };
+        return { saved, store };
+    };
+
+    test("a save commits the graph captured with the view, not a later one", async () => {
+        const { runtime, project } = setup(node({ n: 3 }));
+        const { saved, store } = recording({ ok: true });
+        project.attachAnalyses(store, { graph: runtime.toJSON(), analyses: [], legacyNotice: false });
+        project.captureForSave();
+        runtime.setParams("make_derived", { n: 5 });
+        await project.saveAnalyses();
+        expect(saved).toEqual([{ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [node({ n: 3 })] }]);
+    });
+
+    test("while its save is in flight the captured graph isn't unsaved; once it fails, it is again", async () => {
+        const { runtime, project } = setup(node({ n: 3 }));
+        const { store } = recording({ ok: false });
+        project.attachAnalyses(store, { graph: runtime.toJSON(), analyses: [], legacyNotice: false });
+        expect(project.hasUnsavedAnalyses()).toBe(true);
+        project.captureForSave();
+        expect(project.hasUnsavedAnalyses()).toBe(false);
+        await project.saveAnalyses();
+        expect(project.hasUnsavedAnalyses()).toBe(true);
+    });
+});

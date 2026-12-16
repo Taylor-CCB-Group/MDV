@@ -36,7 +36,11 @@ export type CommitFailure =
     | { kind: "unconfirmed"; message: string }
     | { kind: "error"; message: string };
 
-export type CommitResult = { ok: true; snapshot: string } | ({ ok: false } & CommitFailure);
+/** A document a commit relies on without changing: it must still exist. */
+export type DocumentKept = { kind: DocumentKind; id: string };
+
+/** A landed commit: its snapshot, or none when it only checked documents and wrote nothing. */
+export type CommitResult = { ok: true; snapshot?: string } | ({ ok: false } & CommitFailure);
 
 /** What the main thread calls, directly in tests or through the repository Worker in the app. */
 export interface RepositoryDocumentsApi {
@@ -50,7 +54,8 @@ export interface RepositoryDocumentsApi {
      * Apply `changes` as one commit on the tip of the branch, if each changed document still holds
      * the body it `expected`. If the tip moves under the commit, it starts over on the new tip.
      */
-    commit(changes: DocumentChange[], message: string): Promise<CommitResult>;
+    /** Write `changes`, as long as each holds the body it expects and every `kept` document still exists. */
+    commit(changes: DocumentChange[], message: string, kept?: DocumentKept[]): Promise<CommitResult>;
 }
 
 const encoder = new TextEncoder();
@@ -147,7 +152,7 @@ export class RepositoryDocuments implements RepositoryDocumentsApi {
         return readDocument(session.store, kind, id);
     }
 
-    async commit(changes: DocumentChange[], commitMessage: string): Promise<CommitResult> {
+    async commit(changes: DocumentChange[], commitMessage: string, kept: DocumentKept[] = []): Promise<CommitResult> {
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             const session = await this.repo.writableSession(BRANCH);
             const changed: string[] = [];
@@ -155,14 +160,21 @@ export class RepositoryDocuments implements RepositoryDocumentsApi {
                 const current = await readDocument(session.store, c.kind, c.id);
                 if ((current?.body ?? null) !== c.expected) changed.push(c.id);
             }
-            if (changed.length) {
+            const removed: string[] = [];
+            for (const k of kept) if (!(await readDocument(session.store, k.kind, k.id))) removed.push(k.id);
+            if (changed.length || removed.length) {
+                const reasons = [
+                    changed.length ? `Changed by someone else since it was loaded: ${changed.join(", ")}` : "",
+                    removed.length ? `Removed by someone else: ${removed.join(", ")}` : "",
+                ];
                 return {
                     ok: false,
                     kind: "conflict",
-                    documents: changed,
-                    reason: `Changed by someone else since it was loaded: ${changed.join(", ")}`,
+                    documents: [...changed, ...removed],
+                    reason: reasons.filter(Boolean).join("; "),
                 };
             }
+            if (changes.length === 0) return { ok: true };
             for (const c of changes) await writeDocument(session.store, c);
             for (const kind of new Set(changes.map((c) => c.kind))) {
                 const clash = documentKinds[kind].clash(await readAll(session.store, kind));

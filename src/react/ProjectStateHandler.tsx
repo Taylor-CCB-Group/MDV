@@ -3,6 +3,7 @@ import AlertErrorComponent from "@/charts/dialogs/AlertErrorComponent";
 import DebugErrorComponent, { type DebugErrorComponentProps } from "@/charts/dialogs/DebugErrorComponent";
 import ReusableAlertDialog from "@/charts/dialogs/ReusableAlertDialog";
 import type { SaveResult } from "@/computed/analysisStore";
+import { saveFailureMessage } from "@/computed/ui/saveMessages";
 import { getPostData } from "@/dataloaders/DataLoaderUtil";
 import { useChartManager } from "./hooks";
 
@@ -31,22 +32,11 @@ const ProjectStateHandler = ({ root, data, staticFolder, permission }: ProjectSt
                     setConflict({ documents: result.documents, reason: result.reason });
                     return false;
                 case "clock-skew":
-                    cm.createInfoAlert(
-                        result.minutes !== undefined
-                            ? `Not saved: this computer's clock is ${Math.abs(result.minutes)} minutes ` +
-                                  `${result.minutes > 0 ? "behind" : "ahead of"} the server's. Correct it and save again.`
-                            : "Not saved: this computer's clock is too far from the server's. Correct it and save again.",
-                        { type: "danger", duration: 15000 },
-                    );
-                    return false;
                 case "unconfirmed":
-                    cm.createInfoAlert("Couldn't confirm the save; reload to check.", {
-                        type: "danger",
-                        duration: 15000,
-                    });
+                    cm.createInfoAlert(saveFailureMessage(result), { type: "danger", duration: 15000 });
                     return false;
                 case "error":
-                    throw new Error(`The analyses could not be saved: ${result.message}`);
+                    throw new Error(saveFailureMessage(result));
             }
         },
         [cm],

@@ -1254,6 +1254,7 @@ export class ChartManager {
 
     saveState() {
         const state = this.getState();
+        this.computed?.captureForSave();
         this._callListeners("state_saved", state);
     }
 

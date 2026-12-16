@@ -3,6 +3,7 @@ import { type AnalysisSummary, AnalysisSummarySchema } from "@/repository/docume
 import type {
     CommitFailure,
     DocumentChange,
+    DocumentKept,
     RepositoryDocumentsApi,
     StoredDocument,
 } from "@/repository/repositoryDocuments";
@@ -247,11 +248,16 @@ export class AnalysisStore {
         };
         const split = splitAnalyses(graph.nodes, origins, unused);
         const changes: DocumentChange[] = [];
+        // stored analyses kept as they were: someone else may edit them, but not remove them
+        const kept: DocumentKept[] = [];
         const created = new Map<string, string>();
         for (const a of split.analyses) {
             const body = stableJSON({ schemaVersion: graph.schemaVersion, nodes: a.nodes });
             const expected = this.bodies.get(a.id) ?? null;
-            if (body === expected) continue;
+            if (body === expected) {
+                kept.push({ kind: "analysis", id: a.id });
+                continue;
+            }
             const when = this.created.get(a.id) ?? this.now();
             created.set(a.id, when);
             const summary: AnalysisSummary = {
@@ -265,11 +271,16 @@ export class AnalysisStore {
         for (const id of split.deleted) {
             changes.push({ kind: "analysis", id, expected: this.bodies.get(id) ?? null, delete: true });
         }
-        if (changes.length === 0) return { ok: true, committed: false };
-        this.repo ??= await this.access.open(true);
-        if (!this.repo) return { ok: false, kind: "error", message: "The project repository could not be created" };
-        const result = await this.repo.commit(changes, `Save analyses: ${changes.map((c) => c.id).join(", ")}`);
+        if (changes.length === 0 && kept.length === 0) return { ok: true, committed: false };
+        this.repo ??= await this.access.open(changes.length > 0);
+        if (!this.repo) {
+            if (changes.length === 0) return { ok: true, committed: false };
+            return { ok: false, kind: "error", message: "The project repository could not be created" };
+        }
+        const message = `Save analyses: ${changes.map((c) => c.id).join(", ")}`;
+        const result = await this.repo.commit(changes, message, kept);
         if (!result.ok) return result;
+        if (changes.length === 0) return { ok: true, committed: false };
         for (const id of split.deleted) this.forget(id);
         for (const a of split.analyses) {
             const change = changes.find((c) => c.id === a.id);

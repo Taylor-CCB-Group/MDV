@@ -344,6 +344,8 @@ class ViewManager {
                 }
             }
             state.view.viewImage = imageUrl;
+            // the analyses as they are now are the ones this view is saved with
+            this.cm.computed?.captureForSave();
             this.cm._callListeners("state_saved", state);
             this.setLastSavedState(state);
         } catch (error) {
@@ -434,6 +436,7 @@ class ViewManager {
             //want to delete view and update any listeners
             state.view = null;
 
+            this.cm.computed?.captureForSave();
             this.cm._callListeners("state_saved", state);
 
             if (updatedViews.length > 0) {

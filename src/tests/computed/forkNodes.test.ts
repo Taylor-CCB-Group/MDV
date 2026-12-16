@@ -1,5 +1,5 @@
 import { observable } from "mobx";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
     COMPUTED_GRAPH_SCHEMA_VERSION,
     type ComputedNodeSpec,
@@ -10,6 +10,12 @@ import { forkComputedLayers, forkComputedView } from "@/computed/forkNodes";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
+import { distinctRandom } from "./distinctRandom";
+
+afterEach(() => {
+    vi.restoreAllMocks();
+});
+
 import { addZonalChannel, screenNodeFor, screenNodeSpec, zonalNodesFor } from "@/computed/ui/patchStats";
 
 /** Duplicating a chart gives its computed layers their own nodes: the copy is edited on its own. */
@@ -146,6 +152,7 @@ describe("forking a duplicated chart's computed layers", () => {
     });
 
     test("two copies of one chart, as two browsers would make them, share no node or table", () => {
+        distinctRandom();
         const a = setup();
         const b = setup();
         const forkA = forkComputedLayers(a, chart(layer("cells_patches_grid")), none).added;
