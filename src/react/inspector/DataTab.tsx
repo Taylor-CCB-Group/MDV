@@ -6,19 +6,6 @@ import type { DataSourceSummary, InspectorRuntime } from "./types";
 /** A data source can have thousands of columns; a search narrows the rest. */
 const MAX_COLUMNS_SHOWN = 100;
 
-/** Computing a derived data source from the Data tab: whether it is running, and why it last failed. */
-function useCompute(name: string, runtime: InspectorRuntime) {
-    const [state, setState] = useState<{ computing: boolean; error?: string }>({ computing: false });
-    const compute = () => {
-        setState({ computing: true });
-        runtime.computeDataSource(name).then(
-            () => setState({ computing: false }),
-            (e: unknown) => setState({ computing: false, error: e instanceof Error ? e.message : String(e) }),
-        );
-    };
-    return { ...state, compute };
-}
-
 function DataSourceCard({
     source,
     charts,
@@ -30,9 +17,7 @@ function DataSourceCard({
 }) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
-    const { name, label, filtered, total, columnCount, error } = source;
-    // its writers' failure is the source's own, so a retry that fails again shows it there too
-    const { computing, compute } = useCompute(name, runtime);
+    const { name, label, filtered, total, columnCount } = source;
     const own = charts.filter(({ dataSource }) => dataSource === name);
     const query = search.trim().toLowerCase();
     const matches = open ? runtime.columns(name).filter((column) => column.name.toLowerCase().includes(query)) : [];
@@ -49,13 +34,7 @@ function DataSourceCard({
                 {own.length} chart{own.length === 1 ? "" : "s"} in this view ·{" "}
                 {own.filter(({ filtering }) => filtering).length} filtering
             </p>
-            {error && <p role="alert">Some columns are missing: {error}</p>}
             <div className="workspace-data-actions">
-                {error && (
-                    <button type="button" disabled={computing} onClick={compute}>
-                        {computing ? "Computing…" : "Compute again"}
-                    </button>
-                )}
                 <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
                     {open ? "Hide" : "Show"} {columnCount.toLocaleString()} column{columnCount === 1 ? "" : "s"}
                 </button>
@@ -103,27 +82,19 @@ function DataSourceCard({
 
 /**
  * A derived data source the computed graph defines that nothing has computed yet: it has no rows
- * until it is computed, here or by a view that uses it. One computed per sample is computed only
- * for the samples views show, so it is not offered here.
+ * until a view that uses it computes it, and is then listed with its rows instead. Read-only: its
+ * node, and any error it has, are in the graph.
  */
 function UncomputedDataSourceCard({ source, runtime }: { source: DataSourceSummary; runtime: InspectorRuntime }) {
     const { name, label, columnCount, perSample } = source;
-    // once computed it is listed with its rows, and this card is replaced
-    const { computing, error, compute } = useCompute(name, runtime);
     return (
         <section className="workspace-data-card is-uncomputed">
             <h4 title={label}>{label}</h4>
             <p>
-                {perSample ? "Computed per sample, as views show them" : "Not computed yet"} ·{" "}
+                {perSample ? "Computed per sample, as views show them" : "Computed when a view uses it"} ·{" "}
                 {columnCount.toLocaleString()} column{columnCount === 1 ? "" : "s"}
             </p>
-            {error && <p role="alert">Couldn't compute it: {error}</p>}
             <div className="workspace-data-actions">
-                {!perSample && (
-                    <button type="button" disabled={computing} onClick={compute}>
-                        {computing ? "Computing…" : "Compute"}
-                    </button>
-                )}
                 <ShowInGraphButton computed={runtime.computed} dataSource={name} label={label}>
                     Show in graph
                 </ShowInGraphButton>

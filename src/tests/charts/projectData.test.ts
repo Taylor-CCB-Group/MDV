@@ -88,8 +88,6 @@ describe("ProjectData's derived datasources, with the project's computed graph",
         throw new Error("not used");
     };
     const env: InputEnv = { dataStore: notUsed, domainEnv: notUsed, loadColumn: notUsed, resolveFrame: notUsed };
-    /** Whether the statistics writer fails, as a zonal-stats node can while the grid succeeds. */
-    let statsFail = false;
     const rowsOp = testOp({
         name: "rows",
         version: 1,
@@ -101,10 +99,7 @@ describe("ProjectData's derived datasources, with the project's computed graph",
         version: 1,
         params: z.object({}),
         run: {
-            main: async (): Promise<DerivedTable> => {
-                if (statsFail) throw new Error("no image");
-                return { size: 2, columns: { id: ["a", "b"], mean: [1, 2] } };
-            },
+            main: async (): Promise<DerivedTable> => ({ size: 2, columns: { id: ["a", "b"], mean: [1, 2] } }),
         },
     });
     const perSampleOp = testOp({
@@ -158,7 +153,6 @@ describe("ProjectData's derived datasources, with the project's computed graph",
     afterEach(() => {
         project?.dispose();
         project = undefined;
-        statsFail = false;
     });
 
     /** ChartManager as it registers derived datasources: in its own observable list. */
@@ -193,39 +187,21 @@ describe("ProjectData's derived datasources, with the project's computed graph",
         ]);
     });
 
-    test("compute registers the table with its rows and every writer's columns", async () => {
+    test("one a view computes moves to the datasources, with its rows and every writer's columns", async () => {
         const { data } = setup();
         const seen: string[][] = [];
         const dispose = reaction(
             () => data.uncomputed.map(({ name }) => name),
             (names) => seen.push(names),
         );
-        await data.compute("patches");
+        const view = project?.acquire("patches");
+        await view?.binding.ready;
+        view?.release();
         dispose();
         const patches = data.get("patches");
         expect(patches?.origin).toEqual({ kind: "derived" });
         expect(patches?.dataStore.size).toBe(2);
         expect(patches?.dataStore.columnIndex.mean).toBeDefined();
-        expect(patches?.error).toBeUndefined();
         expect(seen).toEqual([["sample_patches"]]);
-    });
-
-    test("a writer that fails rejects compute, and the partial table says why until a retry succeeds", async () => {
-        const { data } = setup();
-        statsFail = true;
-        await expect(data.compute("patches")).rejects.toThrow("no image");
-        // the grid's rows are registered, the statistics' columns are not filled
-        expect(data.get("patches")?.dataStore.size).toBe(2);
-        expect(data.get("patches")?.error).toContain("no image");
-        statsFail = false;
-        await data.compute("patches");
-        expect(data.get("patches")?.error).toBeUndefined();
-    });
-
-    test("a table computed per sample is not computed all at once", async () => {
-        const { data } = setup();
-        await expect(data.compute("sample_patches")).rejects.toThrow("computed per sample");
-        expect(data.get("sample_patches")).toBeUndefined();
-        await expect(data.compute("genes")).rejects.toThrow('No derived datasource "genes"');
     });
 });

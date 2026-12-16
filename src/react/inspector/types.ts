@@ -10,13 +10,11 @@ export type DataSourceSummary = {
     columnCount: number;
     /**
      * False for a derived datasource the computed graph defines that has not been computed: it has
-     * no rows yet (`filtered` and `total` are 0) until `computeDataSource` computes it.
+     * no rows yet (`filtered` and `total` are 0) until a view that uses it computes it.
      */
     computed: boolean;
-    /** Not computed, and computed per sample by the views that show them, never all at once here. */
+    /** Not computed, and computed per sample by the views that show them, never all at once. */
     perSample?: boolean;
-    /** Computed, but some of the nodes writing it failed, so their columns are empty. */
-    error?: string;
     filtered: number;
     total: number;
 };
@@ -34,8 +32,6 @@ export interface InspectorRuntime {
     columns(dataSource: string): ColumnSummary[];
     /** Removes the filters on one data source, or on them all. */
     resetFilters(dataSource?: string): void;
-    /** Computes a derived data source that has not been computed yet. Rejects if it fails. */
-    computeDataSource(dataSource: string): Promise<void>;
     /** The project's computed graph, for "Show in graph" on its derived tables. */
     readonly computed?: ProjectComputed;
 }

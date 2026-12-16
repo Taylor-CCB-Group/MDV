@@ -87,13 +87,9 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             },
             { fireImmediately: true },
         );
-        // a derived datasource defined in the computed graph is listed before anything computes it,
-        // and one whose writers failed says so
+        // a derived datasource defined in the computed graph is listed before anything computes it
         reaction(
-            () => [
-                ...this.data.uncomputed.map(({ name, perSample }) => `${name}${perSample ? " per sample" : ""}`),
-                ...this.data.dataSources.flatMap(({ name, error }) => (error ? [`${name}: ${error}`] : [])),
-            ],
+            () => this.data.uncomputed.map(({ name, perSample }) => `${name}${perSample ? " per sample" : ""}`),
             () => this.emit({ type: "data-changed" }),
             { equals: comparer.structural },
         );
@@ -343,9 +339,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     }
 
     dataSourceSummaries(): DataSourceSummary[] {
-        const computed = this.data.dataSources.map(({ name, dataStore, error }) => ({
+        const computed = this.data.dataSources.map(({ name, dataStore }) => ({
             name,
-            error,
             label: getDataSourceDisplayName(dataStore),
             columnCount: dataStore.columns.length,
             computed: true,
@@ -362,10 +357,6 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             total: 0,
         }));
         return [...computed, ...uncomputed];
-    }
-
-    computeDataSource(dataSource: string): Promise<void> {
-        return this.data.compute(dataSource);
     }
 
     get editable(): boolean {

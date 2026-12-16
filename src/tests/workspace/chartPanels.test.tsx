@@ -104,7 +104,6 @@ function runtimeWith(panels: ChartPanelView[]): InspectorRuntime {
         chartPanels: () => panels,
         columns: () => [],
         resetFilters: () => {},
-        computeDataSource: async () => {},
     };
 }
 const chart = { id: "c1", title: "Tissue", type: "spatial", dataSource: "cells", description: "", filtering: false };

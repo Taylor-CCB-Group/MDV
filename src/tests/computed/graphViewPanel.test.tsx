@@ -374,7 +374,6 @@ describe("Show in graph where a derived table is used, in the workspace's inspec
         chartPanels: () => [],
         columns: () => [],
         resetFilters: () => {},
-        computeDataSource: async () => {},
         computed,
     });
     const source = (name: string) => ({ name, label: name, columnCount: 1, computed: true, filtered: 1, total: 1 });
