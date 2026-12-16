@@ -175,13 +175,6 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                     Show in computed graph
                 </Button>
             </div>
-            <PatchStatsStrip
-                computed={computed}
-                patchNode={nodeId}
-                cells={options.cells}
-                region={sample}
-                onColorBy={(field) => patchProps({ colorBy: field })}
-            />
             <Labeled id={`${entryId}-color-by`} label="Colour by">
                 <Select
                     labelId={`${entryId}-color-by`}
@@ -196,6 +189,13 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                     ))}
                 </Select>
             </Labeled>
+            <PatchStatsStrip
+                computed={computed}
+                patchNode={nodeId}
+                cells={options.cells}
+                region={sample}
+                onColorBy={(field) => patchProps({ colorBy: field })}
+            />
             <div className="grid gap-1">
                 <ToggleButtonGroup
                     size="small"
