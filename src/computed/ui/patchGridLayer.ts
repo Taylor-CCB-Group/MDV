@@ -1,5 +1,6 @@
 import type DataStore from "@/datastore/DataStore";
 import type { ProjectComputed } from "../derivedDataSources";
+import { viewPanes } from "../nodeReferences";
 import { patchGridNodeSpec } from "../ops/patchGrid";
 import type { ViewSource } from "../pruneNodes";
 import {
@@ -54,28 +55,40 @@ function isGivenName(name: string, cells: string) {
 }
 
 /**
- * Whether anything but the grid itself names its table, so a new name would leave it behind: a
- * view showing it as a pane (this one, or another as saved; one that cannot be read may), another
- * node writing it (statistics), or another node's input naming it. A node reading the grid
- * through an edge names the node, not the table.
+ * Whether another node names the grid's table, so a new name would leave it behind: one writing
+ * it (statistics), or one whose input names it. A node reading the grid through an edge names the
+ * node, not the table.
  */
-async function tableNamedElsewhere(computed: ProjectComputed, nodeId: string, name: string, views: ViewSource) {
+function namedByNodes(computed: ProjectComputed, nodeId: string, name: string) {
     const writers = computed.runtime.derived.get(name)?.nodes ?? [];
     if (writers.some((id) => id !== nodeId)) return true;
-    const nodes = computed.runtime.toJSON().nodes;
-    const named = nodes.some(
-        (n) => n.id !== nodeId && Object.values(n.inputs).some((ref) => "datasource" in ref && ref.datasource === name),
-    );
-    if (named) return true;
+    return computed.runtime
+        .toJSON()
+        .nodes.some(
+            (n) =>
+                n.id !== nodeId &&
+                Object.values(n.inputs).some((ref) => "datasource" in ref && ref.datasource === name),
+        );
+}
+
+/** Whether a view shows the table as a pane: this one, or another as saved; one that cannot be read may. */
+async function shownByViews(name: string, views: ViewSource) {
     const others = await views.otherViews();
-    return [views.currentView(), ...others].some((v) => v === undefined || name in (v.dataSources ?? {}));
+    return [views.currentView(), ...others].some((v) => v === undefined || viewPanes(v).includes(name));
 }
 
 /**
- * Lay a patch grid over other cells. Its table is named after them (`<cells>_patches`, made
- * unique) while it still has the name it was given and nothing else names it; a name the user
- * chose, or one a view or another node uses, is kept. Returns the table's name after the change,
- * or undefined when `nodeId` is not a patch grid.
+ * Per project, the latest cells change of each grid still waiting on the views, and the cells its
+ * table's name was given for: a later change takes over the rename an earlier one was waiting on.
+ */
+const renaming = new WeakMap<ProjectComputed, Map<string, { token: object; given: string }>>();
+
+/**
+ * Lay a patch grid over other cells. The cells change at once. Its table is then named after them
+ * (`<cells>_patches`, made unique) if it still has the name it was given and nothing else names
+ * it; a name the user chose, or one a view or another node uses, is kept. Of changes made while
+ * the views are read, the latest decides the name. Returns the table's name after the change, or
+ * undefined when `nodeId` is not a patch grid.
  */
 export async function setPatchGridCells(
     computed: ProjectComputed,
@@ -86,19 +99,30 @@ export async function setPatchGridCells(
 ): Promise<string | undefined> {
     const options = patchGridOptions(computed, nodeId);
     if (!options) return undefined;
-    let name = options.name;
-    if (
-        cells.name !== options.cells &&
-        isGivenName(name, options.cells) &&
-        !(await tableNamedElsewhere(computed, nodeId, name, views))
-    ) {
-        name = uniqueName(patchTableBase(cells.name), (n) => n !== name && (exists(n) || computed.isDerived(n)));
-    }
-    // read again: the node may have been edited while the views were read
-    const current = patchGridOptions(computed, nodeId);
-    if (!current) return undefined;
-    if (current.name !== options.name) name = current.name;
     const partition = cellsPartition(cells);
-    computed.replaceNode(patchGridNodeSpec({ ...current, name, cells: cells.name, x: cells.x, y: cells.y, partition }));
+    computed.replaceNode(patchGridNodeSpec({ ...options, cells: cells.name, x: cells.x, y: cells.y, partition }));
+    const pending = renaming.get(computed) ?? new Map<string, { token: object; given: string }>();
+    renaming.set(computed, pending);
+    // an earlier change still waiting kept the name it was given for its own cells
+    const given = pending.get(nodeId)?.given ?? options.cells;
+    if (cells.name === given || !isGivenName(options.name, given)) {
+        pending.delete(nodeId);
+        return options.name;
+    }
+    const token = {};
+    pending.set(nodeId, { token, given });
+    // views that cannot be read may show it
+    const shown = await shownByViews(options.name, views).catch(() => true);
+    if (pending.get(nodeId)?.token !== token) return patchGridOptions(computed, nodeId)?.name;
+    pending.delete(nodeId);
+    // read again: an edit while the views were read (a new name, statistics) is kept
+    const current = patchGridOptions(computed, nodeId);
+    if (!current || current.cells !== cells.name || current.name !== options.name) return current?.name;
+    if (shown || namedByNodes(computed, nodeId, current.name)) return current.name;
+    const name = uniqueName(
+        patchTableBase(cells.name),
+        (n) => n !== current.name && (exists(n) || computed.isDerived(n)),
+    );
+    computed.replaceNode(patchGridNodeSpec({ ...current, name }));
     return name;
 }

@@ -37,6 +37,24 @@ const viewsWith = (current: ViewLike, ...others: (ViewLike | undefined)[]) => ({
     otherViews: async () => others,
 });
 
+/** Views whose other views come only when `read` is called: the n-th read answers the n-th request. */
+function slowViews() {
+    const waiting: ((views: ViewLike[]) => void)[] = [];
+    return {
+        views: { currentView: () => ({}), otherViews: () => new Promise<ViewLike[]>((r) => waiting.push(r)) },
+        read: (n: number, views: ViewLike[] = []) => waiting[n](views),
+    };
+}
+
+const statsOn = (table: string): ComputedNodeSpec => ({
+    id: "stats",
+    op: "zonalStats",
+    opVersion: 1,
+    inputs: { patches: { kind: "node", node: "grid" } },
+    params: {},
+    output: { kind: "datasource", name: table, key: "patch_id", columns: [] },
+});
+
 const tableOf = (c: ProjectComputed) => {
     const spec = c.runtime.spec("grid");
     return spec && outputTable(spec)?.name;
@@ -83,15 +101,16 @@ describe("a patch grid's cells changed", () => {
         }
     });
 
+    test("a view from before panes were listed shows the tables its charts are under", async () => {
+        const c = setup("imc_patches");
+        const legacy = viewsWith({}, { initialCharts: { imc_patches: [] } });
+        expect(await setPatchGridCells(c, "grid", cells("flim"), { views: legacy, exists: () => false })).toBe(
+            "imc_patches",
+        );
+    });
+
     test("a table another node writes or names keeps its name", async () => {
-        const stats: ComputedNodeSpec = {
-            id: "stats",
-            op: "zonalStats",
-            opVersion: 1,
-            inputs: { patches: { kind: "node", node: "grid" } },
-            params: {},
-            output: { kind: "datasource", name: "imc_patches", key: "patch_id", columns: [] },
-        };
+        const stats = statsOn("imc_patches");
         const reader: ComputedNodeSpec = {
             id: "reader",
             op: "crossPcf",
@@ -125,5 +144,43 @@ describe("a patch grid's cells changed", () => {
         expect(await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists: () => false })).toBe(
             "flim_patches",
         );
+    });
+
+    test("the cells change at once; the name follows when the views are read", async () => {
+        const c = setup("imc_patches");
+        const { views, read } = slowViews();
+        const done = setPatchGridCells(c, "grid", cells("flim"), { views, exists: () => false });
+        expect(c.runtime.spec("grid")?.inputs.x).toMatchObject({ datasource: "flim" });
+        expect(tableOf(c)).toBe("imc_patches");
+        read(0);
+        expect(await done).toBe("flim_patches");
+    });
+
+    test("statistics added while the views are read keep the name", async () => {
+        const c = setup("imc_patches");
+        const { views, read } = slowViews();
+        const done = setPatchGridCells(c, "grid", cells("flim"), { views, exists: () => false });
+        c.runtime.addNode(statsOn("imc_patches"));
+        read(0);
+        expect(await done).toBe("imc_patches");
+        expect(c.runtime.spec("grid")?.inputs.x).toMatchObject({ datasource: "flim" });
+    });
+
+    test("of two changes made while the views are read, the later one's cells and name stand", async () => {
+        for (const order of [
+            [0, 1],
+            [1, 0],
+        ]) {
+            const c = setup("imc_patches");
+            const { views, read } = slowViews();
+            const first = setPatchGridCells(c, "grid", cells("flim"), { views, exists: () => false });
+            const second = setPatchGridCells(c, "grid", cells("rna"), { views, exists: () => false });
+            for (const n of order) read(n);
+            await Promise.all([first, second]);
+            expect(c.runtime.spec("grid")?.inputs.x).toMatchObject({ datasource: "rna" });
+            expect(tableOf(c)).toBe("rna_patches");
+            expect(await second).toBe("rna_patches");
+            c.dispose();
+        }
     });
 });
