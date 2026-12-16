@@ -5,10 +5,11 @@ import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import { columnInput, type InputEnv, nodeInput } from "@/computed/inputs";
-import { type AnyComputedOp, defineOp } from "@/computed/ops";
+import type { AnyComputedOp } from "@/computed/ops";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore } from "../datastore/dimensionHarness";
+import { testOp } from "./testOp";
 
 /**
  * `ComputedGraphRuntime`: one evaluation per node shared by its observers, ref-counted
@@ -20,8 +21,8 @@ type Call = { op: string; signal: AbortSignal };
 function testOps() {
     const calls: Call[] = [];
     /** Sum of column `x`, times `scale`. */
-    const sum = defineOp({
-        id: "sum",
+    const sum = testOp({
+        name: "sum",
         version: 1,
         params: z.object({ scale: z.number() }),
         run: {
@@ -32,8 +33,8 @@ function testOps() {
         },
     });
     /** Its `in` node input, plus `add`. */
-    const add = defineOp({
-        id: "add",
+    const add = testOp({
+        name: "add",
         version: 1,
         params: z.object({ add: z.number() }),
         run: {
@@ -46,8 +47,8 @@ function testOps() {
         },
     });
     /** Never finishes unless aborted: for abort. */
-    const hang = defineOp({
-        id: "hang",
+    const hang = testOp({
+        name: "hang",
         version: 1,
         params: z.object({}),
         run: {
@@ -59,7 +60,7 @@ function testOps() {
             },
         },
     });
-    const byId = new Map<string, AnyComputedOp>([sum, add, hang].map((op) => [op.id, op]));
+    const byId = new Map<string, AnyComputedOp>([sum, add, hang].map((op) => [op.name, op]));
     return { calls, ops: (id: string) => byId.get(id) };
 }
 

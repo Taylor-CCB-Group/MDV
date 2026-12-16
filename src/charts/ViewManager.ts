@@ -1,6 +1,7 @@
 import _ from "lodash";
 import { action, observable, reaction, toJS } from "mobx";
 import type { ComputedGraph } from "@/computed/computedSpec";
+import { forkViewCopyNodes } from "@/computed/forkNodes";
 import { getPostData, getProjectRoot } from "@/dataloaders/DataLoaderUtil";
 import { convertLegacyChartsSetting } from "@/lib/browserSettings";
 import screenshot from "@/utilities/Screenshot";
@@ -395,6 +396,8 @@ class ViewManager {
 
                 // Update the view name in the state
                 state.view.name = viewName;
+                // the clone's computed layers and tables are its own, edited without changing the original's
+                state.view = forkViewCopyNodes(this.cm, state.view);
 
                 // Clear existing gridstack instances
                 for (const ds in viewData.dataSources) {
@@ -404,6 +407,8 @@ class ViewManager {
                         this.cm.gridStack.destroy(d);
                     }
                 }
+                // the shown charts go, as the rebuild gives the clone its own, some on forked tables
+                this.cm.removeAllCharts();
 
                 // Clear content and reinitialize
                 contentDiv.innerHTML = "";

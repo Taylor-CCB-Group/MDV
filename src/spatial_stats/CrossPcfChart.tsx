@@ -61,7 +61,7 @@ class CrossPcfChart extends BaseReactChart<CrossPcfConfig> {
     }
     getSettings() {
         const c = this.config;
-        const sources = listDomainSources(domainSourceEnv(this.dataStore));
+        const sources = listDomainSources(domainSourceEnv(this.dataStore, this.host));
         const values = [{ name: "(a drawn selection, else the whole region)", value: "" }].concat(
             sources.map((s) => ({ name: s.label, value: refKey(s.ref) })),
         );

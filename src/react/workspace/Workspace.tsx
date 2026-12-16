@@ -26,6 +26,7 @@ import {
     SunIcon,
     Trash2Icon,
     UploadIcon,
+    WorkflowIcon,
 } from "lucide-react";
 import {
     lazy,
@@ -39,6 +40,7 @@ import {
     useState,
     useSyncExternalStore,
 } from "react";
+import { GraphViewPanel, useHasGraph } from "@/computed/ui/GraphViewPanel";
 import { workspacePreviewSetting } from "@/lib/browserSettings";
 import CardHeader from "@/react/chartCard/CardHeader";
 import ChartHost from "@/react/chartCard/ChartHost";
@@ -50,6 +52,7 @@ import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import LayoutModeSwitch from "./shell/LayoutModeSwitch";
+import QuickSearch from "./shell/QuickSearch";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
 import ToolRail from "./shell/ToolRail";
@@ -72,8 +75,11 @@ type Props = {
     appEnd?: ReactNode;
 };
 
+// TODO: Extract the logic into custom hooks so this is not too bloated
 export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const [session] = useState(() => new WorkspaceSession(runtime.snapshot()));
+    const computed = runtime.computed;
+    const hasGraph = useHasGraph(computed);
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const [measurement, setMeasurement] = useState<Measurement>();
     const [copied, setCopied] = useState(false);
@@ -280,6 +286,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
     // saving writes the charts and their settings in the old layout: the workspace's arrangement has no saved form yet
     const OLD_LAYOUT = "Saves the old layout, not this workspace";
+    // TODO: Update this in future
     const menus: AppMenu[] = [
         {
             name: "File",
@@ -335,7 +342,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             groups: [
                 [
                     {
-                        label: "Chart settings",
+                        label: "Show Chart settings",
                         icon: SlidersHorizontalIcon,
                         disabled: noChart,
                         run: () => openInspector("chart"),
@@ -395,9 +402,9 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                     { label: "Hide chart", icon: EyeOffIcon, disabled: noChart, run: () => toggleHidden(selectedId) },
                 ],
                 [
-                    { label: "Inspector", checked: inspectorOpen, run: () => setInspectorOpen(!inspectorOpen) },
-                    { label: "Charts", icon: ListIcon, run: () => openInspector("charts") },
-                    { label: "Dark theme", checked: theme === "dark", run: toggleTheme },
+                    { label: "Toggle Inspector", checked: inspectorOpen, run: () => setInspectorOpen(!inspectorOpen) },
+                    { label: "Show Charts Tab", icon: ListIcon, run: () => openInspector("charts") },
+                    { label: "Toggle theme", checked: theme === "dark", run: toggleTheme },
                 ],
             ],
         },
@@ -406,12 +413,13 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             groups: [
                 runtime.chartSources().map(({ name, label }, _, sources) => ({
                     label: sources.length > 1 ? `Chart from ${label}…` : "Chart…",
+                    searchLabel: "Add chart",
                     icon: ChartColumnIcon,
                     disabled: loading,
                     run: () => runtime.openAddChart(name),
                 })),
                 runtime.editable
-                    ? [{ label: "New view…", icon: FilePlusIcon, disabled: loading, run: () => runtime.addView() }]
+                    ? [{ label: "Add new view…", icon: FilePlusIcon, disabled: loading, run: () => runtime.addView() }]
                     : [],
             ],
         },
@@ -425,7 +433,10 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         disabled: loading || !filtered,
                         run: () => runtime.resetFilters(),
                     },
-                    { label: "Data sources", icon: DatabaseIcon, run: () => openInspector("data") },
+                    { label: "Show Data Tab", icon: DatabaseIcon, run: () => openInspector("data") },
+                    ...(computed && hasGraph
+                        ? [{ label: "Computed graph", icon: WorkflowIcon, run: () => computed.graphView.setOpen(true) }]
+                        : []),
                 ],
             ],
         },
@@ -469,6 +480,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                 <span className="workspace-spacer" />
                 <LayoutModeSwitch mode={snapshot.mode} disabled={loading} onChange={setMode} />
                 <span className="workspace-appbar-sep workspace-mode-sep" />
+                <QuickSearch menus={menus} />
                 {measurement && (
                     <span className="lab-results workspace-measurement">
                         {measurement.avgFps} fps · worst {measurement.worstFrameMs} ms
@@ -507,67 +519,71 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             />
             <div className="workspace-main">
                 <ToolRail chart={selectedChart} runtime={runtime} />
-                <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
-                    {snapshot.status === "failed" ? (
-                        <div className="workspace-loading" role="alert">
-                            <div className="workspace-load-failed">
-                                <p>
-                                    The view <strong>{snapshot.viewId}</strong> could not be loaded. Try again, or
-                                    choose another view.
-                                </p>
-                                <button
-                                    type="button"
-                                    className="workspace-button"
-                                    onClick={() => runtime.openView(snapshot.viewId)}
-                                >
-                                    Try again
-                                </button>
-                            </div>
-                        </div>
-                    ) : loading ? (
-                        <div className="workspace-loading" role="status">
-                            Loading view…
-                        </div>
-                    ) : tiled && !stacked ? (
-                        <Suspense
-                            fallback={
-                                <div className="workspace-loading" role="status">
-                                    Loading tiling…
+                {/* the canvas, and the graph view laid over its bottom */}
+                <div className="workspace-canvas-stack">
+                    <main ref={canvasRef} className="workspace-canvas" aria-label="Workspace canvas">
+                        {snapshot.status === "failed" ? (
+                            <div className="workspace-loading" role="alert">
+                                <div className="workspace-load-failed">
+                                    <p>
+                                        The view <strong>{snapshot.viewId}</strong> could not be loaded. Try again, or
+                                        choose another view.
+                                    </p>
+                                    <button
+                                        type="button"
+                                        className="workspace-button"
+                                        onClick={() => runtime.openView(snapshot.viewId)}
+                                    >
+                                        Try again
+                                    </button>
                                 </div>
-                            }
-                        >
-                            <Tiles
+                            </div>
+                        ) : loading ? (
+                            <div className="workspace-loading" role="status">
+                                Loading view…
+                            </div>
+                        ) : tiled && !stacked ? (
+                            <Suspense
+                                fallback={
+                                    <div className="workspace-loading" role="status">
+                                        Loading tiling…
+                                    </div>
+                                }
+                            >
+                                <Tiles
+                                    key={`${snapshot.viewId}-${snapshot.generation}`}
+                                    charts={tilePanels}
+                                    tiling={snapshot.tiling}
+                                    onTilingChange={setTiling}
+                                    renderHeader={renderHeader}
+                                    renderBody={renderBody}
+                                    selectedChartId={snapshot.selectedChartIds[0]}
+                                    onSelectChart={selectChart}
+                                    fullId={fullId}
+                                    onMeasured={setMeasurement}
+                                />
+                            </Suspense>
+                        ) : (
+                            <Grid
                                 key={`${snapshot.viewId}-${snapshot.generation}`}
-                                charts={tilePanels}
-                                tiling={snapshot.tiling}
-                                onTilingChange={setTiling}
-                                renderHeader={renderHeader}
-                                renderBody={renderBody}
-                                selectedChartId={snapshot.selectedChartIds[0]}
-                                onSelectChart={selectChart}
+                                charts={snapshot.charts.map((chart) => ({
+                                    id: chart.id,
+                                    title: chart.title,
+                                    dsName: chart.dataSource,
+                                }))}
+                                layout={stackLayout ?? snapshot.layout}
+                                lockedIds={stackLayout ? undefined : snapshot.lockedChartIds}
                                 fullId={fullId}
+                                selectedChartId={snapshot.selectedChartIds[0]}
+                                onSelectChart={(chartId) => session.selectChart(chartId)}
+                                onLayoutChange={(layout) => !stackLayout && session.setLayout(layout)}
                                 onMeasured={setMeasurement}
+                                renderChart={renderChart}
                             />
-                        </Suspense>
-                    ) : (
-                        <Grid
-                            key={`${snapshot.viewId}-${snapshot.generation}`}
-                            charts={snapshot.charts.map((chart) => ({
-                                id: chart.id,
-                                title: chart.title,
-                                dsName: chart.dataSource,
-                            }))}
-                            layout={stackLayout ?? snapshot.layout}
-                            lockedIds={stackLayout ? undefined : snapshot.lockedChartIds}
-                            fullId={fullId}
-                            selectedChartId={snapshot.selectedChartIds[0]}
-                            onSelectChart={(chartId) => session.selectChart(chartId)}
-                            onLayoutChange={(layout) => !stackLayout && session.setLayout(layout)}
-                            onMeasured={setMeasurement}
-                            renderChart={renderChart}
-                        />
-                    )}
-                </main>
+                        )}
+                    </main>
+                    {computed && <GraphViewPanel project={computed} />}
+                </div>
                 {inspectorOpen && (
                     <Inspector
                         runtime={runtime}

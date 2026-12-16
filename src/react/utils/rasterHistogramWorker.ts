@@ -1,5 +1,4 @@
-import { computeRasterHistogram, type RasterHistogramRequest } from "./rasterHistogram";
+import { serveWorkerQueries } from "@/lib/workerPool";
+import { computeRasterHistogram } from "./rasterHistogram";
 
-self.onmessage = (event: MessageEvent<RasterHistogramRequest>) => {
-    self.postMessage(computeRasterHistogram(event.data));
-};
+serveWorkerQueries(computeRasterHistogram);

@@ -15,6 +15,7 @@ import { MAX_CHANNELS } from "@vivjs/constants";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shallow } from "zustand/shallow";
 import { isArray, resolveAutoHistogramYScale } from "@/lib/utils";
+import { useNewestAnswer } from "@/react/hooks/useNewestAnswer";
 import { useTheme } from "../hooks";
 import { queryRasterHistogram, type RasterHistogram } from "../utils/rasterHistogram";
 import { COLOR_PALLETE } from "./avivatorish/constants";
@@ -291,17 +292,23 @@ const ChannelHistogram = ({ index }: { index: number }) => {
     // worker. The previous histogram stays on screen until the new one lands.
     const [histogram, setHistogram] = useState<RasterHistogram | null>(null);
     const [domainMin, domainMax] = domain;
+    const ask = useNewestAnswer();
     useEffect(() => {
+        const apply = ask();
         const controller = new AbortController();
+        // a superseded query that is already running still answers, so the histogram keeps up
         queryRasterHistogram(
             rasterData ?? [],
             { domain: [domainMin, domainMax], bins: HISTOGRAM_BINS, xScaleMode },
-            controller.signal,
-        ).then(setHistogram, (error) => {
-            if (!controller.signal.aborted) console.error("failed to compute channel histogram", error);
-        });
+            { signal: controller.signal, finishIfRunning: true },
+        ).then(
+            (result) => apply(() => setHistogram(result)),
+            (error) => {
+                if (!controller.signal.aborted) console.error("failed to compute channel histogram", error);
+            },
+        );
         return () => controller.abort();
-    }, [rasterData, domainMin, domainMax, xScaleMode]);
+    }, [ask, rasterData, domainMin, domainMax, xScaleMode]);
 
     const resolvedXScale = histogram?.xScale ?? (xScaleMode === "auto" ? "linear" : xScaleMode);
     const counts = histogram?.counts;

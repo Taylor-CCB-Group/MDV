@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { colorLegendField, migrateColorBy } from "../../react/colorFields";
+import type { FieldSpecs } from "../../lib/columnTypeHelpers";
+import { colorLegendField, migrateColorBy, withLegacyColorBy } from "../../react/colorFields";
 
 describe("migrateColorBy", () => {
     test("a saved color_by becomes the one colour column, and is dropped", () => {
@@ -34,6 +35,26 @@ describe("migrateColorBy", () => {
         const config = migrateColorBy({ color_by: "old", color_fields: ["a", "b"] });
         expect(config.color_fields).toEqual(["a", "b"]);
         expect("color_by" in config).toBe(false);
+    });
+});
+
+describe("withLegacyColorBy", () => {
+    type Saved = { color_by?: unknown; color_fields: FieldSpecs };
+
+    test("a saved view keeps the first colour column as color_by, for older MDV builds", () => {
+        const config = withLegacyColorBy<Saved>({ color_fields: ["a", "b"] });
+        expect(config.color_by).toBe("a");
+        expect(config.color_fields).toEqual(["a", "b"]);
+    });
+
+    test("no colour column, no color_by", () => {
+        const config = withLegacyColorBy({ color_fields: [], color_by: undefined });
+        expect("color_by" in config).toBe(false);
+    });
+
+    test("loading it again gives the same colour columns", () => {
+        const saved = withLegacyColorBy<Saved>({ color_fields: ["a", "b"] });
+        expect(migrateColorBy(saved).color_fields).toEqual(["a", "b"]);
     });
 });
 

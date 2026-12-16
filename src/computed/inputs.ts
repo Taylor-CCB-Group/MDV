@@ -6,7 +6,7 @@ import type { DomainSource } from "@/spatial_stats/domainSource";
 import { type DomainSourceEnv, resolveDomainSourceRef } from "@/spatial_stats/domainSourceRef";
 import type { ComputedNodeSpec, DerivedDataSource, InputRef } from "./computedSpec";
 import { digest, stableJSON } from "./digest";
-import type { RasterInput } from "./raster/spatialDataRaster";
+import type { ImageInput } from "./raster/spatialDataRaster";
 
 /** An input read for a run, with the key that stands for its content. */
 export type ResolvedInput =
@@ -21,8 +21,8 @@ export type ResolvedInput =
      */
     | { kind: "rows"; key: string; all: true }
     | { kind: "rows"; key: string; all: false; indices?: Uint32Array; keys?: ReadonlySet<string> }
-    /** One channel of a SpatialData image or labels element, as a tiled pyramid. */
-    | ({ kind: "raster"; key: string } & RasterInput)
+    /** A SpatialData image or labels element: its channels as tiled pyramids, and where they sit. */
+    | ({ kind: "image"; key: string } & ImageInput)
     /** Another node's result; `port`, when the edge names one, is the output column it wants. */
     | { kind: "node"; key: string; node: string; port?: string; value: unknown };
 export type ResolvedInputs = Record<string, ResolvedInput>;
@@ -44,10 +44,12 @@ export type InputEnv = {
     loadColumn(dataStore: DataStore, field: string): Promise<LoadedDataColumn<DataType>>;
     resolveFrame(dataStore: DataStore, region?: string): Promise<AnalysisFrame>;
     /**
-     * A SpatialData raster, by region key and element. Synchronous for its key (the store's path,
-     * the element, channel and level: source stores are never written, ADR-0023); `load` opens it.
+     * A SpatialData image or labels element, by region key and element. Synchronous for its key
+     * (the store's path, the coordinate system and the element: source stores are never written,
+     * ADR-0023); `load` opens it. Which channels and level are read are the node's params.
+     * `datasource`, for a sample's image, is the partition's: its region entry is the one read.
      */
-    raster?(ref: RasterRef): { key: string; load(signal: AbortSignal): Promise<RasterInput> };
+    image?(source: ImageSource, datasource?: string): { key: string; load(signal: AbortSignal): Promise<ImageInput> };
     /**
      * A derived datasource of the graph, by name. A `rows` input on one selects by its key; a
      * `column` or `columns` input naming one is refused, since node-made columns are read
@@ -59,9 +61,25 @@ export type InputEnv = {
      * chart evaluates on its own has no edges.
      */
     node?(id: string): UpstreamNode | undefined;
+    /**
+     * The sample a partitioned node's run is for (a region key of its partition's datasource).
+     * Set by the graph runtime on each sample's run; absent for a node that runs once.
+     */
+    sample?: string;
 };
 
-export type RasterRef = Extract<InputRef, { kind: "raster" }>;
+export type ImageRef = Extract<InputRef, { kind: "image" }>;
+/** An image element of one region's store: an image ref with its region resolved. */
+export type ImageSource = { region: string; element: string };
+
+/**
+ * The element `ref` names in `sample`'s store: its own region if it names one, else the sample's.
+ * What a partitioned node reads for that sample, and what a picker describing it should load.
+ */
+export function imageSource(ref: Pick<ImageRef, "region" | "element">, sample?: string): ImageSource | undefined {
+    const region = ref.region ?? sample;
+    return region === undefined ? undefined : { region, element: ref.element };
+}
 
 /** What a `node` input reads of the node it names: observable, so binding re-runs when it settles. */
 export type UpstreamNode = {
@@ -153,6 +171,56 @@ function bindRows(ref: Extract<InputRef, { kind: "rows" }>, env: InputEnv, spec?
     return { load: async () => ({ kind: "rows", key, all: false, indices: Uint32Array.from(pass) }) };
 }
 
+/**
+ * One sample's rows of a datasource, by the value of its region field: cached per loaded column,
+ * at its version (an edit to region values writes the same array).
+ */
+const sampleRowsCache = new WeakMap<object, { version: number; bySample: Map<string, Uint32Array> }>();
+
+async function sampleRows(env: InputEnv, ds: DataStore, sample: string): Promise<Uint32Array> {
+    const field = ds.regions?.region_field;
+    if (!field) throw new Error(`Datasource "${ds.name}" has no region field to run per sample over`);
+    const column = await env.loadColumn(ds, field);
+    const version = ds.columnVersion(field);
+    const cached = sampleRowsCache.get(column.data);
+    let bySample = cached?.version === version ? cached.bySample : undefined;
+    if (!bySample) {
+        // every sample's rows in one pass over the codes: the next sample's pull is free
+        const values = column.values ?? [];
+        const counts = new Uint32Array(values.length);
+        for (let i = 0; i < column.data.length; i++) counts[column.data[i]]++;
+        const lists = Array.from(counts, (n) => new Uint32Array(n));
+        const fill = new Uint32Array(values.length);
+        for (let i = 0; i < column.data.length; i++) {
+            const code = column.data[i];
+            lists[code][fill[code]++] = i;
+        }
+        bySample = new Map(values.map((v, code) => [String(v), lists[code]]));
+        sampleRowsCache.set(column.data, { version, bySample });
+    }
+    const rows = bySample.get(sample);
+    if (!rows) throw new Error(`Datasource "${ds.name}" has no sample "${sample}"`);
+    return rows;
+}
+
+/** A column with only `rows`, in their order. */
+export function takeRows(c: LoadedDataColumn<DataType>, rows: Uint32Array): LoadedDataColumn<DataType> {
+    if (c.datatype === "multitext") throw new Error(`Column "${c.field}": multitext is not read per sample yet`);
+    const width = c.datatype === "unique" ? Number(c.stringLength) : 1;
+    // the same kind of array, then overwritten
+    const data = c.data.slice(0, rows.length * width);
+    if (width === 1) for (let i = 0; i < rows.length; i++) data[i] = c.data[rows[i]];
+    else
+        for (let i = 0; i < rows.length; i++)
+            data.set(c.data.subarray(rows[i] * width, (rows[i] + 1) * width), i * width);
+    return { ...c, data };
+}
+
+/** The sample this input resolves for: a partitioned run's, on the partition's datasource only. */
+function sampleOf(datasource: string, env: InputEnv, spec?: ComputedNodeSpec): string | undefined {
+    return spec?.partition?.datasource === datasource ? env.sample : undefined;
+}
+
 export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec): BoundInput {
     switch (ref.kind) {
         case "column":
@@ -169,25 +237,38 @@ export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec)
             }
             const ds = env.dataStore(ref.datasource);
             const versions = names.map((f) => ds.columnVersion(f));
-            const keyOf = (i: number) => `column:${stableJSON([ds.name, names[i], versions[i]])}`;
+            // a sample's rows: which rows those are follows the region field's version
+            const sample = sampleOf(ref.datasource, env, spec);
+            const regionField = ds.regions?.region_field;
+            const rowsOf = sample !== undefined && regionField ? [sample, ds.columnVersion(regionField)] : [];
+            const keyOf = (i: number) => `column:${stableJSON([ds.name, names[i], versions[i], ...rowsOf])}`;
+            const rows = () => (sample === undefined ? undefined : sampleRows(env, ds, sample));
+            const load = async (f: string, only: Uint32Array | undefined) => {
+                const column = await env.loadColumn(ds, f);
+                return only ? takeRows(column, only) : column;
+            };
             if (ref.kind === "column") {
                 return {
-                    load: async () => ({ kind: "column", key: keyOf(0), column: await env.loadColumn(ds, names[0]) }),
+                    load: async () => ({ kind: "column", key: keyOf(0), column: await load(names[0], await rows()) }),
                 };
             }
             return {
                 load: async () => {
-                    const loaded = await Promise.all(names.map((f) => env.loadColumn(ds, f)));
+                    const only = await rows();
+                    const loaded = await Promise.all(names.map((f) => load(f, only)));
                     return {
                         kind: "columns",
                         key: `columns:${stableJSON(names.map((_, i) => keyOf(i)))}`,
-                        size: ds.size,
+                        size: only?.length ?? ds.size,
                         columns: loaded.map((c, i) => ({ field: names[i], values: columnValues(c) })),
                     };
                 },
             };
         }
         case "rows":
+            if (sampleOf(ref.datasource, env, spec) !== undefined) {
+                throw new Error("Computed inputs: rows of a stored datasource are not read per sample yet");
+            }
             return bindRows(ref, env, spec);
         case "domain": {
             const source = resolveDomainSourceRef(ref.ref, env.domainEnv(env.dataStore(ref.datasource)));
@@ -197,7 +278,7 @@ export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec)
             const ds = env.dataStore(ref.datasource);
             return {
                 load: async () => {
-                    const resolved = await env.resolveFrame(ds, ref.region);
+                    const resolved = await env.resolveFrame(ds, ref.region ?? sampleOf(ref.datasource, env, spec));
                     const um = ref.micrometresPerUnit;
                     const frame =
                         um && resolved.unit !== "µm" ? withPhysicalUnit(resolved, um, "chart setting") : resolved;
@@ -205,11 +286,24 @@ export function bindInput(ref: InputRef, env: InputEnv, spec?: ComputedNodeSpec)
                 },
             };
         }
-        case "raster": {
-            if (!env.raster) throw new Error("Computed inputs: rasters are not available here");
-            const source = env.raster(ref);
+        case "raster":
+            // one channel per input, as zonal statistics read before image inputs
+            throw new Error(
+                "Computed inputs: single-channel raster inputs are no longer read; this node was made by an earlier MDV: remove it and add it again",
+            );
+        case "image": {
+            if (!env.image) throw new Error("Computed inputs: images are not available here");
+            // no region: the sample's, from the partition's datasource
+            const sample = ref.region === undefined ? spec?.partition && env.sample : undefined;
+            const at = imageSource(ref, sample);
+            if (!at) {
+                throw new Error(
+                    `Computed inputs: the image "${ref.element}" names no region, so it is read per sample, and this node does not run per sample`,
+                );
+            }
+            const source = env.image(at, sample === undefined ? undefined : spec?.partition?.datasource);
             return {
-                load: async (signal) => ({ kind: "raster", key: source.key, ...(await source.load(signal)) }),
+                load: async (signal) => ({ kind: "image", key: source.key, ...(await source.load(signal)) }),
             };
         }
         case "node": {
@@ -276,9 +370,9 @@ export function frameInput(inputs: ResolvedInputs, port: string) {
     return i.frame;
 }
 
-export function rasterInput(inputs: ResolvedInputs, port: string) {
+export function imageInput(inputs: ResolvedInputs, port: string) {
     const i = inputs[port];
-    if (i?.kind !== "raster") throw wrongInput(inputs, port, "raster");
+    if (i?.kind !== "image") throw wrongInput(inputs, port, "image");
     return i;
 }
 

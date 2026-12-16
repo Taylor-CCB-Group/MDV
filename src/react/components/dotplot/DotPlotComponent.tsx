@@ -11,6 +11,7 @@ import {
     useOwnedFilteredIndices,
     useParamColumnsExperimental,
 } from "@/react/hooks";
+import { useNewestAnswer } from "@/react/hooks/useNewestAnswer";
 import { escapeHtml } from "@/utilities/Utilities";
 import DotPlotPanel, { type DotPlotDot } from "./DotPlotPanel";
 import type { DotPlotReact } from "./DotPlotReactWrapper";
@@ -59,10 +60,13 @@ function useDotPlotStats(
     rows: Uint32Array,
 ): Pick<StatsState, "stats" | "autoRange" | "error"> {
     const [state, setState] = useState<StatsState | null>(null);
+    const ask = useNewestAnswer();
     useEffect(() => {
         if (!inputs) return;
+        const apply = ask();
         const { rowColumn, fieldColumns, split, threshold } = inputs;
         const controller = new AbortController();
+        // a superseded query that is already running still answers, so the dots keep up while brushing
         queryDotPlotStats(
             {
                 rowCodes: rowColumn.data,
@@ -72,23 +76,25 @@ function useDotPlotStats(
                 split: split && { codes: split.column.data, panels: split.panels },
                 threshold,
             },
-            controller.signal,
+            { signal: controller.signal, finishIfRunning: true },
         )
             .then((stats) =>
-                setState((prev) => ({
-                    inputs,
-                    stats,
-                    autoRange: prev?.inputs === inputs && prev.autoRange ? prev.autoRange : stats.meanRange,
-                    error: null,
-                })),
+                apply(() =>
+                    setState((prev) => ({
+                        inputs,
+                        stats,
+                        autoRange: prev?.inputs === inputs && prev.autoRange ? prev.autoRange : stats.meanRange,
+                        error: null,
+                    })),
+                ),
             )
             .catch((error: unknown) => {
                 if (controller.signal.aborted) return;
                 const message = error instanceof Error ? error.message : String(error);
-                setState({ inputs, stats: null, autoRange: null, error: message });
+                apply(() => setState({ inputs, stats: null, autoRange: null, error: message }));
             });
         return () => controller.abort();
-    }, [inputs, rows]);
+    }, [ask, inputs, rows]);
     if (!state || state.inputs !== inputs) return NO_STATS;
     return state;
 }

@@ -1,5 +1,6 @@
 import { action, autorun, type IAutorunOptions, type IReactionDisposer, makeAutoObservable } from "mobx";
 import tippy, { type Instance as TippyInstance } from "tippy.js";
+import { forkChartCopyLayers } from "@/computed/forkNodes";
 import type DataStore from "@/datastore/DataStore";
 import type Dimension from "@/datastore/Dimension";
 import { ColumnQueryMapper, decorateChartColumnMethods, loadColumnData } from "@/datastore/decorateColumnMethod";
@@ -13,6 +14,7 @@ import { createEl } from "../utilities/Elements.js";
 import { getRandomString } from "../utilities/Utilities";
 import { chartTypes } from "./ChartTypes";
 import { initialiseChartConfig } from "./chartConfigUtils";
+import { type ChartHost, chartManagerHost } from "./chartHost";
 import type { DataColumn, FieldName, GuiSpecs, Quantiles } from "./charts";
 import getParamsGuiSpec from "./dialogs/utils/ParamsSettingGui";
 import "tippy.js/dist/tippy.css";
@@ -132,6 +134,8 @@ class BaseChart<T extends BaseConfig> {
     resetButton: HTMLButtonElement | HTMLSpanElement;
     contextMenu: ContextMenu;
     dialogs: BaseDialog[] = [];
+    /** What shows this chart, and what it asks for other charts and links (see `chartHost.ts`). */
+    host: ChartHost = chartManagerHost;
     settingsDialogState?: SettingsDialogState;
     legendIcon: HTMLElement;
     /** `toolHost`: where the chart puts its selection tools, when something outside the chart shows them */
@@ -329,7 +333,8 @@ class BaseChart<T extends BaseConfig> {
             const newConfig = JSON.parse(JSON.stringify(this.getConfig()));
             newConfig.id = getRandomString();
             newConfig.title = `${newConfig.title} copy`;
-            window.mdv.chartManager.addChart(this.dataStore.name, newConfig);
+            const cm = window.mdv.chartManager;
+            cm.addChart(this.dataStore.name, forkChartCopyLayers(cm, newConfig));
         });
 
         //info icon
@@ -496,7 +501,7 @@ class BaseChart<T extends BaseConfig> {
         //this fails if we're still in chart construction
         //return window.mdv.chartManager.charts[this.config.id].dataSource;
         const name = this.dataStore.name;
-        const ds = window.mdv.chartManager.dataSources.find((ds) => ds.name === name);
+        const ds = this.host.dataSources.get(name);
         if (!ds) {
             throw new Error(`failed to find dataSource ${name}`);
         }

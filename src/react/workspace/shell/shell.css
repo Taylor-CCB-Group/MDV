@@ -577,7 +577,8 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
     color: #dc2626;
 }
 @media (max-width: 900px) {
-    .workspace-toolbar button span {
+    /* a button's label, but not the data source's name in its chip */
+    .workspace-toolbar button span:not(.workspace-card-ds-name) {
         display: none;
     }
 }
@@ -767,4 +768,114 @@ html.dark .workspace-menu-paper .workspace-menu-item.is-danger {
         gap: 8px;
         padding: 6px 10px 6px 6px;
     }
+}
+
+/* quick search: the app bar's button, and the dialog it opens (QuickSearch.tsx) */
+.workspace-search-button {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 6px 0 10px;
+    border: 1px solid var(--lab-border);
+    border-radius: 8px;
+    background: var(--lab-surface);
+    color: var(--lab-muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.workspace-search-button:hover {
+    border-color: var(--lab-border-strong);
+    color: var(--lab-fg);
+}
+.workspace-search-button kbd {
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--lab-fg) 8%, transparent);
+    font-family: inherit;
+    font-size: 11.5px;
+}
+@media (max-width: 1100px) {
+    .workspace-search-label,
+    .workspace-search-button kbd {
+        display: none;
+    }
+    .workspace-search-button {
+        width: 32px;
+        padding: 0;
+        justify-content: center;
+    }
+}
+.workspace-search-paper.MuiPaper-root {
+    align-self: flex-start;
+    width: min(560px, calc(100vw - 32px));
+    margin: 12vh 16px 16px;
+    border: 1px solid var(--lab-border);
+    border-radius: 12px;
+    background: var(--lab-surface);
+    background-image: none;
+    color: var(--lab-fg);
+}
+.workspace-search-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--lab-border);
+    color: var(--lab-muted);
+}
+.workspace-search-icon {
+    flex: none;
+    width: 15px;
+    height: 15px;
+}
+.workspace-search-field .workspace-search-icon {
+    width: 17px;
+    height: 17px;
+}
+.workspace-search-field input {
+    flex: 1;
+    min-width: 0;
+    padding: 14px 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--lab-fg);
+    font: inherit;
+    font-size: 15px;
+}
+.workspace-search-list {
+    max-height: min(420px, 60vh);
+    padding: 5px;
+    overflow-y: auto;
+}
+.workspace-search-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    font-size: 14px;
+    cursor: pointer;
+}
+.workspace-search-item[aria-selected="true"] {
+    background: var(--lab-accent-soft);
+}
+.workspace-search-item-label {
+    flex: 1;
+    min-width: 0;
+}
+.workspace-search-group {
+    flex: none;
+    color: var(--lab-muted);
+    font-size: 12px;
+}
+.workspace-search-empty {
+    margin: 0;
+    padding: 14px 10px;
+    color: var(--lab-muted);
+    font-size: 13px;
 }

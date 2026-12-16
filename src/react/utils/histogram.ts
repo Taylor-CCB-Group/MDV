@@ -1,4 +1,5 @@
 import type { NumericArrayType, NumericColumnData } from "@/lib/columnTypeHelpers";
+import { defaultWorkerPoolSize, WorkerPool } from "@/lib/workerPool";
 
 export type HistogramWorkerInput = {
     data: SharedArrayBuffer;
@@ -41,36 +42,43 @@ export function createHistogram(
     return histogram;
 }
 
-export function queryHistogramWorker(input: HistogramWorkerInput, signal?: AbortSignal) {
-    return new Promise<number[]>((resolve, reject) => {
-        const worker = new Worker(new URL("../../datastore/rawHistogramWorker.ts", import.meta.url));
-        let settled = false;
-
-        const finish = (callback: () => void) => {
-            if (settled) return;
-            settled = true;
-            worker.terminate();
-            callback();
-        };
-
-        const onAbort = () => {
-            finish(() => reject(new DOMException("Histogram query aborted", "AbortError")));
-        };
-
-        worker.onmessage = (event) => {
-            finish(() => resolve(event.data));
-        };
-
-        worker.onerror = (event) => {
-            finish(() => reject(event.error ?? new Error(event.message || "Histogram worker failed")));
-        };
-
-        signal?.addEventListener("abort", onAbort, { once: true });
-        if (signal?.aborted) {
-            onAbort();
-            return;
+/**
+ * Bins a whole column, read from its shared buffer. Unlike {@link createHistogram}, a column whose
+ * `min` and `max` are equal puts the rows at `max` in the last bin rather than returning zeros.
+ */
+export function computeColumnHistogram({ arrayType, data, min, max, bins, byteOffset, length }: HistogramWorkerInput) {
+    const values =
+        arrayType === "int32"
+            ? new Int32Array(data, byteOffset, length)
+            : arrayType === "uint32"
+              ? new Uint32Array(data, byteOffset, length)
+              : new Float32Array(data, byteOffset, length);
+    const histogram: number[] = new Array(bins).fill(0);
+    const binWidth = (max - min) / bins;
+    for (let i = 0; i < values.length; i++) {
+        const value = values[i];
+        const bin = value === max ? bins - 1 : Math.floor((value - min) / binWidth);
+        if (bin >= 0 && bin < bins) {
+            histogram[bin]++;
         }
+    }
+    return histogram;
+}
 
-        worker.postMessage(input);
+let columnHistogramPool: WorkerPool<HistogramWorkerInput, number[]> | undefined;
+
+/**
+ * Bin a whole column on workers shared by every caller (see {@link WorkerPool}), or on the main
+ * thread if they fail. The column's shared buffer is read by the worker, not copied. Rejects with
+ * an `AbortError` once `signal` is aborted.
+ */
+export function queryHistogramWorker(input: HistogramWorkerInput, signal?: AbortSignal) {
+    columnHistogramPool ??= new WorkerPool({
+        name: "Histogram",
+        createWorker: () =>
+            new Worker(new URL("../../datastore/rawHistogramWorker.ts", import.meta.url), { type: "module" }),
+        size: defaultWorkerPoolSize(),
+        fallback: computeColumnHistogram,
     });
+    return columnHistogramPool.query(input, { signal });
 }

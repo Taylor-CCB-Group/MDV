@@ -1,13 +1,18 @@
-import type { ComputedNodeSpec, InputRef } from "../computedSpec";
+import type { ComputedNodeSpec, InputRef, Partition } from "../computedSpec";
 import { outputTable } from "../computedSpec";
 import type { ProjectComputed } from "../derivedDataSources";
 import { stableJSON } from "../digest";
 import type { ComputedGraphRuntime } from "../graphRuntime";
 import { AnchorScreenParamsSchema, anchorScreenNodeSpec, anchorScreenOp } from "../ops/anchorScreen";
 import {
-    type ZonalChannelRef,
+    type ChannelRef,
+    channelKey,
+    channelName,
+    type ImageRead,
+    imageRead,
+    portName,
+    RESERVED_PORTS,
     type ZonalStat,
-    type ZonalStatsParams,
     ZonalStatsParamsSchema,
     zonalStatsColumns,
     zonalStatsNodeSpec,
@@ -16,11 +21,6 @@ import {
 import { usedByOtherViews, type ViewSource } from "../pruneNodes";
 import { uniqueName } from "./patchGridControls";
 
-type RasterRef = Extract<InputRef, { kind: "raster" }>;
-
-/** What a raster channel counts over: everywhere, where a labels element is non-zero, or where any channel of an image is. */
-export type SupportChoice = { kind: "none" } | { kind: "labels"; element: string } | { kind: "image"; element: string };
-
 /** A zonal node over a patch grid, read back into the parts the layer panel edits. */
 export type ZonalEdit = {
     id: string;
@@ -28,53 +28,54 @@ export type ZonalEdit = {
     key: string;
     regionsNode: string;
     frame?: Extract<InputRef, { kind: "frame" }>;
-    channels: ZonalChannelRef[];
-    supportRasters: ZonalChannelRef[];
-    support: Record<string, string[]>;
+    /** The image's port: its columns' prefix. */
+    port: string;
+    /** No region: each sample's own store (statistics over a grid partitioned by sample). */
+    image: { region?: string; element: string };
+    channels: ChannelRef[];
+    acquiredArea: boolean;
+    mask?: { region?: string; element: string; port: string };
+    /** Not edited here, but kept: a node made elsewhere may set them. */
+    support: Record<string, ChannelRef[]>;
+    valid: ImageRead["valid"];
+    level: number;
     stats: ZonalStat[];
     exact: boolean;
     minSupportFraction: number;
-    /** Not edited here, but kept: a node made elsewhere may set them. */
-    valid: ZonalStatsParams["valid"];
     bins?: number;
+    /**
+     * The patch grid's partition. Statistics an earlier build made read one sample's images, with
+     * `only` that sample, so other samples' rows have none.
+     */
+    partition?: Partition;
 };
 
-/** A port name from parts: lower case, `_` for anything else, so it reads well as a column prefix. */
-export function portName(...parts: (string | number)[]): string {
-    return parts
-        .map((p) =>
-            String(p)
-                .toLowerCase()
-                .replace(/[^a-z0-9]+/g, "_")
-                .replace(/^_+|_+$/g, ""),
-        )
-        .filter(Boolean)
-        .join("_");
-}
-
-/** The zonal-stats nodes summarising `patchNode`'s regions. */
+/** The zonal-stats nodes summarising `patchNode`'s regions, made by this MDV or an earlier one. */
 export function zonalNodesFor(runtime: ComputedGraphRuntime, patchNode: string): ComputedNodeSpec[] {
     return runtime.graph.nodes.filter(
-        (n) => n.op === zonalStatsOp.id && n.inputs.regions?.kind === "node" && n.inputs.regions.node === patchNode,
+        (n) => n.op === zonalStatsOp.name && n.inputs.regions?.kind === "node" && n.inputs.regions.node === patchNode,
     );
 }
 
-/** The parts of a zonal node, or undefined if it is not one this panel made. */
+/**
+ * The zonal nodes over `patchNode` that an earlier MDV made (a raster input per channel). They
+ * cannot run, and their columns would clash with a new node's: the panel offers to remove them.
+ */
+export function earlierZonalNodes(runtime: ComputedGraphRuntime, patchNode: string): ComputedNodeSpec[] {
+    return zonalNodesFor(runtime, patchNode).filter((n) => n.opVersion < zonalStatsOp.version);
+}
+
+/** The parts of a zonal node, or undefined if it is not one this MDV reads. */
 export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
+    if (spec.op !== zonalStatsOp.name || spec.opVersion !== zonalStatsOp.version) return undefined;
     const params = ZonalStatsParamsSchema.safeParse(spec.params);
     const table = outputTable(spec);
     const regions = spec.inputs.regions;
     if (!params.success || !table || regions?.kind !== "node") return undefined;
-    const raster = (port: string): ZonalChannelRef | undefined => {
-        const ref = spec.inputs[port];
-        return ref?.kind === "raster" ? { port, raster: ref } : undefined;
-    };
-    const channels = params.data.channels.map(raster).filter((c) => c !== undefined);
-    const channelPorts = new Set(params.data.channels);
-    const supportRasters = Object.keys(spec.inputs)
-        .filter((p) => !channelPorts.has(p))
-        .map(raster)
-        .filter((c) => c !== undefined);
+    const { port, read } = imageRead(params.data);
+    const image = spec.inputs[port];
+    if (image?.kind !== "image") return undefined;
+    const mask = read.mask ? spec.inputs[read.mask] : undefined;
     const frame = spec.inputs.frame;
     return {
         id: spec.id,
@@ -82,91 +83,58 @@ export function zonalEdit(spec: ComputedNodeSpec): ZonalEdit | undefined {
         key: table.key,
         regionsNode: regions.node,
         frame: frame?.kind === "frame" ? frame : undefined,
-        channels,
-        supportRasters,
-        support: params.data.support,
+        port,
+        image: { ...(image.region !== undefined ? { region: image.region } : {}), element: image.element },
+        channels: read.channels,
+        acquiredArea: read.acquiredArea,
+        ...(read.mask && mask?.kind === "image"
+            ? {
+                  mask: {
+                      ...(mask.region !== undefined ? { region: mask.region } : {}),
+                      element: mask.element,
+                      port: read.mask,
+                  },
+              }
+            : {}),
+        support: read.support,
+        valid: read.valid,
+        level: params.data.level,
         stats: params.data.stats,
         exact: params.data.exact,
         minSupportFraction: params.data.minSupportFraction,
-        valid: params.data.valid,
         // only when the node says: the schema's default is not written back into specs that left it out
         ...(typeof spec.params.bins === "number" ? { bins: params.data.bins } : {}),
+        ...(spec.partition ? { partition: spec.partition } : {}),
     };
 }
 
 function rebuild(e: ZonalEdit): ComputedNodeSpec {
-    // support rasters no channel uses any more are dropped
-    const used = new Set(e.channels.flatMap((c) => e.support[c.port] ?? []));
-    const channelPorts = new Set(e.channels.map((c) => c.port));
+    // what was set for a channel no longer reported goes with it
+    const kept = new Set(e.channels.map(channelKey));
     return zonalStatsNodeSpec({
         ...e,
-        supportRasters: e.supportRasters.filter((s) => used.has(s.port) && !channelPorts.has(s.port)),
-        support: Object.fromEntries(Object.entries(e.support).filter(([port]) => channelPorts.has(port))),
-        valid: Object.fromEntries(Object.entries(e.valid).filter(([port]) => channelPorts.has(port))),
+        image: { ...e.image, port: e.port },
+        support: Object.fromEntries(Object.entries(e.support).filter(([c]) => kept.has(c))),
+        valid: Object.fromEntries(Object.entries(e.valid).filter(([c]) => kept.has(c))),
     });
 }
 
-const sameRaster = (a: RasterRef, b: RasterRef) =>
-    a.region === b.region && a.element === b.element && a.channel === b.channel && (a.level ?? 0) === (b.level ?? 0);
-
-/** The zonal node's own inputs: a raster port of the same name would replace them. */
-const RESERVED_PORTS = new Set(["regions", "frame"]);
+/** Edit zonal node `zonalNode` through its parts; nothing happens if it is not one the panel reads. */
+function edit(runtime: ComputedGraphRuntime, zonalNode: string, change: (e: ZonalEdit) => ZonalEdit) {
+    const spec = runtime.spec(zonalNode);
+    const e = spec && zonalEdit(spec);
+    if (e) runtime.replaceNode(rebuild(change(e)));
+}
 
 /**
- * Throws if `port` already names a different raster in `e` or among `adding`: two names can make
- * one port (`ROI-A`, `ROI_A`).
+ * A channel of an image to summarise: the image by element, in the store of `region` (the sample
+ * it was picked from), the channel by label or index.
  */
-function checkPort(e: ZonalEdit, port: string, raster: RasterRef, adding: readonly ZonalChannelRef[] = []) {
-    if (!port || RESERVED_PORTS.has(port)) {
-        throw new Error(
-            `"${port}" is not a name a raster can take here; rename the element or channel to add this one`,
-        );
-    }
-    const taken = [...e.channels, ...e.supportRasters, ...adding].find((c) => c.port === port);
-    if (taken && !sameRaster(taken.raster, raster)) {
-        throw new Error(
-            `"${port}" already stands for ${taken.raster.element} · ${taken.raster.channel}; rename the element or channel to add this one`,
-        );
-    }
-}
-
-export type AddChannel = {
-    region: string;
-    element: string;
-    channel: string | number;
-    /** The channel's name, for its port. */
-    channelName: string;
-    support: SupportChoice;
-    /**
-     * For `support.kind === "image"`: that image's channels, each as its ref names it (a label,
-     * or an index where labels repeat) and the name its port is made from.
-     */
-    supportChannels?: { ref: string | number; name: string }[];
-    level?: number;
-};
-
-/** The raster refs and ports a support choice needs. */
-function supportRefs(a: AddChannel): ZonalChannelRef[] {
-    const level = a.level ? { level: a.level } : {};
-    const s = a.support;
-    if (s.kind === "none") return [];
-    if (s.kind === "labels") {
-        return [
-            {
-                port: portName(s.element),
-                raster: { kind: "raster", region: a.region, element: s.element, channel: 0, ...level },
-            },
-        ];
-    }
-    return (a.supportChannels ?? []).map(({ ref, name }) => ({
-        port: portName(s.element, name),
-        raster: { kind: "raster", region: a.region, element: s.element, channel: ref, ...level },
-    }));
-}
+export type AddChannel = { region: string; element: string; channel: ChannelRef };
 
 /**
- * Add a raster channel to the statistics of a patch grid: to its zonal node, or to a new one
- * writing to the patch table. Returns the channel's port (its columns' prefix).
+ * Add an image channel to the statistics of a patch grid: to the node reading that image, or to a
+ * new one writing to the patch table, with acquired area on. Returns the channel's column prefix.
  */
 export function addZonalChannel(
     runtime: ComputedGraphRuntime,
@@ -177,114 +145,139 @@ export function addZonalChannel(
     const patches = runtime.spec(patchNode);
     const table = patches && outputTable(patches);
     if (!patches || !table) throw new Error(`No patch grid "${patchNode}"`);
-    const existing = zonalNodesFor(runtime, patchNode)
-        .map(zonalEdit)
-        .find((e) => e !== undefined);
-    const level = a.level ?? existing?.channels[0]?.raster.level ?? 0;
-    const add = { ...a, level };
-    const port = portName(a.element, a.channelName);
-    const raster: RasterRef = {
-        kind: "raster",
-        region: a.region,
-        element: a.element,
-        channel: a.channel,
-        ...(level ? { level } : {}),
-    };
-    const support = supportRefs(add);
-    const frame = patches.inputs.frame;
-    const e: ZonalEdit = existing ?? {
-        id: uniqueName(`${patchNode}_stats`, (n) => runtime.spec(n) !== undefined),
-        table: table.name,
-        key: table.key,
-        regionsNode: patchNode,
-        frame: frame?.kind === "frame" ? frame : undefined,
-        channels: [],
-        supportRasters: [],
-        support: {},
-        stats,
-        exact: true,
-        valid: {},
-        // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
-        minSupportFraction: 0.5,
-    };
-    if (e.channels.some((c) => c.port === port)) throw new Error(`"${port}" is already summarised`);
-    // against the node and against each other: an image's channels can make one port between them
-    const adding: ZonalChannelRef[] = [];
-    for (const c of [{ port, raster }, ...support]) {
-        checkPort(e, c.port, c.raster, adding);
-        adding.push(c);
+    if (earlierZonalNodes(runtime, patchNode).length) {
+        throw new Error("These statistics were made by an earlier MDV: remove them before adding more");
     }
-    const known = new Set([...e.channels, ...e.supportRasters].map((c) => c.port));
-    const next: ZonalEdit = {
-        ...e,
-        channels: [...e.channels, { port, raster }],
-        supportRasters: [...e.supportRasters, ...support.filter((s) => !known.has(s.port) && s.port !== port)],
-        support: { ...e.support, ...(support.length ? { [port]: support.map((s) => s.port) } : {}) },
-    };
-    if (existing) runtime.replaceNode(rebuild(next));
-    else runtime.addNode(rebuild(next));
-    return port;
+    const scope = patches.partition?.only;
+    if (scope && !scope.includes(a.region)) {
+        throw new Error(`The patches cover only ${scope.join(", ")}: statistics can't read ${a.region}'s images`);
+    }
+    const edits = zonalNodesFor(runtime, patchNode)
+        .map(zonalEdit)
+        .filter((e) => e !== undefined);
+    // over a grid partitioned by sample, statistics read each sample's own store; an earlier build
+    // fixed them to one sample's images
+    const fixed = patches.partition
+        ? edits.find((e) => e.image.region !== undefined && e.image.region !== a.region)
+        : undefined;
+    if (fixed) {
+        throw new Error(
+            `These statistics read only ${fixed.image.region}'s images: remove them and add them again to read every sample's`,
+        );
+    }
+    const existing = edits.find(
+        (e) => (e.image.region === undefined || e.image.region === a.region) && e.image.element === a.element,
+    );
+    // a node keeps the port it was saved with; a new one is named after the element
+    const port = existing?.port ?? portName(a.element);
+    if (!port || RESERVED_PORTS.has(port)) {
+        throw new Error(`"${port}" is not a name an image can take here; rename the element to read it`);
+    }
+    // its columns are named after the port: two images making one port would make one column
+    const taken = edits.find((e) => e !== existing && e.port === port);
+    if (taken) {
+        throw new Error(`"${port}" already stands for ${taken.image.element}; rename the element to read it`);
+    }
+    const prefix = `${port}_${channelName(a.channel)}`;
+    if (existing) {
+        if (existing.channels.some((c) => `${port}_${channelName(c)}` === prefix)) {
+            throw new Error(`"${prefix}" is already summarised`);
+        }
+        runtime.replaceNode(rebuild({ ...existing, channels: [...existing.channels, a.channel] }));
+        return prefix;
+    }
+    const frame = patches.inputs.frame;
+    runtime.addNode(
+        rebuild({
+            id: uniqueName(`${patchNode}_${port}_stats`, (n) => runtime.spec(n) !== undefined),
+            table: table.name,
+            key: table.key,
+            regionsNode: patchNode,
+            frame: frame?.kind === "frame" ? frame : undefined,
+            port,
+            // per sample over a partitioned grid: the element of each sample's store
+            image: patches.partition ? { element: a.element } : { region: a.region, element: a.element },
+            channels: [a.channel],
+            acquiredArea: true,
+            support: {},
+            valid: {},
+            level: 0,
+            stats,
+            exact: true,
+            // SIMBA's rule: a patch under half supported (tissue, acquired area) has no statistics
+            minSupportFraction: 0.5,
+            ...(patches.partition ? { partition: patches.partition } : {}),
+        }),
+    );
+    return prefix;
+}
+
+/** The columns of the patch grid's zonal statistics that its screen reads. */
+/** The columns each screen over the patch grid reads, by screen: every screen, not only the panel's. */
+function readByScreens(runtime: ComputedGraphRuntime, patchNode: string): Map<string, Set<string>> {
+    const zonal = new Set(zonalNodesFor(runtime, patchNode).map((n) => n.id));
+    const read = new Map<string, Set<string>>();
+    for (const n of runtime.graph.nodes) {
+        if (n.op !== anchorScreenOp.name) continue;
+        const overGrid = Object.values(n.inputs).some((i) => i.kind === "node" && zonal.has(i.node));
+        const choice = overGrid ? screenChoice(n) : undefined;
+        if (choice) read.set(n.id, new Set([choice.anchor, ...choice.features]));
+    }
+    return read;
 }
 
 /**
- * Remove a channel. A channel the screen over this node reads is refused: change the screen
- * first. The zonal node goes with its last one (and the screen over it), so for the last channel
- * nothing changes here and the spec is returned for the caller to remove.
+ * Remove a channel. A channel the screen reads, as anchor or feature, is refused: change the
+ * screen first. For the last channel nothing changes here, and the spec is returned for the
+ * caller to remove the node.
  */
 export function removeZonalChannel(
     runtime: ComputedGraphRuntime,
     zonalNode: string,
-    port: string,
+    channel: ChannelRef,
 ): ComputedNodeSpec | undefined {
     const spec = runtime.spec(zonalNode);
     const e = spec && zonalEdit(spec);
-    if (!e) return undefined;
-    const removed = e.channels.find((c) => c.port === port);
-    if (!removed) return undefined;
-    const remaining = e.channels.filter((c) => c.port !== port);
-    if (remaining.length === 0) return spec;
-    const screen = screenNodeFor(runtime, zonalNode);
-    const choice = screen && screenChoice(screen);
-    if (choice) {
-        const columns = new Set(zonalStatsColumns([port], e.stats).map((c) => c.field));
-        const read = [choice.anchor, ...choice.features].filter((f) => columns.has(f));
-        if (read.length) throw new Error(`The anchor screen reads ${read.join(", ")}: change the screen first`);
+    if (!e?.channels.includes(channel)) return undefined;
+    const fields = zonalStatsColumns(e.port, [channel], e.stats).map((c) => c.field);
+    for (const [screen, read] of readByScreens(runtime, e.regionsNode)) {
+        const used = fields.filter((f) => read.has(f));
+        if (used.length) throw new Error(`The anchor screen ${screen} reads ${used.join(", ")}: change it first`);
     }
-    // a channel that is also another's support stays as a support-only input
-    const stillSupport = remaining.some((c) => e.support[c.port]?.includes(port));
-    runtime.replaceNode(
-        rebuild({
-            ...e,
-            channels: remaining,
-            supportRasters: stillSupport ? [...e.supportRasters, removed] : e.supportRasters,
-        }),
-    );
+    const remaining = e.channels.filter((c) => c !== channel);
+    if (remaining.length === 0) return spec;
+    runtime.replaceNode(rebuild({ ...e, channels: remaining }));
     return undefined;
 }
 
 /** Leave a patch's statistics empty when less than `fraction` of it is supported. */
 export function setMinSupportFraction(runtime: ComputedGraphRuntime, zonalNode: string, fraction: number) {
-    const spec = runtime.spec(zonalNode);
-    const e = spec && zonalEdit(spec);
-    if (e) runtime.replaceNode(rebuild({ ...e, minSupportFraction: fraction }));
+    edit(runtime, zonalNode, (e) => ({ ...e, minSupportFraction: fraction }));
 }
 
-/** Read every raster of a zonal node at pyramid `level` (0 is full resolution). */
+/** Read a zonal node's image at pyramid `level`: 0 is full resolution, above it a coarse preview. */
 export function setZonalLevel(runtime: ComputedGraphRuntime, zonalNode: string, level: number) {
-    const spec = runtime.spec(zonalNode);
-    const e = spec && zonalEdit(spec);
-    if (!e) return;
-    const at = (c: ZonalChannelRef): ZonalChannelRef => {
-        const { level: _, ...rest } = c.raster;
-        return { ...c, raster: { ...rest, ...(level ? { level } : {}) } };
-    };
-    runtime.replaceNode(rebuild({ ...e, channels: e.channels.map(at), supportRasters: e.supportRasters.map(at) }));
+    edit(runtime, zonalNode, (e) => ({ ...e, level }));
 }
 
-/** The anchor-screen node over a zonal node's table, if there is one. */
-export function screenNodeFor(runtime: ComputedGraphRuntime, zonalNode: string): ComputedNodeSpec | undefined {
+/** Count a pixel only where any of the image's channels is non-zero, or everywhere. */
+export function setAcquiredArea(runtime: ComputedGraphRuntime, zonalNode: string, on: boolean) {
+    edit(runtime, zonalNode, (e) => ({ ...e, acquiredArea: on }));
+}
+
+/** Count a pixel only where `element` (of the image's store) is non-zero; undefined for no mask. */
+export function setZonalMask(runtime: ComputedGraphRuntime, zonalNode: string, element: string | undefined) {
+    edit(runtime, zonalNode, (e) => ({
+        ...e,
+        mask: element ? { region: e.image.region, element, port: portName(element) } : undefined,
+    }));
+}
+
+/** The anchor-screen node over a patch grid's statistics (a `table` edge to one of its zonal nodes), if there is one. */
+export function screenNodeFor(runtime: ComputedGraphRuntime, patchNode: string): ComputedNodeSpec | undefined {
+    const zonal = new Set(zonalNodesFor(runtime, patchNode).map((n) => n.id));
     return runtime.graph.nodes.find(
-        (n) => n.op === anchorScreenOp.id && n.inputs.table?.kind === "node" && n.inputs.table.node === zonalNode,
+        (n) => n.op === anchorScreenOp.name && n.inputs.table?.kind === "node" && zonal.has(n.inputs.table.node),
     );
 }
 
@@ -309,19 +302,20 @@ export function screenChoice(spec: ComputedNodeSpec): ScreenChoice | undefined {
 }
 
 /**
- * The screen over a zonal node's table: a new node (and table, `<patches>_screen`), or the
- * existing one with new choices. Returns its spec and whether it is new.
+ * The screen over a patch grid's statistics: a new node (and table, `<patches>_screen`), or the
+ * existing one with new choices. Its anchor may come from any image's node, but its features
+ * come from one, through its `table` edge, until port groups. Returns its spec and whether it is new.
  */
 export function screenNodeSpec(
     runtime: ComputedGraphRuntime,
-    zonalNode: string,
+    patchNode: string,
     choice: ScreenChoice,
     taken: (name: string) => boolean,
 ): { spec: ComputedNodeSpec; isNew: boolean } {
-    const zonal = runtime.spec(zonalNode);
-    const table = zonal && outputTable(zonal);
-    if (!zonal || !table) throw new Error(`No zonal statistics "${zonalNode}"`);
-    const existing = screenNodeFor(runtime, zonalNode);
+    const patches = runtime.spec(patchNode);
+    const table = patches && outputTable(patches);
+    if (!patches || !table) throw new Error(`No patch grid "${patchNode}"`);
+    const existing = screenNodeFor(runtime, patchNode);
     const name = existing ? outputTable(existing)?.name : uniqueName(`${table.name}_screen`, taken);
     if (!name) throw new Error("The screen has no table");
     // the node that makes each column the screen reads, through an edge to it
@@ -330,9 +324,18 @@ export function screenNodeSpec(
     const anchorNode = producer(choice.anchor);
     if (!anchorNode) throw new Error(`The patch table has no column "${choice.anchor}" to screen against`);
     const features = choice.features.filter((f) => f !== choice.anchor);
-    const made = new Set(table.columns.map((c) => c.field));
-    const unknown = features.filter((f) => !made.has(f));
+    const zonal = new Set(zonalNodesFor(runtime, patchNode).map((n) => n.id));
+    const unknown = features.filter((f) => !zonal.has(producer(f) ?? ""));
     if (unknown.length) throw new Error(`The zonal statistics do not make ${unknown.join(", ")}`);
+    const featureNodes = [...new Set(features.map((f) => producer(f) ?? ""))];
+    if (featureNodes.length > 1) {
+        throw new Error("A screen's features come from one image's statistics, until port groups land");
+    }
+    const tableNode =
+        featureNodes[0] ??
+        (zonal.has(anchorNode) ? anchorNode : undefined) ??
+        (existing?.inputs.table?.kind === "node" ? existing.inputs.table.node : undefined);
+    if (!tableNode) throw new Error("The screen needs statistics of an image to screen against");
     // what the panel does not show is kept as the screen was made
     const kept = existing ? AnchorScreenParamsSchema.safeParse(existing.params) : undefined;
     // its grouping as it was, through its edge; the table's "sample" only for a new screen
@@ -347,13 +350,15 @@ export function screenNodeSpec(
         id: existing?.id ?? uniqueName(`${name}_node`, (n) => runtime.spec(n) !== undefined),
         table: table.name,
         key: table.key,
-        tableNode: zonalNode,
+        tableNode,
         name,
         anchor: { node: anchorNode, field: choice.anchor },
         features,
         samples: sampleNode ? { node: sampleNode, field: "sample" } : undefined,
         filtered: choice.filtered,
         permutations: choice.permutations,
+        // its edges' partition: a run screens one sample
+        partition: runtime.spec(tableNode)?.partition,
         ...(kept?.success ? { seed: kept.data.seed, minFinite: kept.data.minFinite } : {}),
     });
     const spec = keptSamples ? { ...built, inputs: { ...built.inputs, samples: keptSamples } } : built;

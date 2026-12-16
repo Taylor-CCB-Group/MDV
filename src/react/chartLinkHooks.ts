@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import type { AnyChart } from "@/charts/chartHost";
 import type { DataColumn, DataType } from "@/charts/charts";
 import { getRowsAsColumnsLinks } from "@/links/link_utils";
 import { useMetadata, useViewerStoreApi } from "./components/avivatorish/state";
 import type { VivMDVReact } from "./components/VivMDVReact";
-import { useDataStore } from "./context";
+import { useChartHost, useDataStore } from "./context";
 import { useChartID } from "./hooks";
 
 export type ChartID = string;
@@ -12,23 +13,34 @@ export type ViewStateLink = {
     linked_charts: ChartID[];
 };
 
+function isViewStateLink(link: unknown): link is ViewStateLink {
+    return (
+        typeof link === "object" &&
+        link !== null &&
+        "type" in link &&
+        link.type === "view_state" &&
+        "linked_charts" in link &&
+        Array.isArray(link.linked_charts)
+    );
+}
+
+/** Whether a chart shows an image with Viv, whose view state can be linked. */
+function isVivChart(chart: AnyChart | undefined): chart is VivMDVReact {
+    return chart !== undefined && "viewerStore" in chart && "vivStores" in chart;
+}
+
 export const useViewStateLink = () => {
     const viewerStore = useViewerStoreApi();
     const id = useChartID();
     const metadata = useMetadata();
+    const host = useChartHost();
     useEffect(() => {
-        if (!window.mdv.chartManager?.viewData) return;
-        const cm = window.mdv.chartManager;
-        const { viewData } = cm; // as of now, this won't change in the lifetime of the component - but hope for interactive link edit soon.
-        // 'viewData' is currently just the json metadata for the view, but there could be a UI for manipulating links in it.
-
-        const thisChart = cm.getChart(id) as VivMDVReact;
-        // find any "view_state" links in the viewData that include this chart's id in "linked_charts"
-        if (!viewData.links) return;
-        const vsLinks = viewData.links.filter(
-            (l: ViewStateLink) => l.type === "view_state" && l.linked_charts.includes(id),
-        );
+        // as of now, the links won't change in the lifetime of the component - but hope for interactive link edit soon.
+        // find any "view_state" links that include this chart's id in "linked_charts"
+        const vsLinks = host.links.filter(isViewStateLink).filter((l) => l.linked_charts.includes(id));
         if (vsLinks.length === 0) return;
+        const thisChart = host.charts.get(id);
+        if (!isVivChart(thisChart)) return;
         console.log("found view state link(s)", vsLinks);
         // we want to do something like subscribe to our viewState and push changes to the linked charts
         // but make sure we don't create a circular loop of updates
@@ -40,12 +52,12 @@ export const useViewStateLink = () => {
             // should we consider viewerStore.useLinkedView?
             // best to be clear about what is and isn't similar to Avivator.
             vsLinks.forEach((link: ViewStateLink) => {
-                // as VivMDVReact[] is very much not correct here, we should be checking - and that may not be what we want anyway.
+                // a removed chart is skipped - ideally the link state would be updated to reflect this.
                 const otherCharts = link.linked_charts
                     .filter((c) => c !== id)
-                    .map((c) => cm.getChart(c)) as VivMDVReact[];
+                    .map((c) => host.charts.get(c))
+                    .filter(isVivChart);
                 otherCharts.forEach((c) => {
-                    if (!c) return; // e.g. if the chart has been removed - ideally the link state would be updated to reflect this.
                     if (c.ignoreStateUpdate) return;
                     // todo - viewState may not be directly compatible with other chart's viewState
                     // so there should be a utility function to convert between them - current attempt is not yet correct, and clutters this code.
@@ -67,7 +79,7 @@ export const useViewStateLink = () => {
             });
         });
         return unsubscribe;
-    }, [viewerStore, id, metadata?.Pixels.PhysicalSizeX, metadata?.Pixels.PhysicalSizeXUnit]);
+    }, [viewerStore, id, host, metadata?.Pixels.PhysicalSizeX, metadata?.Pixels.PhysicalSizeXUnit]);
 };
 
 export type RowsAsColslink = {
@@ -93,7 +105,7 @@ export function useRowsAsColumnsLinks() {
     // if it was possible for user to edit this at runtime, we'd want this to be reactive
     //nb, not making this async because of how it's used for deserisation...
     //! we could check initPromise of each link & only return resolved ones...
-    return getRowsAsColumnsLinks(dataStore);
+    return getRowsAsColumnsLinks(dataStore, useChartHost().dataSources.all());
 }
 
 /** What if the linkIndex might be able to change at runtime?
@@ -130,6 +142,7 @@ export function useHighlightedForeignRowsAsColumns(max = 10, filter = "", linkIn
     const { link } = useMemo(() => racLink || { link: null }, [racLink]);
     const [columns, setColumns] = useState<DataColumn<DataType>[]>([]);
     const ds = useDataStore();
+    const host = useChartHost();
     useEffect(() => {
         // todo - check whether checking link for null here means we can clean up ForeignRows component
         // (which currently breaks rules of hooks)
@@ -140,7 +153,6 @@ export function useHighlightedForeignRowsAsColumns(max = 10, filter = "", linkIn
             setColumns([]);
             return;
         }
-        const cm = window.mdv.chartManager;
         // Resolve virtual columns for the requested rows_as_columns subgroup (defaults to first key).
         const sgKeys = Object.keys(link.subgroups);
         const sg = subgroupName && link.subgroups[subgroupName] ? subgroupName : (sgKeys[0] ?? "");
@@ -156,10 +168,10 @@ export function useHighlightedForeignRowsAsColumns(max = 10, filter = "", linkIn
         // that could be implemented relatively easily, but would lack some batching of requests,
         // which may or may not be useful.
         const cFields = c.map((col) => col.field);
-        cm.loadColumnSet(cFields, ds.name, () => {
+        host.columns.load(ds.name, cFields, () => {
             setColumns(c);
         });
         return; //could consider cancelling any pending requests...
-    }, [cols, max, link, ds, filter, subgroupName]);
+    }, [cols, max, link, ds, filter, subgroupName, host]);
     return columns;
 }

@@ -11,6 +11,10 @@ docsenv
 # docs/maindocs/autoapi
 dist
 python/mdvtools/static
+# Host-side stores and build output; several GB between them
+.pnpm-store
+.delta
+vite-dist
 .env
 
 # Editor and IDE files

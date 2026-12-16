@@ -200,19 +200,27 @@ preview usable, and steps marked *shared* must leave preview-off behaviour uncha
    it through a context, replacing `useChartManager()` in chart hooks. Then move the 20 chart-side
    files over, one need per PR, starting with the ones step 3 would otherwise break:
    1. other charts and links: `link_utils`, `chartLinkHooks`, `domainSourceEnv`;
-   2. datasources and column loading;
-   3. theme, notices, `editable`, `computed`.
+   2. datasources and column loading.
 
-   After this, no chart file reads `window.mdv.chartManager` or `useChartManager()`. The table
-   chart's column editing is the exception and waits for step 2.
+   There is no third host PR. The remaining needs each move with the work that uses them, so
+   they don't hold up saving:
+   - `computed` goes with step 3, where `prepareView` is given the datasources a view's charts use;
+   - `editable` goes with step 4, since saving checks the same permission;
+   - theme goes with the theme and UI refactor, so `host.theme` is designed once, around wherever
+     that refactor puts the theme. Until then charts read it from `ChartManager`, which still
+     exists;
+   - notices (`notify`) go with whichever of these needs them first.
+
+   Once those land, no chart file reads `window.mdv.chartManager` or `useChartManager()`. The
+   table chart's column editing is the exception and waits for step 2.
 2. **The persistence checkpoint (ADR 0028)**, including the table chart's column editing as a
    project operation.
 3. **`ProjectData` and the runtime's first slice**, as runtime-plan.md step 3: open a view
    (the `_init` table above), construct and remove charts, and keep a chart registry. The
-   runtime's `ChartHost` gives charts its own registry, `ProjectData`, and the old column
-   loading. Because charts no longer reach the global, links and spatial statistics see the
+   runtime's `ChartHost` gives charts its own registry, `ProjectData`, the old column
+   loading, and `computed`. Because charts no longer reach the global, links and spatial statistics see the
    runtime's charts.
-4. **Saving and view operations** (runtime-plan.md step 4).
+4. **Saving and view operations** (runtime-plan.md step 4), with `editable` on the host.
 5. **The rest:** pop-outs and chat (`InterProcessCommunication`), then column loading through the
    `ColumnLoader`, at which point the runtime no longer needs `ChartManager` behind its host
    context.

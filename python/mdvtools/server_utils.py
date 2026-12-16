@@ -30,6 +30,28 @@ def _is_uncached_static_entry(path: str) -> bool:
     return any(path.endswith(entry_path) for entry_path in UNCACHED_STATIC_ENTRY_PATHS)
 
 
+# A Vite content hash: `-` and 8 base64url characters before the extension, as in
+# `js/mdv-B4coGEvZ.js` or `assets/parquet_wasm_bg-Cz1x_9Qe.wasm`. The same name always
+# holds the same bytes, so the file can be cached for good. Unhashed names that look
+# alike (`load-networks.js`) are told apart by requiring an uppercase letter or a digit:
+# a false match would pin a file that can change, while a missed hash only costs a
+# revalidation.
+_CONTENT_HASHED_NAME = re.compile(r"-(?=[A-Za-z0-9_-]*[A-Z0-9])[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+
+def _is_content_hashed_static_file(resp) -> bool:
+    # Only files Flask serves from its static folder: a project route could serve a
+    # mutable file whose name happens to match.
+    endpoint = request.endpoint or ""
+    if endpoint != "static" and not endpoint.endswith(".static"):
+        return False
+    # Not a 404: a hashed name missing now may be served by a later (or rolled back) deploy.
+    if resp.status_code not in (200, 206, 304):
+        return False
+    return bool(_CONTENT_HASHED_NAME.search(request.path.rsplit("/", 1)[-1]))
+
+
 def _set_shell_cache_headers(resp):
     if resp.mimetype == "text/html":
         resp.headers["Cache-Control"] = "no-store"
@@ -37,6 +59,8 @@ def _set_shell_cache_headers(resp):
 
     if _is_uncached_static_entry(request.path):
         resp.headers["Cache-Control"] = "no-cache, max-age=0, must-revalidate"
+    elif _is_content_hashed_static_file(resp):
+        resp.headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL
 
 # consider using flask_cors...
 def add_safe_headers(resp):
@@ -55,8 +79,10 @@ def add_safe_headers(resp):
     # headers required if serving endpoints for another server e,g dev server
     resp.headers["Access-Control-Allow-Origin"] = "*"
     # range requests for parquet (& OME-TIFF/other things, but noticing issues with points parquet)
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range"
-    resp.headers["Access-Control-Expose-Headers"] = "Content-Range, Content-Length, Accept-Ranges"
+    # If-None-Match and ETag: conditional reads of a project's repository (repository_proxy).
+    # Its writes (PUT, DELETE, If-Match, X-Copy-Source) stay same-origin.
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Range, If-None-Match"
+    resp.headers["Access-Control-Expose-Headers"] = "Content-Range, Content-Length, Accept-Ranges, ETag"
     resp.headers["Access-Control-Max-Age"] = "86400"
     #required for vite dev
     resp.headers["Cross-Origin-Resource-Policy"] ="cross-origin"

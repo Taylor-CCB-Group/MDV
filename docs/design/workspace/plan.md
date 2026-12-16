@@ -71,7 +71,7 @@ What the team should come away able to judge:
 | Add chart (type, then data source, then fields) | Yes, reused | The existing Add chart dialog in the prototype's styling, placing the new chart with `findSpot` |
 | Toolbar acting on the selection | Basic | Chart title, data source, settings, duplicate, delete. Per-type quick fields wait |
 | Undo and redo | No | Layout-only undo is cheap and can be added if wanted. Undo of chart settings is a project of its own |
-| Command palette (⌘K), keyboard shortcuts sheet | No | Nice to have |
+| Command palette (⌘K), keyboard shortcuts sheet | Palette: menus only | Quick search (⌘K, or the search button) finds and runs the app bar's menu items. Views and charts by name, and the shortcuts sheet, wait |
 | Share, account avatar | No | Not part of the look-and-feel question |
 | Responsive chrome | Basic | Desktop, laptop and tablet breakpoints; phones get a non-breaking single-column/read-only fallback |
 | Design notes and the prototype's control bar | No | Prototype-only |

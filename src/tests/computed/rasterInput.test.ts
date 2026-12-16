@@ -123,13 +123,13 @@ describe("SpatialData image → TiledRaster", () => {
         expect(() => pixelSourceRaster(levels, { channel: 2 })).toThrow(/2 channel/);
     });
 
-    test("an element resolves by channel name, with its frame, and its source is reused", async () => {
+    test("an image resolves with its channel labels, levels and frame, and its channels are kept together", async () => {
         const store = syntheticStore(2, 4, 4, 4);
         let loads = 0;
         const sources = new RasterSources(async (s) => {
             loads++;
             return loadOmeZarrMultiscalesFromStore(s);
-        });
+        }, 1);
         const image: RasterElementLike = {
             getStore: () => store,
             getTransformation: () => ({
@@ -139,26 +139,104 @@ describe("SpatialData image → TiledRaster", () => {
                     output: { name: "global", axes: [{ name: "x", unit: "millimeter" }] },
                 },
             }),
-            channels: [{ label: "Collagen I" }, { label: "Cu" }],
+            channels: [{ label: "Collagen I" }, {}],
         };
-        const sdata = { images: { img: image } };
-        const a = await sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: "Cu" });
-        expect(a.channel).toEqual({ index: 1, name: "Cu" });
+        const labels: RasterElementLike = {
+            getStore: () => syntheticStore(1, 4, 4, 4),
+            getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
+        };
+        const sdata = { images: { img: image }, labels: { roi: labels } };
+        const a = await sources.image(sdata, "store.zarr", "global", "img");
+        expect(a.element).toBe("img");
         expect(a.elementKind).toBe("images");
+        expect(a.channels).toEqual(["Collagen I", undefined]);
+        expect(a.levelCount).toBe(2);
         expect(a.unit).toBe("µm");
         // array → global (translate 10 mm) → µm
         expect(new Matrix4(a.toAnalysis).transformAsPoint([0, 0, 0])).toEqual([10000, 0, 0]);
-        expect((await a.raster.loader.getChunk({ level: 0, x: 0, y: 0, z: 0 })).data?.[0]).toBe(100);
+        expect((await a.channel(1).loader.getChunk({ level: 0, x: 0, y: 0, z: 0 })).data?.[0]).toBe(100);
+        expect(a.channel(1)).toBe(a.channel(1));
+        expect(() => a.channel(2)).toThrow(/2 channel/);
 
-        const b = await sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: 1, level: 1 });
-        expect(b.raster).toBe(a.raster);
+        // both channels in use do not push each other out, though one image fits
+        const b = await sources.image(sdata, "store.zarr", "global", "img");
+        expect(b.channel(0)).toBe(a.channel(0));
+        expect(b.channel(1)).toBe(a.channel(1));
         expect(loads).toBe(1);
-        await expect(sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: "Zn" })).rejects.toThrow(
-            /No channel "Zn"/,
+
+        const roi = await sources.image(sdata, "store.zarr", "global", "roi");
+        expect(roi.elementKind).toBe("labels");
+        expect(roi.channels).toEqual([undefined]);
+        await expect(sources.image(sdata, "store.zarr", "global", "nope")).rejects.toThrow(
+            /No image or labels element "nope"/,
         );
-        await expect(
-            sources.resolve(sdata, "store.zarr", "global", { element: "img", channel: 0, level: 2 }),
-        ).rejects.toThrow(/no level 2/);
+        // a name that is both cannot say which it means: refused, not read as the image
+        const both = { images: { roi: image }, labels: { roi: labels } };
+        await expect(sources.image(both, "other.zarr", "global", "roi")).rejects.toThrow(
+            /"roi" is both an image and a labels element/,
+        );
+    });
+
+    test("an image whose coordinate system states no unit is in the unit of its region's frame", async () => {
+        // as cg's stores: the image scaled to µm, but its system's unit left as SpatialData's "unit"
+        const element = (unit: string | undefined): RasterElementLike => ({
+            getStore: () => syntheticStore(1, 4, 4, 4),
+            getTransformation: () => ({
+                ok: true,
+                value: {
+                    toMatrix: () => new Matrix4().scale([0.325, 0.325, 1]),
+                    output: { name: "global", axes: [{ name: "x", unit }] },
+                },
+            }),
+        });
+        const sources = new RasterSources(loadOmeZarrMultiscalesFromStore);
+        const at = (a: { toAnalysis: readonly number[] }) => new Matrix4(a.toAnalysis).transformAsPoint([100, 0, 0])[0];
+        const sdata = { images: { unstated: element("unit"), missing: element(undefined), pixel: element("pixel") } };
+
+        // the viewer draws the region's cells and the store's images in one system, so it is in the
+        // unit the region's frame is in: taken as it is, not scaled again
+        const um = await sources.image(sdata, "store.zarr", "global", "unstated", "µm");
+        expect(um.unit).toBe("µm");
+        expect(at(um)).toBeCloseTo(32.5);
+        const absent = await sources.image(sdata, "store.zarr", "global", "missing", "µm");
+        expect(absent.unit).toBe("µm");
+        const mm = await sources.image(sdata, "store.zarr", "global", "unstated", "millimeter");
+        expect(mm.unit).toBe("µm");
+        expect(at(mm)).toBeCloseTo(32500);
+
+        // a region frame that is no length, or none, leaves it unstated; a stated unit stands
+        for (const regionUnit of [undefined, "data units", "global units (unit unstated)"]) {
+            const a = await sources.image(sdata, "store.zarr", "global", "unstated", regionUnit);
+            expect(a.unit).toBe("global units (unit unstated)");
+            expect(at(a)).toBeCloseTo(32.5);
+        }
+        expect((await sources.image(sdata, "store.zarr", "global", "pixel", "µm")).unit).toBe("global units (pixel)");
+    });
+
+    test("an image declares the planes of its axes other than x, y and c", async () => {
+        const level = (shape: number[]) => ({
+            labels: ["t", "c", "z", "y", "x"],
+            tileSize: 4,
+            shape,
+            getTile: async () => ({ data: new Float32Array(16), width: 4, height: 4 }),
+        });
+        const sources = new RasterSources(async () => [level([2, 3, 5, 4, 4])]);
+        const element: RasterElementLike = {
+            getStore: () => ({ get: async () => undefined }),
+            getTransformation: () => ({ ok: true, value: { toMatrix: () => new Matrix4() } }),
+            channels: [{ label: "a" }, { label: "b" }, { label: "c" }],
+        };
+        const stack = await sources.image({ images: { stack: element } }, "s.zarr", "global", "stack");
+        expect(stack.planes).toEqual({ t: 2, z: 5 });
+        expect(stack.channels).toEqual(["a", "b", "c"]);
+        // a c, y, x image has no other planes
+        const flat = await new RasterSources(loadOmeZarrMultiscalesFromStore).image(
+            { images: { flat: { ...element, getStore: () => syntheticStore(3, 4, 4, 4) } } },
+            "f.zarr",
+            "global",
+            "flat",
+        );
+        expect(flat.planes).toEqual({});
     });
 
     test("a pyramid that failed to load is loaded again by the next run", async () => {
@@ -175,10 +253,9 @@ describe("SpatialData image → TiledRaster", () => {
             channels: [{ label: "c" }],
         };
         const sdata = { images: { img: image } };
-        const ref = { element: "img", channel: 0 };
-        await expect(sources.resolve(sdata, "store.zarr", "global", ref)).rejects.toThrow("network");
-        const r = await sources.resolve(sdata, "store.zarr", "global", ref);
-        expect(r.raster.ms.levelCount).toBe(2);
+        await expect(sources.image(sdata, "store.zarr", "global", "img")).rejects.toThrow("network");
+        const r = await sources.image(sdata, "store.zarr", "global", "img");
+        expect(r.levelCount).toBe(2);
         expect(loads).toBe(2);
     });
 
@@ -208,10 +285,10 @@ describe("SpatialData image → TiledRaster", () => {
             { type: "translation", translation: [0, 0.5, 0.5] },
         ];
         const sdata = { images: { placed: image("placed", declared), silent: image("silent", undefined) } };
-        const placed = await sources.resolve(sdata, "a.zarr", "global", { element: "placed", channel: 0, level: 1 });
-        expect(levelToLevel0(placed.raster.ms, 1)).toEqual({ scale: [2, 2, 1], translation: [0.5, 0.5, 0] });
+        const placed = await sources.image(sdata, "a.zarr", "global", "placed");
+        expect(levelToLevel0(placed.channel(0).ms, 1)).toEqual({ scale: [2, 2, 1], translation: [0.5, 0.5, 0] });
         // a level that declares nothing keeps the ratio of the levels' sizes
-        const silent = await sources.resolve(sdata, "b.zarr", "global", { element: "silent", channel: 0, level: 1 });
-        expect(silent.raster.ms.levelTransforms?.[1]).toBeUndefined();
+        const silent = await sources.image(sdata, "b.zarr", "global", "silent");
+        expect(silent.channel(0).ms.levelTransforms?.[1]).toBeUndefined();
     });
 });

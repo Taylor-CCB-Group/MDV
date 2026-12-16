@@ -11,6 +11,8 @@ import type { ReplaceableDataSource } from "@/charts/dataStoreReplacement";
 import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
+import { observeDerivedRegistrations, type ProjectComputed } from "@/computed/derivedDataSources";
+import { forkChartCopyLayers } from "@/computed/forkNodes";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
@@ -88,6 +90,12 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             () => [cm.viewManager.current_view, cm.viewManager.all_views] as const,
             ([viewId, views]) => this.emit({ type: "views-changed", viewId, availableViews: [...views] }),
         );
+        // a derived table registered or removed after the view loaded (a layer acquiring its patch table)
+        reaction(observeDerivedRegistrations, () => {
+            // watched first, so a later replacement of its store (a new patch size) is reported too
+            for (const ds of this.cm.dataSources) this.watchDataSource(ds);
+            this.emit({ type: "data-changed" });
+        });
         const id = `workspace-adapter-${nextListenerId++}`;
         this.cm.addListener(id, (type: string, _cm: ChartManager, value: BaseChart<any>) => {
             // the switch says when a view it opened is ready
@@ -254,7 +262,8 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         config.title = `${config.title || config.type} copy`;
         this.copies.set(config.id, chartId);
         try {
-            await this.cm.addChart(state.dataSource.name, config, true);
+            // the copy's computed layers are its own, edited without changing the original's
+            await this.cm.addChart(state.dataSource.name, forkChartCopyLayers(this.cm, config), true);
         } catch (error) {
             console.error(`Could not duplicate chart '${chartId}'`, error);
         } finally {
@@ -381,6 +390,10 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     addView() {
         this.cm.viewManager.checkAndAddView();
+    }
+
+    get computed(): ProjectComputed | undefined {
+        return this.cm.computed;
     }
 
     get hasViews(): boolean {

@@ -1,0 +1,61 @@
+name: Icechunk repository proxy race
+# The repository proxy's acceptance test (ADR-0033): concurrent Icechunk commits from
+# several Node processes through two MDV servers over one project folder, plus a
+# dropped-response case. See scripts/icechunk-race/race.mjs.
+on:
+  push:
+    branches:
+      - main
+    paths: &paths
+      - 'python/mdvtools/repository_proxy.py'
+      - 'python/mdvtools/project_router.py'
+      - 'python/mdvtools/server.py'
+      - 'python/uv.lock'
+      - 'src/repository/**'
+      - 'scripts/icechunk-race/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/icechunk_race.yml'
+  pull_request:
+    branches:
+      - main
+    paths: *paths
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          working-directory: python
+          cache-dependency-glob: "**/uv.lock"
+      - run: uv sync --group dev --extra app --extra genomics --frozen
+        working-directory: python
+
+      - run: pnpm run test:icechunk-race -- --keep
+        env:
+          TMPDIR: ${{ runner.temp }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: icechunk-race-server-logs
+          path: ${{ runner.temp }}/icechunk-race-*/*.log
+          if-no-files-found: ignore

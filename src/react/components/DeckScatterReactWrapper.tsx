@@ -17,6 +17,7 @@ import {
     onColorFieldRemoved,
     onColorFieldsDataChanged,
     setUpColorFields,
+    withLegacyColorBy,
 } from "../colorFields";
 import { type AxisScales, type OrbitSelectionView, validAxisScales } from "../orbitView";
 import {
@@ -293,7 +294,15 @@ export class DeckScatterReact extends BaseReactChart<DeckScatterConfig> {
         const grid = c.grid ?? undefined;
         const crosshair = c.crosshair ?? undefined;
         const grey_other_categories = c.grey_other_categories ?? undefined;
-        return { ...c, viewState, render_backend, background_filter, grid, crosshair, grey_other_categories };
+        return withLegacyColorBy({
+            ...c,
+            viewState,
+            render_backend,
+            background_filter,
+            grid,
+            crosshair,
+            grey_other_categories,
+        });
     }
 
     gridChoices() {

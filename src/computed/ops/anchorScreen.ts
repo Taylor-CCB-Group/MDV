@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ColumnSpec, ComputedNodeSpec } from "@/computed/computedSpec";
+import type { ColumnSpec, ComputedNodeSpec, Partition } from "@/computed/computedSpec";
 import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { nodeInput, type ResolvedInputs, rowsInput } from "@/computed/inputs";
 import { defineOp, type RunContext } from "@/computed/ops";
@@ -126,16 +126,59 @@ export function anchorScreenRequest(inputs: ResolvedInputs, params: AnchorScreen
  * a column of its node's result), and optionally `rows`, a host ref (`"filtered"` follows the
  * derived table's filter). Rows are matched across edges on `regionKey`.
  */
-export const anchorScreenOp = defineOp<AnchorScreenParams, AnchorScreenResponse>({
-    id: "anchorScreen",
-    version: 2,
-    params: AnchorScreenParamsSchema,
-    sizeOf: (r) => typedArrayBytes(r.columns) + r.size * 96,
-    run: {
-        worker: (ctx: RunContext, inputs, params) =>
-            runInWorker("anchorScreen", anchorScreenRequest(inputs, params), ctx.signal),
+export const anchorScreenOp = defineOp<typeof AnchorScreenParamsSchema, AnchorScreenResponse>(
+    {
+        name: "anchorScreen",
+        version: 2,
+        label: "Anchor screen",
+        describe:
+            "Spearman correlation of an anchor column with each feature column, per sample, with a permutation test.",
+        category: "Statistics",
+        help: {
+            detail: "SIMBA's continuous-anchor screen. Within each sample, ranks the regions by the anchor and by each feature, and gives Spearman's ρ over the regions where both are finite (at least `minFinite` of them). The p-value is two-sided, from shuffling the anchor within the sample `permutations` times (seeded, so a run repeats); 0 permutations gives ρ only. The result is a long table, one row per sample and feature, with ρ, |ρ|, p, the number of regions used, and why a row was skipped.",
+            math: "p = \\frac{1 + \\#\\{\\,b : |\\rho_b| \\ge |\\rho|\\,\\}}{B + 1}",
+        },
+        inputs: [
+            {
+                name: "table",
+                kind: "table",
+                label: "Table",
+                describe: "The node whose table holds the feature columns, and gives the regions.",
+            },
+            {
+                name: "anchor",
+                kind: "column",
+                label: "Anchor",
+                describe: "The column every feature is correlated with.",
+            },
+            {
+                name: "samples",
+                kind: "column",
+                label: "Samples",
+                describe: "Each region's sample; without it, all regions are one sample.",
+                optional: true,
+            },
+            {
+                name: "rows",
+                kind: "rows",
+                label: "Rows",
+                describe: "Which regions to screen; following the table's filter rescreens as it changes.",
+                optional: true,
+            },
+        ],
+        outputs: [{ name: "screen", kind: "table", label: "Screen", describe: "One row per sample and feature." }],
+        params: AnchorScreenParamsSchema,
     },
-});
+    {
+        // within one sample's patches (pooling samples is a node with no partition: not yet)
+        perSample: true,
+        sizeOf: (r) => typedArrayBytes(r.columns) + r.size * 96,
+        run: {
+            worker: (ctx: RunContext, inputs, params) =>
+                runInWorker("anchorScreen", anchorScreenRequest(inputs, params), ctx.signal),
+        },
+    },
+);
 
 /** A column of a node's result: what a port edge reads. */
 export type NodeColumn = { node: string; field: string };
@@ -157,6 +200,8 @@ export type AnchorScreenNodeOptions = {
     permutations?: number;
     seed?: number;
     minFinite?: number;
+    /** The table node's partition: each sample's patches are screened on their own. */
+    partition?: Partition;
 };
 
 const portEdge = (c: NodeColumn) => ({ kind: "node" as const, node: c.node, port: c.field });
@@ -166,7 +211,7 @@ export function anchorScreenNodeSpec(o: AnchorScreenNodeOptions): ComputedNodeSp
     return {
         id: o.id,
         label: `Anchor screen of ${o.anchor.field}`,
-        op: anchorScreenOp.id,
+        op: anchorScreenOp.name,
         opVersion: anchorScreenOp.version,
         inputs: {
             table: { kind: "node", node: o.tableNode },
@@ -183,5 +228,6 @@ export function anchorScreenNodeSpec(o: AnchorScreenNodeOptions): ComputedNodeSp
         },
         output: { kind: "datasource", name: o.name, key: "row", columns: SCREEN_COLUMNS },
         ...(o.filtered ? { live: { filters: "follow" } } : {}),
+        ...(o.partition ? { partition: o.partition } : {}),
     };
 }

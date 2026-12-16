@@ -6,11 +6,11 @@ import type { DataType, LoadedDataColumn } from "@/charts/charts";
 import type { ComputedNodeSpec } from "@/computed/computedSpec";
 import { ComputedNodeRun } from "@/computed/executor";
 import { columnInput, frameInput, type InputEnv } from "@/computed/inputs";
-import { defineOp } from "@/computed/ops";
 import { ResultCache } from "@/computed/resultCache";
 import type DataStore from "@/datastore/DataStore";
 import { type AnalysisFrame, frameFromMatrix } from "@/spatial_stats/analysisFrame";
 import { createStore } from "../datastore/dimensionHarness";
+import { testOp } from "./testOp";
 
 /**
  * `ComputedNodeRun`: keyed evaluation, the per-op cache, stale-while-revalidate and abort, with an op
@@ -21,8 +21,8 @@ type Pending = { scale: number; sum: number; signal: AbortSignal; resolve(v: num
 
 function sumOp() {
     const runs: Pending[] = [];
-    const op = defineOp({
-        id: "sum",
+    const op = testOp({
+        name: "sum",
         version: 1,
         params: z.object({ scale: z.number() }),
         run: {

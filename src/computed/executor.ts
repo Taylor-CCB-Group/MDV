@@ -1,5 +1,6 @@
 import { action, makeObservable, observable, reaction } from "mobx";
-import { type ComputedNodeSpec, type NodeKey, nodeKey } from "./computedSpec";
+import type { z } from "zod";
+import { type ComputedNodeSpec, type NodeKey, nodeKey, stableJSON } from "./computedSpec";
 import { type BoundInput, bindInputs, type InputEnv, type ResolvedInputs } from "./inputs";
 import { type ComputedOp, pickRuntime, type RunProgress } from "./ops";
 
@@ -8,6 +9,15 @@ export type NodeStatus = "idle" | "running" | "done" | "error";
 type Bound = { spec: ComputedNodeSpec; inputs: [string, BoundInput][] } | { error: unknown } | undefined;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * What a node computes, as stated: its op, version, params, inputs and partition. Not its label,
+ * nor what was materialised. Two specs with one `specKey` give one result for the same inputs.
+ */
+export function specKey(spec: ComputedNodeSpec): string {
+    const { op, opVersion, params, inputs, partition, live } = spec;
+    return stableJSON({ op, opVersion, params, inputs, partition: partition?.datasource, live });
+}
 
 /**
  * One node, evaluated while something tracks it: `docs/design/computed-columns.md` § Liveness.
@@ -25,7 +35,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * to work is decided by the key, not by which observable changed. Until the key is known the
  * result on screen is marked stale, since it may be superseded.
  */
-export class ComputedNodeRun<P, R> {
+export class ComputedNodeRun<P extends z.ZodObject, R> {
     status: NodeStatus = "idle";
     /** The last result: for `key`, or for an older key while `stale`. */
     result: R | undefined = undefined;
@@ -36,6 +46,13 @@ export class ComputedNodeRun<P, R> {
     error: string | undefined = undefined;
     /** Progress of the run in flight, when its op reports any. */
     progress: RunProgress | undefined = undefined;
+    /**
+     * Milliseconds the last run that computed (not one served from a cache) took, from its
+     * inputs loaded to its result: what a budget estimates the next sample's cost from.
+     */
+    lastRunMs: number | undefined = undefined;
+    /** The spec `result` was computed from, as `specKey` gives it: whether an edit has passed it by. */
+    resultSpec: string | undefined = undefined;
 
     /** Only the latest evaluation sets state; earlier ones that are still awaiting drop theirs. */
     private generation = 0;
@@ -55,6 +72,8 @@ export class ComputedNodeRun<P, R> {
             stale: observable,
             error: observable,
             progress: observable.ref,
+            lastRunMs: observable,
+            resultSpec: observable,
             set: action,
         });
     }
@@ -82,11 +101,20 @@ export class ComputedNodeRun<P, R> {
             this.generation++;
             this.loading?.abort();
             this.abortRun();
+            // stopped mid-evaluation: what it holds is the last result, which may be out of date
+            if (this.status === "running") {
+                this.set({ status: this.result === undefined ? "idle" : "done", stale: this.result !== undefined });
+            }
         };
     }
 
     private set(
-        patch: Partial<Pick<ComputedNodeRun<P, R>, "status" | "result" | "key" | "stale" | "error" | "progress">>,
+        patch: Partial<
+            Pick<
+                ComputedNodeRun<P, R>,
+                "status" | "result" | "key" | "stale" | "error" | "progress" | "lastRunMs" | "resultSpec"
+            >
+        >,
     ) {
         Object.assign(this, patch);
     }
@@ -99,7 +127,7 @@ export class ComputedNodeRun<P, R> {
     }
 
     /** The run for `key`: the one in flight if it is for this key, else a new one replacing it. */
-    private runFor(key: string, inputs: ResolvedInputs, params: P) {
+    private runFor(key: string, inputs: ResolvedInputs, params: z.output<P>) {
         if (this.running?.key === key) return this.running;
         this.abortRun();
         const op = this.op;
@@ -107,8 +135,12 @@ export class ComputedNodeRun<P, R> {
         const progress = (done: number, total: number, phase?: string) => {
             if (this.running?.controller === controller) this.set({ progress: { done, total, phase } });
         };
-        const result = pickRuntime(op)({ signal: controller.signal, progress }, inputs, params).then((r) => {
+        const started = performance.now();
+        const sample = this.env.sample;
+        const ctx = { signal: controller.signal, progress, ...(sample !== undefined ? { sample } : {}) };
+        const result = pickRuntime(op)(ctx, inputs, params).then((r) => {
             op.cache.set(key, r, op.sizeOf?.(r)); // a finished result is valid for its key, even if superseded
+            this.set({ lastRunMs: performance.now() - started });
             return r;
         });
         const run = { key, controller, result };
@@ -142,13 +174,24 @@ export class ComputedNodeRun<P, R> {
         try {
             const { spec } = bound;
             const op = this.op;
-            if (spec.op !== op.id) throw new Error(`Node "${spec.id}" runs "${spec.op}", not "${op.id}"`);
+            if (spec.op !== op.name) throw new Error(`Node "${spec.id}" runs "${spec.op}", not "${op.name}"`);
             if (spec.opVersion > op.version) {
                 throw new Error(
                     `"${spec.op}" version ${spec.opVersion} was made by a newer MDV (this one has ${op.version})`,
                 );
             }
+            if (spec.partition && !op.perSample) {
+                throw new Error(`"${spec.op}" cannot run per sample: a sample's result may depend on other samples`);
+            }
+            if (spec.partition && this.env.sample === undefined) {
+                throw new Error(`Node "${spec.id}" runs per sample: pull it for a sample`);
+            }
+            const only = spec.partition?.only;
+            if (only && this.env.sample !== undefined && !only.includes(this.env.sample)) {
+                throw new Error(`Node "${spec.id}" does not cover sample "${this.env.sample}"`);
+            }
             const params = op.params.parse(spec.params);
+            const specAt = specKey(spec);
             // Until the key is known, what is on screen may be out of date.
             this.set({ status: "running", stale: this.result !== undefined, error: undefined });
 
@@ -160,22 +203,22 @@ export class ComputedNodeRun<P, R> {
             );
             if (!current()) return;
             const keys = Object.fromEntries(Object.entries(inputs).map(([port, i]) => [port, i.key]));
-            const key = nodeKey({ op: op.id, opVersion: op.version, params }, keys);
+            const key = nodeKey({ op: op.name, opVersion: op.version, params }, keys, this.env.sample);
 
             if (key.key === this.key?.key) {
                 this.abortRun();
-                this.set({ status: "done", stale: false, error: undefined });
+                this.set({ status: "done", stale: false, error: undefined, resultSpec: specAt });
                 return;
             }
             const cached = op.cache.get(key.key);
             if (cached !== undefined) {
                 this.abortRun();
-                this.set({ status: "done", result: cached, key, stale: false, error: undefined });
+                this.set({ status: "done", result: cached, key, stale: false, error: undefined, resultSpec: specAt });
                 return;
             }
             const result = await this.runFor(key.key, inputs, params).result;
             if (!current()) return;
-            this.set({ status: "done", result, key, stale: false, error: undefined });
+            this.set({ status: "done", result, key, stale: false, error: undefined, resultSpec: specAt });
         } catch (e) {
             if (!current()) return;
             this.set({ status: "error", stale: this.result !== undefined, error: message(e) });

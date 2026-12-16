@@ -47,6 +47,7 @@ import {
     onColorFieldRemoved,
     onColorFieldsDataChanged,
     setUpColorFields,
+    withLegacyColorBy,
 } from "../colorFields";
 import { ChartProvider } from "../context";
 import { getDensitySettings } from "../contour_state";
@@ -528,7 +529,7 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
         const url = spatialDataUrlForRegion(region);
         const spatialData = url ? this.spatialDataReader.peek(url)?.state.spatialData : undefined;
         if (!spatialData) return undefined;
-        const dataSources = window.mdv.chartManager.dataSources;
+        const dataSources = this.host.dataSources.all();
         const spatialDataName = spatialDataNameForRegion(region);
         return ({ elementType, elementKey, fillColumn }) => {
             const table = resolveAssociatedElementTable({
@@ -667,7 +668,7 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
             config.region_selector = undefined;
             config.selected_regions = undefined;
         }
-        return config;
+        return withLegacyColorBy(config);
     }
 }
 
