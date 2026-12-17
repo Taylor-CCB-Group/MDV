@@ -20,8 +20,8 @@ type EditorProps = {
     label: string;
     spec: ComputedNodeSpec;
     runtime: ComputedGraphRuntime;
-    /** Edit the field's value; refused edits show their reason. */
-    apply(value: unknown): void;
+    /** Edit the field's value; refused edits show their reason. Whether it was applied. */
+    apply(value: unknown): boolean;
     /** Say why a value can't be applied, without trying it; with no reason, clear what was said. */
     refuse(error: string | undefined): void;
 };
@@ -37,20 +37,23 @@ function useDraft(value: unknown) {
         setFrom(shown);
         setDraft(shown);
     }
-    return { draft, setDraft, changed: draft !== shown };
+    // `reset` shows the value again: clearing a field to its default may not change what it holds
+    return { draft, setDraft, changed: draft !== shown, reset: () => setDraft(shown) };
 }
 
 /** Whether a field may be left out: optional, or with a default it then takes. */
 const omittable = (field: ParamField) => field.schema !== undefined && z.safeParse(field.schema, undefined).success;
 
 const NumberEditor: Editor = ({ field, label, apply, refuse }) => {
-    const { draft, setDraft, changed } = useDraft(field.value);
+    const { draft, setDraft, changed, reset } = useDraft(field.value);
     const commit = () => {
         if (!changed) return;
         const v = Number(draft);
-        // emptied: an optional number goes back to being left out (a patch grid's stride, say)
-        if (draft.trim() === "" && omittable(field)) apply(undefined);
-        else if (draft.trim() === "" || !Number.isFinite(v)) refuse(`${label}: enter a number`);
+        // emptied: an optional number goes back to being left out (a patch grid's stride, say),
+        // showing the default it then takes
+        if (draft.trim() === "" && omittable(field)) {
+            if (apply(undefined)) reset();
+        } else if (draft.trim() === "" || !Number.isFinite(v)) refuse(`${label}: enter a number`);
         else apply(v);
     };
     return (
@@ -513,6 +516,7 @@ export const EditableParams = observer(function EditableParams({
                                     apply={(value) => {
                                         const r = editNodeParams(runtime, spec.id, { [field.key]: value });
                                         setError(field.key, r.ok ? undefined : r.error);
+                                        return r.ok;
                                     }}
                                     refuse={(e) => setError(field.key, e)}
                                 />

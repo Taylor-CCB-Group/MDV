@@ -537,7 +537,7 @@ const ScreenControls = observer(function ScreenControls({
                     size="small"
                     variant="contained"
                     onClick={show}
-                    disabled={busy || !anchorNow || chosen.length === 0}
+                    disabled={busy || !anchorNow || (!existing && chosen.length === 0)}
                 >
                     {existing ? "Update screen" : "Show screen"}
                 </Button>

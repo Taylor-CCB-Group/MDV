@@ -53,6 +53,7 @@ const tune = testOp({
     params: z.object({
         size: z.number().positive().meta({ label: "Patch size", units: "µm", help: "Side of a patch" }),
         stride: z.number().positive().optional().meta({ label: "Stride" }),
+        bins: z.number().int().positive().default(1024).meta({ label: "Bins" }),
         mode: z.enum(["fast", "exact"]).default("fast"),
         exact: z.boolean().default(true),
         stats: z
@@ -572,6 +573,16 @@ describe("Editing a node's params in the inspector", () => {
         fireEvent.blur(size);
         expect(paramsOf(p, "tune_1")?.size).toBe(300);
         expect(params().getByRole("alert").textContent).toMatch(/enter a number/);
+    });
+
+    test("a number emptied when it holds its default is left out and shows the default again", () => {
+        const p = setup(graphOf(tuneNode({ size: 300, bins: 1024 })));
+        act(() => p.graphView.show({ node: "tune_1" }));
+        const bins = params().getByRole("spinbutton", { name: "Bins" });
+        fireEvent.change(bins, { target: { value: "" } });
+        fireEvent.blur(bins);
+        expect(paramsOf(p, "tune_1")).not.toHaveProperty("bins");
+        expect(bins instanceof HTMLInputElement && bins.value).toBe("1024");
     });
 
     test("booleans, enums and lists of enum options apply at once", () => {
