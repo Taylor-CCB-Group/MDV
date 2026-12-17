@@ -2,7 +2,7 @@ import { when } from "mobx";
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import { TableChartReactConfigSchema } from "@/charts/schemas/ChartConfigSchema";
-import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec } from "@/computed/computedSpec";
+import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedNodeSpec, outputTable } from "@/computed/computedSpec";
 import type { DerivedDataSourceHost } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
@@ -125,7 +125,7 @@ describe("patch statistics edits", () => {
         const runtime = setup();
         expect(addZonalChannel(runtime, "grid", collagen)).toBe("imc_processed_collagen_i");
         const [spec] = zonalNodesFor(runtime, "grid");
-        expect(spec.opVersion).toBe(2);
+        expect(spec.opVersion).toBe(3);
         expect(spec.output).toMatchObject({ kind: "datasource", name: "cells_patches", key: "patch_id" });
         expect(spec.inputs.frame).toEqual(runtime.spec("grid")?.inputs.frame);
         expect(spec.inputs.imc_processed).toEqual({ kind: "image", element: "imc_processed" });
@@ -517,6 +517,45 @@ describe("zonal nodes made by an earlier MDV", () => {
         expect(() => addZonalChannel(runtime, "grid", collagen)).toThrow(/earlier MDV/);
         runtime.removeNode("old");
         expect(addZonalChannel(runtime, "grid", collagen)).toBe("imc_processed_collagen_i");
+    });
+});
+
+describe("zonal nodes saved by version 2", () => {
+    /** A node as version 2 saved it: no column for the level read, even above level 0. */
+    const saved = (level: number, channel = "Collagen I"): ComputedNodeSpec => {
+        const n = zonalStatsNodeSpec({
+            id: `v2_${level}`,
+            regionsNode: "grid",
+            table: "cells_patches",
+            key: "patch_id",
+            image: { element: "imc_processed" },
+            channels: [channel],
+            stats: ["median"],
+            level,
+            partition: { kind: "samples", datasource: "cells" },
+        });
+        if (n.output.kind !== "datasource") throw new Error("not a table");
+        const columns = n.output.columns.filter((c) => c.field !== "imc_processed_level");
+        return { ...n, opVersion: 2, output: { ...n.output, columns } };
+    };
+    const load = (...nodes: ComputedNodeSpec[]) => {
+        const runtime = setup();
+        const grid = runtime.spec("grid");
+        if (!grid) throw new Error("no grid");
+        runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [grid, ...nodes] });
+        expect(runtime.loadError).toBeUndefined();
+        return runtime;
+    };
+
+    test("are read as the current version, recording the level read above level 0", () => {
+        const runtime = load(saved(0), saved(2, "CD3"));
+        const fields = (id: string) => outputTable(runtime.spec(id) ?? saved(0))?.columns.map((c) => c.field);
+        expect(runtime.spec("v2_0")?.opVersion).toBe(3);
+        expect(fields("v2_0")).toEqual(["imc_processed_collagen_i_median"]);
+        expect(runtime.spec("v2_2")?.opVersion).toBe(3);
+        expect(fields("v2_2")).toEqual(["imc_processed_cd3_median", "imc_processed_level"]);
+        expect(earlierZonalNodes(runtime, "grid")).toEqual([]);
+        expect(zonalEdit(runtime.spec("v2_2") ?? saved(0))).toBeDefined();
     });
 });
 

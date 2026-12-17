@@ -389,7 +389,7 @@ export async function zonalStatsRun(
 export const zonalStatsOp = defineOp<typeof ZonalStatsParamsSchema, DerivedTable>(
     {
         name: "zonalStats",
-        version: 2,
+        version: 3,
         label: "Zonal statistics",
         describe: "Statistics of an image's channels over each region of another node, such as each patch of a grid.",
         category: "Statistics",
@@ -518,6 +518,23 @@ export function zonalStatsOutput(
         output: { ...spec.output, columns: zonalStatsColumns(port, read.channels, params.stats, params.level) },
         label: wasDefault ? (defaultLabel(params, spec.inputs) ?? spec.label) : spec.label,
     };
+}
+
+/**
+ * A node as version 2 saved it, read as version 3: version 2 refused a level an image's pyramid
+ * lacks and wrote no column of the level read. Its params are unchanged; above level 0 it gains
+ * that column. Anything else is returned as it is.
+ */
+export function upgradeZonalStatsNode(spec: ComputedNodeSpec): ComputedNodeSpec {
+    if (spec.op !== zonalStatsOp.name || spec.opVersion !== 2) return spec;
+    const params = ZonalStatsParamsSchema.safeParse(spec.params);
+    if (!params.success) return spec; // left for the graph check to report
+    const upgraded = { ...spec, opVersion: zonalStatsOp.version };
+    const table = spec.output.kind === "datasource" ? spec.output : undefined;
+    const { port } = imageRead(params.data);
+    if (!table || params.data.level === 0 || table.columns.some((c) => c.field === levelField(port))) return upgraded;
+    const read = zonalStatsColumns(port, [], [], params.data.level);
+    return { ...upgraded, output: { ...table, columns: [...table.columns, ...read] } };
 }
 
 /** A zonal-stats node writing columns to the regions node's table, joined on its key. */

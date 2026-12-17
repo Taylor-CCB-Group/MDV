@@ -12,6 +12,7 @@ import { ComputedNodeRun } from "./executor";
 import { type ImageRef, type InputEnv, imageSource } from "./inputs";
 import { getOp, missingOp } from "./opRegistry";
 import type { AnyComputedOp } from "./ops";
+import { upgradeNodes } from "./opUpgrades";
 
 type Entry = {
     id: string;
@@ -109,11 +110,16 @@ export class ComputedGraphRuntime {
     }
 
     /**
-     * Replace the graph with a stored one. A graph from a newer MDV, or one that does not check,
-     * is not used: the runtime keeps an empty graph and says why in `loadError`.
+     * Replace the graph with a stored one, its nodes upgraded to their ops' current versions where
+     * they can be (`upgradeNodes`). A graph from a newer MDV, or one that does not check, is not
+     * used: the runtime keeps an empty graph and says why in `loadError`.
      */
     load(json: unknown): ComputedGraphParse {
-        const parsed = parseComputedGraph(json);
+        const stored = parseComputedGraph(json);
+        // nodes an older op version saved, read as the current one where they can be; checked
+        // again, and read as stored if the upgrade does not check
+        const upgraded = stored.ok ? parseComputedGraph(upgradeNodes(stored.graph)) : stored;
+        const parsed = upgraded.ok ? upgraded : stored;
         if (parsed.ok) {
             this.graph = parsed.graph;
             this.loadError = undefined;

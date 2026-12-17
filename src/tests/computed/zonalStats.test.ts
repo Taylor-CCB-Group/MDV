@@ -595,7 +595,7 @@ describe("zonal statistics op", () => {
             mask: { region: "r", element: "roi_labels" },
             stats: ["median", "count"],
         });
-        expect(spec.opVersion).toBe(2);
+        expect(spec.opVersion).toBe(3);
         expect(spec.inputs).toEqual({
             regions: { kind: "node", node: "patches" },
             imc_processed: { kind: "image", region: "r", element: "imc_processed" },
