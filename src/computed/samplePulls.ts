@@ -160,14 +160,30 @@ export class SamplePulls {
         let estimateMs = 0;
         const asking: string[] = [];
         let declinedAll = true;
-        // the budget is the view's, across its tables
+        /** Time for `n` samples of `perSample` each, at the view's concurrency. */
+        const batchMs = (perSample: number, n: number) => (perSample * n) / Math.max(1, Math.min(this.concurrency, n));
+        // first, what each table has: free, granted and still to compute, or not yet granted
+        const tables: {
+            table: string;
+            approval: string;
+            ungranted: string[];
+            /** A sample's cost, every writer's: undefined until each has computed a sample. */
+            perSample: number | undefined;
+        }[] = [];
+        // the budget is the view's, across its tables, and counts what it granted unasked and is
+        // still to finish (a go-ahead's samples were asked for)
         let admittedMs = 0;
         for (const { table, samples } of this.wanted) {
             const writers = this.writers(table);
             if (writers.length === 0) continue;
             // the samples in scope are part of what was approved: widening them asks again
             const approval = `${table}\0${writers.map((w) => `${w.at}\0${w.only?.join("\0") ?? ""}`).join("\0")}`;
+            const estimates = writers.map((w) => runtime.estimateMs(w.id));
+            const perSample = estimates.some((e) => e === undefined)
+                ? undefined
+                : estimates.reduce<number>((a, e) => a + (e ?? 0), 0);
             const ungranted: string[] = [];
+            let outstanding = 0;
             for (const sample of samples) {
                 const ws = writers.filter((w) => !w.only || w.only.includes(sample));
                 if (ws.length === 0) continue;
@@ -182,11 +198,21 @@ export class SamplePulls {
                     // failed for these params: still pulled, so its error shows, but no longer in
                     // the way of the others (a failed measurement leaves another to measure)
                     if (!computing && runs.some((r) => r?.status === "error")) free.push(key);
-                    else queue.push({ key, computing });
+                    else {
+                        queue.push({ key, computing });
+                        outstanding++;
+                    }
                     continue;
                 }
                 ungranted.push(sample);
             }
+            if (perSample !== undefined && outstanding > 0 && !this.approved.has(approval)) {
+                admittedMs += batchMs(perSample, outstanding);
+            }
+            tables.push({ table, approval, ungranted, perSample });
+        }
+        // then, in the view's order, what more fits
+        for (const { table, approval, ungranted, perSample } of tables) {
             if (ungranted.length === 0 || !this.visibilityKnown) continue;
             const grantAll = () => {
                 for (const sample of ungranted) {
@@ -199,9 +225,7 @@ export class SamplePulls {
                 grantAll();
                 continue;
             }
-            // a sample's cost: every writer's, each estimated from its samples so far
-            const estimates = writers.map((w) => runtime.estimateMs(w.id));
-            if (estimates.some((e) => e === undefined)) {
+            if (perSample === undefined) {
                 // measure on one sample first, unasked: one sample is the least a view can show
                 if (!queue.some((q) => q.key.startsWith(`${table}\0`))) {
                     const key = pullKey(table, ungranted[0]);
@@ -210,8 +234,7 @@ export class SamplePulls {
                 }
                 continue;
             }
-            const perSample = estimates.reduce<number>((a, e) => a + (e ?? 0), 0);
-            const total = (perSample * ungranted.length) / Math.max(1, Math.min(this.concurrency, ungranted.length));
+            const total = batchMs(perSample, ungranted.length);
             if (admittedMs + total <= this.limitMs) {
                 admittedMs += total;
                 grantAll();

@@ -855,6 +855,48 @@ describe("a go-ahead", () => {
     });
 });
 
+describe("a view's budget", () => {
+    test("counts samples it granted unasked that are still computing", async () => {
+        gate.open = Promise.withResolvers<void>();
+        gate.running = 0;
+        const { project, runtime } = setup(sumNode(), {
+            id: "slow",
+            op: "slow",
+            opVersion: 1,
+            inputs: {},
+            params: {},
+            partition: partition(),
+            output: { kind: "datasource", name: "slow", key: "id", columns: [{ field: "id", datatype: "unique" }] },
+        });
+        // both tables measured at 8 s a sample
+        const measure = [project.pull("sums", "A"), project.pull("slow", "A")];
+        gate.open.resolve();
+        await settled(runtime, "sum", "A");
+        await settled(runtime, "slow", "A");
+        for (const release of measure) release();
+        runInAction(() => {
+            for (const id of ["sum", "slow"]) {
+                const run = runtime.run(id, "A");
+                if (run) run.lastRunMs = 8_000;
+            }
+        });
+        gate.open = Promise.withResolvers<void>();
+        const pulls = new SamplePulls(project, 10_000, 4);
+        // slow's two samples fit (8 s at once); sums' two would bring it to 16 s
+        pulls.set([
+            { table: "slow", samples: ["B", "C"] },
+            { table: "sums", samples: ["B", "C"] },
+        ]);
+        await until(() => gate.running === 2);
+        // re-planned while slow's samples compute: they still count
+        await new Promise((r) => setTimeout(r, 20));
+        expect(pulls.ask?.tables).toEqual(["sums"]);
+        expect(runtime.isObserved("sum", "B")).toBe(false);
+        gate.open.resolve();
+        pulls.dispose();
+    });
+});
+
 describe("a view closed with nothing in its place", () => {
     test("releases the samples it pulled", async () => {
         const { project, runtime } = setup(sumNode(1, ["B"]));
