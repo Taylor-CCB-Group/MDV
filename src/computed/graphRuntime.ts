@@ -52,7 +52,8 @@ const entryKey = (id: string, sample: string | undefined) => (sample === undefin
  *   pulls every sample; what is pulled is what something on screen (or an explicit request) holds.
  *   A sample's run belongs to the partition it was pulled under: once the node's partition moves
  *   to another datasource, or its `only` leaves the sample out, the run is out of scope. It is no
- *   longer one of `sampleRuns`, and is dropped as soon as nothing observes it.
+ *   longer one of `sampleRuns`, and is dropped as soon as nothing observes it, unless a pull
+ *   under the current partition (a sample of the same name there) takes it over first.
  *
  * The graph is replaced as a whole by `load` and edited by `addNode` / `setParams` /
  * `removeNode`, each checked by `parseComputedGraph` before it is applied, so an invalid edit
@@ -261,6 +262,15 @@ export class ComputedGraphRuntime {
             e = { id, sample, partitionOf, run: new ComputedNodeRun(op, this.envFor(sample)), observers: 0 };
             this.entries.set(k, e);
             if (sample !== undefined) this.bumpRuns();
+        } else if (create && e && sample !== undefined && !this.inScope(e)) {
+            // pulled again under the node's current partition (a sample of the same name in its
+            // new datasource) while an earlier holder keeps it: its run follows the current spec,
+            // so it is this partition's now, shared as every run is
+            const partitionOf = spec?.partition?.datasource;
+            if (partitionOf !== undefined && partitionOf !== e.partitionOf) {
+                e.partitionOf = partitionOf;
+                this.bumpRuns();
+            }
         }
         return e;
     }

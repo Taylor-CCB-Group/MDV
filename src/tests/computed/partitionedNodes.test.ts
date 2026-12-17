@@ -27,6 +27,8 @@ function cells(): DataStore {
         { field: "sample", datatype: "text", data: ["A", "A", "A", "B", "B", "C"] },
     ]);
     ds.regions = { region_field: "sample", all_regions: { A: {}, B: {}, C: {} } };
+    // its own name: column keys name the store
+    ds.name = "cells";
     return ds;
 }
 
@@ -37,6 +39,20 @@ function otherCells(): DataStore {
         { field: "sample", datatype: "text", data: ["D", "E", "E"] },
     ]);
     ds.regions = { region_field: "sample", all_regions: { D: {}, E: {} } };
+    // its own name: column keys name the store
+    ds.name = "other";
+    return ds;
+}
+
+/** Cells with a sample of the same name as one of `cells()`: A, with `x` = 100. */
+function twinCells(): DataStore {
+    const ds = createStore(1, [
+        { field: "x", datatype: "double", data: [100] },
+        { field: "sample", datatype: "text", data: ["A"] },
+    ]);
+    ds.regions = { region_field: "sample", all_regions: { A: {} } };
+    // its own name: column keys name the store
+    ds.name = "twin";
     return ds;
 }
 
@@ -137,16 +153,16 @@ const sumNode = (scale = 1, only?: string[]): ComputedNodeSpec => ({
     },
 });
 
-/** `node` over the other cells: its inputs and partition switched to them, as a grid's cells are. */
-const onOtherCells = (node: ComputedNodeSpec): ComputedNodeSpec => ({
+/** `node` over other cells: its inputs and partition switched to them, as a grid's cells are. */
+const onOtherCells = (node: ComputedNodeSpec, datasource = "other"): ComputedNodeSpec => ({
     ...node,
     inputs: Object.fromEntries(
         Object.entries(node.inputs).map(([port, ref]) => [
             port,
-            "datasource" in ref && ref.datasource === "cells" ? { ...ref, datasource: "other" } : ref,
+            "datasource" in ref && ref.datasource === "cells" ? { ...ref, datasource } : ref,
         ]),
     ),
-    partition: { kind: "samples", datasource: "other" },
+    partition: { kind: "samples", datasource },
 });
 
 const doubleNode = (only?: string[]): ComputedNodeSpec => ({
@@ -179,6 +195,7 @@ function setup(...nodes: ComputedNodeSpec[]) {
     const stores = new Map([
         ["cells", cells()],
         ["other", otherCells()],
+        ["twin", twinCells()],
     ]);
     const env: InputEnv = {
         dataStore: (name) => {
@@ -567,6 +584,23 @@ describe("a partitioned table", () => {
         pullA();
         expect(column(host.stores.get("sums"), "sample")).toEqual(["D"]);
         pullD();
+        release();
+    });
+
+    test("a sample of the same name in the new cells, pulled again while still held, is theirs", async () => {
+        const { project, runtime, host } = setup(sumNode());
+        const { binding, release } = project.acquire("sums");
+        const held = project.pull("sums", "A");
+        await until(() => binding.appliedSamples.has("A"));
+        expect(column(host.stores.get("sums"), "sum")).toEqual([6]);
+        runtime.replaceNode(onOtherCells(sumNode(), "twin"));
+        const again = project.pull("sums", "A");
+        await until(() => column(host.stores.get("sums"), "sum")[0] === 100);
+        expect(binding.staleSamples.size).toBe(0);
+        // the first holder letting go leaves the new pull's rows
+        held();
+        expect(column(host.stores.get("sums"), "sum")).toEqual([100]);
+        again();
         release();
     });
 
