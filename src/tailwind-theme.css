@@ -43,6 +43,35 @@
     --radius-sm: calc(var(--radius) - 4px);
 }
 
+/*
+ * The workspace's tokens (`src/react/workspace/theme.css`), as `bg-lab-surface text-lab-muted border-lab-line`
+ * and so on. They are defined on `.lab-root`, light and dark, so these utilities have colour only inside the
+ * workspace, or under an element that sets the `--lab-*` variables itself (as the graph view does outside it).
+ * Provisional: which set becomes the one token source is open in `docs/design/workspace/plan.md`. Until then the
+ * `lab-` prefix keeps them apart from the shadcn names above, several of which (`muted`, `accent`, `border`)
+ * mean something else there.
+ */
+@theme inline {
+    --color-lab-canvas: var(--lab-canvas);
+    --color-lab-chrome: var(--lab-chrome);
+    --color-lab-surface: var(--lab-surface);
+    --color-lab-fg: var(--lab-fg);
+    --color-lab-muted: var(--lab-muted);
+    --color-lab-faint: var(--lab-faint);
+    /* `border-lab-line`, not `border-lab-border` */
+    --color-lab-line: var(--lab-border);
+    --color-lab-line-strong: var(--lab-border-strong);
+    --color-lab-accent: var(--lab-accent);
+    --color-lab-accent-soft: var(--lab-accent-soft);
+    --color-lab-accent-strong: var(--lab-accent-strong);
+    --color-lab-accent-fg: var(--lab-accent-fg);
+
+    --radius-lab: var(--lab-r);
+    --shadow-lab-1: var(--lab-shadow-1);
+    --shadow-lab-2: var(--lab-shadow-2);
+    --ease-lab: var(--lab-ease);
+}
+
 @theme {
     --animate-accordion-down: accordion-down 0.2s ease-out;
     --animate-accordion-up: accordion-up 0.2s ease-out;

@@ -1,7 +1,10 @@
 import { type ClassValue, clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
 import type { CategoricalDataType, DataType, GuiSpec, GuiSpecType, NumberDataType } from "@/charts/charts";
 import { getColumnKind } from "@/datastore/columnTypes";
+
+// the workspace radius and shadows in `tailwind-theme.css`, which tailwind-merge can't tell are a radius and shadows
+const twMerge = extendTailwindMerge({ extend: { theme: { radius: ["lab"], shadow: ["lab-1", "lab-2"] } } });
 
 export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
