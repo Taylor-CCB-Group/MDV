@@ -45,7 +45,7 @@ import { workspacePreviewSetting } from "@/lib/browserSettings";
 import CardHeader from "@/react/chartCard/CardHeader";
 import ChartHost from "@/react/chartCard/ChartHost";
 import RebuildPlaceholder from "@/react/chartCard/RebuildPlaceholder";
-import { SamplePullsBanner } from "@/react/components/spatialLayers/SamplePullsBanner";
+import { ViewPullsBanner } from "@/react/components/spatialLayers/SamplePullsBanner";
 import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
 import { loadPlacement, savePlacement } from "@/react/inspector/placement";
 import Grid from "@/react/layout/Grid";
@@ -584,10 +584,10 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                         )}
                     </main>
                     {computed && <GraphViewPanel project={computed} />}
-                    {/* the go-ahead for the samples of the view's partitioned tables, over budget: at the
+                    {/* the go-ahead for the samples the view pulls, over budget, once for every chart: at the
                         top, above a card shown full (z-index 30) and the graph view (40) along the bottom */}
                     {computed && (
-                        <SamplePullsBanner pulls={computed.viewPulls} sx={{ top: 8, bottom: "auto", zIndex: 45 }} />
+                        <ViewPullsBanner pulls={computed.viewPulls} sx={{ top: 8, bottom: "auto", zIndex: 45 }} />
                     )}
                 </div>
                 {inspectorOpen && (

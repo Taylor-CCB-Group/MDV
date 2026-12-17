@@ -13,7 +13,7 @@ import {
 import { specKey } from "./executor";
 import type { ComputedGraphRuntime } from "./graphRuntime";
 import { GraphViewState } from "./graphViewState";
-import { SamplePulls, type WantedSamples } from "./samplePulls";
+import { type SamplePuller, ViewPulls, type WantedSamples } from "./samplePulls";
 
 /** Where derived datasources are registered: ChartManager, or a fake in tests. */
 export type DerivedDataSourceHost = {
@@ -470,11 +470,14 @@ export class ProjectComputed {
     /** The derived datasources the current view uses. */
     private readonly viewTables = observable.box<readonly string[]>([], { deep: false });
     /**
-     * What the current view pulls of the partitioned tables it uses: every sample in scope
-     * (`samplesOf`), within the view's budget, so charts on such a table fill without a layer
-     * drawing it. Read its `ask` from an observer to offer the go-ahead.
+     * What the current view pulls of partitioned tables, within one budget: the samples its
+     * spatial charts show (each a `puller`), and every sample in scope (`samplesOf`) of the
+     * tables it uses, so charts on such a table fill without a layer drawing it. Read its `ask`
+     * from an observer to offer the go-ahead.
      */
-    readonly viewPulls: SamplePulls;
+    readonly viewPulls: ViewPulls;
+    /** The view's tables' pulls: after what charts show on screen. */
+    private readonly tablePulls: SamplePuller;
     private readonly stopViewPulls: () => void;
 
     constructor(
@@ -483,14 +486,15 @@ export class ProjectComputed {
         /** Whether the project has a stored graph, so an emptied one must be saved to empty it. */
         private stored = false,
     ) {
-        this.viewPulls = new SamplePulls(this);
+        this.viewPulls = new ViewPulls(this);
+        this.tablePulls = this.viewPulls.puller(1);
         this.stopViewPulls = reaction(
             () =>
                 this.viewTables.get().flatMap((table): WantedSamples[] => {
                     const samples = this.samplesOf(table);
                     return samples?.length ? [{ table, samples }] : [];
                 }),
-            (wanted) => this.viewPulls.set(wanted),
+            (wanted) => this.tablePulls.set(wanted),
             { fireImmediately: true, equals: comparer.structural },
         );
     }
@@ -733,6 +737,7 @@ export class ProjectComputed {
 
     dispose() {
         this.stopViewPulls();
+        this.tablePulls.dispose();
         this.viewPulls.dispose();
         for (const { binding } of this.bindings.values()) binding.dispose();
         runInAction(() => this.bindings.clear());

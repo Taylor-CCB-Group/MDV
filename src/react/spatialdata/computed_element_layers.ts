@@ -5,7 +5,7 @@ import { PolygonLayer } from "deck.gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { outputTable } from "@/computed/computedSpec";
 import type { ProjectComputed } from "@/computed/derivedDataSources";
-import { SamplePulls, type WantedSamples } from "@/computed/samplePulls";
+import type { SamplePuller, WantedSamples } from "@/computed/samplePulls";
 import type DataStore from "@/datastore/DataStore";
 import { isDatatypeNumeric } from "@/lib/utils";
 import { resolveAnalysisFrame } from "@/spatial_stats/crossPcf";
@@ -365,18 +365,19 @@ export function wantedSamples(
 }
 
 /**
- * A chart's pulls of partitioned tables (`SamplePulls`), for as long as it is mounted. Read its
- * `ask` from an observer to offer the go-ahead.
+ * A chart's pulls of partitioned tables, for as long as it is mounted: a puller of the view's
+ * (`ViewPulls`), so they share its budget with the view's other charts and tables. Read its `ask`
+ * from an observer to offer the go-ahead.
  */
 export function useSamplePulls(
     computed: ProjectComputed | undefined,
     wanted: readonly WantedSamples[],
     visibilityKnown = true,
-): SamplePulls | undefined {
-    const [pulls, setPulls] = useState<SamplePulls>();
+): SamplePuller | undefined {
+    const [pulls, setPulls] = useState<SamplePuller>();
     useEffect(() => {
         if (!computed) return;
-        const p = new SamplePulls(computed);
+        const p = computed.viewPulls.puller();
         setPulls(p);
         return () => {
             p.dispose();
