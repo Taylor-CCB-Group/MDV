@@ -1,11 +1,13 @@
 import "./all_css";
 import ChartManager from "../charts/ChartManager.js";
+import { saveFailureMessage } from "../computed/ui/saveMessages";
 import {
     decompressData,
     getArrayBufferDataLoader,
     getLocalCompressedBinaryDataLoader,
 } from "../dataloaders/DataLoaders";
 import { fetchJsonConfig, setProjectRoot } from "../dataloaders/DataLoaderUtil";
+import { loadProjectAnalyses } from "./projectRuntime";
 
 let route = "";
 
@@ -27,9 +29,13 @@ function _mdvInit(routeFromTemplate) {
         }
     }
     setProjectRoot(route);
+    // the analyses, from the project's repository, as the main entry point loads them
+    const analysesLoaded = loadProjectAnalyses(route, staticFolder);
     //get the configs for MDV
-    getConfigs(staticFolder).then((resp) => {
+    getConfigs(staticFolder).then(async (resp) => {
         const config = resp.state;
+        const analyses = await analysesLoaded;
+        config.computed_graph = analyses.load.graph;
 
         //is view in the URL
         const urlParams = new URLSearchParams(window.location.search);
@@ -50,20 +56,7 @@ function _mdvInit(routeFromTemplate) {
         const listener = (type, cm, data) => {
             switch (type) {
                 case "state_saved":
-                    //maybe consider rewriting the base URL here...
-                    getData(`${route}/save_state`, data).then((resp) => {
-                        if (resp.success) {
-                            cm.createInfoAlert("Data Saved", {
-                                duration: 2000,
-                            });
-                            cm.setAllColumnsClean();
-                        } else {
-                            cm.createInfoAlert("UnableToSaveData", {
-                                duration: 3000,
-                                type: "danger",
-                            });
-                        }
-                    });
+                    saveState(cm, data);
                     break;
                 case "view_loaded":
                     changeURLParam("view", cm.viewManager.current_view);
@@ -72,8 +65,26 @@ function _mdvInit(routeFromTemplate) {
         };
         //create the app
         console.log(config);
-        new ChartManager("holder", resp.datasources, dataLoader, config, listener);
+        const cm = new ChartManager("holder", resp.datasources, dataLoader, config, listener);
+        cm.computed.attachAnalyses(analyses.store, analyses.load, analyses.error);
     });
+}
+
+/** Commit the analyses, then post the view; a view whose analyses weren't saved isn't saved. */
+async function saveState(cm, data) {
+    const analyses = await cm.computed?.saveAnalyses();
+    if (analyses && !analyses.ok) {
+        cm.createInfoAlert(saveFailureMessage(analyses), { duration: 15000, type: "danger" });
+        return;
+    }
+    //maybe consider rewriting the base URL here...
+    const resp = await getData(`${route}/save_state`, data);
+    if (resp.success) {
+        cm.createInfoAlert("Data Saved", { duration: 2000 });
+        cm.setAllColumnsClean();
+    } else {
+        cm.createInfoAlert("UnableToSaveData", { duration: 3000, type: "danger" });
+    }
 }
 //only method required
 window._mdvInit = _mdvInit;

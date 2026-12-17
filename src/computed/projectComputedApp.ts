@@ -1,22 +1,19 @@
 import { appInputEnv } from "./appInputEnv";
 import { type DerivedDataSourceHost, ProjectComputed } from "./derivedDataSources";
 import { ComputedGraphRuntime } from "./graphRuntime";
-import { MDV_OPS } from "./mdvOps";
-import { registerOps } from "./opRegistry";
-
-registerOps(...MDV_OPS);
+import "./registerMdvOps";
 
 /**
- * The running app's computed graph, loaded from the project's `computed_graph.json` (beside the
- * datasources list; `projectRuntime.ts` puts it in the config, as null when the file could not
- * be read). A graph that cannot be used is reported, not thrown: the project opens without it,
- * views that use its datasources leave them out, and it is not saved over.
+ * The running app's computed graph: the valid analyses from the project's repository, which
+ * `projectRuntime.ts` loads and puts in the config. A graph that cannot be used is reported, not
+ * thrown: the project opens without it, views that use its datasources leave them out, and it is
+ * not saved over. The bootstrap then attaches the analysis store, so saves go to the repository.
  */
-export function createProjectComputed(host: DerivedDataSourceHost, stored?: unknown): ProjectComputed {
+export function createProjectComputed(host: DerivedDataSourceHost, graph?: unknown): ProjectComputed {
     const runtime = new ComputedGraphRuntime(appInputEnv);
-    if (stored !== undefined) {
-        runtime.load(stored);
+    if (graph !== undefined) {
+        runtime.load(graph);
         if (runtime.loadError) console.warn(runtime.loadError);
     }
-    return new ProjectComputed(runtime, host, stored !== undefined);
+    return new ProjectComputed(runtime, host);
 }

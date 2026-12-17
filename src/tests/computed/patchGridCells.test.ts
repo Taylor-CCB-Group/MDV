@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { type ComputedNodeSpec, outputTable } from "@/computed/computedSpec";
 import type { DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import type { ViewLike } from "@/computed/nodeReferences";
@@ -6,11 +6,15 @@ import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
 import { createProjectComputed } from "@/computed/projectComputedApp";
 import type { Cells } from "@/computed/ui/patchGridControls";
 import { setPatchGridCells } from "@/computed/ui/patchGridLayer";
+import { distinctRandom } from "./distinctRandom";
 
 /**
  * Changing the cells a patch grid is laid over: its table is named after them while it still has
  * the name it was given, and nothing else names it.
  */
+
+/** A name `freshName` makes for a table over `cells`. */
+const freshFor = (cells: string) => expect.stringMatching(new RegExp(`^${cells}_patches-\\d[a-z0-9]{4}$`));
 
 const host: DerivedDataSourceHost = {
     derivedDataStore: () => undefined,
@@ -22,7 +26,10 @@ const host: DerivedDataSourceHost = {
 const cells = (name: string): Cells => ({ name, x: `${name}_x`, y: `${name}_y`, regions: [] });
 
 let computed: ProjectComputed | undefined;
-afterEach(() => computed?.dispose());
+afterEach(() => {
+    computed?.dispose();
+    vi.restoreAllMocks();
+});
 
 function setup(name: string, ...others: ComputedNodeSpec[]) {
     computed = createProjectComputed(host);
@@ -62,24 +69,36 @@ const tableOf = (c: ProjectComputed) => {
 
 describe("a patch grid's cells changed", () => {
     test("its table takes the new cells' name, the node keeps its id and reads them", async () => {
-        const c = setup("imc_patches");
-        expect(await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists: () => false })).toBe(
-            "flim_patches",
-        );
-        expect(tableOf(c)).toBe("flim_patches");
-        expect(c.isDerived("flim_patches")).toBe(true);
-        expect(c.isDerived("imc_patches")).toBe(false);
+        const c = setup("imc_patches-3kf9q");
+        const name = await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists: () => false });
+        expect(name).toEqual(freshFor("flim"));
+        expect(tableOf(c)).toBe(name);
+        expect(c.isDerived(name ?? "")).toBe(true);
+        expect(c.isDerived("imc_patches-3kf9q")).toBe(false);
         expect(c.runtime.spec("grid")?.inputs.x).toEqual({ kind: "column", datasource: "flim", field: "flim_x" });
     });
 
-    test("a name made unique is the given name too, and the new one is made unique", async () => {
-        const c = setup("imc_patches_2");
-        const exists = (n: string) => n === "flim_patches";
-        expect(await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists })).toBe("flim_patches_2");
+    test("a name from before random parts is the given name too, and the new name is not taken", async () => {
+        for (const given of ["imc_patches", "imc_patches_2"]) {
+            distinctRandom();
+            const c = setup(given);
+            const exists = (n: string) => n === "flim_patches-00000";
+            expect(await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists })).toBe(
+                "flim_patches-10000",
+            );
+            c.dispose();
+            vi.restoreAllMocks();
+        }
     });
 
     test("a name the user chose is kept", async () => {
-        for (const name of ["tumour patches", "imc_patches_big", "imc_patches_2x", "flim_patches"]) {
+        for (const name of [
+            "tumour patches",
+            "imc_patches_big",
+            "imc_patches_2x",
+            "imc_patches-tumour",
+            "flim_patches",
+        ]) {
             const c = setup(name);
             expect(await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists: () => false })).toBe(
                 name,
@@ -141,8 +160,8 @@ describe("a patch grid's cells changed", () => {
             output: { kind: "value", type: "pcf" },
         };
         const c = setup("imc_patches", reader);
-        expect(await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists: () => false })).toBe(
-            "flim_patches",
+        expect(await setPatchGridCells(c, "grid", cells("flim"), { views: noViews, exists: () => false })).toEqual(
+            freshFor("flim"),
         );
     });
 
@@ -153,7 +172,7 @@ describe("a patch grid's cells changed", () => {
         expect(c.runtime.spec("grid")?.inputs.x).toMatchObject({ datasource: "flim" });
         expect(tableOf(c)).toBe("imc_patches");
         read(0);
-        expect(await done).toBe("flim_patches");
+        expect(await done).toEqual(freshFor("flim"));
     });
 
     test("statistics added while the views are read keep the name", async () => {
@@ -178,8 +197,8 @@ describe("a patch grid's cells changed", () => {
             for (const n of order) read(n);
             await Promise.all([first, second]);
             expect(c.runtime.spec("grid")?.inputs.x).toMatchObject({ datasource: "rna" });
-            expect(tableOf(c)).toBe("rna_patches");
-            expect(await second).toBe("rna_patches");
+            expect(tableOf(c)).toEqual(freshFor("rna"));
+            expect(await second).toBe(tableOf(c));
             c.dispose();
         }
     });

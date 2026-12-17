@@ -321,11 +321,16 @@ Both are observable, so a node that binds an input re-keys when it changes.
 ### Where specs are stored
 
 - **Every node lives in one project-level registry**, the project's computed graph:
-  `{ schemaVersion, nodes: ComputedNodeSpec[] }`, stored as `computed_graph.json` beside
-  `datasources.json`. It sits beside the datasources list rather than in it; why is explained
-  under schema versions, below. Node ids are unique across the project,
-  so any node can be the end of an edge, wherever its output lands. One file for the whole
-  graph is a first cut; see the open questions.
+  `{ schemaVersion, nodes: ComputedNodeSpec[] }`. It is stored in the project's repository as
+  **analyses** (#782, #811): one group per closed connected component of nodes, its body that
+  component's `{ schemaVersion, nodes }`, committed from the browser through the repository proxy
+  (ADR-0033). The runtime holds one flat graph; it is split into analyses when saved, and each
+  analysis is validated on its own when loaded, so an invalid one blanks only itself. A save
+  commits the graph captured with the view, before the view is posted; a static build reads a
+  copied repository but doesn't save to it. It sits
+  apart from the datasources list rather than in it; why is explained under schema versions,
+  below. Node ids are unique across the project, so any node can be the end of an edge, wherever
+  its output lands. `computed_graph.json`, the first cut, is no longer read or written.
 - **Derived datasources are not listed separately.** They are the `datasource` outputs of nodes in
   the graph, assembled by name and joined on their `key`. A derived datasource has no `size`
   until computed. A view refers to it by name, like any datasource.
@@ -882,8 +887,11 @@ Each step is useful alone:
 
    Duplicating a chart gives its computed layers nodes of their own (`forkComputedLayers`,
    `forkNodes.ts`): the node a layer draws and everything that reads it (statistics, a screen)
-   are copied under new ids, writing new tables named as a new grid's are (`cells_patches_2`),
-   and the copy's config names them. Editing either chart's layer leaves the other's. Cloning a
+   are copied under new ids, writing new tables named as a new grid's are (`cells_patches-3kf9q`),
+   and the copy's config names them. A new grid's table, and a fork's, carries a short random part
+   (`names.ts`), and the nodes and tables made from it share that part: two people who each add or
+   duplicate a grid before either saves make names that differ, so both saves land rather than the
+   second being refused for a node or table the other's analysis has. Editing either chart's layer leaves the other's. Cloning a
    view (or saving it as another) does the same for the clone (`forkComputedView`): its layers,
    and its panes of computed tables, are forked, and the panes show the forks' tables. Nodes
    shared on purpose between charts or views may come with richer editable graphs; until then a
@@ -985,7 +993,3 @@ Each step is useful alone:
   that no store backs, with an in-memory associated table, and what that means for its loaders
   and picking.
 - **Who may edit a shared project's nodes.** Same rules as gates and annotations, presumably.
-- **One graph file per project.** `computed_graph.json` is loaded whole, and every save rewrites
-  it. That will not scale as analyses accumulate or several people edit a project. It could be
-  split per analysis or per node. Settle it with the Icechunk store (ADR-0023) rather than invent
-  a file layout first.

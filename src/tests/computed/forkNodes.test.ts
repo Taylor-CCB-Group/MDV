@@ -1,5 +1,5 @@
 import { observable } from "mobx";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
     COMPUTED_GRAPH_SCHEMA_VERSION,
     type ComputedNodeSpec,
@@ -10,6 +10,12 @@ import { forkComputedLayers, forkComputedView } from "@/computed/forkNodes";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
+import { distinctRandom } from "./distinctRandom";
+
+afterEach(() => {
+    vi.restoreAllMocks();
+});
+
 import { addZonalChannel, screenNodeFor, screenNodeSpec, zonalNodesFor } from "@/computed/ui/patchStats";
 
 /** Duplicating a chart gives its computed layers their own nodes: the copy is edited on its own. */
@@ -79,6 +85,16 @@ const chart = (...layers: ReturnType<typeof layer>[]) => ({
 
 const none = () => false;
 
+/** A fork's table: its readable base, then a random part (`freshName`). */
+const FORK_TABLE = /^cells_patches-\d[a-z0-9]{4}$/;
+
+/** The table of the grid fork among `added`, checked to be fresh. */
+function forkTable(added: string[]): string {
+    const t = added[0]?.replace(/_grid$/, "") ?? "";
+    expect(t).toMatch(FORK_TABLE);
+    return t;
+}
+
 describe("forking a duplicated chart's computed layers", () => {
     test("the copy draws its own grid, with its own statistics and screen, in a table of its own", () => {
         const runtime = setup();
@@ -87,67 +103,74 @@ describe("forking a duplicated chart's computed layers", () => {
 
         const { config: copy, added } = forkComputedLayers(runtime, config, none);
 
-        expect(added).toEqual([
-            "cells_patches_2_grid",
-            "cells_patches_2_grid_imc_stats",
-            "cells_patches_2_screen_node",
-        ]);
+        const t = forkTable(added);
+        expect(added).toEqual([`${t}_grid`, `${t}_grid_imc_stats`, `${t}_screen_node`]);
         // what was there is as it was
         expect(runtime.toJSON().nodes.slice(0, before.length)).toEqual(before);
-        const fork = runtime.spec("cells_patches_2_grid");
-        expect(fork && outputTable(fork)?.name).toBe("cells_patches_2");
-        if (fork?.output.kind === "element") expect(fork.output.name).toBe("cells_patches_2");
+        const fork = runtime.spec(`${t}_grid`);
+        expect(fork && outputTable(fork)?.name).toBe(t);
+        if (fork?.output.kind === "element") expect(fork.output.name).toBe(t);
         expect(fork?.params).toEqual(runtime.spec("cells_patches_grid")?.params);
         // the statistics summarise the new grid's patches, into its table
-        const [stats] = zonalNodesFor(runtime, "cells_patches_2_grid");
-        expect(stats?.id).toBe("cells_patches_2_grid_imc_stats");
-        expect(stats && outputTable(stats)?.name).toBe("cells_patches_2");
+        const [stats] = zonalNodesFor(runtime, `${t}_grid`);
+        expect(stats?.id).toBe(`${t}_grid_imc_stats`);
+        expect(stats && outputTable(stats)?.name).toBe(t);
         expect(stats?.params).toEqual(runtime.spec("cells_patches_grid_imc_stats")?.params);
         // the screen reads them, and follows the new table's filter
-        const screen = screenNodeFor(runtime, "cells_patches_2_grid");
-        expect(screen?.id).toBe("cells_patches_2_screen_node");
-        expect(screen && outputTable(screen)?.name).toBe("cells_patches_2_screen");
-        expect(screen?.inputs.table).toEqual({ kind: "node", node: "cells_patches_2_grid_imc_stats" });
-        expect(screen?.inputs.rows).toEqual({ kind: "rows", datasource: "cells_patches_2", rows: "filtered" });
-        expect(runtime.derived.get("cells_patches_2")?.nodes).toEqual([
-            "cells_patches_2_grid",
-            "cells_patches_2_grid_imc_stats",
-        ]);
+        const screen = screenNodeFor(runtime, `${t}_grid`);
+        expect(screen?.id).toBe(`${t}_screen_node`);
+        expect(screen && outputTable(screen)?.name).toBe(`${t}_screen`);
+        expect(screen?.inputs.table).toEqual({ kind: "node", node: `${t}_grid_imc_stats` });
+        expect(screen?.inputs.rows).toEqual({ kind: "rows", datasource: t, rows: "filtered" });
+        expect(runtime.derived.get(t)?.nodes).toEqual([`${t}_grid`, `${t}_grid_imc_stats`]);
 
         // the copy's layer, and its grid, name the new node; how it is drawn is kept
         const entry = copy.renderStack.entries[0].children[0];
-        expect(entry.id).toBe("computed:cells_patches_2_grid");
-        expect(entry.source.hostLayerId).toBe("computed:cells_patches_2_grid");
+        expect(entry.id).toBe(`computed:${t}_grid`);
+        expect(entry.source.hostLayerId).toBe(`computed:${t}_grid`);
         expect(entry.props).toEqual({ colorBy: "imc_ki_67_median", opacity: 0.5 });
-        expect(copy.grid.layer).toBe("computed:cells_patches_2_grid");
+        expect(copy.grid.layer).toBe(`computed:${t}_grid`);
         // the config given is not changed
         expect(config.renderStack.entries[0].children[0].id).toBe("computed:cells_patches_grid");
     });
 
     test("editing the copy's grid leaves the original's", () => {
         const runtime = setup();
-        forkComputedLayers(runtime, chart(layer("cells_patches_grid")), none);
-        runtime.setParams("cells_patches_2_grid", { size: 100 });
+        const t = forkTable(forkComputedLayers(runtime, chart(layer("cells_patches_grid")), none).added);
+        runtime.setParams(`${t}_grid`, { size: 100 });
         expect(runtime.spec("cells_patches_grid")?.params.size).toBe(300);
-        expect(runtime.spec("cells_patches_2_grid")?.params.size).toBe(100);
+        expect(runtime.spec(`${t}_grid`)?.params.size).toBe(100);
     });
 
     test("a copy of a copy is named after the cells again, not after the copy", () => {
         const runtime = setup();
-        const once = forkComputedLayers(runtime, chart(layer("cells_patches_grid")), none).config;
-        const twice = forkComputedLayers(runtime, once, none);
-        expect(twice.added[0]).toBe("cells_patches_3_grid");
-        expect(twice.config.renderStack.entries[0].children[0].id).toBe("computed:cells_patches_3_grid");
+        const once = forkComputedLayers(runtime, chart(layer("cells_patches_grid")), none);
+        const twice = forkComputedLayers(runtime, once.config, none);
+        const t = forkTable(twice.added);
+        expect(t).not.toBe(forkTable(once.added));
+        expect(twice.config.renderStack.entries[0].children[0].id).toBe(`computed:${t}_grid`);
+    });
+
+    test("two copies of one chart, as two browsers would make them, share no node or table", () => {
+        distinctRandom();
+        const a = setup();
+        const b = setup();
+        const forkA = forkComputedLayers(a, chart(layer("cells_patches_grid")), none).added;
+        const forkB = forkComputedLayers(b, chart(layer("cells_patches_grid")), none).added;
+        expect(forkTable(forkA)).not.toBe(forkTable(forkB));
+        expect(forkA.filter((id) => forkB.includes(id))).toEqual([]);
     });
 
     test("a name another datasource has is not taken", () => {
         const runtime = setup();
-        const { added } = forkComputedLayers(
-            runtime,
-            chart(layer("cells_patches_grid")),
-            (n) => n === "cells_patches_2",
-        );
-        expect(added[0]).toBe("cells_patches_3_grid");
+        const refused: string[] = [];
+        const { added } = forkComputedLayers(runtime, chart(layer("cells_patches_grid")), (n) => {
+            if (refused.length) return false;
+            refused.push(n);
+            return true;
+        });
+        expect(refused[0]).toMatch(FORK_TABLE);
+        expect(forkTable(added)).not.toBe(refused[0]);
     });
 
     test("two layers drawing one node in the chart draw one fork of it", () => {
@@ -155,9 +178,10 @@ describe("forking a duplicated chart's computed layers", () => {
         const config = chart(layer("cells_patches_grid"), { ...layer("cells_patches_grid"), id: "second" });
         const { config: copy, added } = forkComputedLayers(runtime, config, none);
         expect(added).toHaveLength(3);
+        const t = forkTable(added);
         const [a, b] = copy.renderStack.entries[0].children;
-        expect(a.source.hostLayerId).toBe("computed:cells_patches_2_grid");
-        expect(b.source.hostLayerId).toBe("computed:cells_patches_2_grid");
+        expect(a.source.hostLayerId).toBe(`computed:${t}_grid`);
+        expect(b.source.hostLayerId).toBe(`computed:${t}_grid`);
     });
 
     test("only what the chart draws is forked: other grids, computed fields and missing nodes are left", () => {
@@ -196,19 +220,16 @@ describe("forking a cloned view's computed nodes", () => {
         const runtime = setup();
         const original = view([chart(layer("cells_patches_grid"))], ["cells_patches_screen"]);
         const { view: clone, added } = forkComputedView(runtime, original, none);
-        expect(added).toEqual([
-            "cells_patches_2_grid",
-            "cells_patches_2_grid_imc_stats",
-            "cells_patches_2_screen_node",
-        ]);
-        expect(Object.keys(clone.dataSources)).toEqual(["cells", "cells_patches_2_screen"]);
-        expect(Object.keys(clone.initialCharts)).toEqual(["cells", "cells_patches_2_screen"]);
-        expect(clone.dataSources.cells_patches_2_screen).toEqual({ layout: "gridstack" });
+        const t = forkTable(added);
+        expect(added).toEqual([`${t}_grid`, `${t}_grid_imc_stats`, `${t}_screen_node`]);
+        expect(Object.keys(clone.dataSources)).toEqual(["cells", `${t}_screen`]);
+        expect(Object.keys(clone.initialCharts)).toEqual(["cells", `${t}_screen`]);
+        expect(clone.dataSources[`${t}_screen`]).toEqual({ layout: "gridstack" });
         // a chart titled after its pane's table is titled after the fork's
-        expect(clone.initialCharts.cells_patches_2_screen).toEqual([
-            { id: "table_cells_patches_screen", type: "table_chart", title: "cells_patches_2_screen", param: ["rho"] },
+        expect(clone.initialCharts[`${t}_screen`]).toEqual([
+            { id: "table_cells_patches_screen", type: "table_chart", title: `${t}_screen`, param: ["rho"] },
         ]);
-        expect(JSON.stringify(clone.initialCharts.cells)).toContain('"computed:cells_patches_2_grid"');
+        expect(JSON.stringify(clone.initialCharts.cells)).toContain(`"computed:${t}_grid"`);
         expect(JSON.stringify(clone.initialCharts.cells)).not.toContain('"computed:cells_patches_grid"');
         // the view given is not changed
         expect(Object.keys(original.dataSources)).toEqual(["cells", "cells_patches_screen"]);
@@ -220,17 +241,18 @@ describe("forking a cloned view's computed nodes", () => {
         const live = observable(view([chart(layer("cells_patches_grid"))], ["cells_patches_screen"]));
         const { view: clone, added } = forkComputedView(runtime, live, none);
         expect(added).toHaveLength(3);
+        const t = forkTable(added);
         expect(runtime.toJSON().nodes).toHaveLength(count + 3);
-        expect(Object.keys(clone.dataSources)).toEqual(["cells", "cells_patches_2_screen"]);
-        expect(JSON.stringify(clone.initialCharts.cells)).toContain('"computed:cells_patches_2_grid"');
+        expect(Object.keys(clone.dataSources)).toEqual(["cells", `${t}_screen`]);
+        expect(JSON.stringify(clone.initialCharts.cells)).toContain(`"computed:${t}_grid"`);
         expect(Object.keys(live.dataSources)).toEqual(["cells", "cells_patches_screen"]);
     });
 
     test("a pane of a patch table with no layer drawing it forks its grid too", () => {
         const runtime = setup();
         const { view: clone, added } = forkComputedView(runtime, view([], ["cells_patches"]), none);
-        expect(added[0]).toBe("cells_patches_2_grid");
-        expect(Object.keys(clone.dataSources)).toEqual(["cells", "cells_patches_2"]);
+        const t = forkTable(added);
+        expect(Object.keys(clone.dataSources)).toEqual(["cells", t]);
     });
 
     test("a view naming no computed node is cloned as it is", () => {

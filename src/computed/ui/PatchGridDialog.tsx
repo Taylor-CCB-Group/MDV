@@ -20,6 +20,7 @@ import { PreviewChip } from "@/react/components/BrowserSettingsSection";
 import { createMdvPortal } from "@/react/react_utils";
 import { BaseDialog } from "@/utilities/Dialog";
 import type { ProjectComputed } from "../derivedDataSources";
+import { freshName, uniqueName } from "../names";
 import { type PatchGridNodeOptions, patchGridNodeSpec, patchGridOp } from "../ops/patchGrid";
 import {
     type Cells,
@@ -27,7 +28,6 @@ import {
     cellsPartition,
     PatchGridParamFields,
     patchGridOptions,
-    uniqueName,
     useFrameUnit,
 } from "./patchGridControls";
 
@@ -140,7 +140,7 @@ export const PatchGridDialogComponent = observer(({ computed, cells, dataSource,
         if (!cells) return;
         setCreating(true);
         setError(undefined);
-        const name = uniqueName(`${cells.name}_patches`, (n) => !!cm.dsIndex[n] || computed.isDerived(n));
+        const name = freshName(`${cells.name}_patches`, (n) => !!cm.dsIndex[n] || computed.isDerived(n));
         const id = uniqueName(`${name}_grid`, (n) => computed.runtime.spec(n) !== undefined);
         try {
             const partition = cellsPartition(cells);

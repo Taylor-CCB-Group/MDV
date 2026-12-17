@@ -51,8 +51,8 @@ exactly as today until v2.
 
 ## What it looks like for a user
 
-**Opening a project.** The project folder is unchanged: `datasources.json`, the data,
-`computed_graph.json`, and `views.json` for the old views. Workspace views are saved in their own
+**Opening a project.** The project folder is unchanged: `datasources.json`, the data, the
+repository with the project's analyses, and `views.json` for the old views. Workspace views are saved in their own
 file, which older MDV versions never read (ADR 0026's candidate name is `views_v2.json`).
 
 - **A view with a workspace entry** opens directly from it: its charts (each with its own data
@@ -60,8 +60,8 @@ file, which older MDV versions never read (ADR 0026's candidate name is `views_v
 - **A view that only exists in `views.json`** is converted in memory as it opens, as the preview
   does today (`convertPaneView.ts`). An alert says it was converted and that saving keeps it.
 
-**Saving.** Saving in the workspace writes the view's workspace entry, and `computed_graph.json` if
-the graph changed. It never writes the view back into `views.json`. After the first save, the
+**Saving.** Saving in the workspace commits any changed analyses to the repository, then writes
+the view's workspace entry. It never writes the view back into `views.json`. After the first save, the
 workspace entry is what the workspace uses; the old entry is left as it was.
 
 **With the preview off,** nothing changes: views are read from and written to `views.json` as

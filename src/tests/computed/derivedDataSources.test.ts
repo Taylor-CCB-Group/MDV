@@ -328,34 +328,6 @@ describe("derived datasources", () => {
         expect(host.stores.get("derived")?.size).toBe(4);
     });
 
-    test("the graph to save: nothing until there is something, then every change, even emptying", () => {
-        const { runtime, project } = setup();
-        expect(project.savedGraph()).toBeUndefined();
-        runtime.addNode(node({ n: 1 }));
-        expect(project.savedGraph()?.nodes.map((n) => n.id)).toEqual(["make_derived"]);
-        runtime.removeNode("make_derived");
-        expect(project.savedGraph()?.nodes).toEqual([]);
-    });
-
-    test("a stored graph this runtime could not read is never saved over", () => {
-        const host = new FakeHost();
-        for (const stored of [{ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION + 1, nodes: [] }, null]) {
-            const runtime = new ComputedGraphRuntime(env(), () => rowsOp);
-            runtime.load(stored);
-            const p = new ProjectComputed(runtime, host, true);
-            expect(runtime.loadError).toBeDefined();
-            runtime.addNode(node({ n: 1 }));
-            expect(p.savedGraph()).toBeUndefined();
-        }
-    });
-
-    test("a stored empty graph is saved as such", () => {
-        const runtime = new ComputedGraphRuntime(env(), () => rowsOp);
-        runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [] });
-        const p = new ProjectComputed(runtime, new FakeHost(), true);
-        expect(p.savedGraph()).toEqual({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [] });
-    });
-
     test("removing a node unregisters the table nothing writes any more, and frees the name", async () => {
         const { runtime, host, project } = setup(node({ n: 2 }));
         const held = project.acquire("derived");
@@ -486,5 +458,95 @@ describe("derived datasources", () => {
         expect(values(host.stores.get("derived"), "w").every(Number.isNaN)).toBe(true);
         expect(binding.status).toBe("error");
         expect(binding.error).toMatch(/extra failed/);
+    });
+});
+
+describe("taking the stored analyses", () => {
+    /** A store whose stored versions replace `remove` with `add`. */
+    const storedAs = (remove: string[], add: ComputedNodeSpec[]) => ({
+        save: vi.fn(),
+        reload: async (
+            _ids: string[],
+            _graph: unknown,
+            apply: (r: string[], a: ComputedNodeSpec[]) => string | undefined,
+        ) => {
+            const refused = apply(remove, add);
+            return refused === undefined ? { ok: true as const } : { ok: false as const, message: refused };
+        },
+        revert: vi.fn(),
+        analyses: () => [],
+        hasChanges: () => false,
+    });
+    const load = (runtime: ComputedGraphRuntime) => ({ graph: runtime.toJSON(), analyses: [], legacyNotice: false });
+
+    test("an analysis deleted elsewhere leaves the runtime, and its table is unregistered", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }), extraNode());
+        await project.acquire("derived").binding.ready;
+        project.attachAnalyses(storedAs(["make_derived", "extra_derived"], []), load(runtime));
+        expect(await project.reloadAnalyses(["a1"])).toEqual({ ok: true });
+        expect(runtime.toJSON().nodes).toEqual([]);
+        expect(host.stores.has("derived")).toBe(false);
+    });
+
+    test("a reload that would leave a node reading a removed one is refused, changing nothing", async () => {
+        const { runtime, project } = setup(node({ n: 3 }), extraNode());
+        project.attachAnalyses(storedAs(["make_derived"], []), load(runtime));
+        const result = await project.reloadAnalyses(["a1"]);
+        expect(result.ok).toBe(false);
+        expect(
+            runtime
+                .toJSON()
+                .nodes.map((n) => n.id)
+                .sort(),
+        ).toEqual(["extra_derived", "make_derived"]);
+    });
+
+    test("a table the view shows keeps its binding through a reload, and shows the stored rows", async () => {
+        const { runtime, host, project } = setup(node({ n: 3 }));
+        await project.prepareView(["derived"]);
+        project.attachAnalyses(storedAs(["make_derived"], [node({ n: 5 })]), load(runtime));
+        expect(await project.reloadAnalyses(["a1"])).toEqual({ ok: true });
+        expect(project.binding("derived")).toBeDefined();
+        await until(() => host.stores.get("derived")?.size === 5);
+    });
+});
+
+describe("saving the analyses a view was saved with", () => {
+    const recording = (result: { ok: boolean }) => {
+        const saved: unknown[] = [];
+        const store = {
+            save: async (graph: unknown) => {
+                saved.push(graph);
+                return result.ok
+                    ? { ok: true as const, committed: true }
+                    : { ok: false as const, kind: "error" as const, message: "no" };
+            },
+            reload: vi.fn(),
+            revert: vi.fn(),
+            analyses: () => [],
+            hasChanges: () => true,
+        };
+        return { saved, store };
+    };
+
+    test("a save commits the graph captured with the view, not a later one", async () => {
+        const { runtime, project } = setup(node({ n: 3 }));
+        const { saved, store } = recording({ ok: true });
+        project.attachAnalyses(store, { graph: runtime.toJSON(), analyses: [], legacyNotice: false });
+        project.captureForSave();
+        runtime.setParams("make_derived", { n: 5 });
+        await project.saveAnalyses();
+        expect(saved).toEqual([{ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [node({ n: 3 })] }]);
+    });
+
+    test("while its save is in flight the captured graph isn't unsaved; once it fails, it is again", async () => {
+        const { runtime, project } = setup(node({ n: 3 }));
+        const { store } = recording({ ok: false });
+        project.attachAnalyses(store, { graph: runtime.toJSON(), analyses: [], legacyNotice: false });
+        expect(project.hasUnsavedAnalyses()).toBe(true);
+        project.captureForSave();
+        expect(project.hasUnsavedAnalyses()).toBe(false);
+        await project.saveAnalyses();
+        expect(project.hasUnsavedAnalyses()).toBe(true);
     });
 });

@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import useBuildInfo from "@/catalog/hooks/useBuildInfo";
 import type ChartManager from "@/charts/ChartManager";
 import type { DataSource } from "@/charts/charts";
+import { AnalysesNotice } from "@/computed/ui/AnalysesNotice";
 import { workspacePreviewSetting } from "@/lib/browserSettings";
 import { startBrowserTelemetry } from "@/utils/browserTelemetry";
 import { diagnoseImportFailure, type ImportProbe } from "@/utils/importFailure";
@@ -313,6 +314,20 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     runtime.dataLoader,
                     runtime.config,
                     listener,
+                );
+                // saves go to the project's repository; the notice shows analyses that need the user
+                chartManager.computed.attachAnalyses(
+                    runtime.analyses.store,
+                    runtime.analyses.load,
+                    runtime.analyses.error,
+                );
+                const noticeContainer = document.createElement("div");
+                document.body.appendChild(noticeContainer);
+                createMdvPortal(
+                    createElement(AnalysesNotice, { computed: chartManager.computed }),
+                    noticeContainer,
+                    undefined,
+                    chartManager,
                 );
                 // PROTOTYPE (layout lab): dev builds only, remove with src/react/prototypes/layoutLab
                 if (
