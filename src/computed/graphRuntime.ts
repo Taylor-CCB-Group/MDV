@@ -109,6 +109,17 @@ export class ComputedGraphRuntime {
         return this.byId.get(id);
     }
 
+    /** The samples of a partition's datasource: its region keys. None if it is not loaded. */
+    regionsOf(datasource: string): string[] {
+        let store: ReturnType<InputEnv["dataStore"]>;
+        try {
+            store = this.env.dataStore(datasource);
+        } catch {
+            return [];
+        }
+        return Object.keys(store.regions?.all_regions ?? {});
+    }
+
     /** The op node `id` runs, if this runtime has it; read without observing the node. */
     opOf(id: string): AnyComputedOp | undefined {
         const spec = this.spec(id);

@@ -496,9 +496,8 @@ slice, patch statistics covered **only the sample whose images they read** (`onl
 
 **The partitioned table** (interim, until R3's fixed rows)
 
-- It holds the samples computed so far, stacked in sample order. Nothing pulls for the table
-  itself: views pull samples (below), and the table follows their results. So a table chart on its
-  own shows only what views have computed.
+- It holds the samples computed so far, stacked in sample order. Views pull samples (below), and
+  the table follows their results.
 - Each sample's offset and size in the store are kept with the store they index. A new sample
   changes the size, so the store is replaced and its charts rebuilt before the offsets update;
   layers read the store the offsets were made for, so no cell draws another sample's rows.
@@ -512,6 +511,7 @@ slice, patch statistics covered **only the sample whose images they read** (`onl
 | A single view with a computed layer | its region's sample |
 | A grid by region with a computed layer | each cell's sample, once the grid knows which cells are in view (not before its IntersectionObserver reports, so a background tab pulls nothing) |
 | The patch grid dialog | the sample it shows, while open |
+| A view that uses the table (a table, scatter or other chart on it) | every sample in scope: the base node's `only`, else every region of its partition's datasource (#840) |
 | A hidden layer, or one in a hidden group | nothing |
 
 `SamplePulls` is one view's budget (decision 4). A sample is free when its writers, and the
@@ -535,8 +535,8 @@ single view.
 
 - **R1b:** the samples table with a status column. (Zonal statistics and the anchor screen per
   sample are built: see below.)
-- **R2 / R3:** what pulls for a table no view draws, and fixed rows, so arriving samples no longer
-  rebuild the charts on a table.
+- **R2 / R3:** pulls narrowed to what a chart on the table shows (its columns, a filter on the
+  region column), and fixed rows, so arriving samples no longer rebuild the charts on a table.
 - The editor for `only` (V4), and a cache budgeted by bytes.
 
 ## R1b: zonal statistics and the anchor screen per sample (as built, stacked on #809)

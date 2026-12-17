@@ -10,6 +10,7 @@ import { canMakePatchGrid } from "@/computed/ui/patchGridControls";
 import type DataStore from "@/datastore/DataStore";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import { useChartManager } from "../hooks";
+import { TablePullsAsk } from "./spatialLayers/SamplePullsBanner";
 import "./DataSourceMenuBar.css";
 
 /** microtip's tooltip attributes; it only shows a tooltip on an element with role="tooltip" */
@@ -167,6 +168,7 @@ const DataSourceMenuBar = observer(({ dataSource }: { dataSource: DataSource }) 
                     </button>
                 </span>
             )}
+            {dataSource.derived && <TablePullsAsk pulls={computed?.viewPulls} table={name} />}
             <div className="mdv-ds-menu-info">
                 <span className={isEditable ? "mdv-ds-name mdv-ds-name--editable" : "mdv-ds-name"}>
                     {/* the tooltip carries the full name, which is truncated when space is short */}

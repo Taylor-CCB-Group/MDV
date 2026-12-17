@@ -738,6 +738,51 @@ describe("a view's pulls", () => {
     });
 });
 
+describe("a view that uses a partitioned table", () => {
+    test("registers it empty, without a validation error, until a sample arrives", async () => {
+        const { project, host } = setup(sumNode(1, ["B"]));
+        const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { binding, release } = project.acquire("sums");
+        await binding.ready;
+        expect(host.stores.get("sums")?.size).toBe(0);
+        expect(errors).not.toHaveBeenCalled();
+        release();
+        errors.mockRestore();
+    });
+
+    test("pulls the samples in the node's scope, with nothing else on screen", async () => {
+        const { project, runtime, host } = setup(sumNode(1, ["B"]));
+        await project.prepareView(["cells", "sums"]);
+        // charts on the table fill without a layer or dialog pulling it
+        await until(() => host.stores.get("sums")?.size === 1);
+        expect(column(host.stores.get("sums"), "sample")).toEqual(["B"]);
+        expect(calls).toEqual([{ op: "sampleSum", sample: "B" }]);
+        // the next view doesn't use it: its sample is released
+        await project.prepareView(["cells"]);
+        expect(runtime.isObserved("sum", "B")).toBe(false);
+    });
+
+    test("pulls every sample of its partition's datasource when the node names none", async () => {
+        const { project, host } = setup(sumNode());
+        await project.prepareView(["sums"]);
+        await until(() => host.stores.get("sums")?.size === 3);
+        expect(column(host.stores.get("sums"), "sample")).toEqual(["A", "B", "C"]);
+        expect(project.viewPulls.ask).toBeUndefined();
+    });
+
+    test("follows an edit to the node's scope", async () => {
+        const { project, runtime } = setup(sumNode(1, ["A"]));
+        await project.prepareView(["sums"]);
+        await settled(runtime, "sum", "A");
+        const spec = runtime.spec("sum");
+        if (!spec?.partition) throw new Error("no partition");
+        project.replaceNode({ ...spec, partition: { ...spec.partition, only: ["C"] } });
+        await settled(runtime, "sum", "C");
+        expect(runtime.isObserved("sum", "A")).toBe(false);
+        expect(runtime.isObserved("sum", "C")).toBe(true);
+    });
+});
+
 describe("image inputs per sample", () => {
     const spec = (partition?: ComputedNodeSpec["partition"]): ComputedNodeSpec => ({
         id: "zonal",

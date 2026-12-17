@@ -47,3 +47,32 @@ export const SamplePullsBanner = observer(function SamplePullsBanner({ pulls }: 
         </Paper>
     );
 });
+
+/**
+ * The same go-ahead, inline beside a table's name (the old pane's datasource bar), when the
+ * samples the view asks about include that table's.
+ */
+export const TablePullsAsk = observer(function TablePullsAsk({
+    pulls,
+    table,
+}: {
+    pulls: SamplePulls | undefined;
+    table: string;
+}) {
+    const ask = pulls?.ask;
+    if (!pulls || !ask?.tables.includes(table)) return null;
+    const what = ask.samples === 1 ? "1 sample" : `${ask.samples} samples`;
+    const label = `${what} in view aren't computed yet: about ${seconds(ask.estimateMs)}. Compute them`;
+    return (
+        <span role="tooltip" aria-label={label} data-microtip-size="medium" data-microtip-position="bottom">
+            <button
+                type="button"
+                className="mdv-ds-menu-button mdv-ds-pull-ask"
+                aria-label={label}
+                onClick={() => pulls.confirm()}
+            >
+                <i className="fas fa-hourglass-half" aria-hidden="true" /> Compute {what}
+            </button>
+        </span>
+    );
+});

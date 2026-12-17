@@ -13,6 +13,7 @@ import {
 import { specKey } from "./executor";
 import type { ComputedGraphRuntime } from "./graphRuntime";
 import { GraphViewState } from "./graphViewState";
+import { SamplePulls, type WantedSamples } from "./samplePulls";
 
 /** Where derived datasources are registered: ChartManager, or a fake in tests. */
 export type DerivedDataSourceHost = {
@@ -454,7 +455,8 @@ function isSettled(v: Settled | string | undefined): v is Settled {
 /**
  * The project's computed graph and the derived datasources it makes, registered with a host
  * (ChartManager). Derived datasources are computed on demand: when a view that uses one is
- * loaded (`prepareView`), or when one is created; not when the project opens.
+ * loaded (`prepareView`), or when one is created; not when the project opens. A partitioned one
+ * a view uses has its samples in scope pulled for that view (`viewPulls`).
  */
 export class ProjectComputed {
     /** Observable, so a reader that looks up a binding before it exists re-renders when it does. */
@@ -465,13 +467,33 @@ export class ProjectComputed {
     private readonly viewHolds = new Map<string, () => void>();
     /** The graph view's open state and selection: what "Show in graph" sets. */
     readonly graphView = new GraphViewState();
+    /** The derived datasources the current view uses. */
+    private readonly viewTables = observable.box<readonly string[]>([], { deep: false });
+    /**
+     * What the current view pulls of the partitioned tables it uses: every sample in scope
+     * (`samplesOf`), within the view's budget, so charts on such a table fill without a layer
+     * drawing it. Read its `ask` from an observer to offer the go-ahead.
+     */
+    readonly viewPulls: SamplePulls;
+    private readonly stopViewPulls: () => void;
 
     constructor(
         readonly runtime: ComputedGraphRuntime,
         private readonly host: DerivedDataSourceHost,
         /** Whether the project has a stored graph, so an emptied one must be saved to empty it. */
         private stored = false,
-    ) {}
+    ) {
+        this.viewPulls = new SamplePulls(this);
+        this.stopViewPulls = reaction(
+            () =>
+                this.viewTables.get().flatMap((table): WantedSamples[] => {
+                    const samples = this.samplesOf(table);
+                    return samples?.length ? [{ table, samples }] : [];
+                }),
+            (wanted) => this.viewPulls.set(wanted),
+            { fireImmediately: true, equals: comparer.structural },
+        );
+    }
 
     isDerived(name: string) {
         return this.runtime.derived.has(name);
@@ -525,7 +547,10 @@ export class ProjectComputed {
      * The samples a partitioned table can hold: its base node's `only`, else every region of its
      * partition's datasource. Undefined for a table that is not partitioned.
      */
-    samplesOf(name: string, regionsOf: (datasource: string) => readonly string[]): readonly string[] | undefined {
+    samplesOf(
+        name: string,
+        regionsOf: (datasource: string) => readonly string[] = (ds) => this.runtime.regionsOf(ds),
+    ): readonly string[] | undefined {
         const ds = this.runtime.derived.get(name);
         if (!ds) return undefined;
         let base: string;
@@ -575,6 +600,9 @@ export class ProjectComputed {
      * registered with their rows, and release those the previous view held that this one does
      * not. One that fails is left unregistered, and the view leaves it out with its charts, as
      * for any missing datasource.
+     *
+     * A partitioned one is registered with the samples computed so far, and the view pulls the
+     * rest in scope (`viewPulls`): its charts fill as they arrive, rather than waiting here.
      */
     async prepareView(dataSources: Iterable<string>): Promise<void> {
         const used = new Set([...dataSources].filter((n) => this.isDerived(n)));
@@ -586,6 +614,7 @@ export class ProjectComputed {
             release();
             this.viewHolds.delete(name);
         }
+        runInAction(() => this.viewTables.set([...used].sort()));
         await Promise.all(
             [...used].map((name) =>
                 this.binding(name)?.ready.catch((e) =>
@@ -687,6 +716,8 @@ export class ProjectComputed {
     }
 
     dispose() {
+        this.stopViewPulls();
+        this.viewPulls.dispose();
         for (const { binding } of this.bindings.values()) binding.dispose();
         runInAction(() => this.bindings.clear());
         this.viewHolds.clear();

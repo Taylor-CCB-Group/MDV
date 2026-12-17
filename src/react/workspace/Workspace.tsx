@@ -45,6 +45,7 @@ import { workspacePreviewSetting } from "@/lib/browserSettings";
 import CardHeader from "@/react/chartCard/CardHeader";
 import ChartHost from "@/react/chartCard/ChartHost";
 import RebuildPlaceholder from "@/react/chartCard/RebuildPlaceholder";
+import { SamplePullsBanner } from "@/react/components/spatialLayers/SamplePullsBanner";
 import Inspector, { type InspectorTab } from "@/react/inspector/Inspector";
 import { loadPlacement, savePlacement } from "@/react/inspector/placement";
 import Grid from "@/react/layout/Grid";
@@ -581,6 +582,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                                 renderChart={renderChart}
                             />
                         )}
+                        {/* the go-ahead for the samples of the view's partitioned tables, over budget */}
+                        {computed && <SamplePullsBanner pulls={computed.viewPulls} />}
                     </main>
                     {computed && <GraphViewPanel project={computed} />}
                 </div>
