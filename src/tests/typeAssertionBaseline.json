@@ -5,7 +5,7 @@
     "e2e/project/charts/density_grid_selection.spec.ts": 6,
     "e2e/project/charts/scatter_selection_tools.spec.ts": 15,
     "e2e/project/table_react/rename_table_column.spec.ts": 7,
-    "e2e/project/table_react/soft_delete_column.spec.ts": 14,
+    "e2e/project/table_react/soft_delete_column.spec.ts": 12,
     "e2e/utils/helpers.ts": 21,
     "e2e/utils/projectFixtures/core.ts": 2,
     "src/catalog/Dashboard.tsx": 1,

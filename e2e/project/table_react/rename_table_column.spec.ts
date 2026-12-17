@@ -1,5 +1,5 @@
 import test, { expect, type Page } from "@playwright/test";
-import { saveCurrentView } from "../../utils/helpers";
+import { saveCurrentView, waitForInitialViewSave, waitForSaveStateResponse } from "../../utils/helpers";
 import {
     createTemporaryProjectViaSyntheticAnndata,
     type SyntheticAnndataTemporaryProjectHandle,
@@ -118,7 +118,8 @@ async function addClonedEditableColumn(
     await expect(dialog).toBeVisible();
 
     await dialog.getByLabel("Column Name").fill(columnName);
-    await dialog.getByRole("checkbox", { name: "Clone existing column" }).check();
+    await dialog.getByRole("combobox", { name: "Mode" }).click();
+    await page.getByRole("option", { name: "Clone", exact: true }).click();
 
     const cloneInput = dialog.getByRole("combobox", { name: "Column to clone" });
     await cloneInput.click();
@@ -202,6 +203,7 @@ async function setupRenameFixture(page: Page): Promise<{
     });
     let setupInfo: ProjectSetupInfo;
     try {
+        await waitForInitialViewSave(page);
         setupInfo = await setupReactTableProject(page);
     } catch (error) {
         await projectHandle.cleanup();
@@ -229,7 +231,8 @@ test.describe("Rename table column", () => {
             expect(await getColumnDisplayName(page, columnField)).toBe(columnField);
 
             await requestRenameColumnDialog(page, setupInfo.tableChartId, columnField);
-            await submitRenameColumnDialog(page, columnField, newDisplayName);
+            // the rename saves by itself; wait for that before saving again
+            await waitForSaveStateResponse(page, () => submitRenameColumnDialog(page, columnField, newDisplayName));
             expect(await getColumnDisplayName(page, columnField)).toBe(newDisplayName);
 
             await saveCurrentView(page);
@@ -273,8 +276,12 @@ test.describe("Rename table column", () => {
                 columnField,
             );
 
+            // a rename saves the view by itself, so it only stays unsaved if that save fails
+            await page.route("**/save_state", (route) => route.fulfill({ status: 500 }));
+            const refused = page.waitForResponse("**/save_state");
             await requestRenameColumnDialog(page, setupInfo.tableChartId, columnField);
             await submitRenameColumnDialog(page, columnField, unsavedRename);
+            await refused;
             expect(await getColumnDisplayName(page, columnField)).toBe(unsavedRename);
             expect(await getColumnNameFromDatasourcesJson(page, setupInfo.dataSourceName, columnField)).toBe(
                 columnField,
@@ -286,6 +293,7 @@ test.describe("Rename table column", () => {
             expect(await getColumnNameFromDatasourcesJson(page, setupInfo.dataSourceName, columnField)).toBe(
                 columnField,
             );
+            expect(await getColumnDisplayName(page, columnField)).toBe(columnField);
         } finally {
             await projectHandle.cleanup();
         }

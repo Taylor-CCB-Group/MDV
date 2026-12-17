@@ -34,7 +34,7 @@ services:
       dockerfile_inline: |
         FROM mcr.microsoft.com/playwright:v1.57.0-noble
         COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
-        RUN corepack enable
+        RUN npm install -g corepack@0.37.0 && corepack enable
     # Browsers only allow SharedArrayBuffer over http on localhost, so the tests
     # share the app's network and reach it at the default http://localhost:5055.
     network_mode: service:mdv_app

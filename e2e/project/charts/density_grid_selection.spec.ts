@@ -163,6 +163,7 @@ test.describe("Density grid", () => {
 
             // a plain drag draws in this browser, so cells start with Rectangle, and the collapsed
             // toolbar offers the other tool, Pan
+            await scope.locator('button[aria-label="Hide tools"]').click();
             await expect(scope.locator('button[aria-label="Pan"]')).toBeVisible();
             await expect(scope.locator('button[aria-label="Rectangle"]')).toHaveCount(0);
             await scope.locator('button[aria-label="Show tools"]').click();
@@ -199,10 +200,10 @@ test.describe("Density grid", () => {
             await expect.poll(readTarget).not.toEqual(before);
             expect(await readRings(page, id)).toEqual(ringBefore);
 
-            await scope.locator('button[aria-label="Density overlay"]').click();
+            await scope.locator('button[aria-label="Show on one plot"]').click();
             await expect(cells).toHaveCount(0);
             await expect(scope.getByLabel("Scatter plot")).toBeVisible();
-            await scope.locator('button[aria-label="Density grid"]').click();
+            await scope.locator('button[aria-label="Show as a grid: a cell per density field"]').click();
             await expect(cells).toHaveCount(fields.length);
         } finally {
             await projectHandle.cleanup();
