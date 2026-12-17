@@ -1,0 +1,9 @@
+"Component","Days","Rate (£)","Subtotal (£)"
+"Platform development (spatial/multimodal gap-fill, linked views, TissueGeo/Inflexa → MDV API + view orchestration, user↔reference mapping viz, save/reopen, figure export, secure deployment packaging)",55,1302.75,71651.25
+"Expertise (MDV group leader: project management, ideation, technical direction, TissueGeo/Inflexa liaison)",10,1544.38,15443.80
+"Data management (TissueGeo → SpatialData/MDV ingestion, schema contracts, reference packaging by organ/stage/region)",18,1302.75,23449.50
+"Training",2,1302.75,2605.50
+"Total",85,,113150.05
+
+"Component","Days/year","Rate (£)","Subtotal (£)"
+"Platform support (optional year-1)",20,1302.75,26055.00

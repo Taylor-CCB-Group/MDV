@@ -1,6 +1,6 @@
-import { findRenderStackEntry, type RenderStack } from "@spatialdata/layers";
+import { findRenderStackEntry, type RenderStack, walkRenderStackEntries } from "@spatialdata/layers";
 import type { EntryStatus } from "@spatialdata/vis";
-import { action, comparer, computed, makeObservable, observable, reaction, runInAction } from "mobx";
+import { action, comparer, computed, makeObservable, observable, reaction, runInAction, toJS } from "mobx";
 import type { SpatialDataGridConfig } from "@/charts/schemas/ChartConfigSchema";
 import type DataStore from "@/datastore/DataStore";
 import { allNumeric, type FieldSpecs } from "@/lib/columnTypeHelpers";
@@ -14,6 +14,7 @@ import {
     deckHostLayerId,
     deckIdFromHostLayerId,
 } from "@/react/spatialdata/host_overlay_ids";
+import type { ChannelDisplayPreset } from "@/react/spatialdata/image_channel_presets";
 import type { ImageLayerRegistry } from "@/react/spatialdata/image_layer_registry";
 import type { CanvasError, LayerFailure } from "@/react/spatialdata/layer_failures";
 import type { PointsLayerRegistry } from "@/react/spatialdata/points_layer_registry";
@@ -88,6 +89,11 @@ export type SpatialDataMdvReactConfig = ScatterPlotConfig & {
      * created and not kept in its config. Set when a Viv chart is converted, for its channel settings.
      */
     defaultImageLayer?: DefaultImageLayerProps;
+    /**
+     * Named image channel display presets (markers, colors, contrast, visibility, tone).
+     * Shared by image layers on this chart whose omero labels match.
+     */
+    imageChannelPresets?: ChannelDisplayPreset[];
 } & RegionSelectorConfig;
 
 function adaptSpatialDataConfig(originalConfig: SpatialDataMdvReactConfig, dataStore: DataStore) {
@@ -114,6 +120,8 @@ function adaptSpatialDataConfig(originalConfig: SpatialDataMdvReactConfig, dataS
     config.grid_layout = config.grid_layout ?? null;
     config.region_selector = config.region_selector ?? false;
     config.selected_regions = config.selected_regions ?? [];
+    // Must exist before makeAutoObservable so later Save/Delete stay observable.
+    config.imageChannelPresets = config.imageChannelPresets ?? [];
     config.param = [...dataStore.regions.position_fields];
     if (typeof config.contourParameter === "string") {
         const column = dataStore.columnIndex[config.contourParameter];
@@ -204,6 +212,16 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
     layerFailures = new Map<string, LayerFailure>();
     /** Render errors that could not be tied to a layer. */
     canvasErrors: CanvasError[] = [];
+
+    /**
+     * Pre-Solo visibility by entry id while the layer dialog has Solo active. Runtime only.
+     * `getConfig` applies this so a view save does not persist the Solo preview.
+     */
+    soloCommittedVisibility: Record<string, boolean> | null = null;
+
+    setSoloCommittedVisibility(snapshot: Record<string, boolean> | null) {
+        this.soloCommittedVisibility = snapshot;
+    }
 
     /** Record a failure and turn the entry off, so the rest of the canvas can draw again. */
     recordLayerFailure(failedId: string, failure: Omit<LayerFailure, "count" | "dismissed">) {
@@ -396,6 +414,8 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
             canvasErrors: observable,
             recordLayerFailure: action,
             clearLayerFailure: action,
+            soloCommittedVisibility: observable.ref,
+            setSoloCommittedVisibility: action,
             recordCanvasError: action,
             dismissRenderErrors: action,
             // `.shallow`: a status is replaced whole when sd.js reports a change
@@ -620,12 +640,25 @@ class SpatialDataMdvReact extends BaseReactChart<SpatialDataMdvReactConfig> {
             config.viewState = toSerializableSpatialDataViewState(viewer.viewState);
         }
         if (this.config.renderStack) {
-            config.renderStack = this.config.renderStack;
+            // Plain clone: do not hand the live MobX stack to saved state. When Solo is
+            // active, write the committed (pre-Solo) visibility rather than the preview.
+            const stack = toJS(this.config.renderStack);
+            const committed = this.soloCommittedVisibility;
+            if (committed) {
+                for (const entry of walkRenderStackEntries(stack.entries)) {
+                    const visible = committed[entry.id];
+                    if (visible !== undefined) entry.visible = visible;
+                }
+            }
+            config.renderStack = stack;
         }
         // regions the datasource no longer has are dropped
         const regions = this.dataStore.regions?.all_regions ?? {};
         const regionViewStates = Object.entries(this.regionViewStates).filter(([region]) => region in regions);
         config.regionViewStates = regionViewStates.length > 0 ? Object.fromEntries(regionViewStates) : undefined;
+        // Channel display presets (QuPath-style Settings) — plain array for JSON view save.
+        const presets = toJS(this.config.imageChannelPresets) ?? [];
+        config.imageChannelPresets = presets.length > 0 ? presets : undefined;
         // null only exists to keep the key observable; leave it out of saved views
         if (config.render_backend === null) config.render_backend = undefined;
         if (config.grid === null) config.grid = undefined;

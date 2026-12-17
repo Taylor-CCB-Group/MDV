@@ -11,8 +11,8 @@ import {
     samePointsFeatureFilterConfig,
 } from "@/react/spatialdata/points_layer_config";
 
-/** Above this many features the list gets a search box; below it, scrolling is enough. */
-const FEATURE_LIST_SEARCH_THRESHOLD = 100;
+/** Above this many features the list gets a search box; at 0, search is always shown (Xenium-style). */
+const FEATURE_LIST_SEARCH_THRESHOLD = 0;
 
 /**
  * Starting guess for a row's height: ~22px for a caption-sized row carrying a small MUI

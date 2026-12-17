@@ -101,6 +101,36 @@ export function listAvailableSpatialEntries(spatialData: SpatialData, coordinate
     return spatialEntries;
 }
 
+/** `(elementType, elementKey)` pairs already present as spatial stack entries. */
+export function spatialElementKeysInStack(stack: RenderStack): Set<string> {
+    const keys = new Set<string>();
+    for (const entry of walkRenderStackEntries(stack.entries)) {
+        if (entry.kind !== "spatial") continue;
+        keys.add(`${entry.source.elementType}\0${entry.source.elementKey}`);
+    }
+    return keys;
+}
+
+/**
+ * Store elements for this coordinate system that are not yet in the stack — shown as greyed
+ * catalog rows in the layer dialog until the user enables one (which inserts a real entry).
+ */
+export function listSpatialElementsMissingFromStack(
+    spatialData: SpatialData,
+    coordinateSystem: string,
+    stack: RenderStack,
+): Array<{ elementType: RenderStackSpatialElementType; elementKey: string }> {
+    const inStack = spatialElementKeysInStack(stack);
+    const missing: Array<{ elementType: RenderStackSpatialElementType; elementKey: string }> = [];
+    for (const entry of listAvailableSpatialEntries(spatialData, coordinateSystem)) {
+        if (entry.kind !== "spatial") continue;
+        const key = `${entry.source.elementType}\0${entry.source.elementKey}`;
+        if (inStack.has(key)) continue;
+        missing.push({ elementType: entry.source.elementType, elementKey: entry.source.elementKey });
+    }
+    return missing;
+}
+
 /**
  * Props for the image layer a chart adds when it starts without one, such as the channel settings
  * of a Viv chart converted to the SpatialData.js viewer.

@@ -282,6 +282,39 @@ describe("spatial chart config schemas", () => {
         expect(getChartConfigSchema("SpatialDataMdvRegionReact")?.safeParse(config).success).toBe(true);
     });
 
+    test("keeps image channel display presets through schema parse (view save/load)", () => {
+        const config = {
+            ...spatial,
+            type: "SpatialDataMdvRegionReact",
+            renderStack: createHostOnlyRenderStack(),
+            imageChannelPresets: [
+                {
+                    name: "nuclear",
+                    panelSignature: ["DAPI"],
+                    rows: [
+                        {
+                            marker: "DAPI",
+                            color: [0, 0, 255],
+                            contrastLimits: [10, 200],
+                            visible: true,
+                            brightness: 0.5,
+                            contrast: 0.5,
+                        },
+                    ],
+                },
+            ],
+        };
+        const parsed = getChartConfigSchema("SpatialDataMdvRegionReact")?.safeParse(config);
+        expect(parsed?.success).toBe(true);
+        expect(parsed?.data).toMatchObject({
+            imageChannelPresets: [{ name: "nuclear", rows: [{ marker: "DAPI" }] }],
+        });
+        expect(safeValidateChartConfig(config)).toMatchObject({
+            type: "SpatialDataMdvRegionReact",
+            imageChannelPresets: [{ name: "nuclear" }],
+        });
+    });
+
     test("reports an invalid render stack under renderStack", () => {
         const config = { ...spatial, type: "SpatialDataMdvRegionReact", renderStack: { entries: "none" } };
         const result = getChartConfigSchema("SpatialDataMdvRegionReact")?.safeParse(config);
