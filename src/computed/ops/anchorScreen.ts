@@ -12,14 +12,28 @@ export const AnchorScreenParamsSchema = z.object({
      * The feature columns, read from the `table` edge's result. A column group as a param until
      * port groups land (xinaesthete/intraspatial#98), when it becomes a port of the edge.
      */
-    features: z.array(z.string()),
+    features: z.array(z.string()).meta({ label: "Features", widget: "columns" }),
     /** The table's key column, which every edge's result carries: rows are matched on it. */
-    regionKey: z.string().default("patch_id"),
+    regionKey: z
+        .string()
+        .default("patch_id")
+        .meta({ label: "Region key", tags: ["wiring"] }),
     /** Anchor shuffles per sample; 0 gives ρ only. SIMBA's default is 999. */
-    permutations: z.number().int().nonnegative().max(100_000).default(999),
+    permutations: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(100_000)
+        .default(999)
+        .meta({ label: "Shuffles per sample", help: "0 gives ρ only; SIMBA uses 999" }),
     /** Fewest regions with both values finite for a ρ. */
-    minFinite: z.number().int().min(2).default(3),
-    seed: z.number().int().default(0),
+    minFinite: z
+        .number()
+        .int()
+        .min(2)
+        .default(3)
+        .meta({ label: "Fewest finite pairs", help: "Patches with both values finite, for a ρ" }),
+    seed: z.number().int().default(0).meta({ label: "Shuffle seed" }),
 });
 export type AnchorScreenParams = z.infer<typeof AnchorScreenParamsSchema>;
 

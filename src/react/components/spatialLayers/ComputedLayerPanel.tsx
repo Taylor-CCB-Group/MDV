@@ -15,7 +15,7 @@ import { observer } from "mobx-react-lite";
 import { type ReactNode, useState } from "react";
 import { type PatchGridNodeOptions, patchGridNodeSpec } from "@/computed/ops/patchGrid";
 import { appViewSource } from "@/computed/pruneNodes";
-import { PatchStatsPanel } from "@/computed/ui/PatchStatsPanel";
+import { PatchStatsStrip } from "@/computed/ui/PatchStatsStrip";
 import {
     PatchGridParamFields,
     patchGridOptions,
@@ -175,13 +175,6 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                     Show in computed graph
                 </Button>
             </div>
-            <PatchStatsPanel
-                computed={computed}
-                patchNode={nodeId}
-                cells={options.cells}
-                region={sample}
-                onColorBy={(field) => patchProps({ colorBy: field })}
-            />
             <Labeled id={`${entryId}-color-by`} label="Colour by">
                 <Select
                     labelId={`${entryId}-color-by`}
@@ -196,6 +189,13 @@ const ComputedLayerPanel = observer(function ComputedLayerPanel({
                     ))}
                 </Select>
             </Labeled>
+            <PatchStatsStrip
+                computed={computed}
+                patchNode={nodeId}
+                cells={options.cells}
+                region={sample}
+                onColorBy={(field) => patchProps({ colorBy: field })}
+            />
             <div className="grid gap-1">
                 <ToggleButtonGroup
                     size="small"

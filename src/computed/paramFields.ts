@@ -3,9 +3,34 @@ import { z } from "zod";
 /** What kind of value a param holds, so a renderer (read-only now, an editor in V4) can be chosen for it. */
 export type ParamKind = "number" | "integer" | "string" | "boolean" | "enum" | "array" | "record" | "object" | "other";
 
+/**
+ * The `.meta()` keys a param's editor reads (intraspatial ADR-0026's `ParamMeta`), as far as MDV
+ * uses them. Written on the ops' zod schemas; typed by intraspatial's `GlobalMeta` once it is imported.
+ */
+export type ParamMeta = {
+    label?: string;
+    /** One-line help; zod's own description is read too. */
+    help?: string;
+    units?: string;
+    step?: number;
+    /** A control to draw where the schema can't list the choices; unknown names fall back to the kind's. */
+    widget?: string;
+    /** `wiring`: set by how the node is connected, so not edited as a value. */
+    tags?: string[];
+};
+
 export type ParamField = {
     key: string;
     kind: ParamKind;
+    /** Its `.meta()`, outer wrappers first; empty for an unknown field. */
+    meta: ParamMeta;
+    /** The inspector may edit it: a scalar, an enum, an array of enum options, or a named widget. */
+    editable: boolean;
+    /** An enum's options, or an array's when its items are enum options. */
+    options?: readonly (string | number)[];
+    /** A number's bounds, from its schema. */
+    min?: number;
+    max?: number;
     /** The value after the op's schema applied its defaults; the stored value for an unknown field. */
     value: unknown;
     /** The stored params leave it out, and the schema's default supplied it. */
@@ -22,18 +47,24 @@ export type ParamFields = {
     error?: string;
 };
 
-/** The schema under `default`, `prefault`, `optional`, `nullable` and `readonly` wrappers. */
-function unwrap(schema: z.core.$ZodType): z.core.$ZodType {
-    let s = schema;
-    while (
+/** The schema one wrapper in, or the schema itself if it isn't a wrapper. */
+function innerOf(s: z.core.$ZodType): z.core.$ZodType {
+    if (
         s instanceof z.ZodDefault ||
         s instanceof z.ZodPrefault ||
         s instanceof z.ZodOptional ||
         s instanceof z.ZodNullable ||
         s instanceof z.ZodReadonly
     ) {
-        s = s.def.innerType;
+        return s.def.innerType;
     }
+    return s;
+}
+
+/** The schema under `default`, `prefault`, `optional`, `nullable` and `readonly` wrappers. */
+function unwrap(schema: z.core.$ZodType): z.core.$ZodType {
+    let s = schema;
+    for (let inner = innerOf(s); inner !== s; inner = innerOf(s)) s = inner;
     return s;
 }
 
@@ -62,7 +93,68 @@ function kindOfValue(value: unknown): ParamKind {
 }
 
 const storedFields = (params: Record<string, unknown>, keys: Iterable<string>): ParamField[] =>
-    [...keys].map((key) => ({ key, kind: kindOfValue(params[key]), value: params[key], fromDefault: false }));
+    [...keys].map((key) => ({
+        key,
+        kind: kindOfValue(params[key]),
+        meta: {},
+        editable: false,
+        value: params[key],
+        fromDefault: false,
+    }));
+
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+/** The `.meta()` of a schema and the wrappers under it, an outer wrapper's keys first. */
+export function metaOf(schema: z.core.$ZodType): ParamMeta {
+    const layers: z.core.$ZodType[] = [schema];
+    for (let s = schema; s !== unwrap(s); ) {
+        s = innerOf(s);
+        layers.push(s);
+    }
+    const meta: ParamMeta = {};
+    for (const layer of layers.reverse()) {
+        const m = z.globalRegistry.get(layer);
+        if (!m) continue;
+        const help = str(m.help) ?? str(m.description);
+        if (str(m.label)) meta.label = str(m.label);
+        if (help) meta.help = help;
+        if (str(m.units)) meta.units = str(m.units);
+        if (typeof m.step === "number") meta.step = m.step;
+        if (str(m.widget)) meta.widget = str(m.widget);
+        if (Array.isArray(m.tags)) meta.tags = m.tags.filter((t) => typeof t === "string");
+    }
+    return meta;
+}
+
+function optionsOf(schema: z.core.$ZodType): readonly (string | number)[] | undefined {
+    const s = unwrap(schema);
+    if (s instanceof z.ZodEnum) return s.options;
+    if (s instanceof z.ZodLiteral) return [...s.values].filter((v) => typeof v === "string" || typeof v === "number");
+    return undefined;
+}
+
+/** A bound zod sets for `int()` alone is no bound to show. */
+const bound = (v: number | null) => (v === null || Math.abs(v) >= Number.MAX_SAFE_INTEGER ? undefined : v);
+
+/** A field the schema knows: its kind, metadata, options and bounds, and whether it can be edited. */
+function describeField(field: z.core.$ZodType) {
+    const kind = kindOf(field);
+    const meta = metaOf(field);
+    const s = unwrap(field);
+    const options = kind === "enum" ? optionsOf(s) : s instanceof z.ZodArray ? optionsOf(s.element) : undefined;
+    const editable =
+        !meta.tags?.includes("wiring") &&
+        (meta.widget !== undefined ||
+            ["number", "integer", "string", "boolean", "enum"].includes(kind) ||
+            (kind === "array" && options !== undefined));
+    return {
+        kind,
+        meta,
+        editable,
+        ...(options ? { options } : {}),
+        ...(s instanceof z.ZodNumber ? { min: bound(s.minValue), max: bound(s.maxValue) } : {}),
+    };
+}
 
 const unknownFields = (params: Record<string, unknown>, keys: Iterable<string>): ParamField[] =>
     storedFields(params, keys).map((f) => ({ ...f, unknown: true }));
@@ -71,8 +163,24 @@ const unknownFields = (params: Record<string, unknown>, keys: Iterable<string>):
 const refusedFields = (params: Record<string, unknown>, shape: Record<string, z.core.$ZodType>): ParamField[] =>
     Object.keys(params).map((key) =>
         key in shape
-            ? { key, kind: kindOf(shape[key]), value: params[key], fromDefault: false, schema: shape[key] }
-            : { key, kind: kindOfValue(params[key]), value: params[key], fromDefault: false, unknown: true },
+            ? {
+                  key,
+                  ...describeField(shape[key]),
+                  // Not edited until the stored params parse: an edit is checked against the whole schema.
+                  editable: false,
+                  value: params[key],
+                  fromDefault: false,
+                  schema: shape[key],
+              }
+            : {
+                  key,
+                  kind: kindOfValue(params[key]),
+                  meta: {},
+                  editable: false,
+                  value: params[key],
+                  fromDefault: false,
+                  unknown: true,
+              },
     );
 
 const issues = (error: z.ZodError) =>
@@ -92,7 +200,7 @@ export function paramFields(schema: z.ZodType | undefined, params: Record<string
     const values = isRecord(parsed.data) ? parsed.data : {};
     const fields: ParamField[] = Object.entries(shape).map(([key, field]) => ({
         key,
-        kind: kindOf(field),
+        ...describeField(field),
         value: values[key],
         fromDefault: !(key in params) && values[key] !== undefined,
         schema: field,

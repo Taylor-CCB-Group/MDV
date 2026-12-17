@@ -25,10 +25,23 @@ import {
  * they never read the graph: the patch-statistics panel uses them, and the inspector (V4) will.
  */
 
-function Labeled({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+function Labeled({
+    id,
+    label,
+    shrink,
+    children,
+}: {
+    id: string;
+    label: string;
+    /** Keep the label above the field: for a select that shows a value ("No mask") while empty. */
+    shrink?: boolean;
+    children: ReactNode;
+}) {
     return (
         <FormControl fullWidth size="small">
-            <InputLabel id={id}>{label}</InputLabel>
+            <InputLabel id={id} shrink={shrink}>
+                {label}
+            </InputLabel>
             {children}
         </FormControl>
     );
@@ -159,10 +172,11 @@ export function MaskPicker({
     const labels = options.filter((o) => o.kind === "labels");
     const images = options.filter((o) => o.kind === "images");
     return (
-        <Labeled id={id} label="Mask">
+        <Labeled id={id} label="Mask" shrink>
             <Select
                 labelId={id}
                 label="Mask"
+                notched
                 value={value ?? ""}
                 displayEmpty
                 onChange={(e) => onChange(e.target.value || undefined)}

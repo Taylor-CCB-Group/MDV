@@ -208,7 +208,7 @@ const OpenPanel = observer(function OpenPanel({ project }: { project: ProjectCom
                         <option value="all">All chains</option>
                     </select>
                 )}
-                <span className="gv-muted">Read-only. Select anything to inspect it.</span>
+                <span className="gv-muted">Select anything to inspect it; a node's params are edited there.</span>
                 <span className="gv-spacer" />
                 <button
                     type="button"
@@ -246,7 +246,12 @@ const OpenPanel = observer(function OpenPanel({ project }: { project: ProjectCom
                     </ReactFlowProvider>
                 </div>
                 <aside className="gv-inspector-pane" aria-label="Inspector">
-                    <GraphViewInspector model={all} item={selected} onSelect={(item) => show(refKey(item))} />
+                    <GraphViewInspector
+                        model={all}
+                        item={selected}
+                        onSelect={(item) => show(refKey(item))}
+                        runtime={project.runtime}
+                    />
                 </aside>
             </div>
         </section>

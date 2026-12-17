@@ -1,6 +1,7 @@
 import { observer } from "mobx-react-lite";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { InputRef, Partition } from "../computedSpec";
+import type { ComputedGraphRuntime } from "../graphRuntime";
 import type {
     GraphViewItem,
     GraphViewModel,
@@ -11,7 +12,9 @@ import type {
     SampleState,
 } from "../graphView";
 import type { GraphViewItemRef } from "../graphViewState";
+import { nodeEditRefusal } from "../nodeEdits";
 import type { ParamField, ParamKind } from "../paramFields";
+import { EditableParams } from "./ParamEditors";
 
 type Select = (item: GraphViewItemRef) => void;
 
@@ -155,6 +158,41 @@ export function stateText(state: NodeState): string {
     }
 }
 
+/**
+ * The states a node passes through while it computes. Their text changes with each pass and
+ * tile, so it is drawn in a box of fixed height that the sections below never move for.
+ */
+const steadyStates: ReadonlySet<NodeState["kind"]> = new Set(["waiting", "running", "done"]);
+
+/** Steady while it computes: one sample's run, or a node run per sample none of whose samples failed. */
+function isSteady(state: NodeState): boolean {
+    if (state.kind === "perSample") return state.samples.length > 0 && samplesSummary(state.samples).tone !== "error";
+    return steadyStates.has(state.kind);
+}
+
+/** A status line; `steady`, in a box of fixed height (the full text on hover), else as long as it needs. */
+function StatusLine({ tone, steady, text }: { tone: string; steady: boolean; text: string }) {
+    return (
+        <div className={`gv-status gv-${tone}${steady ? " gv-status-steady" : ""}`} title={steady ? text : undefined}>
+            {text}
+        </div>
+    );
+}
+
+/** One sample's state in the inspector's list: one line while it computes, so the list doesn't move. */
+function SampleStatus({ state }: { state: SampleState }) {
+    const text = stateText(state);
+    const steady = steadyStates.has(state.kind);
+    return (
+        <span
+            className={`gv-status gv-${stateBadge(state).tone}${steady ? " gv-status-line" : ""}`}
+            title={steady ? text : undefined}
+        >
+            {text}
+        </span>
+    );
+}
+
 const json = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
 /** Draws one param's value. V4 replaces these, kind by kind, with editors. */
@@ -295,86 +333,202 @@ function Link({ model, itemKey, onSelect }: { model: GraphViewModel; itemKey: st
     );
 }
 
-function NodeInspector({ model, node, onSelect }: { model: GraphViewModel; node: GraphViewNode; onSelect: Select }) {
+/** A field drawn read-only, by the renderer for its kind. */
+const readOnlyField = (field: ParamField) => {
+    const Render = readOnlyParamRenderers[field.kind];
+    return <Render field={field} />;
+};
+
+/** The node inspector's tabs; Samples only for a node run per sample. */
+export type NodeTab = "params" | "inputs" | "samples" | "about";
+const NODE_TABS: { tab: NodeTab; label: string }[] = [
+    { tab: "params", label: "Params" },
+    { tab: "inputs", label: "Inputs" },
+    { tab: "samples", label: "Samples" },
+    { tab: "about", label: "About" },
+];
+
+/** Tabs as buttons: arrow keys move between them, as a tablist's do. */
+function Tabs({
+    id,
+    tabs,
+    chosen,
+    onChoose,
+}: {
+    /** Prefix of the tabs' and panel's ids. */
+    id: string;
+    tabs: typeof NODE_TABS;
+    chosen: NodeTab;
+    onChoose(tab: NodeTab): void;
+}) {
+    const move = (by: number) => {
+        const i = tabs.findIndex((t) => t.tab === chosen);
+        const next = tabs[(i + by + tabs.length) % tabs.length];
+        if (next) onChoose(next.tab);
+    };
+    return (
+        <div
+            role="tablist"
+            aria-label="Node"
+            className="gv-node-tabs"
+            onKeyDown={(e) => {
+                const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+                if (!by) return;
+                e.preventDefault();
+                move(by);
+            }}
+        >
+            {tabs.map(({ tab, label }) => (
+                <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    id={`${id}-${tab}`}
+                    aria-selected={tab === chosen}
+                    aria-controls={`${id}-panel`}
+                    tabIndex={tab === chosen ? 0 : -1}
+                    className="gv-node-tab"
+                    ref={(el) => {
+                        if (tab === chosen && el && el.parentElement?.contains(document.activeElement)) el.focus();
+                    }}
+                    onClick={() => onChoose(tab)}
+                >
+                    {label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function NodeInspector({
+    model,
+    node,
+    onSelect,
+    runtime,
+    tab,
+    onTab,
+}: {
+    model: GraphViewModel;
+    node: GraphViewNode;
+    onSelect: Select;
+    runtime?: ComputedGraphRuntime;
+    /** The tab chosen, kept as another node is selected; one this node hasn't shows its params. */
+    tab: NodeTab;
+    onTab(tab: NodeTab): void;
+}) {
     const { spec, op } = node;
     const table = model.edges.find((e) => e.from === node.key && e.label === "writes")?.to;
     const badge = stateBadge(node.state);
+    const tabs = NODE_TABS.filter((t) => t.tab !== "samples" || spec.partition);
+    const shown = tabs.some((t) => t.tab === tab) ? tab : "params";
+    const tabsId = useId();
     return (
         <>
-            <h3 className="gv-title">{itemTitle(node)}</h3>
-            {spec.label && <div className="gv-muted gv-mono">{spec.id}</div>}
+            <div className="gv-heading">
+                <h3 className="gv-title">{itemTitle(node)}</h3>
+                {spec.label && (
+                    <span className="gv-muted gv-mono" title={spec.id}>
+                        {spec.id}
+                    </span>
+                )}
+            </div>
             <div className="gv-op">
                 {op && <span className="gv-op-label">{op.label}</span>}
                 <CategoryChip category={node.category} />
             </div>
-            <div className="gv-mono">
-                {spec.op} v{spec.opVersion}
-            </div>
-            {op?.describe && <p className="gv-prose">{op.describe}</p>}
             {node.olderVersion !== undefined && op && (
                 <div className="gv-muted">
                     Saved with version {node.olderVersion} of its op; this MDV runs version {op.version}.
                 </div>
             )}
-            {spec.partition && (
-                <div className="gv-muted">
-                    Runs once per sample of {spec.partition.datasource}
-                    {spec.partition.only && `: ${partitionText(spec.partition)}`}
-                </div>
-            )}
-            <div className={`gv-status gv-${badge.tone}`}>{stateText(node.state)}</div>
-            {node.state.kind === "perSample" && node.state.samples.length > 0 && (
-                <ul className="gv-links" aria-label="Samples">
-                    {node.state.samples.map(({ sample, state }) => (
-                        <li key={sample}>
-                            <span className="gv-mono">{sample}</span>{" "}
-                            <span className={`gv-status gv-${stateBadge(state).tone}`}>{stateText(state)}</span>
-                        </li>
+            <StatusLine tone={badge.tone} steady={isSteady(node.state)} text={stateText(node.state)} />
+            <Tabs id={tabsId} tabs={tabs} chosen={shown} onChoose={onTab} />
+            <div
+                role="tabpanel"
+                id={`${tabsId}-panel`}
+                aria-labelledby={`${tabsId}-${shown}`}
+                className="gv-node-tabpanel"
+            >
+                {shown === "params" &&
+                    (runtime && !nodeEditRefusal(runtime, spec.id) ? (
+                        <EditableParams
+                            key={spec.id}
+                            runtime={runtime}
+                            spec={spec}
+                            fields={node.params}
+                            readOnly={readOnlyField}
+                        />
+                    ) : (
+                        <ParamList fields={node.params} />
                     ))}
-                </ul>
-            )}
-            {(op?.help?.detail || op?.help?.math) && (
-                <HelpSection key={node.spec.id} detail={op.help.detail} math={op.help.math} />
-            )}
-            <details open className="gv-section">
-                <summary>Inputs</summary>
-                {node.inputs.length ? (
-                    <ul className="gv-links">
-                        {node.inputs.map((input) => (
-                            <li key={input.name}>
-                                <span className="gv-port">{input.name}</span>
-                                {input.port?.label && input.port.label !== input.name && (
-                                    <span className="gv-port-label"> {input.port.label}</span>
-                                )}
-                                {" ← "}
-                                <Link model={model} itemKey={input.from} onSelect={onSelect} />
-                                <span className="gv-muted"> · {describeRef(input.ref, spec.partition)}</span>
-                                {input.port?.describe && (
-                                    <div className="gv-muted gv-port-help">{input.port.describe}</div>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
-                ) : (
-                    <div className="gv-muted">None</div>
+                {shown === "inputs" && (
+                    <>
+                        {node.inputs.length ? (
+                            <ul className="gv-links">
+                                {node.inputs.map((input) => (
+                                    <li key={input.name}>
+                                        <span className="gv-port">{input.name}</span>
+                                        {input.port?.label && input.port.label !== input.name && (
+                                            <span className="gv-port-label"> {input.port.label}</span>
+                                        )}
+                                        {" ← "}
+                                        <Link model={model} itemKey={input.from} onSelect={onSelect} />
+                                        <span className="gv-muted"> · {describeRef(input.ref, spec.partition)}</span>
+                                        {input.port?.describe && (
+                                            <div className="gv-muted gv-port-help">{input.port.describe}</div>
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : (
+                            <div className="gv-muted">No inputs</div>
+                        )}
+                        <div className="gv-output">
+                            {table ? (
+                                <>
+                                    writes <Link model={model} itemKey={table} onSelect={onSelect} />
+                                </>
+                            ) : (
+                                <span className="gv-muted">
+                                    gives{" "}
+                                    {spec.output.kind === "value" ? `a ${spec.output.type} value` : spec.output.kind}
+                                </span>
+                            )}
+                        </div>
+                    </>
                 )}
-            </details>
-            <details open className="gv-section">
-                <summary>Params</summary>
-                <ParamList fields={node.params} />
-            </details>
-            <details open className="gv-section">
-                <summary>Output</summary>
-                {table ? (
-                    <div>
-                        writes <Link model={model} itemKey={table} onSelect={onSelect} />
-                    </div>
-                ) : (
+                {shown === "samples" && spec.partition && (
                     <div className="gv-muted">
-                        {spec.output.kind === "value" ? `a ${spec.output.type} value` : spec.output.kind}
+                        Runs once per sample of {spec.partition.datasource}
+                        {spec.partition.only && `: ${partitionText(spec.partition)}`}
                     </div>
                 )}
-            </details>
+                {shown === "samples" &&
+                    (node.state.kind === "perSample" && node.state.samples.length > 0 ? (
+                        <ul className="gv-links" aria-label="Samples">
+                            {node.state.samples.map(({ sample, state }) => (
+                                <li key={sample} className="gv-sample">
+                                    <span className="gv-mono">{sample}</span>
+                                    <SampleStatus state={state} />
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <div className="gv-muted">No sample has been pulled yet.</div>
+                    ))}
+                {shown === "about" && (
+                    <>
+                        <div className="gv-mono gv-muted">
+                            {spec.op} v{spec.opVersion}
+                        </div>
+                        {op?.describe && <p className="gv-prose">{op.describe}</p>}
+                        {(op?.help?.detail || op?.help?.math) && (
+                            <HelpSection key={node.spec.id} detail={op.help.detail} math={op.help.math} />
+                        )}
+                        {!op && <div className="gv-muted">This MDV doesn't have the op "{spec.op}".</div>}
+                    </>
+                )}
+            </div>
         </>
     );
 }
@@ -404,7 +558,7 @@ function TableInspector({
             <div className="gv-muted">
                 Derived table · key <span className="gv-mono">{table.keyColumn}</span>
             </div>
-            <div className={`gv-status gv-${tone}`}>{tableStatus(table)}</div>
+            <StatusLine tone={tone} steady={table.binding?.status !== "error"} text={tableStatus(table)} />
             <details open className="gv-section">
                 <summary>Columns</summary>
                 <ul className="gv-links">
@@ -465,11 +619,15 @@ export const GraphViewInspector = observer(function GraphViewInspector({
     model,
     item,
     onSelect,
+    runtime,
 }: {
     model: GraphViewModel;
     item: GraphViewItem | undefined;
     onSelect: Select;
+    /** Given, the inspector edits the params of nodes this MDV can run; else it only shows them. */
+    runtime?: ComputedGraphRuntime;
 }) {
+    const [tab, setTab] = useState<NodeTab>("params");
     if (!item) {
         return (
             <div className="gv-muted">
@@ -479,7 +637,16 @@ export const GraphViewInspector = observer(function GraphViewInspector({
     }
     return (
         <div className="gv-inspector">
-            {item.kind === "node" && <NodeInspector model={model} node={item} onSelect={onSelect} />}
+            {item.kind === "node" && (
+                <NodeInspector
+                    model={model}
+                    node={item}
+                    onSelect={onSelect}
+                    runtime={runtime}
+                    tab={tab}
+                    onTab={setTab}
+                />
+            )}
             {item.kind === "table" && <TableInspector model={model} table={item} onSelect={onSelect} />}
             {item.kind === "source" && <SourceInspector model={model} source={item} onSelect={onSelect} />}
         </div>

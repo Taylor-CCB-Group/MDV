@@ -410,8 +410,13 @@ read through the op's zod schema (`paramFields`) and state, without pulling anyt
 (`partition`, [analyses across regions](analyses-across-regions.md)) says so on its card ("per
 sample of cells", or "only Leap034"), and its inspector lists each sample pulled with its own
 state. Folding big chains, and what the launcher tab should become, are open.
-Value edits in its inspector come with V4 (#796); the rest of this section is the longer-term
-design.
+Its inspector edits the params of nodes this MDV can run (V4, #818): each field's editor comes
+from the op's zod schema, by its `.meta()` widget (`imageRead`, `pyramidLevel`, `columns`) or
+else its kind, and every edit goes through `editNodeParams` (`nodeEdits.ts`), which checks the
+op's schema and the graph and rewrites an output that follows the params (zonal statistics'
+columns) through a function beside the op, until the descriptor's `deriveOutputs` (D2). Edits
+are saved with the view. Inputs aren't edited there yet. The rest of this section is the
+longer-term design.
 
 Users do not get a node editor. They get a **provenance panel**, opened from:
 
@@ -935,14 +940,14 @@ Each step is useful alone:
      `rows` selects every row or, for a node that follows filters, those the table's filter
      passes (by key on a derived table). Snapshot selections are not supported yet. A version 1
      screen, which read the columns by name, fails and must be made again.
-   - **UI** (`ui/PatchStatsPanel.tsx` in the patch layer's details): add an image or labels
-     channel with "count pixels" everywhere, where a labels element is non-zero, or where any
-     channel of an image is; the first colours the layer by its median. Choose the pyramid level
-     and the minimum supported fraction; "Show screen" picks an anchor and features and opens the
-     screen's table in the view. Removing the patch layer removes the stats and screen nodes that
-     read it, unless a view still shows their tables. This UI (`ui/PatchStatsPanel.tsx`,
-     `ui/patchStats.ts`) is interim: the read-only graph view (#810) now shows the chain, and its
-     inspector takes over these controls when it gains value edits (V4, map #777).
+   - **UI:** the patch layer's details keep a slim strip (`ui/PatchStatsStrip.tsx`,
+     `ui/patchStats.ts`) for what makes and connects nodes: add an image's statistics (its first
+     channel makes the node; the first colours the layer by its median), pick its mask, and "Show
+     screen" with an anchor, the image its features come from and the filter, opening the screen's
+     table in the view. Each opens the graph view on the node it made, whose inspector edits the
+     params (channels, statistics, resolution, acquired area, minimum support, features,
+     shuffles; V4, #818). Removing the patch layer removes the stats and screen nodes that read
+     it, unless a view still shows their tables.
    - **Parity on Leap034** (project `Leap034_v2_aoi`, in the browser): on SIMBA's own 387
      collagen-level patches (from `Leap034_patch_regions.csv`), collagen median, Cu and Zn p50 match
      SIMBA's tables within 6e-8 relative (the CSV's rounding) and the acquired fraction exactly, in

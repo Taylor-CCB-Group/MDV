@@ -94,6 +94,27 @@
 
 .gv-status {
     font-size: 12px;
+    /* counts that tick don't change the text's width */
+    font-variant-numeric: tabular-nums;
+}
+/* a status that changes as a node computes: two lines, always, so nothing below it moves */
+/* one line while it computes, cut short (its full text on hover), so what's below doesn't move */
+.gv-status-steady {
+    line-height: 1.4;
+    height: 1.4em;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+/* on a card, or a sample's state in the inspector, one line: a card that grows moves its edges */
+.gv-status-line,
+.gv-card .gv-status {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: bottom;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .gv-done {
     color: #15803d;
@@ -339,16 +360,34 @@
     border-left: 1px solid var(--gv-line);
     background: var(--gv-bg);
     overflow: auto;
+    /* room for the scrollbar always, so a tab or item that overflows doesn't narrow what's shown */
+    scrollbar-gutter: stable;
     padding: 10px 14px 24px;
 }
 
 .gv-inspector {
     display: grid;
+    gap: 3px;
+}
+/* the title, and the node's id beside it when it has a label */
+.gv-heading {
+    display: flex;
+    align-items: baseline;
     gap: 6px;
+    min-width: 0;
+}
+.gv-heading > .gv-mono {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 .gv-inspector .gv-title {
     margin: 0;
-    font-size: 16px;
+    font-size: 14px;
+    flex: none;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 .gv-inspector summary {
     cursor: pointer;
@@ -362,6 +401,52 @@
     border-top: 1px solid var(--gv-line);
     padding-top: 4px;
 }
+/* the node inspector's tabs: params first, the rest a click away */
+.gv-node-tabs {
+    display: flex;
+    gap: 2px;
+    border-bottom: 1px solid var(--gv-line);
+    margin-top: 4px;
+}
+.gv-node-tab {
+    font: inherit;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--gv-muted);
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.gv-node-tab[aria-selected="true"] {
+    color: var(--gv-text);
+    border-bottom-color: var(--gv-accent);
+}
+.gv-node-tab:focus-visible {
+    outline: 2px solid var(--gv-accent);
+    outline-offset: -2px;
+}
+.gv-node-tabpanel {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+.gv-output {
+    border-top: 1px solid var(--gv-line);
+    padding-top: 4px;
+}
+/* a sample and its state on one row: the state takes what's left and is cut short, never wrapped */
+.gv-sample {
+    display: flex;
+    gap: 0.5em;
+    min-width: 0;
+}
+.gv-sample > .gv-status {
+    min-width: 0;
+}
 .gv-links {
     list-style: none;
     margin: 0;
@@ -373,7 +458,8 @@
 .gv-entries {
     margin: 0;
     display: grid;
-    grid-template-columns: max-content 1fr;
+    /* the value column shrinks to the pane: wide editors (selects, long labels) wrap or clip, not overflow */
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
     gap: 2px 10px;
 }
 .gv-params > div,
@@ -386,7 +472,11 @@
 .gv-params dd,
 .gv-entries dd {
     margin: 0;
+    min-width: 0;
     word-break: break-all;
+}
+.gv-params dt {
+    overflow-wrap: anywhere;
 }
 
 /* in the v2 workspace: its tokens, light and dark */
@@ -399,4 +489,64 @@
     --gv-accent: var(--lab-accent);
     --gv-soft: var(--lab-accent-soft);
     font-family: inherit;
+}
+
+/* param editors (V4) */
+.gv-editor {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.gv-input {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--gv-text) 30%, transparent);
+    border-radius: 4px;
+    padding: 1px 4px;
+    max-width: 12em;
+}
+.gv-checklist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+.gv-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+.gv-help {
+    font-size: 0.9em;
+}
+.gv-field-error {
+    color: #b91c1c;
+    font-size: 0.9em;
+}
+.gv-image-read {
+    display: grid;
+    gap: 6px;
+    padding-top: 4px;
+    min-width: 0;
+    word-break: normal;
+}
+.gv-image-read .MuiFormControlLabel-root {
+    margin-right: 0;
+}
+.gv-grouped {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+.gv-grouped .gv-checklist + .gv-checklist {
+    border-top: 1px dashed var(--gv-line);
+    padding-top: 4px;
+}
+.gv-each summary {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 12px;
 }

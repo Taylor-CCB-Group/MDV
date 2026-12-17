@@ -9,13 +9,13 @@ import type { PatchGridRequest, PatchGridResponse } from "./patchGridCompute";
 
 export const PatchGridParamsSchema = z.object({
     /** Patch side, µm. */
-    size: z.number().positive(),
+    size: z.number().positive().meta({ label: "Patch size", units: "µm", step: 10 }),
     /** Distance between patch origins, µm. Default: half the size (SIMBA's overlap). */
-    stride: z.number().positive().optional(),
+    stride: z.number().positive().optional().meta({ label: "Stride", units: "µm", help: "Half the size by default" }),
     /** A patch is kept when it holds at least this many cells. */
-    minCells: z.number().int().nonnegative().default(1),
+    minCells: z.number().int().nonnegative().default(1).meta({ label: "Fewest cells" }),
     /** µm per canvas pixel. */
-    resolution: z.number().positive().default(1),
+    resolution: z.number().positive().default(1).meta({ label: "Resolution", units: "µm per pixel" }),
 });
 export type PatchGridParams = z.infer<typeof PatchGridParamsSchema>;
 

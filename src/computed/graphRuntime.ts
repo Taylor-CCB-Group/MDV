@@ -9,9 +9,10 @@ import {
     parseComputedGraph,
 } from "./computedSpec";
 import { ComputedNodeRun } from "./executor";
-import type { InputEnv } from "./inputs";
+import { type ImageRef, type InputEnv, imageSource } from "./inputs";
 import { getOp, missingOp } from "./opRegistry";
 import type { AnyComputedOp } from "./ops";
+import { upgradeNodes } from "./opUpgrades";
 
 type Entry = {
     id: string;
@@ -115,11 +116,16 @@ export class ComputedGraphRuntime {
     }
 
     /**
-     * Replace the graph with a stored one. A graph from a newer MDV, or one that does not check,
-     * is not used: the runtime keeps an empty graph and says why in `loadError`.
+     * Replace the graph with a stored one, its nodes upgraded to their ops' current versions where
+     * they can be (`upgradeNodes`). A graph from a newer MDV, or one that does not check, is not
+     * used: the runtime keeps an empty graph and says why in `loadError`.
      */
     load(json: unknown): ComputedGraphParse {
-        const parsed = parseComputedGraph(json);
+        const stored = parseComputedGraph(json);
+        // nodes an older op version saved, read as the current one where they can be; checked
+        // again, and read as stored if the upgrade does not check
+        const upgraded = stored.ok ? parseComputedGraph(upgradeNodes(stored.graph)) : stored;
+        const parsed = upgraded.ok ? upgraded : stored;
         if (parsed.ok) {
             this.graph = parsed.graph;
             this.loadError = undefined;
@@ -131,6 +137,26 @@ export class ComputedGraphRuntime {
                     : `The computed graph is invalid: ${parsed.error.message}`;
         }
         return parsed;
+    }
+
+    /**
+     * What an image source declares (its channels' labels and its levels), read through the same
+     * env its readers use, for the pickers that edit what a node reads of it. A ref with no region
+     * is read per sample: `at` names the sample and the partition's datasource.
+     */
+    async describeImage(
+        ref: ImageRef,
+        at?: { sample: string; datasource: string },
+        signal = new AbortController().signal,
+    ): Promise<{ channels: readonly (string | undefined)[]; levelCount: number }> {
+        if (!this.env.image) throw new Error("Images are not available here");
+        const source = imageSource(ref, at?.sample);
+        if (!source) throw new Error(`"${ref.element}" is read per sample, and no sample was given`);
+        // a ref with no region is the sample's, from the partition's datasource, as a run reads it
+        const { channels, levelCount } = await this.env
+            .image(source, ref.region === undefined ? at?.datasource : undefined)
+            .load(signal);
+        return { channels, levelCount };
     }
 
     /** The graph as stored: plain JSON. */
