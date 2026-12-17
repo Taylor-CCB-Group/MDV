@@ -29,10 +29,15 @@ export class ChartRegistry {
     /** The links between these charts, as saved with the view. None until views open here. */
     readonly links: unknown[] = [];
     readonly host: ChartHost;
+    /** The build that owns each id still being built: `remove` takes it away, and the build then disposes its chart. */
+    private readonly building = new Map<string, object>();
 
+    /**
+     * @param computed the project's computed graph, which a copy's computed layers are forked in
+     */
     constructor(
+        private readonly computed: { runtime: ComputedGraphRuntime },
         base: Base = chartManagerHost,
-        private readonly computed?: { runtime: ComputedGraphRuntime },
     ) {
         const charts = this.charts;
         const links = this.links;
@@ -59,25 +64,38 @@ export class ChartRegistry {
     /**
      * Build a chart into `element`, its own element. Resolves with the chart, or undefined if it
      * could not be built: it is then in `failed`, with the config it was given. A config without an
-     * id is given one.
+     * id is given one. Rejects if the id is already the registry's, built or being built; resolves
+     * with undefined if the chart is removed while it is being built.
      */
     async add(
         dataSource: string,
         config: { id?: string; type: string; [key: string]: unknown },
         element: HTMLDivElement,
     ) {
-        config.id ??= getRandomString();
+        if (!config.id) config.id = getRandomString();
         const id = config.id;
+        if (this.charts.has(id) || this.building.has(id)) throw new Error(`Chart '${id}' is already in the view`);
+        const build = {};
+        this.building.set(id, build);
         // building the chart changes its config, so keep it as it was in case the chart fails to build
         const original = copyChartConfig(config);
         try {
             const chart = await buildChart({ host: this.host, dataSource, config, element });
+            if (this.building.get(id) !== build) {
+                // removed while it was being built
+                chart.remove();
+                chart.getDiv().remove();
+                return undefined;
+            }
             this.register(id, { chart, dataSource });
             return chart;
         } catch (error) {
+            if (this.building.get(id) !== build) return undefined;
             console.error(`Could not build chart '${id}'`, { dataSource, type: config.type, error });
             this.fail(id, { dataSource, config: original, error });
             return undefined;
+        } finally {
+            if (this.building.get(id) === build) this.building.delete(id);
         }
     }
 
@@ -96,8 +114,9 @@ export class ChartRegistry {
         return this.add(source.dataSource, forked, element);
     }
 
-    /** Remove a chart, and its element; or forget one that failed. */
+    /** Remove a chart, and its element; or forget one that failed; or stop one being built. */
     remove(chartId: string) {
+        this.building.delete(chartId);
         this.failed.delete(chartId);
         const entry = this.charts.get(chartId);
         if (!entry) return;

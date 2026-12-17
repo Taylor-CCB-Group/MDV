@@ -35,6 +35,9 @@ export async function buildChart({ host, dataSource, config, element }: BuildCha
     const ds = host.dataSources.get(dataSource);
     if (!ds) throw new Error(`No datasource '${dataSource}'`);
     const store = ds.dataStore;
+    // a chart listens to its store under its id, so a second chart with that id would take the
+    // first one's place and removing either would remove the other's
+    if (store.hasListener(config.id)) throw new Error(`A chart '${config.id}' already listens to '${dataSource}'`);
     // a workspace view's layout holds each chart's place, so its config may have no size: the chart
     // starts at its element's, which whatever shows it then sizes as it lays it out
     config.size ??= [element.clientWidth || DEFAULT_SIZE[0], element.clientHeight || DEFAULT_SIZE[1]];
@@ -50,18 +53,30 @@ export async function buildChart({ host, dataSource, config, element }: BuildCha
             const serialised: SerialisedParams = config.param;
             const originalParam = serialised.map((p) => deserialiseParam(store, p));
             config.param = originalParam.flatMap(getConcreteFieldNames);
-            const chart: AnyChart = constructWithHost(host, () => new type.class(store, element, config));
-            return { chart, originalParam };
+            try {
+                const chart: AnyChart = constructWithHost(host, () => new type.class(store, element, config));
+                return { chart, originalParam };
+            } catch (error) {
+                // a constructor that threw after BaseChart's left its listener, and nothing to remove it by
+                store.removeListener(config.id);
+                throw error;
+            }
         },
     );
-    // a param that is a live query is resolved once the chart has set itself up
-    if (originalParam.some((p) => typeof p !== "string")) {
-        chart.deferredInit(() => chart.setParams(originalParam));
+    try {
+        // a param that is a live query is resolved once the chart has set itself up
+        if (originalParam.some((p) => typeof p !== "string")) {
+            chart.deferredInit(() => chart.setParams(originalParam));
+        }
+        giveAccessToLinkedDataSources(chart, ds, host);
+        giveColumnLinks(chart, ds, host);
+        await chart.deferredInitsReady();
+        await whenStoredFiltersApplied(chart);
+        return chart;
+    } catch (error) {
+        chart.remove();
+        throw error;
     }
-    giveAccessToLinkedDataSources(chart, ds, host);
-    await chart.deferredInitsReady();
-    await whenStoredFiltersApplied(chart);
-    return chart;
 }
 
 /**
@@ -83,6 +98,31 @@ function giveAccessToLinkedDataSources(chart: AnyChart, ds: DataSource, host: Ch
         };
         setupLinks(other.dataStore, index, getData);
     }
+}
+
+/** The genome browser colours its wig tracks by a column of the datasource `column_link_to` names. */
+function giveColumnLinks(chart: AnyChart, ds: DataSource, host: ChartHost) {
+    const columnLink = "column_link_to" in ds ? ds.column_link_to : undefined;
+    if (isColumnLink(columnLink) && "createColumnLinks" in chart && typeof chart.createColumnLinks === "function") {
+        const other = host.dataSources.get(columnLink.dataSource);
+        if (!other) return;
+        const getData = async (columns: unknown[], callback: () => void) => {
+            await host.columns.ensure(columnLink.dataSource, columns);
+            callback();
+        };
+        chart.createColumnLinks(other.dataStore, columnLink.columns, getData);
+    }
+}
+
+function isColumnLink(link: unknown): link is { dataSource: string; columns: unknown[] } {
+    return (
+        typeof link === "object" &&
+        link !== null &&
+        "dataSource" in link &&
+        typeof link.dataSource === "string" &&
+        "columns" in link &&
+        Array.isArray(link.columns)
+    );
 }
 
 function isIndexLink(link: unknown): link is { dataSource: string; index: string } {

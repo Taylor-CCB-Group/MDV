@@ -2,6 +2,8 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import BaseChart, { type BaseConfig } from "@/charts/BaseChart";
 import { type ChartHost, chartManagerHost, hostForNewChart } from "@/charts/chartHost";
 import type { DataSource } from "@/charts/charts";
+import { ComputedGraphRuntime } from "@/computed/graphRuntime";
+import type { InputEnv } from "@/computed/inputs";
 import type DataStore from "@/datastore/DataStore";
 import { ChartRegistry } from "@/react/workspace/runtime/chartRegistry";
 import { createStore } from "../datastore/dimensionHarness";
@@ -23,13 +25,29 @@ class FailingChart extends BaseChart<BaseConfig> {
     }
 }
 
+/** The datasource and columns each column-linked test chart was given. */
+const columnLinks: { dataStore: DataStore; columns: unknown[] }[] = [];
+
+class ColumnLinkedChart extends BaseChart<BaseConfig> {
+    createColumnLinks(dataStore: DataStore, columns: unknown[]) {
+        columnLinks.push({ dataStore, columns });
+    }
+}
+
 beforeAll(() => {
     BaseChart.types.registry_test_chart = { class: TestChart, name: "Test chart" };
     BaseChart.types.registry_failing_chart = { class: FailingChart, name: "Failing chart" };
+    BaseChart.types.registry_column_linked_chart = { class: ColumnLinkedChart, name: "Column linked chart" };
 });
+
+const notUsed = () => {
+    throw new Error("not used");
+};
+const env: InputEnv = { dataStore: notUsed, domainEnv: notUsed, loadColumn: notUsed, resolveFrame: notUsed };
 
 afterEach(() => {
     hostsSeen.length = 0;
+    columnLinks.length = 0;
     document.body.replaceChildren();
 });
 
@@ -39,18 +57,21 @@ function setup() {
         { field: "x", datatype: "double", data: [1, 2, 3] },
         { field: "y", datatype: "double", data: [4, 5, 6] },
     ]);
-    const cells: DataSource = {
-        name: "cells",
-        dataStore: store,
+    const datasource = (name: string, dataStore: DataStore): DataSource => ({
+        name,
+        dataStore,
         size: 3,
         columns: [],
         charts: [],
         contentDiv: document.createElement("div"),
         menuBar: document.createElement("div"),
-    };
+    });
+    const genes = datasource("genes", createStore(2, [{ field: "g", datatype: "double", data: [1, 2] }]));
+    const cells = { ...datasource("cells", store), column_link_to: { dataSource: "genes", columns: [{ col: "g" }] } };
+    const all = [cells, genes];
     const loaded: unknown[][] = [];
     const base: Pick<ChartHost, "dataSources" | "columns"> = {
-        dataSources: { get: (name) => (name === "cells" ? cells : undefined), all: () => [cells] },
+        dataSources: { get: (name) => all.find((d) => d.name === name), all: () => all },
         columns: {
             load: (_ds, _fields, onLoaded) => onLoaded(),
             ensure: async (_ds, params) => {
@@ -58,9 +79,9 @@ function setup() {
             },
         },
     };
-    const registry = new ChartRegistry(base);
+    const registry = new ChartRegistry({ runtime: new ComputedGraphRuntime(env) }, base);
     const element = () => document.body.appendChild(document.createElement("div"));
-    return { registry, element, loaded, store };
+    return { registry, element, loaded, store, genes };
 }
 
 describe("ChartRegistry", () => {
@@ -106,6 +127,63 @@ describe("ChartRegistry", () => {
         // forgetting a failed chart
         registry.remove("f");
         expect(registry.failed.has("f")).toBe(false);
+    });
+
+    test("a chart whose constructor throws leaves no listener on its datastore", async () => {
+        const { registry, element, store } = setup();
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        await registry.add("cells", { id: "f", type: "registry_failing_chart", param: [] }, element());
+        spy.mockRestore();
+        expect(store.hasListener("f")).toBe(false);
+    });
+
+    test("does not build a chart whose id another chart already listens to its datastore by", async () => {
+        const { registry, element, store } = setup();
+        const theirs = () => {};
+        store.addListener("a", theirs);
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const chart = await registry.add("cells", { id: "a", type: "registry_test_chart", param: [] }, element());
+        spy.mockRestore();
+        expect(chart).toBeUndefined();
+        expect(String(registry.failed.get("a")?.error)).toContain("already listens");
+        expect(Reflect.get(store.listeners, "a")).toBe(theirs);
+    });
+
+    test("an empty id is a missing one, and an id already in the registry is refused", async () => {
+        const { registry, element } = setup();
+        const config: { id?: string; type: string; param: string[] } = {
+            id: "",
+            type: "registry_test_chart",
+            param: [],
+        };
+        await registry.add("cells", config, element());
+        expect(config.id).toBeTruthy();
+        expect(registry.get(config.id ?? "")).toBeDefined();
+        await expect(
+            registry.add("cells", { id: config.id, type: "registry_test_chart", param: [] }, element()),
+        ).rejects.toThrow("already in the view");
+    });
+
+    test("a chart removed while it is being built is disposed of, not registered", async () => {
+        const { registry, element, store } = setup();
+        const div = element();
+        const pending = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, div);
+        registry.remove("p");
+        expect(await pending).toBeUndefined();
+        expect(registry.get("p")).toBeUndefined();
+        expect(store.hasListener("p")).toBe(false);
+        expect(div.isConnected).toBe(false);
+        // and the id is free again
+        expect(
+            await registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element()),
+        ).toBeDefined();
+    });
+
+    test("links a chart to the datasource its datasource's columns link to", async () => {
+        const { registry, element, genes } = setup();
+        await registry.add("cells", { id: "c", type: "registry_column_linked_chart", param: [] }, element());
+        expect(columnLinks.map(({ dataStore }) => dataStore)).toEqual([genes.dataStore]);
+        expect(columnLinks[0].columns).toEqual([{ col: "g" }]);
     });
 
     test("removes a chart and its element", async () => {
