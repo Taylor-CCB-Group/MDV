@@ -69,6 +69,8 @@ class ViewManager {
     private cm: ChartManager;
     /** The alert that the charts converted as a view loads share, and how many it has counted. */
     private legacyConversionAlert?: { id: string; count: number };
+    /** Bumped by each `changeView`, so a load that fails after a later one started leaves it alone. */
+    private loadAttempt = 0;
 
     constructor(current_view = "", all_views: string[] = []) {
         this.cm = window.mdv.chartManager;
@@ -249,6 +251,12 @@ class ViewManager {
     changeView(view: string): Promise<boolean> {
         // coderabbit had a comment about potential undefined state if there is an error here
         // I think it is somewhat ok for now, but more robust rollback logic is worth considering
+        const attempt = ++this.loadAttempt;
+        // no view is shown after this attempt failed: nothing should go on computing for the old one,
+        // unless a later attempt has since replaced it
+        const closeIfCurrent = () => {
+            if (attempt === this.loadAttempt) void this.cm.computed?.closeView();
+        };
         try {
             const { viewData, dsIndex, contentDiv } = this.cm;
             for (const ds in this.cm.viewData.dataSources) {
@@ -261,6 +269,8 @@ class ViewManager {
             contentDiv.innerHTML = "";
             // the next view's conversions are counted afresh
             this.legacyConversionAlert = undefined;
+            // and it asks for its own go-ahead to compute samples of its derived tables
+            this.cm.computed?.leaveView();
             this.setView(view);
             return (
                 this.cm
@@ -285,11 +295,13 @@ class ViewManager {
                     // after the `then`, so it also catches the view failing to build, not only to load
                     .catch((error: unknown) => {
                         console.error(`error while loading view '${view}'`, error);
+                        closeIfCurrent();
                         return false;
                     })
             );
         } catch (error) {
             console.error("error while changing view", error);
+            closeIfCurrent();
             return Promise.resolve(false);
         }
     }
@@ -450,6 +462,7 @@ class ViewManager {
                 // no other views exist
                 this.cm.removeAllCharts();
                 this.cm.viewData = {};
+                void this.cm.computed?.closeView();
                 this.cm.showAddViewDialog();
             }
         } catch (error) {

@@ -387,7 +387,11 @@ export const DataSourceSchema = z
             .string()
             .optional()
             .describe("The name the datasource is shown under, set by renaming it; `name` stays its identifier"),
-        size: z.number().int().positive().describe("Number of rows in the datasource"),
+        size: z
+            .number()
+            .int()
+            .nonnegative()
+            .describe("Number of rows in the datasource; 0 for a derived table before any of its rows are computed"),
         columns: z.array(DataSourceColumnSchema).describe("Array of column configurations defining the data structure"),
         columnGroups: z.array(ColumnGroupSchema).optional().describe("Logical groupings of related columns"),
         links: LinksConfigSchema.optional().describe("Relationships with other datasources"),

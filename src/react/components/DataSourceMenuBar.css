@@ -178,6 +178,12 @@
     font: inherit;
     cursor: pointer;
 }
+.mdv-ds-pull-ask {
+    margin-left: 6px;
+    font-size: 12px;
+    white-space: nowrap;
+    text-decoration: underline dotted;
+}
 .mdv-ds-menu-button:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;

@@ -24,6 +24,12 @@ describe("datasource schema versions", () => {
         expect(DataSourceSchema.safeParse({ ...entry, schemaVersion: 0 }).success).toBe(false);
     });
 
+    test("the schema accepts an empty table, as a derived one is before its rows are computed", () => {
+        const entry = { name: "patches", size: 0, columns: [] };
+        expect(DataSourceSchema.safeParse(entry).success).toBe(true);
+        expect(DataSourceSchema.safeParse({ ...entry, size: -1 }).success).toBe(false);
+    });
+
     test("entries newer than the runtime reads are left out, the rest kept in order", () => {
         const configs = [
             { name: "cells" },
