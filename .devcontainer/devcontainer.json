@@ -2,7 +2,7 @@
     "name": "MDV Dev Container",
     "dockerComposeFile": [
         "../docker-compose.dev.yml",
-        "docker-compose.devcontainer.yml"
+        "../docker-compose.devcontainer.yml"
     ],
     "service": "mdv_app",
     "workspaceFolder": "/app",
