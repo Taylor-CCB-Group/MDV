@@ -13,7 +13,7 @@ services:
      target: dev
     # image: mdvadmin/mdv-frontend:latest
     ports:
-      - "5055:5055"
+      - "${MDV_PORT:-5055}:5055"
       # - "5170:5170"
     volumes:
       # The checkout is mounted over /app so server code reloads on change. The Python
