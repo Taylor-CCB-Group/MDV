@@ -1,0 +1,53 @@
+name: Dev Image
+
+# Builds the Dockerfile's dev stage and starts it as `pnpm docker:dev` does. The image
+# workflows only build the production stage, so they would not notice a broken dev stage.
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'docker-compose.dev.yml'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'python/pyproject.toml'
+      - 'python/uv.lock'
+      - '.github/workflows/dev_image.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dev:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_FILE: docker-compose.dev.yml
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and start the dev container
+        run: docker compose up -d --build
+
+      - name: Check that the app starts
+        run: |
+          curl -fs --retry 60 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:5055/
+          # safe_mdv_app.py serves an empty app when startup fails, and that app answers
+          # HTTP too, so the log decides whether startup worked.
+          if docker compose logs mdv_app | grep -E "Error during app initialization|Error importing mdv_app|using fallback"; then
+            exit 1
+          fi
+
+      - name: Check that the dev tools are installed
+        run: docker compose exec -T mdv_app sh -c "pytest --version && ruff --version && pyright --version"
+
+      - name: Show the app log
+        if: failure()
+        run: docker compose logs --tail=100 mdv_app

@@ -1,0 +1,36 @@
+# pnpm settings (pnpm 11+ no longer reads the "pnpm" field of package.json).
+
+# Dependencies allowed to run install scripts.
+allowBuilds:
+  '@biomejs/biome': true
+  '@vaadin/vaadin-usage-statistics': true
+  'esbuild': true
+
+overrides:
+  '@deck.gl/mesh-layers': '9.4.2'
+  '@luma.gl/gltf': '9.4.2'
+  'lodash': '4.18.1'
+  'mdast-util-to-hast': '13.2.1'
+  'brace-expansion': '5.0.6'
+  'fast-xml-parser': '5.7.0'
+  'postcss': '8.5.14'
+  'preact': '10.29.1'
+  'protocol-buffers-schema': '3.6.1'
+  'socket.io-parser': '4.2.6'
+  'uuid': '11.1.1'
+  'ws': '8.20.1'
+  'yaml': '2.8.4'
+
+packageExtensions:
+  '@loaders.gl/gis':
+    dependencies:
+      'apache-arrow': '^21.2.0'
+  '@loaders.gl/geoarrow':
+    dependencies:
+      '@loaders.gl/schema-utils': '~4.4.3'
+  '@loaders.gl/mvt':
+    dependencies:
+      '@loaders.gl/schema-utils': '~4.4.3'
+  '@loaders.gl/terrain':
+    dependencies:
+      '@loaders.gl/schema-utils': '~4.4.3'
