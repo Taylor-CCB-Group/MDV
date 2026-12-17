@@ -13,8 +13,9 @@ services:
      target: dev
     # image: mdvadmin/mdv-frontend:latest
     ports:
-      - "${MDV_PORT:-5055}:5055"
-      # - "5170:5170"
+      # Docker takes the first free host port in the range, so each checkout (or worktree)
+      # can run its own server; `pnpm dev` finds this checkout's. MDV_PORT pins one.
+      - "${MDV_PORT:-5055-5075}:5055"
     volumes:
       # The checkout is mounted over /app so server code reloads on change. The Python
       # venv and the frontend build come from the image, outside /app (ADR-0032), so

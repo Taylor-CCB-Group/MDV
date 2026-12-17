@@ -171,10 +171,23 @@ const linkedFsAllow = [...spatialdataFsAllow, ...(intraspatialRoot ? [intraspati
  const version =process.env.mdv_version ? "-" + process.env.mdv_version : "";
 
 
-// The MDV server the dev server proxies to: the Docker app by default. It runs the Python of the
-// checkout it mounts, so testing server changes from a worktree means running that worktree's
-// server and pointing this at it (MDV_FLASK_URL=http://127.0.0.1:<port>).
-const flaskURL = process.env.MDV_FLASK_URL || "http://127.0.0.1:5055";
+// The MDV server the dev server proxies to: MDV_FLASK_URL if set, else this checkout's own
+// dev container if it is running (`pnpm docker:dev` here, on whichever port Docker gave it),
+// else the Docker app on 5055. A container runs the Python of the checkout it mounts.
+function devServerURL(): string {
+    if (process.env.MDV_FLASK_URL) return process.env.MDV_FLASK_URL;
+    try {
+        const published = execSync("docker compose -f docker-compose.dev.yml port mdv_app 5055", {
+            cwd: configDir,
+            stdio: ["ignore", "pipe", "ignore"],
+        }).toString();
+        const checkoutPort = published.trim().split(":").pop();
+        if (checkoutPort) return `http://127.0.0.1:${checkoutPort}`;
+    } catch {
+        // no Docker, or no running container for this checkout
+    }
+    return "http://127.0.0.1:5055";
+}
 const port = Number(process.env.PORT || process.env.VITE_PORT || 5170);
 const build = (process.env.build || "desktop_pt") as "production" | "dev_pt" | "desktop" | "desktop_pt";
 // setting output path: use --outDir
@@ -291,12 +304,8 @@ function getRollupOptions() {
     throw new Error(`Unknown build type '${build}' and no VITE_ENTRYPOINT specified.`);
 }
 
-// avoiding some repition by defining a proxyOptions object used for all proxied routes.
-// Flask already adds CORS + Range expose headers via add_safe_headers; keep changeOrigin so
-// cross-origin Range requests (parquet / OME-TIFF / zarr via spatialdata.js) work through the proxy.
-const proxyOptions = { target: flaskURL, changeOrigin: true };
-// ... and then this is a bit more concise than
-const proxy = [
+// The Flask routes the dev server proxies.
+const proxyRoutes = [
     "^/(get_|images|tracks|save|chat|spatial).*", // single-project Flask routes (incl. /spatial zarr etc.)
     "^/project/[^/]+/.+", // proxy nested project routes, but keep /project/:id for the Vite app shell
     "^/.*\\.(json|b|gz)$",
@@ -313,17 +322,23 @@ const proxy = [
     "/login_dev",
     "/secondary_logo",
     "/telemetry",
-    // biome-ignore lint/performance/noAccumulatingSpread: don't care about performance in vite config
-].reduce((acc, route) => ({ ...acc, [route]: proxyOptions }), {}) as Record<string, ProxyOptions>;
-// The Flask Socket.IO server only accepts same-origin requests by default: Origin must
-// match the Host header. So Host is left as the Vite dev server's (no changeOrigin).
-// xfwd would send `X-Forwarded-Proto: ws` on upgrades, which does not match an http Origin.
-proxy["/socket.io"] = {
-    target: flaskURL.replace("http:", "ws:"),
-    ws: true,
-};
+];
+function devProxy(flaskURL: string): Record<string, ProxyOptions> {
+    // Flask already adds CORS + Range expose headers via add_safe_headers; keep changeOrigin so
+    // cross-origin Range requests (parquet / OME-TIFF / zarr via spatialdata.js) work through the proxy.
+    const proxyOptions = { target: flaskURL, changeOrigin: true };
+    const proxy: Record<string, ProxyOptions> = Object.fromEntries(proxyRoutes.map((route) => [route, proxyOptions]));
+    // The Flask Socket.IO server only accepts same-origin requests by default: Origin must
+    // match the Host header. So Host is left as the Vite dev server's (no changeOrigin).
+    // xfwd would send `X-Forwarded-Proto: ws` on upgrades, which does not match an http Origin.
+    proxy["/socket.io"] = {
+        target: flaskURL.replace("http:", "ws:"),
+        ws: true,
+    };
+    return proxy;
+}
 
-export default defineConfig(async (): Promise<UserConfig> => {
+export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
     // For local development, try to get Git info. This is guarded by a check for the .git directory
     // to prevent errors in environments where git is not available (like during Docker build, where
     // even in dev environment, the build happens before .git is copied in, for cache purposes).
@@ -360,8 +375,9 @@ export default defineConfig(async (): Promise<UserConfig> => {
                 "Access-Control-Max-Age": "86400",
             },
             port,
-            strictPort: true,
-            proxy,
+            // 5170 or the next free port, unless PORT / VITE_PORT pin one.
+            strictPort: Boolean(process.env.PORT || process.env.VITE_PORT),
+            proxy: command === "serve" && mode !== "test" ? devProxy(devServerURL()) : undefined,
             ...(linkedFsAllow.length ? { fs: { allow: [configDir, ...linkedFsAllow] } } : {}),
         },
         publicDir: process.env.exclude_dir ? false : "examples", //used for netlify.toml??... the rest is noise.
