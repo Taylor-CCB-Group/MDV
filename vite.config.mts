@@ -182,7 +182,8 @@ function devServerURL(): string {
             stdio: ["ignore", "pipe", "ignore"],
         }).toString();
         const checkoutPort = published.trim().split(":").pop();
-        if (checkoutPort) return `http://127.0.0.1:${checkoutPort}`;
+        // Older Compose prints port 0 for an exposed but unpublished port (the devcontainer).
+        if (Number(checkoutPort) > 0) return `http://127.0.0.1:${checkoutPort}`;
     } catch {
         // no Docker, or no running container for this checkout
     }

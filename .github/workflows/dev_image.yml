@@ -30,6 +30,8 @@ jobs:
     timeout-minutes: 30
     env:
       COMPOSE_FILE: docker-compose.dev.yml
+      # Fail rather than take another port, so the check below reaches this container.
+      MDV_PORT: 5055
     steps:
       - uses: actions/checkout@v5
 
