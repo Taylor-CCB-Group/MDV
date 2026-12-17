@@ -14,7 +14,8 @@ class GenomeBrowser extends BaseChart {
         c.type = "genome_browser";
         const add_ruler = !c.tracks.find((x) => x["format"] === "ruler");
 
-        import("../browser/panel.js?v0.3").then(({ default: MLVPanel }) => {
+        // createColumnLinks waits for this: the chart is built before the browser is
+        this.browserReady = import("../browser/panel.js?v0.3").then(({ default: MLVPanel }) => {
             this.browser = new MLVPanel(
                 this.contentDiv,
                 {
@@ -294,13 +295,15 @@ class GenomeBrowser extends BaseChart {
         //only interested in the first column
         const col = columns[0].col;
         const vc = this.dataStore.getValueToColor(col);
-        //color the wig tracks properly
-        for (const v in vc) {
-            const tr = this.browser.tracks[`${col}|${v}`];
-            if (tr) {
-                tr.config.color = vc[v];
+        //color the wig tracks properly, once the browser has been made
+        this.browserReady.then(() => {
+            for (const v in vc) {
+                const tr = this.browser.tracks[`${col}|${v}`];
+                if (tr) {
+                    tr.config.color = vc[v];
+                }
             }
-        }
+        });
         // this.onDataHighlighted({indexes:[0]});
     }
 

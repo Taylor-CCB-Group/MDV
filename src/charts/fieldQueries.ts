@@ -1,5 +1,6 @@
 import type DataStore from "@/datastore/DataStore";
 import { type MultiColumnQuery, RowsAsColsQuery } from "@/links/link_utils";
+import type { ChartHost } from "./chartHost";
 import type { SerialisedFieldQuery } from "./schemas/ChartConfigSchema";
 
 /**
@@ -12,12 +13,16 @@ import type { SerialisedFieldQuery } from "./schemas/ChartConfigSchema";
 type QueriesByType = { [Q in SerialisedFieldQuery as Q["type"]]: Q };
 type FieldQueryType = keyof QueriesByType;
 type FieldQueryRegistry = {
-    [K in FieldQueryType]: (ds: DataStore, serialised: QueriesByType[K]) => MultiColumnQuery;
+    [K in FieldQueryType]: (
+        ds: DataStore,
+        serialised: QueriesByType[K],
+        dataSources?: ChartHost["dataSources"],
+    ) => MultiColumnQuery;
 };
 
 const fieldQueries: FieldQueryRegistry = {
     // not `RowsAsColsQuery.fromSerialized` itself, so spies on it still see the call
-    RowsAsColsQuery: (ds, serialised) => RowsAsColsQuery.fromSerialized(ds, serialised),
+    RowsAsColsQuery: (ds, serialised, dataSources) => RowsAsColsQuery.fromSerialized(ds, serialised, dataSources),
 };
 
 function isFieldQueryType(type: unknown): type is FieldQueryType {
@@ -36,7 +41,8 @@ export function isSerialisedFieldQuery(value: unknown): value is SerialisedField
 export function deserialiseFieldQuery<K extends FieldQueryType>(
     ds: DataStore,
     serialised: QueriesByType[K] & { type: K },
+    dataSources?: ChartHost["dataSources"],
 ): MultiColumnQuery {
     const make: FieldQueryRegistry[K] = fieldQueries[serialised.type];
-    return make(ds, serialised);
+    return make(ds, serialised, dataSources);
 }

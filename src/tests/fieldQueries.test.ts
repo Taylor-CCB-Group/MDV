@@ -31,7 +31,16 @@ describe("field query registry", () => {
         const live = { fields: ["a"] };
         vi.mocked(RowsAsColsQuery.fromSerialized).mockReturnValue(live as unknown as RowsAsColsQuery);
         expect(deserialiseFieldQuery(ds, query)).toBe(live);
-        expect(RowsAsColsQuery.fromSerialized).toHaveBeenCalledWith(ds, query);
+        expect(RowsAsColsQuery.fromSerialized).toHaveBeenCalledWith(ds, query, undefined);
+    });
+
+    test("passes on where to look up the linked datasource", () => {
+        const dataSources = { get: () => undefined, all: () => [] };
+        vi.mocked(RowsAsColsQuery.fromSerialized).mockImplementation(() => {
+            throw new Error("not made here");
+        });
+        expect(() => deserialiseFieldQuery(ds, query, dataSources)).toThrow("not made here");
+        expect(RowsAsColsQuery.fromSerialized).toHaveBeenCalledWith(ds, query, dataSources);
     });
 
     test("FieldSpecSchema takes a name or a registered query", () => {

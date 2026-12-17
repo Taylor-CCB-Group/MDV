@@ -135,7 +135,7 @@ class BaseChart<T extends BaseConfig> {
     contextMenu: ContextMenu;
     dialogs: BaseDialog[] = [];
     /** What shows this chart, and what it asks for other charts and links (see `chartHost.ts`). */
-    host: ChartHost = hostForNewChart();
+    host: ChartHost = hostForNewChart(this);
     settingsDialogState?: SettingsDialogState;
     legendIcon: HTMLElement;
     /** `toolHost`: where the chart puts its selection tools, when something outside the chart shows them */

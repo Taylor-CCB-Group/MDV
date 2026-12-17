@@ -12,6 +12,9 @@ export type RegisteredChart = { readonly chart: AnyChart; readonly dataSource: s
 /** A chart that could not be built: its config as it was given, so it can be tried again or saved. */
 export type FailedChart = { readonly dataSource: string; readonly config: unknown; readonly error: unknown };
 
+/** A chart being built: whether it was removed meanwhile, and when its build has finished. */
+type Build = { cancelled: boolean; readonly settled: Promise<void> };
+
 /** What the registry still asks the old runtime for, until the concerns move (runtime-plan.md). */
 type Base = Pick<ChartHost, "dataSources" | "columns">;
 
@@ -29,8 +32,11 @@ export class ChartRegistry {
     /** The links between these charts, as saved with the view. None until views open here. */
     readonly links: unknown[] = [];
     readonly host: ChartHost;
-    /** The build that owns each id still being built: `remove` takes it away, and the build then disposes its chart. */
-    private readonly building = new Map<string, object>();
+    /**
+     * The build of each id still being built. `remove` cancels it, and it then disposes of its chart;
+     * it keeps the id until it has, and a new build of the id waits for it.
+     */
+    private readonly building = new Map<string, Build>();
 
     /**
      * @param computed the project's computed graph, which a copy's computed layers are forked in
@@ -65,7 +71,8 @@ export class ChartRegistry {
      * Build a chart into `element`, its own element. Resolves with the chart, or undefined if it
      * could not be built: it is then in `failed`, with the config it was given. A config without an
      * id is given one. Rejects if the id is already the registry's, built or being built; resolves
-     * with undefined if the chart is removed while it is being built.
+     * with undefined if the chart is removed while it is being built. An id whose build was removed
+     * is built once that build has disposed of its chart.
      */
     async add(
         dataSource: string,
@@ -74,14 +81,20 @@ export class ChartRegistry {
     ) {
         if (!config.id) config.id = getRandomString();
         const id = config.id;
-        if (this.charts.has(id) || this.building.has(id)) throw new Error(`Chart '${id}' is already in the view`);
-        const build = {};
+        const previous = this.building.get(id);
+        if (this.charts.has(id) || (previous && !previous.cancelled)) {
+            throw new Error(`Chart '${id}' is already in the view`);
+        }
+        let settle = () => {};
+        const build: Build = { cancelled: false, settled: new Promise<void>((resolve) => (settle = resolve)) };
         this.building.set(id, build);
         // building the chart changes its config, so keep it as it was in case the chart fails to build
         const original = copyChartConfig(config);
         try {
+            if (previous) await previous.settled;
+            if (build.cancelled) return undefined;
             const chart = await buildChart({ host: this.host, dataSource, config, element });
-            if (this.building.get(id) !== build) {
+            if (build.cancelled) {
                 // removed while it was being built
                 chart.remove();
                 chart.getDiv().remove();
@@ -90,12 +103,13 @@ export class ChartRegistry {
             this.register(id, { chart, dataSource });
             return chart;
         } catch (error) {
-            if (this.building.get(id) !== build) return undefined;
+            if (build.cancelled) return undefined;
             console.error(`Could not build chart '${id}'`, { dataSource, type: config.type, error });
             this.fail(id, { dataSource, config: original, error });
             return undefined;
         } finally {
             if (this.building.get(id) === build) this.building.delete(id);
+            settle();
         }
     }
 
@@ -116,7 +130,8 @@ export class ChartRegistry {
 
     /** Remove a chart, and its element; or forget one that failed; or stop one being built. */
     remove(chartId: string) {
-        this.building.delete(chartId);
+        const build = this.building.get(chartId);
+        if (build) build.cancelled = true;
         this.failed.delete(chartId);
         const entry = this.charts.get(chartId);
         if (!entry) return;

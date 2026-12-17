@@ -129,12 +129,25 @@ describe("ChartRegistry", () => {
         expect(registry.failed.has("f")).toBe(false);
     });
 
-    test("a chart whose constructor throws leaves no listener on its datastore", async () => {
+    test("a chart whose constructor throws leaves no listener on its datastore or the document", async () => {
         const { registry, element, store } = setup();
         const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const added = vi.spyOn(document, "addEventListener");
+        const removed = vi.spyOn(document, "removeEventListener");
         await registry.add("cells", { id: "f", type: "registry_failing_chart", param: [] }, element());
         spy.mockRestore();
         expect(store.hasListener("f")).toBe(false);
+        const fullscreen = added.mock.calls.find(([type]) => type === "fullscreenchange");
+        expect(fullscreen).toBeDefined();
+        expect(removed).toHaveBeenCalledWith("fullscreenchange", fullscreen?.[1]);
+        added.mockRestore();
+        removed.mockRestore();
+    });
+
+    test("a datastore has only the listeners added to it", () => {
+        const { store } = setup();
+        expect(store.hasListener("toString")).toBe(false);
+        expect(store.hasListener("constructor")).toBe(false);
     });
 
     test("does not build a chart whose id another chart already listens to its datastore by", async () => {
@@ -177,6 +190,19 @@ describe("ChartRegistry", () => {
         expect(
             await registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element()),
         ).toBeDefined();
+    });
+
+    test("an id added again while its removed build is still running is built after that build lets it go", async () => {
+        const { registry, element, store } = setup();
+        const first = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element());
+        registry.remove("p");
+        const second = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element());
+        expect(await first).toBeUndefined();
+        const chart = await second;
+        expect(chart).toBeDefined();
+        expect(registry.get("p")?.chart).toBe(chart);
+        // the first build's disposal did not take the second chart's listener
+        expect(store.hasListener("p")).toBe(true);
     });
 
     test("links a chart to the datasource its datasource's columns link to", async () => {

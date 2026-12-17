@@ -274,7 +274,7 @@ class DataStore {
      * @returns {boolean}
      */
     hasListener(id) {
-        return id in this.listeners;
+        return Object.hasOwn(this.listeners, id);
     }
 
     /**

@@ -1,3 +1,4 @@
+import type DataStore from "@/datastore/DataStore";
 import BaseChart from "./BaseChart";
 import { columnsRequiredForChart, missingColumnData } from "./chartColumns";
 import { deserialiseParam, getConcreteFieldNames, type SerialisedParams, withLoadedColumns } from "./chartConfigUtils";
@@ -35,9 +36,6 @@ export async function buildChart({ host, dataSource, config, element }: BuildCha
     const ds = host.dataSources.get(dataSource);
     if (!ds) throw new Error(`No datasource '${dataSource}'`);
     const store = ds.dataStore;
-    // a chart listens to its store under its id, so a second chart with that id would take the
-    // first one's place and removing either would remove the other's
-    if (store.hasListener(config.id)) throw new Error(`A chart '${config.id}' already listens to '${dataSource}'`);
     // a workspace view's layout holds each chart's place, so its config may have no size: the chart
     // starts at its element's, which whatever shows it then sizes as it lays it out
     config.size ??= [element.clientWidth || DEFAULT_SIZE[0], element.clientHeight || DEFAULT_SIZE[1]];
@@ -51,17 +49,23 @@ export async function buildChart({ host, dataSource, config, element }: BuildCha
         (specs) => host.columns.ensure(dataSource, specs),
         () => {
             const serialised: SerialisedParams = config.param;
-            const originalParam = serialised.map((p) => deserialiseParam(store, p));
+            const originalParam = serialised.map((p) => deserialiseParam(store, p, host.dataSources));
             config.param = originalParam.flatMap(getConcreteFieldNames);
-            try {
-                const chart: AnyChart = constructWithHost(host, () => new type.class(store, element, config));
-                return { chart, originalParam };
-            } catch (error) {
-                // a constructor that threw after BaseChart's left its listener, and nothing to remove it by
-                store.removeListener(config.id);
-                throw error;
+            // a chart listens to its store under its id, so a second chart with that id would take the
+            // first one's place and removing either would remove the other's. Checked here, with nothing
+            // async before the chart is made, so no other build can take the id in between.
+            if (store.hasListener(config.id)) {
+                throw new Error(`A chart '${config.id}' already listens to '${dataSource}'`);
             }
+            const chart: AnyChart = constructWithHost(
+                host,
+                () => new type.class(store, element, config),
+                (partial) => releasePartialChart(partial, store, config.id),
+            );
+            return { chart, originalParam };
         },
+        undefined,
+        host.dataSources,
     );
     try {
         // a param that is a live query is resolved once the chart has set itself up
@@ -77,6 +81,22 @@ export async function buildChart({ host, dataSource, config, element }: BuildCha
         chart.remove();
         throw error;
     }
+}
+
+/**
+ * Release what a chart whose constructor threw had set up: what `BaseChart` did (its listeners on the
+ * store and the document) if it got that far; the subclass's own fields may never have been set, so
+ * its `remove` is not called. The store's listener goes regardless, as no other chart has its id.
+ */
+function releasePartialChart(partial: object | undefined, store: DataStore, id: string) {
+    if (partial instanceof BaseChart) {
+        try {
+            BaseChart.prototype.remove.call(partial);
+        } catch (error) {
+            console.warn(`Could not release chart '${id}', which failed to build`, error);
+        }
+    }
+    store.removeListener(id);
 }
 
 /**
