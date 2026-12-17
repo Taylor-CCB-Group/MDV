@@ -130,6 +130,14 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
         expect(callers.length).toBeGreaterThan(0);
     });
 
+    test("the workspace reads datasources through ProjectData, not ChartManager's list", () => {
+        const files = walkFiles(path.join(REPO_ROOT, "src/react/workspace"), (f) => /\.tsx?$/.test(f));
+        const violations = files.filter((file) =>
+            /\b(cm|chartManager)\??\.dataSources\b/.test(stripComments(fs.readFileSync(file, "utf8"))),
+        );
+        expect(violations.map((file) => path.relative(REPO_ROOT, file))).toEqual([]);
+    });
+
     test("modern spatialdata and workspace directories contain zero `as any` or `as unknown as` casts", () => {
         const cleanRoots = ["src/react/spatialdata", "src/react/workspace"];
         const violations: string[] = [];

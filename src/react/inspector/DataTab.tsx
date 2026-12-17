@@ -80,6 +80,29 @@ function DataSourceCard({
     );
 }
 
+/**
+ * A derived data source the computed graph defines that nothing has computed yet: it has no rows
+ * until a view that uses it computes it, and is then listed with its rows instead. Read-only: its
+ * node, and any error it has, are in the graph.
+ */
+function UncomputedDataSourceCard({ source, runtime }: { source: DataSourceSummary; runtime: InspectorRuntime }) {
+    const { name, label, columnCount, perSample } = source;
+    return (
+        <section className="workspace-data-card is-uncomputed">
+            <h4 title={label}>{label}</h4>
+            <p>
+                {perSample ? "Computed per sample, as views show them" : "Computed when a view uses it"} ·{" "}
+                {columnCount.toLocaleString()} column{columnCount === 1 ? "" : "s"}
+            </p>
+            <div className="workspace-data-actions">
+                <ShowInGraphButton computed={runtime.computed} dataSource={name} label={label}>
+                    Show in graph
+                </ShowInGraphButton>
+            </div>
+        </section>
+    );
+}
+
 /** Each data source: rows left by the filters, its charts, and its columns. */
 export default function DataTab({
     dataSources,
@@ -90,7 +113,11 @@ export default function DataTab({
     charts: readonly ChartSummary[];
     runtime: InspectorRuntime;
 }) {
-    return dataSources.map((source) => (
-        <DataSourceCard key={source.name} source={source} charts={charts} runtime={runtime} />
-    ));
+    return dataSources.map((source) =>
+        source.computed ? (
+            <DataSourceCard key={source.name} source={source} charts={charts} runtime={runtime} />
+        ) : (
+            <UncomputedDataSourceCard key={source.name} source={source} runtime={runtime} />
+        ),
+    );
 }

@@ -212,11 +212,15 @@ export class ChartManager {
             this.addListener("_default", listener);
         }
         makeObservable(this, {
-            // making these observable caused bugs - in particular, when we got to 'state_saved', ds.contentDiv was undefined
-            // dataSources: observable,
+            // Shallow, so adding or removing a datasource can be observed (ProjectData) while the records
+            // stay plain objects: a deep observable list caused bugs, ds.contentDiv was undefined at
+            // 'state_saved'. Datasources are added and removed in place, so the list keeps one identity.
+            dataSources: observable.shallow,
             // dsIndex: observable,
             theme: observable,
             setTheme: action,
+            addDerivedDataSource: action,
+            removeDerivedDataSource: action,
         });
         this.transactions = {};
 

@@ -1,4 +1,4 @@
-import { makeObservable, observable } from "mobx";
+import { makeObservable, observable, runInAction } from "mobx";
 import { describe, expect, test, vi } from "vitest";
 import type ChartManager from "@/charts/ChartManager";
 import { type ReplaceableDataSource, replaceDataStore } from "@/charts/dataStoreReplacement";
@@ -43,7 +43,8 @@ function fakeChart(id: string, dsName: string) {
 type FakeChart = ReturnType<typeof fakeChart>;
 
 function setup(failing = new Set<string>()) {
-    const patches: ReplaceableDataSource = { name: "patches", dataStore: store(2) };
+    // a derived datasource, as ChartManager registers one: the only kind whose store is replaced
+    const patches: ReplaceableDataSource & { derived: true } = { name: "patches", dataStore: store(2), derived: true };
     makeObservable(patches, { dataStore: observable.ref });
     const cells: ReplaceableDataSource = { name: "cells", dataStore: store(2) };
     const charts: Record<string, { chart: FakeChart; dataSource: ReplaceableDataSource }> = {
@@ -56,7 +57,8 @@ function setup(failing = new Set<string>()) {
     const dsIndex: Record<string, ReplaceableDataSource> = { patches, cells };
     const cm = {
         config: {},
-        dataSources: [patches, cells],
+        // observable as ChartManager keeps it, so a datasource added later is seen
+        dataSources: observable.array<ReplaceableDataSource & { derived?: boolean }>([patches, cells], { deep: false }),
         dsIndex,
         charts,
         failedCharts,
@@ -146,5 +148,13 @@ describe("LegacyChartAdapter: replacing a store under hosted cards", () => {
         await replaceDataStore(cm, "cells", store(3));
         await settled();
         expect(events.filter(({ type }) => type.startsWith("data-source-"))).toEqual([]);
+    });
+
+    test("a datasource registered after the workspace opened is reported and summarised", () => {
+        const { cm, adapter, events } = setup();
+        const tiles: ReplaceableDataSource & { derived: true } = { name: "tiles", dataStore: store(4), derived: true };
+        runInAction(() => cm.dataSources.push(tiles));
+        expect(events).toEqual([{ type: "data-changed" }]);
+        expect(adapter.dataSourceSummaries().map(({ name }) => name)).toEqual(["patches", "cells", "tiles"]);
     });
 });

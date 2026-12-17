@@ -8,6 +8,13 @@ export type DataSourceSummary = {
     /** what it is shown as, where that differs from `name` */
     label: string;
     columnCount: number;
+    /**
+     * False for a derived datasource the computed graph defines that has not been computed: it has
+     * no rows yet (`filtered` and `total` are 0) until a view that uses it computes it.
+     */
+    computed: boolean;
+    /** Not computed, and computed per sample by the views that show them, never all at once. */
+    perSample?: boolean;
     filtered: number;
     total: number;
 };
