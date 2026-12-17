@@ -616,7 +616,25 @@ export class ProjectComputed {
             removed.push(id);
             if (table) tables.add(table);
         }
-        for (const name of tables) {
+        this.dropUnwritten(tables);
+        return removed;
+    }
+
+    /**
+     * Replace a node's spec. When it writes another table than before (a patch grid renamed after
+     * its new cells), that one is the node's from now on: a layer holding the node acquires it,
+     * and the old one, if nothing writes it any more, goes as a removed node's would.
+     */
+    replaceNode(spec: ComputedNodeSpec) {
+        const before = this.runtime.spec(spec.id);
+        const table = before && outputTable(before)?.name;
+        this.runtime.replaceNode(spec);
+        if (table && table !== outputTable(spec)?.name) this.dropUnwritten([table]);
+    }
+
+    /** Stop and unregister the tables of `names` that no node writes, so their names are free. */
+    private dropUnwritten(names: Iterable<string>) {
+        for (const name of names) {
             if (this.isDerived(name)) continue;
             this.viewHolds.get(name)?.();
             this.viewHolds.delete(name);
@@ -628,7 +646,6 @@ export class ProjectComputed {
             this.host.removeDerivedDataSource(name);
             registered();
         }
-        return removed;
     }
 
     /**

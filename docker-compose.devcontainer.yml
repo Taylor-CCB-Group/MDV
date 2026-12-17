@@ -1,0 +1,5 @@
+# Dev Containers forward port 5055 dynamically via devcontainer.json (`forwardPorts`),
+# using 5055 when free or the next available host port when another checkout is running.
+services:
+  mdv_app:
+    ports: !reset []

@@ -1,6 +1,7 @@
 # Keep the image's dependencies and frontend build outside /app
 
-**Status:** accepted. Supersedes the venv location in ADR-0031.
+**Status:** accepted. Supersedes the venv location in ADR-0031. ADR-0034 splits the app
+stage described here into a dev stage and a production stage.
 
 ## Context
 

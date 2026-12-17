@@ -60,7 +60,7 @@ PY
 ```
 
 ```bash
-cd /app/python && uv run -- python /app/mdv/_scripts/list_columns.py
+cd /app/python && python /app/mdv/_scripts/list_columns.py
 ```
 
 **2. Write the curation script.** A mapping shared across projects will name columns some

@@ -368,6 +368,22 @@ describe("derived datasources", () => {
         held.release(); // the layer's late release is harmless
     });
 
+    test("a node replaced to write another table registers it, and the old one goes with its name", async () => {
+        const { host, project } = setup(node({ n: 2 }));
+        const old = project.acquire("derived");
+        await old.binding.ready;
+        project.replaceNode({ ...node({ n: 3 }, "renamed"), id: "make_derived" });
+        expect(project.isDerived("derived")).toBe(false);
+        expect(project.binding("derived")).toBeUndefined();
+        expect(host.stores.has("derived")).toBe(false);
+        // as a layer does: hold the new name, then release the old
+        const held = project.acquire("renamed");
+        old.release();
+        await held.binding.ready;
+        expect(host.stores.get("renamed")?.size).toBe(3);
+        held.release();
+    });
+
     test("registering and removing a derived datasource can be observed by lookups", async () => {
         const seen: number[] = [];
         const stop = autorun(() => {
