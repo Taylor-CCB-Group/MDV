@@ -783,6 +783,89 @@ describe("a view that uses a partitioned table", () => {
     });
 });
 
+describe("a go-ahead", () => {
+    /** Sample A of `sums` computed, at a cost every other sample is estimated above a zero budget. */
+    async function measured(...nodes: ComputedNodeSpec[]) {
+        const ctx = setup(...nodes);
+        const pullA = ctx.project.pull("sums", "A");
+        await settled(ctx.runtime, "sum", "A");
+        pullA();
+        runInAction(() => {
+            const run = ctx.runtime.run("sum", "A");
+            if (run) run.lastRunMs = 5;
+        });
+        return { ...ctx, pulls: new SamplePulls(ctx.project, 0) };
+    }
+
+    test("covers the tables the ask names, not one still measuring its first sample", async () => {
+        gate.open = Promise.withResolvers<void>();
+        gate.running = 0;
+        const { runtime, pulls } = await measured(sumNode(), {
+            id: "slow",
+            op: "slow",
+            opVersion: 1,
+            inputs: {},
+            params: {},
+            partition: partition(),
+            output: { kind: "datasource", name: "slow", key: "id", columns: [{ field: "id", datatype: "unique" }] },
+        });
+        pulls.set([
+            { table: "sums", samples: ["B", "C"] },
+            { table: "slow", samples: ["A", "B", "C"] },
+        ]);
+        await until(() => pulls.ask !== undefined && gate.running === 1);
+        expect(pulls.ask?.tables).toEqual(["sums"]);
+        pulls.confirm();
+        await settled(runtime, "sum", "B");
+        await settled(runtime, "sum", "C");
+        // only its measuring sample: the rest wait for an estimate, and an ask of their own
+        expect(runtime.isObserved("slow", "A")).toBe(true);
+        expect(runtime.isObserved("slow", "B")).toBe(false);
+        gate.open.resolve();
+        pulls.dispose();
+    });
+
+    test("does not carry into another view", async () => {
+        const { runtime, pulls } = await measured(sumNode());
+        pulls.set([{ table: "sums", samples: ["B"] }]);
+        await until(() => pulls.ask !== undefined);
+        pulls.confirm();
+        await settled(runtime, "sum", "B");
+        pulls.resetApprovals();
+        pulls.set([{ table: "sums", samples: ["B", "C"] }]);
+        // B is computed, so free; C asks again
+        await until(() => pulls.ask?.samples === 1);
+        expect(runtime.isObserved("sum", "B")).toBe(true);
+        expect(runtime.isObserved("sum", "C")).toBe(false);
+        pulls.dispose();
+    });
+
+    test("does not cover samples added to the node's scope after it", async () => {
+        const { project, runtime, pulls } = await measured(sumNode(1, ["A", "B"]));
+        pulls.set([{ table: "sums", samples: ["B", "C"] }]);
+        await until(() => pulls.ask !== undefined);
+        pulls.confirm();
+        await settled(runtime, "sum", "B");
+        const spec = runtime.spec("sum");
+        if (!spec?.partition) throw new Error("no partition");
+        project.replaceNode({ ...spec, partition: { ...spec.partition, only: ["A", "B", "C"] } });
+        await until(() => pulls.ask?.samples === 1);
+        expect(runtime.isObserved("sum", "C")).toBe(false);
+        pulls.dispose();
+    });
+});
+
+describe("a view closed with nothing in its place", () => {
+    test("releases the samples it pulled", async () => {
+        const { project, runtime } = setup(sumNode(1, ["B"]));
+        await project.prepareView(["sums"]);
+        await settled(runtime, "sum", "B");
+        expect(runtime.isObserved("sum", "B")).toBe(true);
+        await project.closeView();
+        expect(runtime.isObserved("sum", "B")).toBe(false);
+    });
+});
+
 describe("image inputs per sample", () => {
     const spec = (partition?: ComputedNodeSpec["partition"]): ComputedNodeSpec => ({
         id: "zonal",

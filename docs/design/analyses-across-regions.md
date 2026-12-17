@@ -517,7 +517,9 @@ slice, patch statistics covered **only the sample whose images they read** (`onl
 `SamplePulls` is one view's budget (decision 4). A sample is free when its writers, and the
 partitioned nodes upstream of them, are current for it. Otherwise the first sample is computed
 alone, to time it; then samples whose estimate, summed over the view's tables, fits about 10 s at
-four at a time go ahead; above that, a banner offers **Compute** or **Not now**. At most four
+four at a time go ahead; above that, a banner offers **Compute** or **Not now**. A go-ahead covers
+the tables the banner names, at their params and samples in scope; widening the scope, or another
+view, asks again. Each spatial chart and the view's tables (#840) still budget apart. At most four
 samples compute at once: each CPU run has a worker of its own, and more contend for cores and
 inflate the estimate. A sample granted for some params isn't withdrawn as the estimate rises, and a
 failed sample stays pulled, so its error shows, without blocking the rest.

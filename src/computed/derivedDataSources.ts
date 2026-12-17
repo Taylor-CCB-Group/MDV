@@ -625,6 +625,22 @@ export class ProjectComputed {
     }
 
     /**
+     * The current view is going: the next asks for its own go-ahead before computing samples past
+     * its budget. Samples being computed go on, for the next view to keep if it shows them too.
+     */
+    leaveView() {
+        this.viewPulls.resetApprovals();
+    }
+
+    /**
+     * No view is shown (the next failed to load, or the last was deleted): release what the last
+     * one held and pulled, as a view that uses no derived table would.
+     */
+    closeView(): Promise<void> {
+        return this.prepareView([]);
+    }
+
+    /**
      * Remove nodes, downstream first (`unusedNodes` gives that order), and the derived datasources
      * left with no node writing them: their bindings stop and their stores are unregistered.
      * Returns the ids removed; stops at the first that cannot be removed, leaving the rest.

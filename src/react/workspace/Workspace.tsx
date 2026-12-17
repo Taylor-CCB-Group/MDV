@@ -582,10 +582,13 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                                 renderChart={renderChart}
                             />
                         )}
-                        {/* the go-ahead for the samples of the view's partitioned tables, over budget */}
-                        {computed && <SamplePullsBanner pulls={computed.viewPulls} />}
                     </main>
                     {computed && <GraphViewPanel project={computed} />}
+                    {/* the go-ahead for the samples of the view's partitioned tables, over budget: at the
+                        top, above a card shown full (z-index 30) and the graph view (40) along the bottom */}
+                    {computed && (
+                        <SamplePullsBanner pulls={computed.viewPulls} sx={{ top: 8, bottom: "auto", zIndex: 45 }} />
+                    )}
                 </div>
                 {inspectorOpen && (
                     <Inspector

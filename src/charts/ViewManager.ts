@@ -261,6 +261,8 @@ class ViewManager {
             contentDiv.innerHTML = "";
             // the next view's conversions are counted afresh
             this.legacyConversionAlert = undefined;
+            // and it asks for its own go-ahead to compute samples of its derived tables
+            this.cm.computed?.leaveView();
             this.setView(view);
             return (
                 this.cm
@@ -285,11 +287,14 @@ class ViewManager {
                     // after the `then`, so it also catches the view failing to build, not only to load
                     .catch((error: unknown) => {
                         console.error(`error while loading view '${view}'`, error);
+                        // no view is shown, so nothing should go on computing for the old one
+                        void this.cm.computed?.closeView();
                         return false;
                     })
             );
         } catch (error) {
             console.error("error while changing view", error);
+            void this.cm.computed?.closeView();
             return Promise.resolve(false);
         }
     }
@@ -450,6 +455,7 @@ class ViewManager {
                 // no other views exist
                 this.cm.removeAllCharts();
                 this.cm.viewData = {};
+                void this.cm.computed?.closeView();
                 this.cm.showAddViewDialog();
             }
         } catch (error) {

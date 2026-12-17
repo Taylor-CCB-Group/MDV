@@ -1,4 +1,4 @@
-import { Button, Paper, Typography } from "@mui/material";
+import { Button, Paper, type SxProps, type Theme, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import type { SamplePulls } from "@/computed/samplePulls";
 
@@ -9,7 +9,14 @@ const seconds = (ms: number) =>
  * The go-ahead for computing the samples a view shows, when they would take longer than its
  * budget (`SamplePulls.ask`). Declined, it shrinks to a reminder until the params change.
  */
-export const SamplePullsBanner = observer(function SamplePullsBanner({ pulls }: { pulls: SamplePulls | undefined }) {
+export const SamplePullsBanner = observer(function SamplePullsBanner({
+    pulls,
+    sx,
+}: {
+    pulls: SamplePulls | undefined;
+    /** Placement over the default (bottom left of the nearest positioned ancestor). */
+    sx?: SxProps<Theme>;
+}) {
     const ask = pulls?.ask;
     if (!pulls || !ask) return null;
     const what = ask.samples === 1 ? "1 sample" : `${ask.samples} samples`;
@@ -29,6 +36,7 @@ export const SamplePullsBanner = observer(function SamplePullsBanner({ pulls }: 
                 gap: 1,
                 maxWidth: "calc(100% - 16px)",
                 opacity: ask.declined ? 0.85 : 1,
+                ...sx,
             }}
         >
             <Typography variant="body2">
