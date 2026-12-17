@@ -69,7 +69,7 @@ pnpm install
 pnpm run dev   # vite dev-server on http://localhost:5170, proxying to the server
 ```
 
-With pnpm installed, `pnpm docker:dev` runs the `docker compose` command above, then the vite dev-server.
+With pnpm installed, `pnpm docker:dev` runs the `docker compose` command above, and `pnpm docker:dev --vite` starts the vite dev-server after it.
 
 The container stores its database in SQLite, in a Docker volume that belongs to the compose project, so each checkout gets its own database. On first start, the app adds every project folder it finds in `~/mdv` to that database. To use Postgres instead, put these 2 lines in a `.env` file at the root of the repository and start the server again with one of the commands above:
 
@@ -84,7 +84,7 @@ The container's Python environment and front-end build come from the image, outs
 
 The vite dev-server serves the front-end from source and proxies API requests to the container. It uses port 5170, or the next free port; `PORT=<port>` pins one.
 
-Each checkout, including each git worktree, is its own compose project with its own container and database, and all of them share the project folders in `~/mdv`. Compose names the project after the checkout's folder, so 2 checkouts in folders with the same name need different `COMPOSE_PROJECT_NAME=<name>` lines in their root `.env` files. Its container takes the first free host port from 5055 (`MDV_PORT=<port>` pins one), and `pnpm run dev` proxies to this checkout's container when it is running, otherwise to port 5055 (`MDV_FLASK_URL=<url>` overrides both). So `pnpm docker:dev` in a worktree runs that worktree's Python and front-end next to any other checkout's.
+Each checkout, including each git worktree, is its own compose project with its own container and database, and all of them share the project folders in `~/mdv`. Compose names the project after the checkout's folder, so 2 checkouts in folders with the same name need different `COMPOSE_PROJECT_NAME=<name>` lines in their root `.env` files. Its container takes the first free host port from 5055 (`MDV_PORT=<port>` pins one), and `pnpm run dev` proxies to this checkout's container when it is running, otherwise to port 5055 (`MDV_FLASK_URL=<url>` overrides both). So `pnpm docker:dev --vite` in a worktree runs that worktree's Python and front-end next to any other checkout's.
 
 For Python editor tooling, tests and scripts on the host, `pnpm python:setup` creates a uv environment in `python/.venv` (see [python/README.md](python/README.md)).
 

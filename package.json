@@ -26,7 +26,7 @@
     "docs:tsdocs": "pnpm exec typedoc",
     "python:setup": "cd python && uv sync --group dev --frozen --python 3.12 --managed-python && cd .. && pnpm run build:flask",
     "python:desktop": "cd python && uv run -- python -m mdvtools.mdv_desktop",
-    "docker:dev": "docker compose -f docker-compose.dev.yml up -d --build --force-recreate && pnpm dev",
+    "docker:dev": "sh -c 'docker compose -f docker-compose.dev.yml up -d --build --force-recreate && if [ \"$1\" = --vite ]; then pnpm dev; fi' --",
     "docker:clean": "docker volume prune -f && docker builder prune -f && docker image prune -f",
     "fix:pnpm-windows": "pnpm config set script-shell \"cmd\"",
     "link:spatialdata": "node ./scripts/link-spatialdata.mjs",
