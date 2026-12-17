@@ -8,7 +8,7 @@ import { type DerivedTable, isDerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import { bindInput, columnInput, frameInput, type InputEnv, nodeInput } from "@/computed/inputs";
 import type { AnyComputedOp } from "@/computed/ops";
-import { SamplePulls } from "@/computed/samplePulls";
+import { type PullAsk, ViewPulls, type WantedSamples } from "@/computed/samplePulls";
 import type DataStore from "@/datastore/DataStore";
 import { identityFrame } from "@/spatial_stats/analysisFrame";
 import { createStore, stubWorker } from "../datastore/dimensionHarness";
@@ -627,11 +627,30 @@ describe("a partitioned table", () => {
     });
 });
 
+/** A view with one puller in it, as one chart would be: its pulls, answered through the puller. */
+function onePuller(project: ProjectComputed, limitMs?: number, concurrency?: number) {
+    const view = new ViewPulls(project, limitMs, concurrency);
+    const puller = view.puller();
+    return {
+        set: (wanted: readonly WantedSamples[], visibilityKnown?: boolean) => puller.set(wanted, visibilityKnown),
+        get ask(): PullAsk | undefined {
+            return puller.ask;
+        },
+        confirm: () => puller.confirm(),
+        dismiss: () => puller.dismiss(),
+        resetApprovals: () => view.resetApprovals(),
+        dispose: () => {
+            puller.dispose();
+            view.dispose();
+        },
+    };
+}
+
 describe("a view's pulls", () => {
     test("measure on one sample, then pull what fits the budget, and ask above it", async () => {
         const { project, runtime } = setup(sumNode());
         const { binding, release } = project.acquire("sums");
-        const pulls = new SamplePulls(project, 10_000);
+        const pulls = onePuller(project, 10_000);
         pulls.set([{ table: "sums", samples: ["A", "B", "C"] }]);
         // nothing known of the cost: the first sample alone
         await until(() => binding.appliedSamples.has("A"));
@@ -640,7 +659,7 @@ describe("a view's pulls", () => {
         expect(pulls.ask).toBeUndefined();
 
         // an edit that the estimate says is slow asks, and recomputes nothing until it is answered
-        const tight = new SamplePulls(project, 0);
+        const tight = onePuller(project, 0);
         pulls.dispose();
         calls.length = 0;
         // a measured cost: every sample estimated above the zero budget
@@ -674,7 +693,7 @@ describe("a view's pulls", () => {
             partition: partition(),
             output: { kind: "datasource", name: "slow", key: "id", columns: [{ field: "id", datatype: "unique" }] },
         });
-        const pulls = new SamplePulls(project, 10_000, 2);
+        const pulls = onePuller(project, 10_000, 2);
         pulls.set([{ table: "slow", samples: ["A", "B", "C"] }]);
         // the first, alone, to measure
         await until(() => gate.running === 1);
@@ -701,7 +720,7 @@ describe("a view's pulls", () => {
 
     test("a failed measurement leaves another sample to measure", async () => {
         const { project, runtime } = setup(sumNode());
-        const pulls = new SamplePulls(project);
+        const pulls = onePuller(project);
         pulls.set([{ table: "sums", samples: ["Z", "A", "B"] }]);
         await settled(runtime, "sum", "Z");
         expect(runtime.run("sum", "Z")?.status).toBe("error");
@@ -711,7 +730,7 @@ describe("a view's pulls", () => {
 
     test("pull nothing that costs until the view knows what is in it", async () => {
         const { project } = setup(sumNode());
-        const pulls = new SamplePulls(project);
+        const pulls = onePuller(project);
         pulls.set([{ table: "sums", samples: ["A", "B", "C"] }], false);
         await new Promise((r) => setTimeout(r, 20));
         expect(calls).toEqual([]);
@@ -727,7 +746,7 @@ describe("a view's pulls", () => {
             const run = runtime.run("sum", "A");
             if (run) run.lastRunMs = 5;
         });
-        const pulls = new SamplePulls(project, 0);
+        const pulls = onePuller(project, 0);
         pulls.set([{ table: "sums", samples: ["B", "C"] }]);
         await until(() => pulls.ask !== undefined);
         pulls.dismiss();
@@ -735,6 +754,97 @@ describe("a view's pulls", () => {
         runtime.setParams("sum", { scale: 3 });
         await until(() => pulls.ask?.declined === false);
         pulls.dispose();
+    });
+});
+
+describe("pullers in one view", () => {
+    test("share its budget: two that each fit alone ask together, and the ask waits for its answer", async () => {
+        const { project, runtime } = setup(sumNode());
+        const pullA = project.pull("sums", "A");
+        await settled(runtime, "sum", "A");
+        pullA();
+        // 6 s a sample, one at a time: one sample fits the 10 s budget, two don't
+        runInAction(() => {
+            const run = runtime.run("sum", "A");
+            if (run) run.lastRunMs = 6000;
+        });
+        const view = new ViewPulls(project, 10_000, 1);
+        const one = view.puller();
+        const two = view.puller();
+        const idle = view.puller();
+        one.set([{ table: "sums", samples: ["B"] }]);
+        two.set([{ table: "sums", samples: ["C"] }]);
+        expect(runtime.isObserved("sum", "B")).toBe(true);
+        expect(runtime.isObserved("sum", "C")).toBe(false);
+        expect(view.ask).toMatchObject({ samples: 1, tables: ["sums"], declined: false });
+        // once B is in, C alone would fit: it still waits for the answer
+        await settled(runtime, "sum", "B");
+        await new Promise((r) => setTimeout(r, 20));
+        expect(runtime.isObserved("sum", "C")).toBe(false);
+        // one ask: each puller of the table shows it, none if the view shows it for all of them
+        expect(one.ask).toEqual(view.ask);
+        expect(two.ask).toEqual(view.ask);
+        expect(idle.ask).toBeUndefined();
+        const hide = view.showAsk();
+        expect(one.ask).toBeUndefined();
+        hide();
+        expect(one.ask).toEqual(view.ask);
+        // answered from either
+        one.confirm();
+        await settled(runtime, "sum", "C");
+        expect(view.ask).toBeUndefined();
+        view.dispose();
+    });
+
+    test("share its limit on what computes at once, and measure once", async () => {
+        gate.open = Promise.withResolvers<void>();
+        gate.running = 0;
+        gate.most = 0;
+        const { project, runtime } = setup({
+            id: "slow",
+            op: "slow",
+            opVersion: 1,
+            inputs: {},
+            params: {},
+            partition: partition(),
+            output: { kind: "datasource", name: "slow", key: "id", columns: [{ field: "id", datatype: "unique" }] },
+        });
+        const view = new ViewPulls(project, 10_000, 1);
+        const one = view.puller();
+        const two = view.puller();
+        one.set([{ table: "slow", samples: ["A", "B"] }]);
+        two.set([{ table: "slow", samples: ["C"] }]);
+        // the first sample alone, to measure: not one per puller
+        await until(() => gate.running === 1);
+        expect(runtime.isObserved("slow", "C")).toBe(false);
+        const first = gate.open;
+        gate.open = Promise.withResolvers<void>();
+        first.resolve();
+        await settled(runtime, "slow", "A");
+        // B and C both fit, but one at a time across the view
+        await until(() => gate.running === 1);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(gate.running).toBe(1);
+        gate.open.resolve();
+        await settled(runtime, "slow", "B");
+        await settled(runtime, "slow", "C");
+        expect(gate.most).toBe(1);
+        view.dispose();
+    });
+
+    test("hold a sample while any of them shows it", async () => {
+        const { project, runtime } = setup(sumNode());
+        const view = new ViewPulls(project);
+        const one = view.puller();
+        const two = view.puller();
+        one.set([{ table: "sums", samples: ["A"] }]);
+        two.set([{ table: "sums", samples: ["A"] }]);
+        await settled(runtime, "sum", "A");
+        one.dispose();
+        expect(runtime.isObserved("sum", "A")).toBe(true);
+        two.dispose();
+        expect(runtime.isObserved("sum", "A")).toBe(false);
+        view.dispose();
     });
 });
 
@@ -794,7 +904,7 @@ describe("a go-ahead", () => {
             const run = ctx.runtime.run("sum", "A");
             if (run) run.lastRunMs = 5;
         });
-        return { ...ctx, pulls: new SamplePulls(ctx.project, 0) };
+        return { ...ctx, pulls: onePuller(ctx.project, 0) };
     }
 
     test("covers the tables the ask names, not one still measuring its first sample", async () => {
@@ -881,7 +991,7 @@ describe("a view's budget", () => {
             }
         });
         gate.open = Promise.withResolvers<void>();
-        const pulls = new SamplePulls(project, 10_000, 4);
+        const pulls = onePuller(project, 10_000, 4);
         // slow's two samples fit (8 s at once); sums' two would bring it to 16 s
         pulls.set([
             { table: "slow", samples: ["B", "C"] },

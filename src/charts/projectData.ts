@@ -32,7 +32,7 @@ export interface DataSourceEntry {
 export interface UncomputedDataSource {
     readonly name: string;
     readonly columnCount: number;
-    /** Computed one sample at a time, for the samples views show (`SamplePulls`), never all at once. */
+    /** Computed one sample at a time, for the samples views show (`ViewPulls`), never all at once. */
     readonly perSample: boolean;
 }
 

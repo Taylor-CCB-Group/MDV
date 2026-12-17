@@ -200,8 +200,8 @@ params and that region's input keys. So:
 Where something needs one key for the node (provenance, a whole-table materialisation), it is the
 digest of the per-region keys in region order.
 
-Decision 4 applies to every row above: a pull of more than N uncached samples asks first, with an
-estimate.
+Decision 4 applies to every row above: what a view pulls, past its budget of uncached samples,
+asks first, with an estimate.
 
 A region that fails reports on its own. Its rows' values stay empty, and the layer or table shows
 which regions failed and why.
@@ -510,19 +510,32 @@ slice, patch statistics covered **only the sample whose images they read** (`onl
 |---|---|
 | A single view with a computed layer | its region's sample |
 | A grid by region with a computed layer | each cell's sample, once the grid knows which cells are in view (not before its IntersectionObserver reports, so a background tab pulls nothing) |
-| The patch grid dialog | the sample it shows, while open |
-| A view that uses the table (a table, scatter or other chart on it) | every sample in scope: the base node's `only`, else every region of its partition's datasource (#840) |
+| A view that uses the table (a table, scatter or other chart on it) | every sample in scope: the base node's `only`, else every region of its partition's datasource (#840), after what the charts above show |
+| The patch grid dialog | the sample it shows, while open, outside the view's budget |
 | A hidden layer, or one in a hidden group | nothing |
 
-`SamplePulls` is one view's budget (decision 4). A sample is free when its writers, and the
-partitioned nodes upstream of them, are current for it. Otherwise the first sample is computed
-alone, to time it; then samples whose estimate, summed over the view's tables, fits about 10 s at
-four at a time go ahead; above that, a banner offers **Compute** or **Not now**. A go-ahead covers
-the tables the banner names, at their params and samples in scope; widening the scope, or another
-view, asks again. Each spatial chart and the view's tables (#840) still budget apart. At most four
-samples compute at once: each CPU run has a worker of its own, and more contend for cores and
-inflate the estimate. A sample granted for some params isn't withdrawn as the estimate rises, and a
-failed sample stays pulled, so its error shows, without blocking the rest.
+Every row but the dialog is a puller of the view's one `ViewPulls` (`ProjectComputed.viewPulls`):
+the budget and the limit on what computes at once are the view's, not each puller's (decision 4).
+One plan over what every puller shows decides:
+
+- **Free:** a sample whose writers, and the partitioned nodes upstream of them, are current for it.
+  Two pullers of one sample share one pull.
+- **Measured:** until a table has an estimate, its first sample is computed alone, to time it,
+  whichever puller shows it.
+- **Fits:** each puller's new samples of a table go ahead together, in the pullers' order, when
+  they and what the view was granted unasked and hasn't computed yet fit about 10 s at four at a
+  time. So two charts that each fit alone ask when together they don't, whichever came first.
+- **Asked:** the rest. The view asks once: the workspace shows one banner at the top; the old
+  panes show the ask on each spatial chart that shows a table it names, and on those tables'
+  datasource bars. Each offers **Compute** or **Not now**, and answering one answers them all. A
+  go-ahead covers the tables the ask names, for every puller, at their params and samples in
+  scope; widening the scope, or another view, asks again. An ask waits for its answer, though what
+  it names would fit once what is running is done, while anything still shows its samples.
+
+At most four samples compute at once across the view: each CPU run has a worker of its own, and
+more contend for cores and inflate the estimate. A sample granted for some params isn't withdrawn
+as the estimate rises, and a failed sample stays pulled, so its error shows, without blocking the
+rest.
 
 **Drawing.** One colour scale spans every computed sample, never what is in view. When a sample
 widens it, the scale moves to the new range over 300 ms rather than jumping (in JavaScript: deck's
