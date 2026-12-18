@@ -205,6 +205,19 @@ describe("ChartRegistry", () => {
         expect(store.hasListener("p")).toBe(true);
     });
 
+    test("a build removed while it waits for an earlier one removes its element", async () => {
+        const { registry, element } = setup();
+        const first = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element());
+        registry.remove("p");
+        const div = element();
+        const second = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, div);
+        registry.remove("p");
+        expect(await first).toBeUndefined();
+        expect(await second).toBeUndefined();
+        expect(div.isConnected).toBe(false);
+        expect(registry.get("p")).toBeUndefined();
+    });
+
     test("links a chart to the datasource its datasource's columns link to", async () => {
         const { registry, element, genes } = setup();
         await registry.add("cells", { id: "c", type: "registry_column_linked_chart", param: [] }, element());

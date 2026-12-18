@@ -92,18 +92,24 @@ export class ChartRegistry {
         const original = copyChartConfig(config);
         try {
             if (previous) await previous.settled;
-            if (build.cancelled) return undefined;
+            if (build.cancelled) {
+                element.remove();
+                return undefined;
+            }
             const chart = await buildChart({ host: this.host, dataSource, config, element });
             if (build.cancelled) {
                 // removed while it was being built
                 chart.remove();
-                chart.getDiv().remove();
+                element.remove();
                 return undefined;
             }
             this.register(id, { chart, dataSource });
             return chart;
         } catch (error) {
-            if (build.cancelled) return undefined;
+            if (build.cancelled) {
+                element.remove();
+                return undefined;
+            }
             console.error(`Could not build chart '${id}'`, { dataSource, type: config.type, error });
             this.fail(id, { dataSource, config: original, error });
             return undefined;
