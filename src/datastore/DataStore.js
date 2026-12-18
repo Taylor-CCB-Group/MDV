@@ -269,6 +269,15 @@ class DataStore {
     }
 
     /**
+     * Whether a listener is registered under `id`
+     * @param {string} id
+     * @returns {boolean}
+     */
+    hasListener(id) {
+        return Object.hasOwn(this.listeners, id);
+    }
+
+    /**
      * Removes the specified listener from the datastore
      * @param {string} id The id of the listener to remove
      */

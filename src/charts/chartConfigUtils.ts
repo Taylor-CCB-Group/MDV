@@ -7,6 +7,7 @@ import type { TooltipConfig } from "@/react/scatter_state";
 import { getRandomString } from "@/utilities/Utilities";
 import type BaseChart from "./BaseChart";
 import type { BaseConfig } from "./BaseChart";
+import type { ChartHost } from "./chartHost";
 import type { FieldName } from "./charts";
 import { deserialiseFieldQuery, isSerialisedFieldQuery } from "./fieldQueries";
 import { getChartConfigSchema } from "./schemas/ChartConfigRegistry";
@@ -43,10 +44,11 @@ import { BaseConfigSchema, type ChartConfig, type SerialisedFieldQuery } from ".
 // - maybe serialised if it's loaded from a file, but internally do we allow it to be a live RowAsColsQuery?
 type SerialisedColumnParam = FieldName | SerialisedFieldQuery;
 export type SerialisedParams = SerialisedColumnParam[];
-export function deserialiseParam(ds: DataStore, param: SerialisedColumnParam) {
+/** @param dataSources where a live query's linked datasource is looked up (see `RowsAsColsQuery.fromSerialized`) */
+export function deserialiseParam(ds: DataStore, param: SerialisedColumnParam, dataSources?: ChartHost["dataSources"]) {
     //! should we consider making this whole thing async so that we can know that whatever is needed is loaded?
     // this may not be the best place to do that, but it's a thought...
-    const result = typeof param === "string" ? param : deserialiseFieldQuery(ds, param);
+    const result = typeof param === "string" ? param : deserialiseFieldQuery(ds, param, dataSources);
     if (!result) {
         // this happens with unexpected array...
         throw new Error(`Failed to deserialise param: ${JSON.stringify(param)}`);
@@ -314,6 +316,7 @@ function normalizeLegacyColorLegendConfig(config: LegacyColorLegendConfig) {
  * @param getMissing returns the subset of `fields` that doesn't have loaded data
  * @param load loads data for the given specs (including initialising queries)
  * @param maxLoads how many times to load before giving up; the columns are checked again after the last one
+ * @param dataSources where live queries' linked datasources are looked up: the old runtime's by default
  * @returns the result of `use`
  */
 export async function withLoadedColumns<T>(
@@ -323,10 +326,11 @@ export async function withLoadedColumns<T>(
     load: (specs: SerialisedColumnParam[]) => Promise<unknown>,
     use: () => T,
     maxLoads = 5,
+    dataSources?: ChartHost["dataSources"],
 ): Promise<T> {
     for (let loads = 0; loads <= maxLoads; loads++) {
         const specs = getSpecs();
-        const params = specs.map((p) => deserialiseParam(ds, p));
+        const params = specs.map((p) => deserialiseParam(ds, p, dataSources));
         // `fields` of a query isn't valid until its link has initialised
         await Promise.all(params.map((p) => (typeof p === "string" ? undefined : p.initialize())));
         // nothing from here to the end of `use()` may be async

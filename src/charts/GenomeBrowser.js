@@ -1,4 +1,3 @@
-import { loadColumn } from "@/dataloaders/DataLoaderUtil";
 import { createEl } from "../utilities/Elements.js";
 import BaseChart from "./BaseChart";
 import CustomDialog from "./dialogs/CustomDialog.js";
@@ -14,7 +13,8 @@ class GenomeBrowser extends BaseChart {
         c.type = "genome_browser";
         const add_ruler = !c.tracks.find((x) => x["format"] === "ruler");
 
-        import("../browser/panel.js?v0.3").then(({ default: MLVPanel }) => {
+        // createColumnLinks waits for this: the chart is built before the browser is
+        this.browserReady = import("../browser/panel.js?v0.3").then(({ default: MLVPanel }) => {
             this.browser = new MLVPanel(
                 this.contentDiv,
                 {
@@ -84,12 +84,9 @@ class GenomeBrowser extends BaseChart {
         const gb = dataStore.genome_browser;
         if (gb) {
             const tname = `${dataStore.name}_base_track`;
-            //ensure  the genomic coordinates are loaded in the datastore
-            //not sure why loadColumn only loads a single column,
-            //but I don't want to mess with it
-            for (const col of gb.location_fields) {
-                await loadColumn(dataStore.name, col);
-            }
+            // load the genomic coordinates through the host, which also chose this datastore
+            await this.host.columns.ensure(dataStore.name, gb.location_fields);
+            if (this.removed) return;
             //display the the default track from the other datastore
             //in the browser
             if (!this.browser.getTrack(tname)) {
@@ -153,6 +150,7 @@ class GenomeBrowser extends BaseChart {
     //the datastore (ensure column and index are loaded before calling
     //the function)
     setupLinks(dataStore, index, getDataFunction) {
+        if (this.removed) return;
         if (!this.browser) {
             //could change this so it could `await browser`
             //but I don't want to change anything substantial here when
@@ -180,6 +178,8 @@ class GenomeBrowser extends BaseChart {
             }
         });
         getDataFunction([cat], () => {
+            // removed while the columns loaded: its listener has gone, and it must not make a dimension
+            if (this.removed) return;
             const ind = dataStore.getColumnIndex(index);
             const colors = dataStore.getColumnColors(cat);
             const col = dataStore.columnIndex[cat];
@@ -294,13 +294,15 @@ class GenomeBrowser extends BaseChart {
         //only interested in the first column
         const col = columns[0].col;
         const vc = this.dataStore.getValueToColor(col);
-        //color the wig tracks properly
-        for (const v in vc) {
-            const tr = this.browser.tracks[`${col}|${v}`];
-            if (tr) {
-                tr.config.color = vc[v];
+        //color the wig tracks properly, once the browser has been made
+        this.browserReady.then(() => {
+            for (const v in vc) {
+                const tr = this.browser.tracks[`${col}|${v}`];
+                if (tr) {
+                    tr.config.color = vc[v];
+                }
             }
-        }
+        });
         // this.onDataHighlighted({indexes:[0]});
     }
 
@@ -521,9 +523,12 @@ class GenomeBrowser extends BaseChart {
     }
 
     remove(notify = true) {
+        // the listener is added before the linked columns load, and the dimension only once they have
+        if (this.dataLink) {
+            this.dataLink.dataStore.removeListener(`gb_${this.config.id}`);
+        }
         if (this.cellDim) {
             this.cellDim.destroy(notify);
-            this.dataLink.dataStore.removeListener(`gb_${this.config.id}`);
         }
         //remove any listeners to other datastores
         for (const l of this.links) {

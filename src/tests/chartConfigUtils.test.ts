@@ -60,7 +60,7 @@ describe("chartConfigUtils - deserialisation", () => {
 
             const result = deserialiseParam(mockDataStore as DataStore, mockQuery);
 
-            expect(RowsAsColsQuery.fromSerialized).toHaveBeenCalledWith(mockDataStore, mockQuery);
+            expect(RowsAsColsQuery.fromSerialized).toHaveBeenCalledWith(mockDataStore, mockQuery, undefined);
             expect(result).toBe(mockQueryInstance);
         });
 
@@ -137,7 +137,7 @@ describe("chartConfigUtils - deserialisation", () => {
             expect(result.param).toHaveLength(2);
             expect(result.param[0]).toBe("col1");
             expect(result.param[1]).toBe(mockQueryInstance);
-            expect(RowsAsColsQuery.fromSerialized).toHaveBeenCalledWith(mockDataStore, mockQuerySerialized);
+            expect(RowsAsColsQuery.fromSerialized).toHaveBeenCalledWith(mockDataStore, mockQuerySerialized, undefined);
         });
 
         test("handles deeply nested RowsAsColsQuery objects", () => {

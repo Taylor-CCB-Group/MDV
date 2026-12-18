@@ -68,3 +68,34 @@ export const chartManagerHost: ChartHost = {
         ensure: (dataSource, params) => chartManager()._getColumnsAsync(dataSource, params),
     },
 };
+
+/** The chart `constructWithHost` is constructing: its host, and the chart once `BaseChart` has made it. */
+let constructing: { host: ChartHost; chart?: object } | undefined;
+
+/** The host a chart starts with: read by `BaseChart` as it is constructed, before any chart code runs. */
+export function hostForNewChart(chart?: object): ChartHost {
+    // the first chart made is the one being constructed: any it makes in its constructor are its own
+    if (constructing && chart) constructing.chart ??= chart;
+    return constructing?.host ?? chartManagerHost;
+}
+
+/**
+ * Construct a chart with `host` as its host from the start, so code in its constructor that asks
+ * for datasources, columns or other charts asks `host`. `make` must construct the chart
+ * synchronously. If it throws, `onFailure` is given the chart as far as it was made, if `BaseChart`
+ * made it, so what its constructor set up can be released.
+ */
+export function constructWithHost<T>(host: ChartHost, make: () => T, onFailure?: (partial?: object) => void): T {
+    const outer = constructing;
+    const frame: { host: ChartHost; chart?: object } = { host };
+    constructing = frame;
+    try {
+        return make();
+    } catch (error) {
+        constructing = outer;
+        onFailure?.(frame.chart);
+        throw error;
+    } finally {
+        constructing = outer;
+    }
+}
