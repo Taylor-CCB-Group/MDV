@@ -137,6 +137,7 @@ ROLE_BY_NAME = {
     "cell type": "cell_type",
     "cell state": "cell_type",
     "annotation": "cell_type",
+    "cartography celltype": "cell_type",
     "cell subgroup": "cell_subgroup",
     "sub_bucket": "cell_subgroup",
     "diagnosis": "diagnosis",
@@ -319,6 +320,9 @@ def choose_roles(columns: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if role == "cell_type" and len(candidates) > 1:
             # Prefer a readable cell-type column over a fine cell-state list.
             roles[role] = min(candidates, key=_cell_type_rank)
+        elif role == "response" and len(candidates) > 1:
+            # Treatment Response is the response column. Remission status only fills in when it is the only one.
+            roles[role] = min(candidates, key=_response_rank)
         else:
             roles[role] = candidates[0]
     if "patient" not in roles:
@@ -331,6 +335,13 @@ def choose_roles(columns: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def _cell_type_rank(column: dict[str, Any]) -> tuple[int, int]:
     count = len(text_column_values(column))
     return (count > SPLIT_MAX or count == 0, count or 999)
+
+
+def _response_rank(column: dict[str, Any]) -> tuple[int, int]:
+    name = str(column.get("name") or "").strip().casefold().replace("_", " ")
+    field = str(column.get("field") or "").casefold()
+    dedicated = name in {"treatment response", "response"} or field == "response" or field.endswith(":response")
+    return (0 if dedicated else 1, 0)
 
 
 def opening_names(names: list[str], count: int) -> list[str]:
