@@ -30,7 +30,8 @@ type Plan = {
     /** Samples newly granted: pulled until they leave the view, whatever later estimates say. */
     grant: [string, string][];
     ask: PullAsk | undefined;
-    approvalKeys: string[];
+    /** The approval keys of the tables the ask is about: what a go-ahead or "not now" answers. */
+    askKeys: string[];
 };
 
 const pullKey = (table: string, sample: string) => `${table}\0${sample}`;
@@ -44,8 +45,9 @@ const pullKey = (table: string, sample: string) => `${table}\0${sample}`;
  * - Otherwise its cost is estimated from the table's samples computed so far. Until one has
  *   been, the first sample in view is pulled alone, to measure.
  * - Above `limitMs` in all (at `concurrency` samples at a time), the view asks (`ask`). A
- *   go-ahead (`confirm`) holds for this view and these params while it scrolls; an edit to the
- *   params asks again. Samples on screen are released while an edit asks, so their old rows
+ *   go-ahead (`confirm`) covers the tables the ask names, and holds for this view and these params
+ *   while it scrolls; an edit to the params or to the samples in scope asks again, and so does
+ *   another view (`resetApprovals`). Samples on screen are released while an edit asks, so their old rows
  *   stay, marked out of date, rather than every sample recomputing unasked.
  * - A sample granted for some params stays granted while it is in view and they are unchanged,
  *   even if the estimate rises as samples come in: a run is never withdrawn half way.
@@ -62,7 +64,7 @@ export class SamplePulls {
     /** Each granted sample's approval key when it was granted: a grant is for those params. */
     private readonly granted = observable.map<string, string>();
     private readonly pulls = new Map<string, () => void>();
-    private approvalKeys: string[] = [];
+    private askKeys: string[] = [];
     private readonly stop: () => void;
 
     constructor(
@@ -77,6 +79,7 @@ export class SamplePulls {
             set: action,
             confirm: action,
             dismiss: action,
+            resetApprovals: action,
             setAsk: action,
             grant: action,
         });
@@ -93,14 +96,28 @@ export class SamplePulls {
         this.visibilityKnown = visibilityKnown;
     }
 
-    /** Go ahead: pull the samples in view for these params, now and as the view scrolls. */
+    /**
+     * Go ahead: pull the samples in view of the tables the ask names, for these params, now and as
+     * the view scrolls. A table still measuring its first sample is not covered: it asks once known.
+     */
     confirm() {
-        for (const k of this.approvalKeys) this.approved.add(k);
+        for (const k of this.askKeys) this.approved.add(k);
     }
 
     /** Not now: keep what is pulled, and ask quietly until the params change. */
     dismiss() {
-        for (const k of this.approvalKeys) this.declined.add(k);
+        for (const k of this.askKeys) this.declined.add(k);
+    }
+
+    /**
+     * Another view: forget the go-aheads and "not now"s given so far, so it asks for itself, and the
+     * grants of samples no longer pulled. Samples being pulled keep their grant: a run is not
+     * withdrawn half way, and the next view keeps it if it shows the sample too.
+     */
+    resetApprovals() {
+        this.approved.clear();
+        this.declined.clear();
+        for (const k of [...this.granted.keys()]) if (!this.pulls.has(k)) this.granted.delete(k);
     }
 
     private setAsk(ask: PullAsk | undefined) {
@@ -138,19 +155,35 @@ export class SamplePulls {
         /** Samples that cost, granted, in the view's order: computed `concurrency` at a time. */
         const queue: { key: string; computing: boolean }[] = [];
         const grant: [string, string][] = [];
-        const approvalKeys: string[] = [];
+        const askKeys: string[] = [];
         let pending = 0;
         let estimateMs = 0;
         const asking: string[] = [];
         let declinedAll = true;
-        // the budget is the view's, across its tables
+        /** Time for `n` samples of `perSample` each, at the view's concurrency. */
+        const batchMs = (perSample: number, n: number) => (perSample * n) / Math.max(1, Math.min(this.concurrency, n));
+        // first, what each table has: free, granted and still to compute, or not yet granted
+        const tables: {
+            table: string;
+            approval: string;
+            ungranted: string[];
+            /** A sample's cost, every writer's: undefined until each has computed a sample. */
+            perSample: number | undefined;
+        }[] = [];
+        // the budget is the view's, across its tables, and counts what it granted unasked and is
+        // still to finish (a go-ahead's samples were asked for)
         let admittedMs = 0;
         for (const { table, samples } of this.wanted) {
             const writers = this.writers(table);
             if (writers.length === 0) continue;
-            const approval = `${table}\0${writers.map((w) => w.at).join("\0")}`;
-            approvalKeys.push(approval);
+            // the samples in scope are part of what was approved: widening them asks again
+            const approval = `${table}\0${writers.map((w) => `${w.at}\0${w.only?.join("\0") ?? ""}`).join("\0")}`;
+            const estimates = writers.map((w) => runtime.estimateMs(w.id));
+            const perSample = estimates.some((e) => e === undefined)
+                ? undefined
+                : estimates.reduce<number>((a, e) => a + (e ?? 0), 0);
             const ungranted: string[] = [];
+            let outstanding = 0;
             for (const sample of samples) {
                 const ws = writers.filter((w) => !w.only || w.only.includes(sample));
                 if (ws.length === 0) continue;
@@ -165,11 +198,21 @@ export class SamplePulls {
                     // failed for these params: still pulled, so its error shows, but no longer in
                     // the way of the others (a failed measurement leaves another to measure)
                     if (!computing && runs.some((r) => r?.status === "error")) free.push(key);
-                    else queue.push({ key, computing });
+                    else {
+                        queue.push({ key, computing });
+                        outstanding++;
+                    }
                     continue;
                 }
                 ungranted.push(sample);
             }
+            if (perSample !== undefined && outstanding > 0 && !this.approved.has(approval)) {
+                admittedMs += batchMs(perSample, outstanding);
+            }
+            tables.push({ table, approval, ungranted, perSample });
+        }
+        // then, in the view's order, what more fits
+        for (const { table, approval, ungranted, perSample } of tables) {
             if (ungranted.length === 0 || !this.visibilityKnown) continue;
             const grantAll = () => {
                 for (const sample of ungranted) {
@@ -182,9 +225,7 @@ export class SamplePulls {
                 grantAll();
                 continue;
             }
-            // a sample's cost: every writer's, each estimated from its samples so far
-            const estimates = writers.map((w) => runtime.estimateMs(w.id));
-            if (estimates.some((e) => e === undefined)) {
+            if (perSample === undefined) {
                 // measure on one sample first, unasked: one sample is the least a view can show
                 if (!queue.some((q) => q.key.startsWith(`${table}\0`))) {
                     const key = pullKey(table, ungranted[0]);
@@ -193,8 +234,7 @@ export class SamplePulls {
                 }
                 continue;
             }
-            const perSample = estimates.reduce<number>((a, e) => a + (e ?? 0), 0);
-            const total = (perSample * ungranted.length) / Math.max(1, Math.min(this.concurrency, ungranted.length));
+            const total = batchMs(perSample, ungranted.length);
             if (admittedMs + total <= this.limitMs) {
                 admittedMs += total;
                 grantAll();
@@ -203,6 +243,7 @@ export class SamplePulls {
             pending += ungranted.length;
             estimateMs += total;
             asking.push(table);
+            askKeys.push(approval);
             declinedAll &&= this.declined.has(approval);
         }
         // what is computing goes on; the next in the view's order start as they finish
@@ -217,11 +258,11 @@ export class SamplePulls {
         }
         const ask =
             asking.length > 0 ? { samples: pending, estimateMs, tables: asking, declined: declinedAll } : undefined;
-        return { pull: [...new Set(pull)].sort(), grant, ask, approvalKeys };
+        return { pull: [...new Set(pull)].sort(), grant, ask, askKeys };
     }
 
-    private apply({ pull, grant, ask, approvalKeys }: Plan) {
-        this.approvalKeys = approvalKeys;
+    private apply({ pull, grant, ask, askKeys }: Plan) {
+        this.askKeys = askKeys;
         const keep = new Set(pull);
         for (const k of pull) {
             if (this.pulls.has(k)) continue;
