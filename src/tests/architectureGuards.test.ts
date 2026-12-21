@@ -130,6 +130,15 @@ describe("mechanical architecture guards (converted from agent prose)", () => {
         expect(callers.length).toBeGreaterThan(0);
     });
 
+    test("the workspace runtime builds charts without ChartManager", () => {
+        const files = walkFiles(path.join(REPO_ROOT, "src/react/workspace/runtime"), (f) => /\.tsx?$/.test(f));
+        const violations = files.filter((file) =>
+            /ChartManager\b|\bchartManager\b/.test(stripComments(fs.readFileSync(file, "utf8"))),
+        );
+        expect(files.length).toBeGreaterThan(0);
+        expect(violations.map((file) => path.relative(REPO_ROOT, file))).toEqual([]);
+    });
+
     test("the workspace reads datasources through ProjectData, not ChartManager's list", () => {
         const files = walkFiles(path.join(REPO_ROOT, "src/react/workspace"), (f) => /\.tsx?$/.test(f));
         const violations = files.filter((file) =>

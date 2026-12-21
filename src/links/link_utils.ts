@@ -2,7 +2,7 @@ import { computed, makeObservable, observable, runInAction } from "mobx";
 import type DataStore from "@/datastore/DataStore";
 import { isColumnLoaded } from "@/lib/columnTypeHelpers";
 import type ChartManager from "../charts/ChartManager";
-import { chartManagerHost } from "../charts/chartHost";
+import { type ChartHost, chartManagerHost, hostForNewChart } from "../charts/chartHost";
 import type { ColumnName, DataColumn, DataSource, DataType, FieldName } from "../charts/charts";
 import type { loadColumnData } from "../datastore/decorateColumnMethod";
 // zod?
@@ -376,9 +376,15 @@ export class RowsAsColsQuery implements MultiColumnQuery {
     }
     /**
      * @internal This should only be called by the `deserialiseParam` factory method.
+     * @param dataSources where the linked datasource is looked up: by default, the host of the chart
+     * being constructed, or the old runtime's
      */
-    static fromSerialized(ds: DataStore, serialized: RowsAsColsQuerySerialized) {
-        const link = getRowsAsColumnsLinks(ds, chartManagerHost.dataSources.all()).find(
+    static fromSerialized(
+        ds: DataStore,
+        serialized: RowsAsColsQuerySerialized,
+        dataSources: ChartHost["dataSources"] = hostForNewChart().dataSources,
+    ) {
+        const link = getRowsAsColumnsLinks(ds, dataSources.all()).find(
             (l) => l?.linkedDs.name === serialized.linkedDsName,
         )?.link;
         if (!link) {
