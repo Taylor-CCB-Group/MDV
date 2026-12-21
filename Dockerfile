@@ -9,10 +9,10 @@
 # Dependabot (.github/dependabot.yml) proposes new digests and uv versions.
 
 # uv, at least the minimum in python/pyproject.toml (tool.uv.required-version)
-FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # --- Frontend: install JS dependencies and build the assets Flask serves ---
-FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS frontend
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS frontend
 
 RUN corepack enable && mkdir -p /build && chown node:node /build
 
