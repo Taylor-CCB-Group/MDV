@@ -1268,9 +1268,10 @@ export class ChartManager {
         };
     }
 
-    setAllColumnsClean() {
-        for (const ds of this.dataSources) {
-            ds.dataStore.setAllColumnsClean();
+    /** @param {ReturnType<ChartManager["getState"]>} state the state the backend has saved */
+    setStateSaved({ updatedColumns, metadata }) {
+        for (const [name, sent] of Object.entries(updatedColumns)) {
+            this.dsIndex[name]?.dataStore.setColumnsSaved(sent, metadata[name]);
         }
     }
 

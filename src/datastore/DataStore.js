@@ -481,15 +481,17 @@ class DataStore {
     }
 
     /**
-     * Specify that all data (and metadata) has beem synched with
-     * the backend
+     * Specify that the backend has saved what was sent to it. Columns and metadata changed
+     * after that state was taken stay dirty.
+     * @param {{columns: {metadata: {field: string}}[], added: string[], removed: string[], colors_changed: {column: string}[]}} sent
+     * @param {Record<string, unknown>} [metadata] the datasource metadata that was sent
      */
-    setAllColumnsClean() {
-        this.dirtyColumns.added = {};
-        this.dirtyColumns.removed = {};
-        this.dirtyColumns.data_changed = {};
-        this.dirtyColumns.colors_changed = {};
-        this.dirtyMetadata.clear();
+    setColumnsSaved(sent, metadata = {}) {
+        for (const c of sent.added) delete this.dirtyColumns.added[c];
+        for (const c of sent.removed) delete this.dirtyColumns.removed[c];
+        for (const c of sent.columns) delete this.dirtyColumns.data_changed[c.metadata.field];
+        for (const c of sent.colors_changed) delete this.dirtyColumns.colors_changed[c.column];
+        for (const key of Object.keys(metadata)) this.dirtyMetadata.delete(key);
     }
 
     /**

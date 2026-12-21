@@ -25,7 +25,7 @@ const ProjectStateHandler = ({ root, data, staticFolder, permission }: ProjectSt
             const resp = await getPostData(`${root}/save_state`, data);
             if (resp.success) {
                 cm.createInfoAlert("State saved", { duration: 2000 });
-                cm.setAllColumnsClean();
+                cm.setStateSaved(data);
                 // a server that predates computed graphs saves the view but drops the graph
                 if (data.computed_graph && !resp.computed_graph_saved) {
                     cm.createInfoAlert(

@@ -1,4 +1,5 @@
 import test, { expect, type Page } from "@playwright/test";
+import { saveCurrentView, waitForInitialViewSave, waitForSaveStateResponse } from "../../utils/helpers";
 import {
     createTemporaryProjectViaSyntheticAnndata,
     type SyntheticAnndataTemporaryProjectHandle,
@@ -70,7 +71,8 @@ async function addClonedEditableColumn(page: Page, chartId: string, columnName: 
     await expect(dialog).toBeVisible();
 
     await dialog.getByLabel("Column Name").fill(columnName);
-    await dialog.getByRole("checkbox", { name: "Clone existing column" }).check();
+    await dialog.getByRole("combobox", { name: "Mode" }).click();
+    await page.getByRole("option", { name: "Clone", exact: true }).click();
 
     const cloneInput = dialog.getByRole("combobox", { name: "Column to clone" });
     await cloneInput.click();
@@ -179,14 +181,13 @@ async function injectSavedViewImpact(
 }
 
 async function requestColumnDeletion(page: Page, chartId: string, columnName: string) {
-    await page.evaluate(
+    // the grid is created some time after a reload reports the project ready
+    await page.waitForFunction(
         ({ targetChartId, targetColumnName }) => {
             const chart = Object.values((window as any).mdv.chartManager.charts)
                 .map((entry: any) => entry.chart)
                 .find((entry: any) => entry.config.id === targetChartId);
-            if (!chart?.gridRef?.current?.slickGrid) {
-                throw new Error(`Grid not ready for chart ${targetChartId}`);
-            }
+            if (!chart?.gridRef?.current?.slickGrid) return false;
             const slickGrid = chart.gridRef.current.slickGrid;
             const pubSub = slickGrid.getPubSubService?.();
             if (!pubSub?.publish) {
@@ -200,20 +201,10 @@ async function requestColumnDeletion(page: Page, chartId: string, columnName: st
                 column,
                 command: "remove-column",
             });
+            return true;
         },
         { targetChartId: chartId, targetColumnName: columnName },
     );
-}
-
-async function saveCurrentView(page: Page) {
-    await page.evaluate(async () => {
-        const viewManager = (window as any).mdv.chartManager.viewManager;
-        await viewManager.saveView();
-    });
-    await page.waitForFunction(() => {
-        const viewManager = (window as any).mdv.chartManager.viewManager;
-        return viewManager && viewManager.hasUnsavedChanges?.() === false;
-    });
 }
 
 async function createSavedEditableColumn(page: Page, chartId: string, columnName: string, cloneSourceName: string) {
@@ -230,7 +221,8 @@ async function createSavedEditableColumn(page: Page, chartId: string, columnName
 }
 
 async function getColumnState(page: Page, chartId: string, columnName: string) {
-    return await page.evaluate(
+    // waits for the table chart, which is rebuilt some time after a reload reports the project ready
+    const state = await page.waitForFunction(
         ({ targetChartId, targetColumnName }) => {
             const chartManager = (window as any).mdv.chartManager;
             const dataSourceName = Object.keys(chartManager.dsIndex)[0];
@@ -238,17 +230,23 @@ async function getColumnState(page: Page, chartId: string, columnName: string) {
             const tableChart = Object.values(chartManager.charts)
                 .map((entry: any) => entry.chart)
                 .find((chart: any) => chart.config.id === targetChartId);
+            if (!tableChart) return null;
             return {
                 hasUnsavedChanges: chartManager.viewManager?.hasUnsavedChanges?.() ?? null,
                 metadata:
                     dataStore.getAllColumnsMetadata().find((column: any) => column.field === targetColumnName) ?? null,
                 stillVisible: Boolean(dataStore.columnIndex[targetColumnName]),
                 tableStillUsesColumn:
-                    Array.isArray(tableChart?.config?.param) && tableChart.config.param.includes(targetColumnName),
+                    Array.isArray(tableChart.config?.param) && tableChart.config.param.includes(targetColumnName),
             };
         },
         { targetChartId: chartId, targetColumnName: columnName },
     );
+    const value = await state.jsonValue();
+    if (!value) {
+        throw new Error(`React table chart ${chartId} not found`);
+    }
+    return value;
 }
 
 async function expectFeedbackAlert(page: Page, title: string, message: string) {
@@ -324,6 +322,7 @@ async function setupSoftDeleteFixture(page: Page): Promise<{
     });
     let setupInfo: ProjectSetupInfo;
     try {
+        await waitForInitialViewSave(page);
         setupInfo = await setupReactTableProject(page);
     } catch (error) {
         await projectHandle.cleanup();
@@ -375,7 +374,9 @@ test.describe("Soft Delete", () => {
                 ),
             ).toBeVisible();
 
-            await dialog.getByRole("button", { name: "Delete Column & Save", exact: true }).click();
+            await waitForSaveStateResponse(page, () =>
+                dialog.getByRole("button", { name: "Delete Column & Save", exact: true }).click(),
+            );
             await expect(dialog).not.toBeVisible({ timeout: 60_000 });
 
             const stateAfterDelete = await getColumnState(page, setupInfo.tableChartId, columnName);
@@ -451,7 +452,9 @@ test.describe("Soft Delete", () => {
 
             const dialog = page.getByRole("dialog", { name: `Delete Column "${columnName}"` });
             await expect(dialog).toBeVisible();
-            await dialog.getByRole("button", { name: "Delete Column & Save", exact: true }).click();
+            await waitForSaveStateResponse(page, () =>
+                dialog.getByRole("button", { name: "Delete Column & Save", exact: true }).click(),
+            );
             await expect(dialog).not.toBeVisible({ timeout: 60_000 });
 
             const stateAfterDelete = await getColumnState(page, setupInfo.tableChartId, columnName);

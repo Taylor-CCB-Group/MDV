@@ -8,6 +8,7 @@ import {
     openChartDebugDialog,
     openChartSettingsDialog,
     waitForChartByTitle,
+    waitForInitialViewSave,
     waitForViewUnsavedState,
 } from "../../utils/helpers";
 import { createTemporaryProjectViaSyntheticAnndata } from "../../utils/projectFixtures";
@@ -29,6 +30,7 @@ test.describe("Chart Creation Single", () => {
             expect(projectHandle.sourceUsed).toBe("synthetic-anndata-filesystem-rescan");
 
             const title = `2D Scatter Plot ${Date.now()}`;
+            await waitForInitialViewSave(page);
             const chartsBefore = await getChartSummaries(page);
 
             await addChartViaUi(page, "2D Scatter Plot", title);
@@ -53,7 +55,7 @@ test.describe("Chart Creation Single", () => {
             await closeTopDialog(page);
 
             await openChartDebugDialog(page, title);
-            await expect(page.getByPlaceholder("Filter...")).toBeVisible();
+            await expect(page.getByLabel("Search Settings, Sections and Data")).toBeVisible();
             await closeTopDialog(page);
         } finally {
             await projectHandle.cleanup();

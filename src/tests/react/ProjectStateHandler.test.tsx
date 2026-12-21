@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 const { postMock, chartManager } = vi.hoisted(() => ({
     postMock: vi.fn(),
-    chartManager: { createInfoAlert: vi.fn(), setAllColumnsClean: vi.fn() },
+    chartManager: { createInfoAlert: vi.fn(), setStateSaved: vi.fn() },
 }));
 vi.mock("@/dataloaders/DataLoaderUtil", () => ({ getPostData: postMock }));
 vi.mock("@/react/hooks", () => ({ useChartManager: () => chartManager }));
@@ -14,7 +14,7 @@ const graph = { schemaVersion: 1, nodes: [{ id: "patches" }] };
 
 function save(data: object) {
     render(<ProjectStateHandlerWrapper root="/project/p" data={data} staticFolder={false} permission={true} />);
-    return waitFor(() => expect(chartManager.setAllColumnsClean).toHaveBeenCalled());
+    return waitFor(() => expect(chartManager.setStateSaved).toHaveBeenCalledWith(data));
 }
 
 const warned = () =>
