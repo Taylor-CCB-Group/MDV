@@ -862,6 +862,31 @@ export const SpatialDataMdvRegionReactConfigSchema = DeckScatterSharedConfigSche
         })
         .optional()
         .describe("Props for the image layer added when the chart has no render stack, as a converted Viv chart has"),
+    imageChannelPresets: z
+        .array(
+            z.object({
+                name: z.string().describe("Display name in the Settings dropdown"),
+                panelSignature: z
+                    .array(z.string())
+                    .describe("Sorted unique marker names in the preset, for compatibility checks"),
+                rows: z
+                    .array(
+                        z.object({
+                            marker: z.string().describe("Omero / channel label, e.g. DAPI"),
+                            color: z.tuple([z.number(), z.number(), z.number()]),
+                            contrastLimits: z.tuple([z.number(), z.number()]),
+                            visible: z.boolean(),
+                            brightness: z.number().optional(),
+                            contrast: z.number().optional(),
+                        }),
+                    )
+                    .describe("Active channel rows at save time (capped by Viv MAX_CHANNELS)"),
+            }),
+        )
+        .optional()
+        .describe(
+            "Named image channel display presets (QuPath-style Settings): markers, colors, contrast, visibility, tone",
+        ),
 }).describe("Configuration for the SpatialData chart: a region's SpatialData layers with the datasource's points");
 
 export const SingleHeatMapConfigSchema = BaseConfigSchema.extend({
