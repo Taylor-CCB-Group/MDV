@@ -15,6 +15,8 @@ class GenomeBrowser extends BaseChart {
 
         // createColumnLinks waits for this: the chart is built before the browser is
         this.browserReady = import("../browser/panel.js?v0.3").then(({ default: MLVPanel }) => {
+            // removed before the panel loaded: making it now would add listeners nothing removes
+            if (this.removed) return;
             this.browser = new MLVPanel(
                 this.contentDiv,
                 {
@@ -164,7 +166,9 @@ class GenomeBrowser extends BaseChart {
         }
         const cat = this.config.cluster_reads;
 
-        dataStore.addListener(`gb_${this.config.id}`, (type, data) => {
+        // remembered, so remove() takes away this listener and no other
+        this.readsListener = { dataStore, id: `gb_${this.config.id}` };
+        dataStore.addListener(this.readsListener.id, (type, data) => {
             if (type === "filtered") {
                 this.filterReads(data);
             }
@@ -296,6 +300,8 @@ class GenomeBrowser extends BaseChart {
         const vc = this.dataStore.getValueToColor(col);
         //color the wig tracks properly, once the browser has been made
         this.browserReady.then(() => {
+            // not made if the chart was removed first
+            if (!this.browser) return;
             for (const v in vc) {
                 const tr = this.browser.tracks[`${col}|${v}`];
                 if (tr) {
@@ -524,8 +530,8 @@ class GenomeBrowser extends BaseChart {
 
     remove(notify = true) {
         // the listener is added before the linked columns load, and the dimension only once they have
-        if (this.dataLink) {
-            this.dataLink.dataStore.removeListener(`gb_${this.config.id}`);
+        if (this.readsListener) {
+            this.readsListener.dataStore.removeListener(this.readsListener.id);
         }
         if (this.cellDim) {
             this.cellDim.destroy(notify);

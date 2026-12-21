@@ -1,5 +1,27 @@
 import type DataStore from "@/datastore/DataStore";
 import BaseChart from "./BaseChart";
+import type { SerialisedParams } from "./chartConfigUtils";
+import type { FieldName } from "./charts";
+import { isSerialisedFieldQuery } from "./fieldQueries";
+
+/** A column a chart's config refers to: a field, or a serialised query such as rows as columns. */
+type ColumnSpec = SerialisedParams[number];
+
+/**
+ * The parts of a chart's config that can name columns. Any other entry can too, if the chart's type
+ * lists it in `configEntriesUsingColumns`.
+ */
+export type ConfigUsingColumns = {
+    type: string;
+    name?: string;
+    param?: SerialisedParams | FieldName;
+    /** Older configs' colour column, by name or as `{ column: { field } }`. */
+    color_by?: FieldName | { column?: { field: FieldName } };
+    color_fields?: unknown;
+    tooltip?: { column?: FieldName | FieldName[] };
+    background_filter?: { column?: FieldName };
+    [entry: string]: unknown;
+};
 
 /**
  * Every column a chart's config refers to, by field or as a serialised query: its params, colour,
@@ -7,51 +29,40 @@ import BaseChart from "./BaseChart";
  * before the chart is constructed. A single param string is made an array in place, as old configs
  * and generated ones can have one.
  */
-export function columnsRequiredForChart(config: any): any[] {
-    const set = new Set<any>();
-    let p = config.param;
+export function columnsRequiredForChart(config: ConfigUsingColumns): SerialisedParams {
+    const set = new Set<ColumnSpec>();
+    const p = config.param;
 
-    if (!p) {
-        //no 'parameters',
-        //*but there could be other config entries / methods that refer to columns*
-        // return [];
-    } else if (typeof p === "string") {
+    if (typeof p === "string") {
         // pretty sure there's nothing in BaseChart.types that would get here - single param is ["string"]
         // but the LLM might still generate a config with a single string, or an old config might have one
-        console.error(`Unexpected param string '${config.param}' for ${config.name} - expected array`);
+        console.error(`Unexpected param string '${p}' for ${config.name} - expected array`);
         set.add(p);
-        p = [p];
-        config.param = p;
-    } else {
+        config.param = [p];
+    } else if (p) {
         for (const i of p) {
             set.add(i);
         }
     }
+    // no 'parameters' is fine: other config entries can still refer to columns
+
     // a chart with `color_fields` loads them itself, and keeps `color_by` only for older MDV
     // builds (`withLegacyColorBy`): it needs nothing loaded, and may name a column since removed
-    if (config.color_by && !config.color_fields) {
+    const colorBy = config.color_by;
+    if (colorBy && !config.color_fields) {
         // LegacyColorBy - can we nip it in the bud so we can use narrower types elsehwere?
-        if (config.color_by.column) {
-            set.add(config.color_by.column.field);
-        } else {
-            set.add(config.color_by);
+        const field = typeof colorBy === "string" ? colorBy : colorBy.column?.field;
+        if (field) set.add(field);
+    }
+    const tooltipColumn = config.tooltip?.column;
+    if (tooltipColumn) {
+        for (const i of Array.isArray(tooltipColumn) ? tooltipColumn : [tooltipColumn]) {
+            set.add(i);
         }
     }
-    if (config.tooltip) {
-        if (config.tooltip.column) {
-            if (Array.isArray(config.tooltip.column)) {
-                for (const i of config.tooltip.column) {
-                    set.add(i);
-                }
-            } else {
-                set.add(config.tooltip.column);
-            }
-        }
-    }
-    if (config.background_filter) {
-        if (config.background_filter.column && config.background_filter.column !== "__none__") {
-            set.add(config.background_filter.column);
-        }
+    const backgroundColumn = config.background_filter?.column;
+    if (backgroundColumn && backgroundColumn !== "__none__") {
+        set.add(backgroundColumn);
     }
 
     //are there any config entries that refer to column(s)
@@ -59,16 +70,12 @@ export function columnsRequiredForChart(config: any): any[] {
     // this will probably be handled differently in the (near) future
     // maybe later we could use a decorator to add this to the config?
     // (not sure it'd be necessary - as long as they have a consistent interface)
-    if (t.configEntriesUsingColumns) {
-        t.configEntriesUsingColumns.forEach((x) => {
-            let e = config[x];
-            if (e) {
-                e = Array.isArray(e) ? e : [e];
-                for (const i of e) {
-                    set.add(i);
-                }
-            }
-        });
+    for (const entry of t?.configEntriesUsingColumns ?? []) {
+        const e = config[entry];
+        if (!e) continue;
+        for (const i of Array.isArray(e) ? e : [e]) {
+            if (typeof i === "string" || isSerialisedFieldQuery(i)) set.add(i);
+        }
     }
     return [...set];
 }
