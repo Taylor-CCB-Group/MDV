@@ -15,8 +15,8 @@ export type ConfigUsingColumns = {
     type: string;
     name?: string;
     param?: SerialisedParams | FieldName;
-    /** Older configs' colour column, by name or as `{ column: { field } }`. */
-    color_by?: FieldName | { column?: { field: FieldName } };
+    /** Older configs' colour column: a field, a serialised query, or `{ column: { field } }`. */
+    color_by?: ColumnSpec | { column?: { field: FieldName } };
     color_fields?: unknown;
     tooltip?: { column?: FieldName | FieldName[] };
     background_filter?: { column?: FieldName };
@@ -51,8 +51,8 @@ export function columnsRequiredForChart(config: ConfigUsingColumns): SerialisedP
     const colorBy = config.color_by;
     if (colorBy && !config.color_fields) {
         // LegacyColorBy - can we nip it in the bud so we can use narrower types elsehwere?
-        const field = typeof colorBy === "string" ? colorBy : colorBy.column?.field;
-        if (field) set.add(field);
+        const spec = typeof colorBy === "string" || isSerialisedFieldQuery(colorBy) ? colorBy : colorBy.column?.field;
+        if (spec) set.add(spec);
     }
     const tooltipColumn = config.tooltip?.column;
     if (tooltipColumn) {

@@ -15,6 +15,11 @@ describe("_getColumnsRequiredForChart", () => {
         expect(required({ color_by: { column: { field: "cluster" } } })).toEqual(["cluster"]);
     });
 
+    test("a saved color_by that is a query is loaded", () => {
+        const query = { type: "RowsAsColsQuery", linkedDsName: "genes", maxItems: 1 };
+        expect(required({ color_by: query })).toEqual([query]);
+    });
+
     test("color_by kept beside color_fields for older builds is not loaded", () => {
         expect(required({ color_by: "removed", color_fields: ["removed", "b"] })).toEqual([]);
     });
