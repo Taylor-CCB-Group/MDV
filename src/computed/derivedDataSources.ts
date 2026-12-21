@@ -1,6 +1,23 @@
 import { action, comparer, makeObservable, observable, reaction, runInAction, when } from "mobx";
 import type DataStore from "@/datastore/DataStore";
-import { type ComputedGraph, type ComputedNodeSpec, type DerivedDataSource, outputTable } from "./computedSpec";
+import type {
+    AnalysisEntry,
+    AnalysisLoad,
+    AnalysisStore,
+    ReloadResult,
+    RevertResult,
+    SaveResult,
+} from "./analysisStore";
+import {
+    COMPUTED_GRAPH_SCHEMA_VERSION,
+    type ComputedGraph,
+    type ComputedNodeSpec,
+    type DerivedDataSource,
+    evaluationOrder,
+    outputTable,
+    parseComputedGraph,
+    stableJSON,
+} from "./computedSpec";
 import {
     baseNode,
     concatDerivedTables,
@@ -27,6 +44,18 @@ export type DerivedDataSourceHost = {
 };
 
 export type DerivedStatus = "computing" | "ready" | "error";
+
+/** What `ProjectComputed` uses of the analysis store. */
+export type AnalysesStore = Pick<AnalysisStore, "save" | "reload" | "revert" | "analyses" | "hasChanges">;
+
+/** What the analyses notice shows. */
+export type AnalysisNotices = {
+    analyses: AnalysisEntry[];
+    /** The project has `computed_graph.json` from before analyses, and no analyses. */
+    legacyNotice: boolean;
+    /** Why the analyses couldn't be loaded, if they couldn't. */
+    error?: string;
+};
 
 /**
  * Bumped each time this runtime registers or removes a derived datasource, so a lookup by name can
@@ -466,29 +495,133 @@ export class ProjectComputed {
     /** The graph view's open state and selection: what "Show in graph" sets. */
     readonly graphView = new GraphViewState();
 
+    /** Where the analyses are saved, once attached; undefined in static builds and in tests. */
+    private store: AnalysesStore | undefined;
+    /** Why the analyses couldn't be loaded, if they couldn't: then they aren't saved either. */
+    private storeError: string | undefined;
+    /** The graph captured with a view being saved, until its save settles. */
+    private submitted: ComputedGraph | undefined;
+    /** How the stored analyses stand, and whether to show the old-file notice: for the notice UI. */
+    analysisNotices: AnalysisNotices = { analyses: [], legacyNotice: false };
+
     constructor(
         readonly runtime: ComputedGraphRuntime,
         private readonly host: DerivedDataSourceHost,
-        /** Whether the project has a stored graph, so an emptied one must be saved to empty it. */
-        private stored = false,
-    ) {}
+    ) {
+        makeObservable<ProjectComputed, "applyNodes">(this, { analysisNotices: observable.ref, applyNodes: action });
+    }
 
     isDerived(name: string) {
         return this.runtime.derived.has(name);
     }
 
     /**
-     * The graph to save with the project, or undefined when nothing should be written:
-     *
-     * - when the stored graph could not be read (made by a newer MDV, or invalid), so saving
-     *   would replace what this runtime does not understand;
-     * - when the project has never had a graph and still has no nodes, so no empty file appears.
+     * Save the analyses to `store` from now on. `load` is how they loaded (its graph is already in
+     * the runtime); `error` says why they couldn't be, in which case nothing is saved.
      */
-    savedGraph(): ComputedGraph | undefined {
-        if (this.runtime.loadError) return undefined;
+    attachAnalyses(store: AnalysesStore | undefined, load: AnalysisLoad, error?: string) {
+        this.store = store;
+        this.storeError = error;
+        runInAction(() => {
+            this.analysisNotices = { analyses: load.analyses, legacyNotice: load.legacyNotice, error };
+        });
+    }
+
+    /** Whether a save would write any analysis. */
+    hasUnsavedAnalyses() {
         const graph = this.runtime.toJSON();
-        if (graph.nodes.length > 0) this.stored = true;
-        return this.stored ? graph : undefined;
+        // submitted with a view and still saving: as the view, it counts as saved until it fails
+        if (this.submitted && stableJSON(graph) === stableJSON(this.submitted)) return false;
+        return this.store?.hasChanges(graph) ?? false;
+    }
+
+    /**
+     * Take the graph as a view is submitted for saving: the next `saveAnalyses` commits it, so the
+     * analyses saved are the ones the view was captured with.
+     */
+    captureForSave() {
+        this.submitted = this.runtime.toJSON();
+    }
+
+    /**
+     * Commit the analyses that changed. Undefined when there's nowhere to save them (a static
+     * build) and nothing would be lost; an error when they couldn't be loaded, since a save
+     * could then clash with what's stored.
+     */
+    async saveAnalyses(): Promise<SaveResult | undefined> {
+        const graph = this.submitted ?? this.runtime.toJSON();
+        this.submitted = undefined;
+        if (this.runtime.loadError || this.storeError) {
+            if (graph.nodes.length === 0) return undefined;
+            return { ok: false, kind: "error", message: this.runtime.loadError ?? this.storeError ?? "" };
+        }
+        if (!this.store) return undefined;
+        const result = await this.store.save(graph);
+        if (result.ok) this.refreshNotices();
+        return result;
+    }
+
+    /**
+     * Discard my changes to these analyses, with my unsaved nodes joined to them, and take the
+     * stored versions. Refused, changing nothing, when other nodes I have depend on what it removes.
+     */
+    async reloadAnalyses(ids: string[]): Promise<ReloadResult> {
+        if (!this.store) return { ok: true };
+        const result = await this.store.reload(ids, this.runtime.toJSON(), (remove, add) =>
+            this.applyReload(remove, add),
+        );
+        this.refreshNotices();
+        return result;
+    }
+
+    /** Put a reload into the runtime if the graph it leaves checks; else say why not. */
+    private applyReload(remove: string[], add: ComputedNodeSpec[]): string | undefined {
+        const replaced = new Set([...remove, ...add.map((n) => n.id)]);
+        const nodes = [...this.runtime.toJSON().nodes.filter((n) => !replaced.has(n.id)), ...add];
+        const parsed = parseComputedGraph({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes });
+        if (!parsed.ok) {
+            const why = parsed.reason === "invalid" ? parsed.error.message : "unexpected schema version";
+            return `Other changes of yours depend on these analyses (${why})`;
+        }
+        return this.applyNodes(remove, add);
+    }
+
+    /** Revert an invalid analysis to its last valid version, and load it. */
+    async revertAnalysis(id: string): Promise<RevertResult | undefined> {
+        if (!this.store) return undefined;
+        const result = await this.store.revert(id);
+        if (result.ok) this.applyNodes([], result.nodes);
+        this.refreshNotices();
+        return result;
+    }
+
+    private refreshNotices() {
+        if (!this.store) return;
+        const analyses = this.store.analyses();
+        runInAction(() => {
+            // the old-file notice stands until the repository has analyses of its own
+            const legacyNotice = this.analysisNotices.legacyNotice && analyses.length === 0;
+            this.analysisNotices = { ...this.analysisNotices, analyses, legacyNotice };
+        });
+    }
+
+    /**
+     * Take nodes out of the runtime, downstream first, unregistering the tables nothing writes any
+     * more (those `add` writes again keep their store and binding); then put others in, upstream
+     * first. Returns why, if a node couldn't be taken out.
+     */
+    private applyNodes(remove: string[], add: ComputedNodeSpec[]): string | undefined {
+        const removing = remove.flatMap((id) => this.runtime.spec(id) ?? []);
+        const order = evaluationOrder(removing)
+            .map((spec) => spec.id)
+            .reverse();
+        const kept = new Set(add.flatMap((n) => outputTable(n)?.name ?? []));
+        if (this.removeNodes(order, kept).length < order.length) return "Some nodes couldn't be taken out";
+        for (const spec of evaluationOrder(add)) {
+            if (this.runtime.spec(spec.id)) this.runtime.replaceNode(spec);
+            else this.runtime.addNode(spec);
+        }
+        return undefined;
     }
 
     /**
@@ -600,7 +733,11 @@ export class ProjectComputed {
      * left with no node writing them: their bindings stop and their stores are unregistered.
      * Returns the ids removed; stops at the first that cannot be removed, leaving the rest.
      */
-    removeNodes(ids: readonly string[]): string[] {
+    removeNodes(
+        ids: readonly string[],
+        /** Tables about to be written again: their stores and bindings stay. */
+        keep: ReadonlySet<string> = new Set(),
+    ): string[] {
         const removed: string[] = [];
         const tables = new Set<string>();
         for (const id of ids) {
@@ -616,7 +753,7 @@ export class ProjectComputed {
             removed.push(id);
             if (table) tables.add(table);
         }
-        this.dropUnwritten(tables);
+        this.dropUnwritten(tables, keep);
         return removed;
     }
 
@@ -632,10 +769,13 @@ export class ProjectComputed {
         if (table && table !== outputTable(spec)?.name) this.dropUnwritten([table]);
     }
 
-    /** Stop and unregister the tables of `names` that no node writes, so their names are free. */
-    private dropUnwritten(names: Iterable<string>) {
+    /**
+     * Stop and unregister the tables of `names` that no node writes, so their names are free;
+     * those in `keep`, about to be written again, stay.
+     */
+    private dropUnwritten(names: Iterable<string>, keep: ReadonlySet<string> = new Set()) {
         for (const name of names) {
-            if (this.isDerived(name)) continue;
+            if (this.isDerived(name) || keep.has(name)) continue;
             this.viewHolds.get(name)?.();
             this.viewHolds.delete(name);
             const held = this.bindings.get(name);

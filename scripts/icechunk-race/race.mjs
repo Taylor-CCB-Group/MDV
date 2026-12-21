@@ -100,6 +100,11 @@ async function startServer(projectDir, logName) {
             "gevent",
             "-w",
             "1",
+            // Longer than undici's 4 s idle timeout, so Node closes an idle connection before the
+            // server does: at gunicorn's default 2 s, a request could reuse one the server had just
+            // closed and fail with "fetch failed". Browsers retry that case; Node's fetch doesn't.
+            "--keep-alive",
+            "10",
             "-b",
             `127.0.0.1:${port}`,
             "--chdir",

@@ -1,6 +1,5 @@
 import _ from "lodash";
 import { action, observable, reaction, toJS } from "mobx";
-import type { ComputedGraph } from "@/computed/computedSpec";
 import { forkViewCopyNodes } from "@/computed/forkNodes";
 import { getPostData, getProjectRoot } from "@/dataloaders/DataLoaderUtil";
 import { convertLegacyChartsSetting } from "@/lib/browserSettings";
@@ -40,8 +39,6 @@ export type State =
           updatedColumns: UpdatedColumns;
           metadata: MetaData;
           chartErrors?: ChartError[];
-          /** Sent only when this runtime may write it: see `ProjectComputed.savedGraph`. */
-          computed_graph?: ComputedGraph;
       }
     | undefined;
 
@@ -347,6 +344,8 @@ class ViewManager {
                 }
             }
             state.view.viewImage = imageUrl;
+            // the analyses as they are now are the ones this view is saved with
+            this.cm.computed?.captureForSave();
             this.cm._callListeners("state_saved", state);
             this.setLastSavedState(state);
         } catch (error) {
@@ -437,6 +436,7 @@ class ViewManager {
             //want to delete view and update any listeners
             state.view = null;
 
+            this.cm.computed?.captureForSave();
             this.cm._callListeners("state_saved", state);
 
             if (updatedViews.length > 0) {
@@ -559,11 +559,8 @@ class ViewManager {
             console.log("inside prevState", prevState);
         }
         // nb, we should consider updatedColumns, maybe some other things...
-        // but not the entire state (e.g. not all_views). The computed graph is saved with the view.
-        return (
-            !_.isEqual(currentState.view, prevState.view) ||
-            !_.isEqual(currentState.computed_graph, prevState.computed_graph)
-        );
+        // but not the entire state (e.g. not all_views). The analyses are saved with the view.
+        return !_.isEqual(currentState.view, prevState.view) || (this.cm.computed?.hasUnsavedAnalyses() ?? false);
     }
 }
 

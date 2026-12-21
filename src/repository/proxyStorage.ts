@@ -57,7 +57,15 @@ export type ProxyBackend = {
 export type ProxyStorageOptions = {
     /** Replaces the global `fetch`, e.g. to add credentials or for tests. */
     fetch?: typeof fetch;
+    /** Called with the server's `Date` from each response, so a refused commit can say how far off the clock is. */
+    onServerDate?: (date: Date) => void;
 };
+
+/**
+ * In the message of an error thrown when a `repo` update lost its response and the re-read that
+ * would decide its outcome failed too: the commit may or may not have landed.
+ */
+export const UNCONFIRMED_WRITE = "RepositoryWriteUnconfirmed";
 
 type ListedObject = { id: string; modified: number; size: number };
 
@@ -110,7 +118,16 @@ export function createProxyStorageBackend(baseUrl: string, options: ProxyStorage
 /** The same callbacks, typed as the binding actually calls them. */
 export function createProxyBackend(baseUrl: string, options: ProxyStorageOptions = {}): ProxyBackend {
     const base = baseUrl.replace(/\/+$/, "");
-    const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
+    const rawFetch = options.fetch ?? ((input, init) => fetch(input, init));
+    const { onServerDate } = options;
+    const doFetch: typeof fetch = onServerDate
+        ? async (input, init) => {
+              const response = await rawFetch(input, init);
+              const date = response.headers.get("date");
+              if (date) onServerDate(new Date(date));
+              return response;
+          }
+        : rawFetch;
     const urlOf = (path: string) => `${base}/${path}`;
 
     async function failed(response: Response, url: string): Promise<never> {
@@ -145,7 +162,7 @@ export function createProxyBackend(baseUrl: string, options: ProxyStorageOptions
         try {
             response = await doFetch(urlOf(REPO_KEY), { cache: "no-store" });
         } catch {
-            throw cause;
+            throw new Error(`${UNCONFIRMED_WRITE}: ${cause instanceof Error ? cause.message : String(cause)}`);
         }
         if (!response.ok) return notOnLatest;
         const expected = await contentEtag(sent);
@@ -282,4 +299,12 @@ export function createProxyBackend(baseUrl: string, options: ProxyStorageOptions
         },
     };
     return backend;
+}
+
+/** Whether the project has a repository: one `repo` request, without loading Icechunk. */
+export async function repositoryExists(baseUrl: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
+    const response = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/repo`, { method: "HEAD", cache: "no-store" });
+    if (response.status === 404) return false;
+    if (!response.ok) throw new Error(`HTTP ${response.status} checking the project repository`);
+    return true;
 }
