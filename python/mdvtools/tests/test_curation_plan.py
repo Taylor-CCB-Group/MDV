@@ -9,6 +9,7 @@ from mdvtools.examples.curate_mdv_project import (
     Q7_VIEW_NAME,
     arrange_views,
     choose_roles,
+    choose_umap,
     column_role,
     gene_panel,
     opening_names,
@@ -142,6 +143,16 @@ def test_umap_dimension_names_are_umap_roles():
     assert column_role({"name": "UMAP Dimension 2"}) == "umap_y"
 
 
+def test_suffixed_umap_fields_are_a_pair():
+    columns = [
+        {"field": "X_umap_1_x", "name": "UMAP Dimension 1 X"},
+        {"field": "X_umap_2_x", "name": "UMAP Dimension 2 X"},
+        {"field": "X_umap_1_y", "name": "UMAP Dimension 1 Y"},
+        {"field": "X_umap_2_y", "name": "UMAP Dimension 2 Y"},
+    ]
+    assert choose_umap(columns) == ("X_umap_1_x", "X_umap_2_x")
+
+
 def test_dot_plot_without_a_split_has_one_panel():
     chart = compound_dot_plot("Genes by Cell Type", "cell_type", ["gene_a"])
     assert chart["type"] == "compound_dot_plot"
@@ -215,6 +226,7 @@ def test_unrenamed_cell_fields_and_prot_table_are_recognized():
     assert column_role({"name": "sub_bucket"}) == "cell_subgroup"
     assert column_role({"name": "annotation"}) == "cell_type"
     assert column_role({"name": "Cluster Leiden_res1"}) == "cell_type"
+    assert column_role({"name": "Cell Type V3"}) == "cell_type"
     assert table_kind("prot") == 2
     assert table_kind("protein") == 2
     assert table_kind("rna") == 0

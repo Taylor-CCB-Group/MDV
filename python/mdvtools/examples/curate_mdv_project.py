@@ -135,6 +135,7 @@ ROLE_BY_NAME = {
     "cell compartment": "cell_group",
     "bucket": "cell_group",
     "cell type": "cell_type",
+    "cell type v3": "cell_type",
     "cell state": "cell_type",
     "annotation": "cell_type",
     "cartography celltype": "cell_type",
@@ -170,6 +171,7 @@ UMAP_FIELD_PAIRS = (
     ("rna:X_umap_mindist_0.25_1", "rna:X_umap_mindist_0.25_2"),
     ("X_umap_mindist_0.25_1", "X_umap_mindist_0.25_2"),
     ("X_umap_1", "X_umap_2"),
+    ("X_umap_1_x", "X_umap_2_x"),
 )
 
 
