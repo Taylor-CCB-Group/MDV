@@ -1,5 +1,7 @@
 import { execSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
+import * as https from "node:https";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import rolldownBabel from "@rolldown/plugin-babel";
@@ -327,7 +329,15 @@ const proxyRoutes = [
 function devProxy(flaskURL: string): Record<string, ProxyOptions> {
     // Flask already adds CORS + Range expose headers via add_safe_headers; keep changeOrigin so
     // cross-origin Range requests (parquet / OME-TIFF / zarr via spatialdata.js) work through the proxy.
-    const proxyOptions = { target: flaskURL, changeOrigin: true };
+    // A keep-alive agent: without one, the proxy asks Flask to close each connection after replying,
+    // and Cursor's port forward (the devcontainer's way to the backend) then sometimes cuts the
+    // reply short, leaving the browser waiting about a minute for it. The agent must match the
+    // target's scheme, as MDV_FLASK_URL can be an https server.
+    const agent =
+        new URL(flaskURL).protocol === "https:"
+            ? new https.Agent({ keepAlive: true })
+            : new http.Agent({ keepAlive: true });
+    const proxyOptions = { target: flaskURL, changeOrigin: true, agent };
     const proxy: Record<string, ProxyOptions> = Object.fromEntries(proxyRoutes.map((route) => [route, proxyOptions]));
     // The Flask Socket.IO server only accepts same-origin requests by default: Origin must
     // match the Host header. So Host is left as the Vite dev server's (no changeOrigin).
