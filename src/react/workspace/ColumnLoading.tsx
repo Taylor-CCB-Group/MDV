@@ -25,7 +25,7 @@ export default function ColumnLoading({ runtime }: { runtime: Pick<WorkspaceRunt
             unsubscribe();
         };
     }, [runtime]);
-    if (!progress || !progress.total) return null;
+    if (!progress?.total) return null;
     const { loaded, total, failed, done } = progress;
     if (failed) {
         return (
