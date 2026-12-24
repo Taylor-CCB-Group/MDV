@@ -50,6 +50,7 @@ import { loadPlacement, savePlacement } from "@/react/inspector/placement";
 import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
+import ColumnLoading from "./ColumnLoading";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import LayoutModeSwitch from "./shell/LayoutModeSwitch";
 import QuickSearch from "./shell/QuickSearch";
@@ -122,41 +123,45 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             ?.scrollIntoView({ block: "nearest" });
     }, []);
 
-    useEffect(
-        () =>
-            runtime.subscribe((event) => {
-                switch (event.type) {
-                    case "view-loading":
-                        return session.beginViewChange();
-                    case "view-ready":
-                        return session.replaceView(runtime.snapshot());
-                    case "view-failed":
-                        return session.failViewChange(event.viewId);
-                    case "views-changed":
-                        return session.updateViews(event.viewId, event.availableViews);
-                    case "data-changed":
-                        return session.updateDataSources(runtime.dataSourceSummaries());
-                    case "chart-changed":
-                        return session.updateChart(event.chart);
-                    case "chart-removed":
-                        return session.removeChart(event.chartId);
-                    case "data-source-rebuilding":
-                        return session.beginRebuild(event.dataSource);
-                    case "data-source-rebuilt":
-                        return session.endRebuild(event.dataSource, event.chartIds);
-                    case "panel-requested":
-                        session.selectChart(event.chartId);
-                        // the chart's panels are shown below its settings
-                        setInspectorTab("chart");
-                        return setInspectorOpen(true);
-                    case "chart-added":
-                        session.addChart(event.chart, event.copyOf);
-                        // once the card has rendered
-                        requestAnimationFrame(() => reveal(event.chart.id));
-                }
-            }),
-        [runtime, session, reveal],
-    );
+    useEffect(() => {
+        const unsubscribe = runtime.subscribe((event) => {
+            switch (event.type) {
+                case "view-loading":
+                    return session.beginViewChange();
+                case "view-ready":
+                    return session.replaceView(runtime.snapshot());
+                case "view-failed":
+                    return session.failViewChange(event.viewId);
+                case "views-changed":
+                    return session.updateViews(event.viewId, event.availableViews);
+                case "data-changed":
+                    return session.updateDataSources(runtime.dataSourceSummaries());
+                case "chart-changed":
+                    return session.updateChart(event.chart);
+                case "chart-removed":
+                    return session.removeChart(event.chartId);
+                case "data-source-rebuilding":
+                    return session.beginRebuild(event.dataSource);
+                case "data-source-rebuilt":
+                    return session.endRebuild(event.dataSource, event.chartIds);
+                case "panel-requested":
+                    session.selectChart(event.chartId);
+                    // the chart's panels are shown below its settings
+                    setInspectorTab("chart");
+                    return setInspectorOpen(true);
+                case "chart-built":
+                    return session.chartBuilt(event.chartId, event.chart);
+                case "chart-added":
+                    session.addChart(event.chart, event.copyOf);
+                    // once the card has rendered
+                    requestAnimationFrame(() => reveal(event.chart.id));
+            }
+        });
+        // the first view may have finished opening before this subscribed
+        const now = runtime.snapshot();
+        if (session.getSnapshot().status === "loading" && !now.loading) session.replaceView(now);
+        return unsubscribe;
+    }, [runtime, session, reveal]);
 
     const setTiling = useCallback((tiling: Tiling | undefined) => session.setTiling(tiling), [session]);
     const selectChart = useCallback((chartId: string) => session.selectChart(chartId), [session]);
@@ -208,7 +213,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
         if (!rebuild) return <ChartHost runtime={runtime} chartId={chartId} />;
         return (
             <RebuildPlaceholder
-                failed={rebuild === "failed"}
+                state={rebuild}
                 onRetry={() => runtime.retryChart(chartId)}
                 onRemove={() => runtime.deleteChart(chartId)}
             />
@@ -582,6 +587,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                             />
                         )}
                     </main>
+                    <ColumnLoading runtime={runtime} />
                     {computed && <GraphViewPanel project={computed} />}
                 </div>
                 {inspectorOpen && (

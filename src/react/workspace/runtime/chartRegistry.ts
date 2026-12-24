@@ -141,7 +141,14 @@ export class ChartRegistry {
         this.failed.delete(chartId);
         const entry = this.charts.get(chartId);
         if (!entry) return;
-        entry.chart.remove();
+        try {
+            entry.chart.remove();
+        } catch (error) {
+            // as `ChartManager.removeAllCharts` does: a chart that fails to clean up after itself (a
+            // WebGL chart whose context the browser took back, say) is still removed, and the view
+            // can still be changed
+            console.error(`Chart '${chartId}' failed to remove itself`, error);
+        }
         entry.chart.getDiv().remove();
         this.charts.delete(chartId);
     }

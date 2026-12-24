@@ -237,6 +237,21 @@ describe("ChartRegistry", () => {
         expect(registry.host.charts.all()).toEqual([]);
     });
 
+    test("a chart that throws while removing itself is still removed, with its element", async () => {
+        // a WebGL chart whose context the browser took back throws as it destroys its buffers
+        const { registry, element } = setup();
+        const div = element();
+        const chart = await registry.add("cells", { id: "a", type: "registry_test_chart", param: [] }, div);
+        vi.spyOn(chart ?? BaseChart.prototype, "remove").mockImplementation(() => {
+            throw new Error("(regl) must not double destroy framebuffer");
+        });
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        expect(() => registry.remove("a")).not.toThrow();
+        error.mockRestore();
+        expect(div.isConnected).toBe(false);
+        expect(registry.get("a")).toBeUndefined();
+    });
+
     test("copies a chart with a new id and title, on the same datasource", async () => {
         const { registry, element } = setup();
         await registry.add("cells", { id: "a", type: "registry_test_chart", title: "Cells", param: ["y"] }, element());

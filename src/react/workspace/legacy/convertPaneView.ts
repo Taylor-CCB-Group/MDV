@@ -3,7 +3,7 @@
  * Read it before any chart is hosted: being resized changes the size in a chart's config.
  */
 import type BaseChart from "@/charts/BaseChart";
-import type ChartManager from "@/charts/ChartManager";
+import type { PaneGeometry } from "@/charts/viewChartConfigs";
 import { COLS, compact, GAP_PX, type Item, type Layout12, ROW_PX, toLayout } from "@/react/layout/engine";
 import type { Pane, Placed } from "@/react/layout/tiling";
 
@@ -15,6 +15,28 @@ export type LegacyChart = {
     chart: BaseChart<any>;
 };
 
+/** Where a chart was placed in its pane: by its config, or by the pane it was hosted from. */
+type Placement = {
+    readonly config: {
+        readonly position?: readonly number[];
+        readonly size?: readonly number[];
+        readonly gsposition?: readonly number[];
+        readonly gssize?: readonly number[];
+    };
+    readonly paneGeometry?: PaneGeometry;
+};
+
+/**
+ * What the conversion reads of a chart: its id, its datasource and where it was placed. A chart not
+ * built yet is placed by the config it was saved with.
+ */
+export type PlacedChart = { readonly id: string; readonly dsName: string; readonly chart: Placement };
+
+/** A view's panes, by datasource: `ChartManager` has them as `viewData`, and a saved view as `dataSources`. */
+export type PaneLayouts = {
+    readonly viewData?: { readonly dataSources?: Record<string, { layout?: string; panelWidth?: number } | undefined> };
+};
+
 /** gridstack rows in MDV are ~150 px (`GridstackManager.getGrid`), about three lab rows. */
 const GS_ROW_PX = 150;
 
@@ -23,8 +45,8 @@ const GS_ROW_PX = 150;
  * within a pane top to bottom then left to right; each chart keeps its width relative to its
  * pane and is packed row by row into 12 columns, then pulled up so no gaps are left.
  */
-export function convertPaneView(cm: ChartManager, charts: readonly LegacyChart[]): Layout12 {
-    const panes = (cm.viewData?.dataSources ?? {}) as Record<string, { layout?: string } | undefined>;
+export function convertPaneView(view: PaneLayouts, charts: readonly PlacedChart[]): Layout12 {
+    const panes = view.viewData?.dataSources ?? {};
     const order = [...Object.keys(panes)];
     for (const c of charts) if (!order.includes(c.dsName)) order.push(c.dsName);
 
@@ -73,13 +95,13 @@ export function convertPaneView(cm: ChartManager, charts: readonly LegacyChart[]
 }
 
 /** Where a chart is in its pane. A hosted chart's config has its card's size, so the pane's is noted on hosting. */
-function paneOf(chart: BaseChart<any>): { position?: number[]; size?: number[] } {
+function paneOf(chart: Placement): { position?: readonly number[]; size?: readonly number[] } {
     const { position, size } = chart.config;
     return { position: chart.paneGeometry?.position ?? position, size: chart.paneGeometry?.size ?? size };
 }
 
-export function panesOf(cm: ChartManager, charts: readonly LegacyChart[]): Pane[] {
-    const saved: Record<string, { layout?: string; panelWidth?: number } | undefined> = cm.viewData?.dataSources ?? {};
+export function panesOf(view: PaneLayouts, charts: readonly PlacedChart[]): Pane[] {
+    const saved = view.viewData?.dataSources ?? {};
     const names = new Set([...Object.keys(saved), ...charts.map(({ dsName }) => dsName)]);
     const panes = [...names]
         .map((name) => {

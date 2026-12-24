@@ -1,0 +1,131 @@
+/**
+ * PROTOTYPE — counts the columns the workspace runtime's charts are loading, so the workspace can
+ * show their progress as the old runtime does ("Loading columns 30/77"). The old runtime shows its
+ * own count in an alert of its own, which the workspace covers.
+ */
+import type { ChartHost } from "@/charts/chartHost";
+
+type Columns = ChartHost["columns"];
+
+/** Columns asked for since the last time none were loading: how many have data, and how many came without. */
+export type ColumnProgressState = {
+    readonly loaded: number;
+    readonly total: number;
+    readonly failed: number;
+    /** none are loading now: the next column asked for starts a new count */
+    readonly done: boolean;
+};
+
+/**
+ * Wraps the column loading charts are given. A field counts from when a chart asks for it, if its
+ * store has no data for it yet, until the store has; or, if its request finishes without it, as
+ * failed. Columns arrive in batches that nothing announces, so while any are loading their stores
+ * are looked at every `interval` ms. Links (rows as columns) are loaded but not counted: which
+ * fields they are is not known until they are resolved.
+ */
+export class ColumnProgress {
+    readonly columns: Columns;
+    /** fields loading, by datasource */
+    private readonly waiting = new Map<string, Set<string>>();
+    private loaded = 0;
+    private total = 0;
+    private failed = 0;
+    private timer: ReturnType<typeof setInterval> | undefined;
+
+    /**
+     * @param withData the fields a datasource's store has data for
+     * @param report told each time the count changes
+     */
+    constructor(
+        base: Columns,
+        private readonly withData: (dataSource: string) => readonly string[] | undefined,
+        private readonly report: (state: ColumnProgressState) => void,
+        private readonly interval = 250,
+    ) {
+        this.columns = {
+            load: (dataSource, fields, onLoaded) => {
+                const counted = this.begin(dataSource, fields);
+                base.load(dataSource, fields, () => {
+                    this.end(dataSource, counted);
+                    onLoaded();
+                });
+            },
+            ensure: (dataSource, params) => {
+                const fields = params.filter((param): param is string => typeof param === "string");
+                const counted = this.begin(dataSource, fields);
+                return base.ensure(dataSource, params).finally(() => this.end(dataSource, counted));
+            },
+        };
+    }
+
+    /** Stops looking at the stores. */
+    dispose() {
+        this.stop();
+    }
+
+    /** Counts the fields asked for that have no data and are not counted already; returns them. */
+    private begin(dataSource: string, fields: readonly string[]): string[] {
+        const has = new Set(this.withData(dataSource) ?? []);
+        const loading = this.waiting.get(dataSource) ?? new Set<string>();
+        const counted: string[] = [];
+        for (const field of new Set(fields)) {
+            if (has.has(field) || loading.has(field)) continue;
+            loading.add(field);
+            counted.push(field);
+        }
+        if (!counted.length) return counted;
+        this.waiting.set(dataSource, loading);
+        this.total += counted.length;
+        this.timer ??= setInterval(() => {
+            if (this.sweep()) this.send();
+        }, this.interval);
+        this.send();
+        return counted;
+    }
+
+    /** A request finished: those of its fields still without data failed. */
+    private end(dataSource: string, counted: readonly string[]) {
+        if (!counted.length) return;
+        let changed = this.sweep();
+        const loading = this.waiting.get(dataSource);
+        for (const field of counted) {
+            if (!loading?.delete(field)) continue;
+            this.failed++;
+            changed = true;
+        }
+        if (loading && !loading.size) this.waiting.delete(dataSource);
+        // its fields were all counted already, as another request's sweep found them
+        if (changed) this.send();
+    }
+
+    /** Counts the fields whose data has arrived. Returns whether any had. */
+    private sweep(): boolean {
+        let arrived = false;
+        for (const [dataSource, loading] of this.waiting) {
+            const has = new Set(this.withData(dataSource) ?? []);
+            for (const field of loading) {
+                if (!has.has(field)) continue;
+                loading.delete(field);
+                this.loaded++;
+                arrived = true;
+            }
+            if (!loading.size) this.waiting.delete(dataSource);
+        }
+        return arrived;
+    }
+
+    private send() {
+        const done = this.waiting.size === 0;
+        this.report({ loaded: this.loaded, total: this.total, failed: this.failed, done });
+        if (!done) return;
+        this.stop();
+        this.loaded = 0;
+        this.total = 0;
+        this.failed = 0;
+    }
+
+    private stop() {
+        if (this.timer !== undefined) clearInterval(this.timer);
+        this.timer = undefined;
+    }
+}

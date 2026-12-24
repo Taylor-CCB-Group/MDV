@@ -1,0 +1,817 @@
+/**
+ * PROTOTYPE — the workspace runtime that opens views itself and builds their charts, through
+ * `ChartRegistry`, straight into the workspace's cards. Behind the "Workspace runtime" developer
+ * setting; see "Replacing `ChartManager`, concern by concern" in docs/design/workspace/RUNTIME-PLAN.md.
+ *
+ * Opening a view is this runtime's: it reads the saved view (`parsePaneView`), computes the derived
+ * tables it uses, restores its highlights and builds its charts. The old runtime opens no view and
+ * builds no panes. What this runtime still asks of it (column loading, resetting links, the view
+ * list the rest of the app reads, dialogs) comes through `RegistryRuntimeHost`, so this folder never
+ * names it.
+ */
+import { comparer, reaction, runInAction } from "mobx";
+import { createElement, type ReactNode } from "react";
+import type { ChartPanel } from "@/charts/BaseChart";
+import type { AnyChart, ChartHost } from "@/charts/chartHost";
+import type { DataSourceEntry, ProjectData } from "@/charts/projectData";
+import type { ProjectComputed } from "@/computed/derivedDataSources";
+import { forkChartCopyLayers } from "@/computed/forkNodes";
+import type DataStore from "@/datastore/DataStore";
+import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
+import { type UnavailableDataSource, unavailableMessage } from "@/datastore/dataSourceSchemaVersion";
+import type { ChartAction, ChartSummary, HostedChart } from "@/react/chartCard/types";
+import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
+import type { ChartPanelView, DataSourceSummary } from "@/react/inspector/types";
+import { getRandomString } from "@/utilities/Utilities";
+import { convertPaneView, type PlacedChart, panesOf } from "../legacy/convertPaneView";
+import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
+import { ChartRegistry } from "./chartRegistry";
+import { chartActions, chartSummary, watchChartUi } from "./chartUi";
+import { ColumnProgress } from "./columnProgress";
+import {
+    emptyPaneView,
+    type PaneView,
+    parsePaneView,
+    type SavedChartConfig,
+    savedChartConfigSchema,
+    savedPlacement,
+    savedSize,
+    savedTitle,
+} from "./paneView";
+
+type Notice = "info" | "warning" | "danger";
+
+/** A view's charts that have yet to apply their saved filters: see `RegistryRuntimeHost.trackViewFilters`. */
+export type ViewFilterTracker = {
+    /** A chart of the view has applied its saved filters, or failed to build. */
+    settle(dataSource: string, config: object): void;
+};
+
+/** What `RegistryRuntime` still asks the old runtime for. */
+export interface RegistryRuntimeHost {
+    readonly data: ProjectData;
+    readonly computed: ProjectComputed;
+    /** Datasources and column loading for the registry's charts, until those concerns move. */
+    readonly base: Pick<ChartHost, "dataSources" | "columns">;
+    readonly editable: boolean;
+    /** Datasources the project has that this MDV cannot read (written by a newer one). */
+    readonly unavailable: readonly UnavailableDataSource[];
+    /** The project's views. The list and the view shown are kept where the rest of the app reads them. */
+    readonly views: {
+        /** The view to open first: the one asked for, else the project's first. Undefined if it has none. */
+        readonly initial: string | undefined;
+        /** Whether the project opens with the view gallery shown. */
+        readonly galleryOnOpen: boolean;
+        /** The view shown, or undefined before the first: no view is open yet. */
+        current(): string | undefined;
+        all(): readonly string[];
+        /** Records the view shown, for the rest of the app (the gallery, the address bar). */
+        setCurrent(viewId: string): void;
+        setAll(viewIds: readonly string[]): void;
+        /** The view as the server saved it, unchecked. */
+        load(viewId: string): Promise<unknown>;
+        /** Calls `listener` when the views or the current one's name change; returns how to stop. */
+        watch(listener: (viewId: string | undefined, all: readonly string[]) => void): () => void;
+    };
+    /**
+     * Before a view's charts are built: links that expose another datasource's rows (rows as
+     * columns) drop the rows they had for the previous view, until the new one's highlights are known.
+     */
+    resetLinkedRows(): void;
+    /**
+     * Before a view's charts are built: links to a datasource (rows as columns) are not resolved until
+     * the view's charts on it have applied the filters saved with them, as when the old runtime opens
+     * a view (`viewFilterReadiness.ts`). `charts` are the configs of the charts to be built, by
+     * datasource; each is settled, by identity, once built or failed. Stops the previous view's.
+     */
+    trackViewFilters(charts: Record<string, readonly object[]>): ViewFilterTracker;
+    /** Converts a loading chart's config, as the old runtime does when a view opens. */
+    prepareChart(dataSource: string, config: SavedChartConfig): void;
+    notify(message: string, type: Notice): void;
+    getTheme(): "dark" | "light";
+    setTheme(theme: "dark" | "light"): void;
+    openGallery(): void;
+    openAddChart(dataStore: DataStore, add: (dataSource: string, config: Record<string, unknown>) => void): void;
+    openAddView(
+        dataSources: readonly { name: string; label: string }[],
+        create: (viewId: string, checked: Record<string, boolean>, clone: boolean) => Promise<void>,
+    ): void;
+}
+
+const SAVING_OFF = "Saving is off while the workspace builds its own charts (Settings › Workspace runtime)";
+const STYLE_FILL = { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" } as const;
+let nextListenerId = 0;
+
+/** The workspace's name for the view shown when none is: before the first, or in a project with none. */
+const NO_VIEW = "";
+
+/** A chart of the view still being built, or that could not be: its datasource, and its config as saved. */
+type Unbuilt = { readonly dataSource: string; readonly config: SavedChartConfig };
+
+export class RegistryRuntime implements WorkspaceRuntime {
+    private readonly registry: ChartRegistry;
+    private readonly columnProgress: ColumnProgress;
+    private readonly listeners = new Set<(event: RuntimeEvent) => void>();
+    /** Where charts are while no card shows them: in the page, so they can measure themselves, but out of sight. */
+    private readonly stash: HTMLDivElement;
+    private readonly toolHosts = new Map<string, HTMLElement>();
+    private readonly listenerId = `workspace-registry-${nextListenerId++}`;
+    /** stores this runtime hears filter changes from */
+    private readonly heard = new Set<DataStore>();
+    /** derived datasources computed for charts added here, which the view itself does not hold */
+    private readonly holds = new Map<string, () => void>();
+    private readonly watched = new WeakSet<DataSourceEntry>();
+    private viewId: string | undefined;
+    private view: PaneView = emptyPaneView([]);
+    /** the view being opened now; one that finishes after another has started is dropped */
+    private opening: object | undefined;
+    /** the view whose charts are being built, which a view opened after it replaces */
+    private building: object | undefined;
+    /** the view's charts still being built, shown building in their cards meanwhile */
+    private readonly pending = new Map<string, Unbuilt>();
+    /** whether a first view has loaded or failed (or there was none): until then, the runtime is loading */
+    private started = false;
+    /** views made here and not saved anywhere, as saving is off: they last until a reload */
+    private readonly unsaved = new Map<string, PaneView>();
+
+    constructor(private readonly host: RegistryRuntimeHost) {
+        this.columnProgress = new ColumnProgress(
+            host.base.columns,
+            (name) => host.data.get(name)?.dataStore.columnsWithData,
+            (progress) => this.emit({ type: "columns-progress", progress }),
+        );
+        this.registry = new ChartRegistry(host.computed, {
+            dataSources: host.base.dataSources,
+            columns: this.columnProgress.columns,
+        });
+        this.viewId = host.views.current();
+        this.stash = document.createElement("div");
+        this.stash.className = "workspace-chart-stash";
+        this.stash.setAttribute("aria-hidden", "true");
+        Object.assign(this.stash.style, {
+            position: "fixed",
+            left: "-10000px",
+            top: "0",
+            width: "800px",
+            height: "600px",
+            visibility: "hidden",
+            pointerEvents: "none",
+        });
+        document.body.appendChild(this.stash);
+
+        reaction(
+            () => host.data.dataSources,
+            (dataSources, previous) => {
+                for (const ds of dataSources) this.watchDataSource(ds);
+                if (previous) this.emit({ type: "data-changed" });
+            },
+            { fireImmediately: true },
+        );
+        reaction(
+            () => host.data.uncomputed.map(({ name, columnCount, perSample }) => [name, columnCount, perSample]),
+            () => this.emit({ type: "data-changed" }),
+            { equals: comparer.structural },
+        );
+        host.views.watch((viewId, availableViews) =>
+            this.emit({ type: "views-changed", viewId: viewId ?? NO_VIEW, availableViews }),
+        );
+    }
+
+    /**
+     * Opens the project's first view. Resolves once it has loaded or failed; the workspace can be
+     * shown before then, as the view loading.
+     */
+    async start(): Promise<void> {
+        const { initial, galleryOnOpen } = this.host.views;
+        if (initial === undefined) {
+            // a project without views shows its datasources, with no charts, and offers to make one
+            this.view = emptyPaneView(this.host.data.dataSources.map(({ name }) => name));
+            this.started = true;
+            this.emit({ type: "view-ready" });
+            if (this.host.editable && this.host.data.dataSources.length) this.addView();
+            return;
+        }
+        await this.openView(initial);
+        if (galleryOnOpen) this.host.openGallery();
+    }
+
+    /** Whether a view is being read, or the first not yet: its charts have no cards yet. */
+    get loading(): boolean {
+        return !this.started || this.opening !== undefined;
+    }
+
+    /**
+     * Opens a view in place of the one shown. It is ready, and its cards shown, once it is read: each
+     * chart is then built in its card's place, and a "chart-built" event says when it is, as the old
+     * runtime adds each chart once it is built. If another view is opened meanwhile, this one is
+     * dropped. Resolves once its charts are all built or failed, or it failed or was dropped.
+     */
+    async openView(viewId: string): Promise<void> {
+        if (!this.opening && viewId === this.viewId && viewId === this.host.views.current()) return;
+        const opening = {};
+        this.opening = opening;
+        this.emit({ type: "view-loading" });
+        this.clear();
+        this.viewId = viewId;
+        this.host.views.setCurrent(viewId);
+        let builds: Promise<void> | undefined;
+        try {
+            const view = await this.load(viewId);
+            if (view && this.opening === opening) {
+                await this.prepare(view);
+                // starts building each chart, and has the view's cards to show before any is built
+                if (this.opening === opening) builds = this.build(view, opening);
+            }
+        } catch (error) {
+            console.error(`Could not open view '${viewId}'`, error);
+        }
+        if (this.opening !== opening) return;
+        this.opening = undefined;
+        this.started = true;
+        this.emit(builds ? { type: "view-ready" } : { type: "view-failed", viewId });
+        await builds?.catch((error) => console.error(`Could not build the charts of view '${viewId}'`, error));
+    }
+
+    /** Told of each rename, so the view shown keeps being known by its new name. */
+    viewRenamed(oldName: string, newName: string) {
+        if (this.viewId === oldName) this.viewId = newName;
+        const unsaved = this.unsaved.get(oldName);
+        if (unsaved) {
+            this.unsaved.delete(oldName);
+            this.unsaved.set(newName, unsaved);
+        }
+    }
+
+    /** The view as saved, checked, or undefined if it could not be read. A view made here is copied. */
+    private async load(viewId: string): Promise<PaneView | undefined> {
+        const unsaved = this.unsaved.get(viewId);
+        if (unsaved) return clone(unsaved);
+        const parsed = parsePaneView(await this.host.views.load(viewId));
+        if (!parsed) {
+            console.error(`View '${viewId}' is not a view this runtime can read`);
+            return undefined;
+        }
+        if (parsed.rejectedCharts) {
+            const n = parsed.rejectedCharts;
+            this.host.notify(
+                n === 1
+                    ? "A chart in this view has no type, and was left out"
+                    : `${n} charts in this view have no type, and were left out`,
+                "warning",
+            );
+        }
+        return parsed.view;
+    }
+
+    /**
+     * Computes the derived tables the view uses, which are then datasources like the others. A
+     * datasource the project doesn't have (one a newer MDV wrote, or missing) is left out with its
+     * charts, and the view says so; `view` keeps them, so they are not lost when it is saved.
+     */
+    private async prepare(view: PaneView) {
+        await this.host.computed.prepareView(Object.keys(view.dataSources));
+        for (const name of this.withheld(view)) {
+            const unavailable = this.host.unavailable.find((u) => u.name === name);
+            this.host.notify(
+                unavailable
+                    ? unavailableMessage(unavailable)
+                    : `This view uses "${name}", which this project doesn't have`,
+                "warning",
+            );
+        }
+    }
+
+    /** The view's datasources, with or without charts, that the project has no store for. */
+    private withheld(view: PaneView): string[] {
+        const names = new Set([...Object.keys(view.dataSources), ...Object.keys(view.initialCharts)]);
+        return [...names].filter((name) => !this.host.data.get(name));
+    }
+
+    /**
+     * Builds every chart of `view` the project has the datasource for. Each is pending, with its
+     * card, from the start, until it is built or fails. Stops early if another view starts opening.
+     */
+    private async build(view: PaneView, opening: object) {
+        this.view = view;
+        this.building = opening;
+        this.registry.links.splice(0, this.registry.links.length, ...view.links);
+        const withheld = new Set(this.withheld(view));
+        // before the links are reset: they then wait for the filters saved with this view's charts
+        const viewFilters = this.host.trackViewFilters(
+            Object.fromEntries(Object.entries(view.initialCharts).filter(([name]) => !withheld.has(name))),
+        );
+        this.host.resetLinkedRows();
+        // before any chart is built: active links resolve to the highlighted rows, so a chart built
+        // first would load columns for the rows its link exposes without them, then change
+        this.restoreHighlights();
+        const builds: Promise<void>[] = [];
+        for (const [dataSource, configs] of Object.entries(view.initialCharts)) {
+            if (withheld.has(dataSource)) continue;
+            for (const saved of configs) {
+                // the view keeps the config as saved; building a chart changes the one it is given
+                const config = clone(saved);
+                this.host.prepareChart(dataSource, config);
+                // its card is shown before it is built, so it needs its id now
+                config.id ||= getRandomString();
+                const id = config.id;
+                this.pending.set(id, { dataSource, config: clone(config) });
+                const build = this.registry.add(dataSource, config, this.newElement(savedSize(config)));
+                builds.push(
+                    build
+                        .then(
+                            (chart) => this.built(id, opening, chart !== undefined),
+                            // another chart of the view has its id: that one is the card's
+                            (error) => console.error(`Chart '${id}' was not built`, error),
+                        )
+                        // a built chart has applied its saved filters (`buildChart` waits for them)
+                        .finally(() => viewFilters.settle(dataSource, saved)),
+                );
+            }
+        }
+        await Promise.all(builds);
+        if (this.building !== opening) return;
+        // some charts only show a highlight when they are told of it
+        this.restoreHighlights();
+        const failed = this.registry.failed.size;
+        if (failed) {
+            this.host.notify(
+                failed === 1
+                    ? "A chart in this view could not be built"
+                    : `${failed} charts in this view could not be built`,
+                "warning",
+            );
+        }
+    }
+
+    /** A chart of the view opening was built, or not; announced unless another view has replaced it. */
+    private built(chartId: string, opening: object, ok: boolean) {
+        if (this.building !== opening || !this.pending.delete(chartId)) return;
+        this.emit({ type: "chart-built", chartId, chart: ok ? this.summary(chartId) : undefined });
+    }
+
+    /** Sets each datasource's highlighted rows to those saved with the view; none if it saved none. */
+    private restoreHighlights() {
+        for (const [name, pane] of Object.entries(this.view.dataSources)) {
+            const dataStore = this.host.data.get(name)?.dataStore;
+            dataStore?.dataHighlighted([...(pane.highlight ?? [])], null);
+        }
+    }
+
+    /** Removes every chart, and lets go of what was held for them. */
+    private clear() {
+        // removing a chart being built stops its build
+        const ids = [...this.registry.charts.keys(), ...this.registry.failed.keys(), ...this.pending.keys()];
+        for (const id of ids) this.registry.remove(id);
+        this.pending.clear();
+        this.building = undefined;
+        this.toolHosts.clear();
+        for (const release of this.holds.values()) release();
+        this.holds.clear();
+    }
+
+    /**
+     * An element for a chart to be built in, in the stash until a card shows it. A chart takes its
+     * element's size as its own, and the view's layout is read from the charts' sizes, so the element
+     * has the size the chart was saved with, as its pane gave it.
+     */
+    private newElement(size?: readonly [number, number]): HTMLDivElement {
+        const element = document.createElement("div");
+        Object.assign(element.style, STYLE_FILL);
+        if (size) {
+            element.style.width = `${size[0]}px`;
+            element.style.height = `${size[1]}px`;
+        }
+        this.stash.appendChild(element);
+        return element;
+    }
+
+    snapshot(): ViewSnapshot {
+        const built: PlacedChart[] = [...this.registry.charts.values()].map(({ chart, dataSource }) => ({
+            id: chart.config.id,
+            dsName: dataSource,
+            chart,
+        }));
+        // charts not built yet, or that could not be, are placed as the view saved them
+        const unbuilt = this.unbuilt();
+        const placed: PlacedChart[] = unbuilt.map(({ id, dataSource, config }) => ({
+            id,
+            dsName: dataSource,
+            chart: { config: savedPlacement(config) },
+        }));
+        const charts = [...built, ...placed];
+        const withheld = new Set(this.withheld(this.view));
+        const shown = Object.entries(this.view.dataSources).filter(([name]) => !withheld.has(name));
+        const panes = { viewData: { dataSources: Object.fromEntries(shown) } };
+        return {
+            loading: this.loading,
+            viewId: this.viewId ?? NO_VIEW,
+            availableViews: [...this.host.views.all()],
+            dataSources: this.dataSourceSummaries(),
+            charts: [
+                ...built.flatMap(({ id }) => this.summary(id) ?? []),
+                ...unbuilt.map(({ id, dataSource, config }) => unbuiltSummary(id, dataSource, config)),
+            ],
+            layout: convertPaneView(panes, charts),
+            panes: panesOf(panes, charts),
+            building: [...this.pending.keys()],
+            failed: unbuilt.filter(({ id }) => !this.pending.has(id)).map(({ id }) => id),
+        };
+    }
+
+    /** The view's charts still being built, then those that could not be, with the configs they were saved with. */
+    private unbuilt(): (Unbuilt & { id: string })[] {
+        const pending = [...this.pending].map(([id, chart]) => ({ id, ...chart }));
+        const failed = [...this.registry.failed].flatMap(([id, { dataSource, config }]) => {
+            const parsed = savedChartConfigSchema.safeParse(config);
+            return parsed.success ? [{ id, dataSource, config: parsed.data }] : [];
+        });
+        return [...pending, ...failed];
+    }
+
+    private chart(chartId: string): AnyChart | undefined {
+        return this.registry.get(chartId)?.chart;
+    }
+
+    private summary(chartId: string): ChartSummary | undefined {
+        const entry = this.registry.get(chartId);
+        return entry && chartSummary(entry.chart, entry.dataSource);
+    }
+
+    /**
+     * A derived datasource's store can be replaced, when a recompute changes its rows. Its charts
+     * here are then built again on the new store, under the same ids, and their cards show them
+     * rebuilding meanwhile.
+     */
+    private watchDataSource(ds: DataSourceEntry) {
+        if (this.watched.has(ds)) return;
+        this.watched.add(ds);
+        this.hear(ds.dataStore);
+        if (ds.origin.kind !== "derived") return;
+        reaction(
+            () => ds.dataStore,
+            (dataStore) => {
+                this.hear(dataStore);
+                void this.rebuildOn(ds.name);
+            },
+        );
+    }
+
+    /** Hears the store's filter changes, which change the datasources' counts. */
+    private hear(dataStore: DataStore) {
+        if (this.heard.has(dataStore)) return;
+        this.heard.add(dataStore);
+        dataStore.addListener(this.listenerId, (type: string) => {
+            if (type === "filtered") this.emit({ type: "data-changed" });
+        });
+    }
+
+    private async rebuildOn(dataSource: string) {
+        const charts = [...this.registry.charts.values()].filter((entry) => entry.dataSource === dataSource);
+        if (!charts.length) return;
+        this.emit({ type: "data-source-rebuilding", dataSource });
+        const configs: SavedChartConfig[] = charts.map(({ chart }) => clone(chart.getConfig()));
+        for (const { chart } of charts) this.registry.remove(chart.config.id);
+        await Promise.all(
+            configs.map((config) => this.registry.add(dataSource, config, this.newElement(savedSize(config)))),
+        );
+        this.reportRebuilt(dataSource);
+        this.emit({ type: "data-changed" });
+    }
+
+    private reportRebuilt(dataSource: string) {
+        const chartIds = [...this.registry.charts.entries()]
+            .filter(([, entry]) => entry.dataSource === dataSource)
+            .map(([id]) => id);
+        this.emit({ type: "data-source-rebuilt", dataSource, chartIds });
+    }
+
+    async retryChart(chartId: string) {
+        const failed = this.registry.failed.get(chartId);
+        if (!failed) return;
+        this.registry.remove(chartId);
+        const config = savedChartConfigSchema.safeParse(clone(failed.config));
+        if (config.success)
+            await this.registry.add(failed.dataSource, config.data, this.newElement(savedSize(config.data)));
+        if (!this.registry.get(chartId)) this.host.notify("The chart could not be built", "danger");
+        this.reportRebuilt(failed.dataSource);
+    }
+
+    watchChart(chartId: string): () => void {
+        const chart = this.chart(chartId);
+        if (!chart) return () => {};
+        return watchChartUi(chart, () => {
+            const summary = this.summary(chartId);
+            if (summary) this.emit({ type: "chart-changed", chart: summary });
+        });
+    }
+
+    clearFilter(chartId: string) {
+        this.chart(chartId)?.resetButton.click();
+    }
+
+    settingsPanel(chartId: string): ReactNode {
+        const chart = this.chart(chartId);
+        return chart ? createElement(SettingsDialogComponent, { chart, docked: true }) : null;
+    }
+
+    chartPanels(chartId: string): ChartPanelView[] {
+        const panels: ChartPanel[] = this.chart(chartId)?.panels() ?? [];
+        return panels.map(({ id, label, render }) => ({ id, label, content: render() }));
+    }
+
+    columns(dataSource: string): { field: string; name: string; datatype: string }[] {
+        const columns = this.host.data.get(dataSource)?.dataStore.columns ?? [];
+        return columns.map(({ field, name, datatype }) => ({ field, name, datatype }));
+    }
+
+    chartActions(chartId: string): ChartAction[] {
+        const chart = this.chart(chartId);
+        return chart ? chartActions(chart) : [];
+    }
+
+    async duplicateChart(chartId: string): Promise<boolean> {
+        const copy = await this.registry.copy(chartId, this.newElement());
+        if (!copy) {
+            this.host.notify("The chart could not be duplicated", "danger");
+            return false;
+        }
+        this.announce(copy.config.id, chartId);
+        return true;
+    }
+
+    private announce(chartId: string, copyOf?: string) {
+        const chart = this.summary(chartId);
+        if (chart) this.emit({ type: "chart-added", chart, copyOf });
+    }
+
+    /** Charts are never popped out here, so any can be hidden or shown full screen. */
+    canHide(): boolean {
+        return true;
+    }
+
+    canFullscreen(): boolean {
+        return true;
+    }
+
+    deleteChart(chartId: string) {
+        this.registry.remove(chartId);
+        this.pending.delete(chartId);
+        this.toolHosts.delete(chartId);
+        this.emit({ type: "chart-removed", chartId });
+    }
+
+    exportView(): ExportedView {
+        const names = new Set(Object.keys(this.view.dataSources));
+        const configs = [
+            ...[...this.registry.charts.entries()].map(([id, { chart, dataSource }]) => ({
+                id,
+                dataSource,
+                saved: chart.getConfig(),
+            })),
+            // a chart still being built is exported as the view saved it
+            ...[...this.pending].map(([id, { dataSource, config }]) => ({ id, dataSource, saved: config })),
+        ];
+        const charts = configs.map(({ id, dataSource, saved }) => {
+            names.add(dataSource);
+            const { position, size, gsposition, gssize, location, ...config } = clone(saved);
+            return { id, dataSource, config };
+        });
+        return {
+            dataSources: Object.fromEntries([...names].map((name) => [name, {}])),
+            charts,
+            links: clone(this.registry.links),
+        };
+    }
+
+    subscribe(listener: (event: RuntimeEvent) => void): () => void {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
+
+    dataSourceSummaries(): DataSourceSummary[] {
+        const computed = this.host.data.dataSources.map(({ name, dataStore }) => ({
+            name,
+            label: getDataSourceDisplayName(dataStore),
+            columnCount: dataStore.columns.length,
+            computed: true,
+            filtered: dataStore.filterSize,
+            total: dataStore.size,
+        }));
+        const uncomputed = this.host.data.uncomputed.map(({ name, columnCount, perSample }) => ({
+            name,
+            perSample,
+            label: name,
+            columnCount,
+            computed: false,
+            filtered: 0,
+            total: 0,
+        }));
+        return [...computed, ...uncomputed];
+    }
+
+    get editable(): boolean {
+        return this.host.editable;
+    }
+
+    /**
+     * Every datasource of the project, including derived tables not computed yet, which are
+     * computed when a chart is added. Not those computed one sample at a time.
+     */
+    chartSources(): { name: string; label: string }[] {
+        const computed = this.host.data.dataSources.map(({ name, dataStore }) => ({
+            name,
+            label: getDataSourceDisplayName(dataStore),
+        }));
+        const uncomputed = this.host.data.uncomputed
+            .filter(({ perSample }) => !perSample)
+            .map(({ name }) => ({ name, label: name }));
+        return [...computed, ...uncomputed];
+    }
+
+    openAddChart(dataSource: string) {
+        void this.dataStoreFor(dataSource).then((dataStore) => {
+            if (!dataStore) {
+                this.host.notify(`"${dataSource}" could not be computed`, "danger");
+                return;
+            }
+            this.host.openAddChart(dataStore, (name, config) => void this.addChart(name, config));
+        });
+    }
+
+    /** The datasource's store, computing it first if it is a derived table not computed yet. */
+    private async dataStoreFor(dataSource: string): Promise<DataStore | undefined> {
+        const entry = this.host.data.get(dataSource);
+        if (entry) return entry.dataStore;
+        if (!this.host.computed.isDerived(dataSource)) return undefined;
+        if (!this.holds.has(dataSource)) {
+            const { binding, release } = this.host.computed.acquire(dataSource);
+            this.holds.set(dataSource, release);
+            await binding.ready.catch((error) => console.error(`Could not compute "${dataSource}"`, error));
+        }
+        return this.host.data.get(dataSource)?.dataStore;
+    }
+
+    private async addChart(dataSource: string, config: Record<string, unknown>) {
+        const type = config.type;
+        if (typeof type !== "string") return;
+        const chart = await this.registry.add(dataSource, { ...config, type }, this.newElement());
+        if (!chart) {
+            this.host.notify("The chart could not be added", "danger");
+            const id = config.id;
+            if (typeof id === "string") this.registry.remove(id);
+            return;
+        }
+        this.announce(chart.config.id);
+    }
+
+    async openUpload() {
+        this.host.notify(SAVING_OFF, "warning");
+    }
+
+    resetFilters(dataSource?: string) {
+        for (const { name, dataStore } of this.host.data.dataSources) {
+            if (dataSource === undefined || dataSource === name) dataStore.removeAllFilters();
+        }
+    }
+
+    toolHost(chartId: string): HTMLElement {
+        let toolHost = this.toolHosts.get(chartId);
+        if (!toolHost) {
+            toolHost = document.createElement("div");
+            toolHost.className = "workspace-tools";
+            this.toolHosts.set(chartId, toolHost);
+        }
+        return toolHost;
+    }
+
+    openGallery() {
+        this.host.openGallery();
+    }
+
+    /** A new view is only in memory: it is opened here, and lost on reload, as saving is off. */
+    addView() {
+        this.host.openAddView(this.chartSources(), (viewId, checked, clone) => this.createView(viewId, checked, clone));
+    }
+
+    private async createView(viewId: string, checked: Record<string, boolean>, clone: boolean) {
+        const shown = Object.keys(checked).filter((name) => checked[name]);
+        this.unsaved.set(viewId, clone ? this.cloneView() : emptyPaneView(shown));
+        const all = this.host.views.all();
+        if (!all.includes(viewId)) this.host.views.setAll([...all, viewId]);
+        await this.openView(viewId);
+    }
+
+    /** The view as it is now, with each chart's computed layers its own, as a copied chart's are. */
+    private cloneView(): PaneView {
+        const initialCharts: Record<string, SavedChartConfig[]> = {};
+        for (const name of Object.keys(this.view.dataSources)) initialCharts[name] = [];
+        const dsIndex = Object.fromEntries(this.host.data.dataSources.map(({ name }) => [name, true]));
+        for (const { chart, dataSource } of this.registry.charts.values()) {
+            const config = forkChartCopyLayers({ computed: this.host.computed, dsIndex }, chart.getConfig());
+            (initialCharts[dataSource] ??= []).push(clone(config));
+        }
+        for (const { dataSource, config } of this.pending.values()) {
+            const forked = forkChartCopyLayers({ computed: this.host.computed, dsIndex }, clone(config));
+            (initialCharts[dataSource] ??= []).push(clone(forked));
+        }
+        return {
+            dataSources: clone(this.view.dataSources),
+            initialCharts,
+            links: clone(this.registry.links),
+        };
+    }
+
+    get hasViews(): boolean {
+        return this.host.views.all().length > 0;
+    }
+
+    async saveView() {
+        this.host.notify(SAVING_OFF, "warning");
+    }
+
+    saveViewAs() {
+        this.host.notify(SAVING_OFF, "warning");
+    }
+
+    deleteView() {
+        this.host.notify(SAVING_OFF, "warning");
+    }
+
+    getTheme(): "dark" | "light" {
+        return this.host.getTheme();
+    }
+
+    toggleTheme(): "dark" | "light" {
+        const next = this.getTheme() === "dark" ? "light" : "dark";
+        this.host.setTheme(next);
+        return next;
+    }
+
+    get computed(): ProjectComputed {
+        return this.host.computed;
+    }
+
+    private emit(event: RuntimeEvent) {
+        for (const listener of this.listeners) listener(event);
+    }
+
+    hostChart(chartId: string, slot: HTMLElement): HostedChart {
+        const chart = this.chart(chartId);
+        if (!chart) throw new Error(`Cannot host missing chart '${chartId}'.`);
+        const div = chart.getDiv();
+        Object.assign(div.style, STYLE_FILL);
+        slot.appendChild(div);
+        const toolHost = this.toolHost(chartId);
+        runInAction(() => {
+            chart.observable.toolHost = toolHost;
+        });
+        // the chart's panels open in the inspector, not in dialogs of their own
+        chart.panelHost = { open: (panel: string) => this.emit({ type: "panel-requested", chartId, panel }) };
+        // the card sizes the chart, which must not go back to a pane's size on leaving full screen
+        chart.onFullscreenExit = () => {};
+
+        let released = false;
+        return {
+            notifySizeSettled: () => {
+                if (released) return;
+                try {
+                    chart.setSize();
+                } catch (error) {
+                    // An old chart redraws as it is resized, and some throw when that is before they
+                    // have worked out their data, which a card that sizes its chart as soon as it shows
+                    // it can be. By then `BaseChart.setSize` has taken the new size, and the chart draws
+                    // at it once its data is in. The old runtime only resizes charts the user resizes.
+                    console.warn(`Chart '${chartId}' could not redraw at its new size`, error);
+                }
+            },
+            release: () => {
+                if (released) return;
+                released = true;
+                runInAction(() => {
+                    chart.observable.toolHost = undefined;
+                });
+                chart.panelHost = undefined;
+                // a chart still in the view waits in the stash for its card to show it again
+                if (this.chart(chartId) === chart) this.stash.appendChild(div);
+            },
+        };
+    }
+}
+
+/** What a card shows of a chart not built yet, or that could not be, from its saved config. */
+function unbuiltSummary(id: string, dataSource: string, config: SavedChartConfig): ChartSummary {
+    const legend = config.legend;
+    return {
+        id,
+        title: savedTitle(config) || config.type,
+        type: config.type,
+        dataSource,
+        description: typeof legend === "string" ? legend : "",
+        filtering: false,
+    };
+}
+
+/** A deep copy of a config, as a view would save it. */
+function clone<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value));
+}

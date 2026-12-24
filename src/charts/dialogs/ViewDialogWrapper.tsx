@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { createMdvPortal } from "@/react/react_utils";
 import { BaseDialog } from "@/utilities/Dialog";
-import AddViewDialogComponent from "./AddViewDialog";
+import AddViewDialogComponent, { type AddViewOptions } from "./AddViewDialog";
 import DebugErrorComponent from "./DebugErrorComponent";
 import DeleteViewDialogComponent from "./DeleteViewDialog";
 import SaveAsViewDialogComponent from "./SaveAsViewDialog";
@@ -13,6 +13,7 @@ const Wrapper = (props: {
     dialogType: DialogType;
     saveDialogAction?: () => void;
     saveDialogContent?: string;
+    addViewOptions?: AddViewOptions;
 }) => {
     const [open, setOpen] = useState(true);
 
@@ -34,6 +35,7 @@ const Wrapper = (props: {
                 return (
                     <AddViewDialogComponent
                         open={open}
+                        options={props.addViewOptions}
                         onClose={() => {
                             setOpen(false);
                             props.onDone();
@@ -78,7 +80,12 @@ type DialogType = "save" | "add" | "delete" | "save_as";
 
 class ViewDialogWrapper extends BaseDialog {
     root: ReturnType<typeof createMdvPortal>;
-    constructor(dialogType: DialogType, saveDialogAction?: () => void, saveDialogContent?: string) {
+    constructor(
+        dialogType: DialogType,
+        saveDialogAction?: () => void,
+        saveDialogContent?: string,
+        addViewOptions?: AddViewOptions,
+    ) {
         super(
             {
                 // title: `Add View'`,
@@ -93,6 +100,7 @@ class ViewDialogWrapper extends BaseDialog {
                 dialogType={dialogType}
                 saveDialogAction={saveDialogAction}
                 saveDialogContent={saveDialogContent}
+                addViewOptions={addViewOptions}
             />,
             this.dialog,
             this,

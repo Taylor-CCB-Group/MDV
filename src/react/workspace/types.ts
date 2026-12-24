@@ -4,8 +4,11 @@ import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
 import type { DataSourceSummary, InspectorRuntime } from "@/react/inspector/types";
 import type { Layout12 } from "@/react/layout/engine";
 import type { Pane } from "@/react/layout/tiling";
+import type { ColumnProgressState } from "./runtime/columnProgress";
 
 export type ViewSnapshot = {
+    /** the view is still being read, so its charts have no cards yet: the workspace shows it loading */
+    loading?: boolean;
     viewId: string;
     availableViews: readonly string[];
     dataSources: readonly DataSourceSummary[];
@@ -13,11 +16,22 @@ export type ViewSnapshot = {
     layout: Layout12;
     /** the view's charts where its old panes had them, from which its first tiling is made */
     panes: readonly Pane[];
+    /**
+     * charts of the view still being built: each has its card, which shows it building until a
+     * "chart-built" event says it is ready or could not be built
+     */
+    building?: readonly string[];
+    /** charts of the view that could not be built: each has its card, which says so */
+    failed?: readonly string[];
 };
 
 export type RuntimeEvent =
     | { type: "view-loading" | "view-ready" | "data-changed" }
     | { type: "chart-added"; chart: ChartSummary; copyOf?: string }
+    /** a chart of the view being opened was built (`chart`), or could not be (no `chart`) */
+    | { type: "chart-built"; chartId: string; chart?: ChartSummary }
+    /** the columns charts are loading, as the old runtime counts them for its "Loading columns" alert */
+    | { type: "columns-progress"; progress: ColumnProgressState }
     | { type: "chart-changed"; chart: ChartSummary }
     | { type: "chart-removed"; chartId: string }
     /** a data source's store was replaced, and its charts are being built again on the new one */
