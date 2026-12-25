@@ -132,6 +132,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                     return session.replaceView(runtime.snapshot());
                 case "view-failed":
                     return session.failViewChange(event.viewId);
+                case "view-saved":
+                    return session.markSaved();
                 case "views-changed":
                     return session.updateViews(event.viewId, event.availableViews);
                 case "data-changed":
@@ -165,6 +167,9 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
         }
         return unsubscribe;
     }, [runtime, session, reveal]);
+
+    // the runtime saves the view with the layout the workspace has
+    useEffect(() => runtime.setLayoutSource(() => session.savedLayout()), [runtime, session]);
 
     const setTiling = useCallback((tiling: Tiling | undefined) => session.setTiling(tiling), [session]);
     const selectChart = useCallback((chartId: string) => session.selectChart(chartId), [session]);
@@ -292,9 +297,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
         return () => window.removeEventListener("keydown", onKey, { capture: true });
     }, []);
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-    // saving writes the charts and their settings in the old layout: the workspace's arrangement has no saved form yet
-    const OLD_LAYOUT = "Saves the old layout, not this workspace";
-    // TODO: Update this in future
+    // what saving writes, if not the workspace's own view
+    const saveNote = runtime.saveNote;
     const menus: AppMenu[] = [
         {
             name: "File",
@@ -305,14 +309,14 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                               label: "Save view",
                               icon: SaveIcon,
                               shortcut: isMac ? "⌘S" : "Ctrl+S",
-                              note: OLD_LAYOUT,
+                              note: saveNote,
                               disabled: loading,
                               run: save,
                           },
                           {
                               label: "Save view as…",
                               icon: SaveAllIcon,
-                              note: OLD_LAYOUT,
+                              note: saveNote,
                               disabled: loading,
                               run: () => runtime.saveViewAs(),
                           },

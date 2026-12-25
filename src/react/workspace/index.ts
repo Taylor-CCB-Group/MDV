@@ -24,6 +24,8 @@ export function startWorkspace(cm: ChartManager, views?: ViewSource) {
         // views chosen in the gallery, and the next one after a view is deleted, open here
         cm.viewManager.viewOpener = (viewId) => void runtime.openView(viewId);
         cm.viewManager.onViewRenamed = (oldName, newName) => runtime.viewRenamed(oldName, newName);
+        // the gallery renames views through the runtime, so their workspace copies are renamed too
+        cm.viewManager.viewRenamer = (oldName, newName) => runtime.renameView(oldName, newName);
         start = () => runtime.start();
         adapter = runtime;
     } else adapter = new LegacyChartAdapter(cm);

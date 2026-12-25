@@ -1,4 +1,5 @@
-/** PROTOTYPE — in-memory workspace state. No persistence by design. */
+/** PROTOTYPE — the workspace's state for the view shown. The runtime saves it (`savedLayout`). */
+import type { WorkspaceLayout } from "@/charts/schemas/WorkspaceViewSchema";
 import type { CardBuild, ChartSummary } from "@/react/chartCard/types";
 import type { DataSourceSummary } from "@/react/inspector/types";
 import {
@@ -8,6 +9,7 @@ import {
     inReadingOrder,
     type Layout12,
     type Rect,
+    sameLayout,
     toItems,
     toLayout,
 } from "@/react/layout/engine";
@@ -46,6 +48,16 @@ export type WorkspaceSnapshot = {
     dirty: boolean;
 };
 
+/** How a view opens: as it was saved, or, converted from panes, on the grid with nothing hidden or locked. */
+function opened({ arrangement }: Pick<ViewSnapshot, "arrangement">) {
+    return {
+        mode: arrangement?.mode ?? "grid",
+        tiling: arrangement?.tiling,
+        lockedChartIds: new Set(arrangement?.locked ?? []),
+        hiddenCharts: new Map(Object.entries(arrangement?.hidden ?? {})),
+    };
+}
+
 function initialSelection({ charts, layout }: Pick<ViewSnapshot, "charts" | "layout">): string[] {
     const chartId = inReadingOrder(charts, layout)[0]?.id;
     return chartId ? [chartId] : [];
@@ -64,10 +76,8 @@ export class WorkspaceSession {
             generation: 0,
             ...snapshot,
             status: snapshot.loading ? "loading" : snapshot.viewFailed ? "failed" : "ready",
-            mode: "grid",
+            ...opened(snapshot),
             selectedChartIds: initialSelection(snapshot),
-            lockedChartIds: new Set(),
-            hiddenCharts: new Map(),
             rebuilding: unbuilt(snapshot),
             dirty: false,
         };
@@ -112,12 +122,8 @@ export class WorkspaceSession {
             generation: this.state.generation + 1,
             status: "ready",
             ...snapshot,
-            // no mode or tiling is saved yet, so a view opens as it was converted
-            mode: "grid",
-            tiling: undefined,
+            ...opened(snapshot),
             selectedChartIds: initialSelection(snapshot),
-            lockedChartIds: new Set(),
-            hiddenCharts: new Map(),
             rebuilding: unbuilt(snapshot),
             dirty: false,
         };
@@ -290,8 +296,10 @@ export class WorkspaceSession {
         this.emit();
     }
 
+    /** The grid as it now is; one the same as before (the grid reports its layout as it renders) is not a change. */
     setLayout(layout: Layout12) {
-        this.state = { ...this.state, layout, dirty: true };
+        const dirty = this.state.dirty || !sameLayout(layout, this.state.layout);
+        this.state = { ...this.state, layout, dirty };
         this.emit();
     }
 
@@ -301,10 +309,33 @@ export class WorkspaceSession {
         this.emit();
     }
 
-    /** The tiling as it now is; `undefined` makes the view be tiled afresh from its old panes. */
+    /**
+     * The tiling as it now is; `undefined` makes the view be tiled afresh from its old panes. One the
+     * same as before (the tiles report their tiling as they lay out) is not a change.
+     */
     setTiling(tiling: Tiling | undefined) {
         if (this.state.tiling === tiling) return;
-        this.state = { ...this.state, tiling, dirty: true };
+        const dirty = this.state.dirty || JSON.stringify(tiling) !== JSON.stringify(this.state.tiling);
+        this.state = { ...this.state, tiling, dirty };
+        this.emit();
+    }
+
+    /** The view's layout as it is saved (ADR 0028). */
+    savedLayout(): WorkspaceLayout {
+        const { layout, mode, tiling, lockedChartIds, hiddenCharts } = this.state;
+        return {
+            mode,
+            grid: { ...layout },
+            tiling: tiling ?? null,
+            hidden: Object.fromEntries(hiddenCharts),
+            locked: [...lockedChartIds],
+        };
+    }
+
+    /** The view was saved as it is now. */
+    markSaved() {
+        if (!this.state.dirty) return;
+        this.state = { ...this.state, dirty: false };
         this.emit();
     }
 

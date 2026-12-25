@@ -66,6 +66,8 @@ class ViewManager {
     viewOpener?: (view: string) => void;
     /** Told of each rename, so that whatever `viewOpener` opens views through knows the view shown by its new name. */
     onViewRenamed?: (oldName: string, newName: string) => void;
+    /** Renames views in place of the `rename_view` route, while something else saves them (the workspace runtime). */
+    viewRenamer?: (oldName: string, newName: string) => Promise<void>;
     private cm: ChartManager;
     /** The alert that the charts converted as a view loads share, and how many it has counted. */
     private legacyConversionAlert?: { id: string; count: number };
@@ -491,9 +493,12 @@ class ViewManager {
     @action
     async renameView(oldName: string, newName: string) {
         try {
-            const root = getProjectRoot();
-            const resp = await getPostData(`${root}/rename_view`, { old_name: oldName, new_name: newName });
-            if (!resp?.success) throw new Error(resp?.error ?? "Rename failed");
+            if (this.viewRenamer) await this.viewRenamer(oldName, newName);
+            else {
+                const root = getProjectRoot();
+                const resp = await getPostData(`${root}/rename_view`, { old_name: oldName, new_name: newName });
+                if (!resp?.success) throw new Error(resp?.error ?? "Rename failed");
+            }
             const updated = this.all_views.map((v) => (v === oldName ? newName : v));
             this.setAllViews(updated);
             if (this.current_view === oldName) {

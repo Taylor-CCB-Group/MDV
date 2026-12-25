@@ -1,11 +1,15 @@
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
 import type { FormEvent } from "react";
 
-const DeleteViewDialogComponent = (props: { open: boolean; onClose: () => void }) => {
+/** Deleting the view some other way than `ViewManager`'s (the workspace runtime's). */
+export type DeleteViewOptions = { remove(): Promise<void> };
+
+const DeleteViewDialogComponent = (props: { open: boolean; onClose: () => void; options?: DeleteViewOptions }) => {
     const { viewManager } = window.mdv.chartManager;
 
     const onDelete = () => {
-        viewManager.deleteView();
+        if (props.options) void props.options.remove();
+        else viewManager.deleteView();
         props.onClose();
     };
 

@@ -324,3 +324,66 @@ describe("WorkspaceSession building", () => {
         expect(again.getSnapshot().rebuilding.get("c")).toBe("build-failed");
     });
 });
+
+describe("saving", () => {
+    const arrangement = {
+        mode: "tiling" as const,
+        tiling: { root: { split: "row" as const, sizes: [50, 50], children: ["a", "b"] }, height: 500 },
+        hidden: { c: { x: 0, y: 4, w: 6, h: 4 } },
+        locked: ["a"],
+    };
+    const shown = { a: layout.a, b: layout.b };
+
+    test("a view opens arranged as it was saved, and is saved as it is arranged", () => {
+        const session = newSession();
+        session.replaceView({
+            viewId: "v",
+            availableViews: ["v"],
+            dataSources: [],
+            charts: ["a", "b", "c"].map(chart),
+            layout: shown,
+            panes: [],
+            arrangement,
+        });
+        const state = session.getSnapshot();
+        expect(state.mode).toBe("tiling");
+        expect(state.tiling).toEqual(arrangement.tiling);
+        expect([...state.lockedChartIds]).toEqual(["a"]);
+        expect(Object.fromEntries(state.hiddenCharts)).toEqual(arrangement.hidden);
+        expect(session.savedLayout()).toEqual({ ...arrangement, grid: shown });
+    });
+
+    test("a view converted from panes opens on the grid, with nothing hidden or locked, and no tiling yet", () => {
+        expect(newSession().savedLayout()).toEqual({
+            mode: "grid",
+            grid: layout,
+            tiling: null,
+            hidden: {},
+            locked: [],
+        });
+    });
+
+    test("a saved view has no unsaved changes", () => {
+        const session = newSession();
+        session.toggleLock("a");
+        expect(session.getSnapshot().dirty).toBe(true);
+        session.markSaved();
+        expect(session.getSnapshot().dirty).toBe(false);
+    });
+});
+
+describe("unsaved changes", () => {
+    test("a grid or tiling reported as it was is not a change; a different one is", () => {
+        const session = newSession();
+        session.setLayout({ c: layout.c, b: layout.b, a: layout.a });
+        expect(session.getSnapshot().dirty).toBe(false);
+        const tiling = { root: { split: "row" as const, sizes: [50, 50], children: ["a", "b"] }, height: 500 };
+        session.setTiling(tiling);
+        expect(session.getSnapshot().dirty).toBe(true);
+        session.markSaved();
+        session.setTiling(JSON.parse(JSON.stringify(tiling)));
+        expect(session.getSnapshot().dirty).toBe(false);
+        session.setLayout({ ...layout, a: { x: 0, y: 0, w: 3, h: 4 } });
+        expect(session.getSnapshot().dirty).toBe(true);
+    });
+});

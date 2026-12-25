@@ -351,6 +351,13 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         return !!this.cm.config.all_views;
     }
 
+    /** Saving here writes the view as the old runtime does, in its panes: the workspace's layout is not saved. */
+    readonly saveNote = "Saves the old layout, not this workspace";
+
+    setLayoutSource(): () => void {
+        return () => {};
+    }
+
     /** Saves the view in the old pane layout, with each chart where its pane had it. */
     async saveView() {
         await this.cm.viewManager.saveView();

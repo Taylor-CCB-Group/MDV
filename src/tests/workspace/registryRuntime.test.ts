@@ -4,13 +4,15 @@ import BaseChart, { type BaseConfig } from "@/charts/BaseChart";
 import type { ChartHost } from "@/charts/chartHost";
 import type { DataSource } from "@/charts/charts";
 import { chartManagerProjectData } from "@/charts/projectData";
+import { type WorkspaceLayout, WorkspaceViewSchema } from "@/charts/schemas/WorkspaceViewSchema";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
 import type DataStore from "@/datastore/DataStore";
 import type { ColumnProgressState } from "@/react/workspace/runtime/columnProgress";
 import { type PaneView, parsePaneView, savedSize, savedTitle } from "@/react/workspace/runtime/paneView";
-import { RegistryRuntime, type RegistryRuntimeHost } from "@/react/workspace/runtime/RegistryRuntime";
+import { CONVERTED_NOTICE, RegistryRuntime, type RegistryRuntimeHost } from "@/react/workspace/runtime/RegistryRuntime";
+import type { WorkspaceViewStore } from "@/react/workspace/runtime/viewStore";
 import type { RuntimeEvent, ViewSnapshot } from "@/react/workspace/types";
 import { createStore } from "../datastore/dimensionHarness";
 
@@ -172,6 +174,9 @@ type Setup = {
     ensure?: ChartHost["columns"]["ensure"];
     /** the project has only the cells datasource */
     single?: boolean;
+    /** views' workspace copies, as `views_v2.json` has them */
+    workspace?: Record<string, unknown>;
+    editable?: boolean;
 };
 
 /** A runtime on two datasources, whose server has the views above (or `saved`). */
@@ -181,6 +186,8 @@ function setup({
     saved = VIEWS,
     ensure = async () => {},
     single = false,
+    workspace: copies = {},
+    editable = true,
 }: Setup = {}) {
     const cells = createStore(3, [{ field: "x", datatype: "double", data: [1, 2, 3] }]);
     const genes = createStore(2, [{ field: "x", datatype: "double", data: [1, 2] }]);
@@ -216,9 +223,32 @@ function setup({
     // as the server would give them: a fresh copy each time
     const server = JSON.stringify(saved);
     const load = vi.fn(async (viewId: string): Promise<unknown> => JSON.parse(server)[viewId] ?? null);
-    const views = observable({ current: "", all: first === null ? [] : Object.keys(saved) });
+    const views = observable({
+        current: "",
+        all: first === null ? [] : [...new Set([...Object.keys(saved), ...Object.keys(copies)])],
+    });
+    // as the server keeps them: a copy of what it was given
+    const workspace: Record<string, unknown> = JSON.parse(JSON.stringify(copies));
+    const store = {
+        load: vi.fn(async (viewId: string) => workspace[viewId] ?? null),
+        save: vi.fn(async (viewId: string, view: unknown) => {
+            workspace[viewId] = JSON.parse(JSON.stringify(view));
+        }),
+        rename: vi.fn(async (oldName: string, newName: string) => {
+            workspace[newName] = workspace[oldName];
+            delete workspace[oldName];
+        }),
+        remove: vi.fn(async (viewId: string) => {
+            delete workspace[viewId];
+        }),
+    } satisfies WorkspaceViewStore;
+    let saveAs: ((viewId: string) => Promise<void>) | undefined;
+    let remove: (() => Promise<void>) | undefined;
     const notices: { message: string; type: string }[] = [];
+    let converted = 0;
     const calls: string[] = [];
+    /** each view the runtime records as shown */
+    const shown: string[] = [];
     let addView: Parameters<RegistryRuntimeHost["openAddView"]>[2] | undefined;
     let addViewCurrent: readonly string[] = [];
     let addChart: Parameters<RegistryRuntimeHost["openAddChart"]>[1] | undefined;
@@ -226,16 +256,20 @@ function setup({
         data: chartManagerProjectData({ dataSources, computed }),
         computed,
         base,
-        editable: true,
+        editable,
         unavailable: [{ name: "spatial", schemaVersion: 9 }],
         views: {
             initial: first ?? undefined,
             galleryOnOpen,
             current: () => views.current,
             all: () => views.all,
-            setCurrent: (viewId) => runInAction(() => (views.current = viewId)),
+            setCurrent: (viewId) => {
+                shown.push(viewId);
+                runInAction(() => (views.current = viewId));
+            },
             setAll: (viewIds) => runInAction(() => (views.all = [...viewIds])),
             load,
+            store,
             watch: () => () => {},
         },
         resetLinkedRows: () => calls.push("reset links"),
@@ -249,7 +283,8 @@ function setup({
             };
         },
         prepareChart: () => {},
-        notify: (message, type) => notices.push({ message, type }),
+        // each pane view opened says it was converted: counted on its own
+        notify: (message, type) => (message === CONVERTED_NOTICE ? converted++ : notices.push({ message, type })),
         getTheme: () => "light",
         setTheme: (theme) => calls.push(`theme ${theme}`),
         openGallery: () => calls.push("gallery"),
@@ -259,6 +294,12 @@ function setup({
         openAddView: (_sources, current, create) => {
             addView = create;
             addViewCurrent = current;
+        },
+        openSaveAs: (_taken, save) => {
+            saveAs = save;
+        },
+        confirmDelete: (confirmed) => {
+            remove = confirmed;
         },
     };
     const runtime = new RegistryRuntime(host);
@@ -282,6 +323,12 @@ function setup({
         addView: () => addView,
         addViewCurrent: () => addViewCurrent,
         addChart: () => addChart,
+        store,
+        workspace,
+        converted: () => converted,
+        shown,
+        saveAs: () => saveAs,
+        remove: () => remove,
     };
 }
 
@@ -610,8 +657,8 @@ describe("RegistryRuntime", () => {
         expect(runtime.chartSources().map(({ name }) => name)).toEqual(["cells", "genes"]);
     });
 
-    test("a new view opens with the datasources chosen and no charts, and keeps its name when renamed", async () => {
-        const { runtime, addView, load } = await started();
+    test("a new view is saved as a workspace copy with no charts, opens, and keeps its name when renamed", async () => {
+        const { runtime, addView, load, workspace, shown } = await started();
         runtime.addView();
         await addView()?.("fresh", { cells: false, genes: true }, false);
         let snapshot = runtime.snapshot();
@@ -619,7 +666,11 @@ describe("RegistryRuntime", () => {
         expect(snapshot.availableViews).toContain("fresh");
         expect(snapshot.charts).toEqual([]);
         expect(snapshot.panes).toEqual([]);
+        expect(workspace.fresh).toMatchObject({ version: 2, charts: [], highlights: [] });
+        await runtime.renameView("fresh", "renamed");
         runtime.viewRenamed("fresh", "renamed");
+        // where the rest of the app reads the view shown: the address bar, which a reload opens
+        expect(shown.at(-1)).toBe("renamed");
         await runtime.openView("first");
         await runtime.openView("renamed");
         snapshot = runtime.snapshot();
@@ -627,11 +678,15 @@ describe("RegistryRuntime", () => {
         expect(load).not.toHaveBeenCalledWith("renamed");
     });
 
-    test("a cloned view has the charts of the view it copies", async () => {
-        const { runtime, addView } = await started();
+    test("a cloned view is saved with the charts and layout of the view it copies", async () => {
+        const { runtime, addView, workspace } = await started();
+        const layout = { ...EMPTY, grid: { a: { x: 0, y: 0, w: 6, h: 5 }, b: { x: 6, y: 0, w: 6, h: 5 } } };
+        runtime.setLayoutSource(() => layout);
         runtime.addView();
         await addView()?.("clone", {}, true);
         expect(runtime.snapshot().charts.map(({ id }) => id)).toEqual(["a", "b"]);
+        expect(runtime.snapshot().layout).toEqual(layout.grid);
+        expect(workspace.clone).toMatchObject({ layout: { grid: layout.grid } });
     });
 
     test("sets up the view's chart-to-chart links once its charts are built", async () => {
@@ -711,16 +766,172 @@ describe("RegistryRuntime", () => {
         expect(addViewCurrent()).toEqual(["cells"]);
     });
 
-    test("saving is off, and says so", async () => {
-        const { runtime, notices } = await started();
+    test("a view without a workspace copy is converted, and says so to a user who can save it", async () => {
+        const { converted, store, load } = await started();
+        expect(store.load).toHaveBeenCalledWith("first");
+        expect(load).toHaveBeenCalledWith("first");
+        expect(converted()).toBe(1);
+        const viewOnly = await started({ editable: false });
+        expect(viewOnly.converted()).toBe(0);
+    });
+
+    test("saves the view as a workspace copy, with the workspace's layout and no highlights", async () => {
+        const { runtime, all, notices, workspace } = await started();
+        const layout: WorkspaceLayout = {
+            mode: "tiling",
+            grid: { a: { x: 0, y: 0, w: 6, h: 5 } },
+            tiling: { root: { split: "row", sizes: [50, 50], children: ["a", "b"] }, height: 600 },
+            hidden: { b: { x: 6, y: 0, w: 6, h: 5 } },
+            locked: ["a"],
+        };
+        runtime.setLayoutSource(() => layout);
         await runtime.saveView();
+        expect(all.at(-1)).toEqual({ type: "view-saved" });
+        expect(notices.at(-1)?.message).toContain("Highlighted rows are not saved");
+        const saved = WorkspaceViewSchema.parse(workspace.first);
+        expect(saved.layout).toEqual(layout);
+        expect(saved.highlights).toEqual([]);
+        expect(saved.charts.map(({ id, data }) => [id, data.dataSource])).toEqual([
+            ["a", "cells"],
+            ["b", "cells"],
+        ]);
+        // its place is the layout's: the config has none
+        expect(saved.charts[0].config).not.toHaveProperty("position");
+        expect(saved.charts[0].config).not.toHaveProperty("size");
+        expect(saved.charts[0].config).toMatchObject({ id: "a", type: "runtime_test_chart", title: "a" });
+    });
+
+    test("a saved view opens from its workspace copy, arranged as it was saved", async () => {
+        const first = await started();
+        const layout: WorkspaceLayout = {
+            mode: "tiling",
+            grid: { a: { x: 2, y: 1, w: 6, h: 5 } },
+            tiling: { root: "a", height: 400 },
+            hidden: { b: { x: 6, y: 0, w: 6, h: 5 } },
+            locked: ["a"],
+        };
+        first.runtime.setLayoutSource(() => layout);
+        await first.runtime.saveView();
+        const { runtime, load, converted } = await started({ workspace: { first: first.workspace.first } });
+        expect(load).not.toHaveBeenCalled();
+        expect(converted()).toBe(0);
+        const snapshot = runtime.snapshot();
+        expect(snapshot.charts.map(({ id }) => id)).toEqual(["a", "b"]);
+        // locked, so it keeps its place
+        expect(snapshot.layout).toEqual({ a: { x: 2, y: 1, w: 6, h: 5 } });
+        expect(snapshot.arrangement).toEqual({
+            mode: "tiling",
+            tiling: { root: "a", height: 400 },
+            hidden: { b: { x: 6, y: 0, w: 6, h: 5 } },
+            locked: ["a"],
+        });
+    });
+
+    test("a chart without a saved place is placed in the first free spot, and given a tile", async () => {
+        const { runtime } = await started({
+            workspace: {
+                first: {
+                    version: 2,
+                    charts: [
+                        { id: "a", data: { dataSource: "cells" }, config: { type: "runtime_test_chart" } },
+                        { id: "b", data: { dataSource: "cells" }, config: { type: "runtime_test_chart" } },
+                    ],
+                    layout: { ...EMPTY, grid: { a: { x: 0, y: 0, w: 4, h: 7 } }, tiling: { root: "a", height: 400 } },
+                    highlights: [],
+                    links: [],
+                },
+            },
+        });
+        const { layout, arrangement } = runtime.snapshot();
+        expect(layout.b).toEqual({ x: 4, y: 0, w: 4, h: 7 });
+        expect(arrangement?.tiling && JSON.stringify(arrangement.tiling.root)).toContain('"b"');
+    });
+
+    test("a workspace copy saved by a newer MDV, or not valid, is not opened, and says why", async () => {
+        const newer = setup({ workspace: { first: { version: 3 } } });
+        await newer.runtime.start();
+        expect(newer.all.at(-1)).toEqual({ type: "view-failed", viewId: "first" });
+        expect(newer.notices.at(-1)).toMatchObject({ type: "danger", message: expect.stringContaining("newer MDV") });
+        const invalid = setup({ workspace: { first: { version: 2, charts: "no" } } });
+        await invalid.runtime.start();
+        expect(invalid.all.at(-1)).toEqual({ type: "view-failed", viewId: "first" });
+    });
+
+    test("a save the server refuses says why, and the view stays unsaved", async () => {
+        const { runtime, all, notices, store } = await started();
+        store.save.mockRejectedValueOnce(new Error("Not a valid workspace view"));
+        await runtime.saveView();
+        expect(all.some(({ type }) => type === "view-saved")).toBe(false);
+        expect(notices.at(-1)).toEqual({
+            message: "The view could not be saved: Not a valid workspace view",
+            type: "danger",
+        });
+    });
+
+    test("a chart on a datasource the project lacks is saved too, in the place it was saved in", async () => {
+        const place = { x: 0, y: 3, w: 4, h: 4 };
+        const { runtime, workspace } = await started({
+            workspace: {
+                partial: {
+                    version: 2,
+                    charts: [
+                        { id: "p", data: { dataSource: "cells" }, config: { type: "runtime_test_chart" } },
+                        { id: "s", data: { dataSource: "spatial" }, config: { type: "runtime_test_chart" } },
+                    ],
+                    layout: { ...EMPTY, grid: { p: { x: 0, y: 0, w: 4, h: 3 }, s: place } },
+                    highlights: [],
+                    links: [],
+                },
+            },
+            first: "partial",
+        });
+        runtime.setLayoutSource(() => ({ ...EMPTY, grid: runtime.snapshot().layout }));
+        await runtime.saveView();
+        const saved = WorkspaceViewSchema.parse(workspace.partial);
+        expect(saved.charts.map(({ id }) => id)).toEqual(["p", "s"]);
+        expect(saved.layout.grid.s).toEqual(place);
+    });
+
+    test("saves the view under a new name, and opens it", async () => {
+        const { runtime, saveAs, workspace, notices } = await started();
         runtime.saveViewAs();
+        await saveAs()?.("copy");
+        expect(runtime.snapshot().viewId).toBe("copy");
+        expect(runtime.snapshot().availableViews).toContain("copy");
+        expect(WorkspaceViewSchema.parse(workspace.copy).charts.map(({ id }) => id)).toEqual(["a", "b"]);
+        expect(workspace.first).toBeUndefined();
+        expect(notices.at(-1)?.message).toContain('saved as "copy"');
+    });
+
+    test("deletes the view shown and opens the next; with none left, offers to make one", async () => {
+        const { runtime, remove, store, addView } = await started({
+            saved: { first: VIEWS.first, second: VIEWS.second },
+        });
         runtime.deleteView();
+        await remove()?.();
+        expect(store.remove).toHaveBeenCalledWith("first");
+        expect(runtime.snapshot().viewId).toBe("second");
+        expect(runtime.snapshot().availableViews).toEqual(["second"]);
+        runtime.deleteView();
+        await remove()?.();
+        const snapshot = runtime.snapshot();
+        expect(snapshot.viewId).toBe("");
+        expect(snapshot.charts).toEqual([]);
+        expect(snapshot.availableViews).toEqual([]);
+        expect(addView()).toBeDefined();
+    });
+
+    test("a view only shown cannot be saved or deleted, and upload is not offered yet", async () => {
+        const { runtime, store, notices } = await started({ editable: false });
+        await runtime.saveView();
+        runtime.deleteView();
+        expect(store.save).not.toHaveBeenCalled();
         await runtime.openUpload();
-        expect(notices).toHaveLength(4);
-        expect(new Set(notices.map(({ type }) => type))).toEqual(new Set(["warning"]));
+        expect(notices).toEqual([expect.objectContaining({ type: "warning" })]);
     });
 });
+
+const EMPTY: WorkspaceLayout = { mode: "grid", grid: {}, tiling: null, hidden: {}, locked: [] };
 
 function deferred() {
     let resolve = () => {};

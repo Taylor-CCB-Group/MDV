@@ -4,8 +4,8 @@ import { createMdvPortal } from "@/react/react_utils";
 import { BaseDialog } from "@/utilities/Dialog";
 import AddViewDialogComponent, { type AddViewOptions } from "./AddViewDialog";
 import DebugErrorComponent from "./DebugErrorComponent";
-import DeleteViewDialogComponent from "./DeleteViewDialog";
-import SaveAsViewDialogComponent from "./SaveAsViewDialog";
+import DeleteViewDialogComponent, { type DeleteViewOptions } from "./DeleteViewDialog";
+import SaveAsViewDialogComponent, { type SaveAsOptions } from "./SaveAsViewDialog";
 import SaveViewDialogComponent from "./SaveViewDialog";
 
 const Wrapper = (props: {
@@ -14,6 +14,7 @@ const Wrapper = (props: {
     saveDialogAction?: () => void;
     saveDialogContent?: string;
     addViewOptions?: AddViewOptions;
+    viewOptions?: ViewOptions;
 }) => {
     const [open, setOpen] = useState(true);
 
@@ -46,6 +47,7 @@ const Wrapper = (props: {
                 return (
                     <DeleteViewDialogComponent
                         open={open}
+                        options={props.viewOptions?.delete}
                         onClose={() => {
                             setOpen(false);
                             props.onDone();
@@ -56,6 +58,7 @@ const Wrapper = (props: {
                 return (
                     <SaveAsViewDialogComponent
                         open={open}
+                        options={props.viewOptions?.saveAs}
                         onClose={() => {
                             setOpen(false);
                             props.onDone();
@@ -77,6 +80,8 @@ const Wrapper = (props: {
 };
 
 type DialogType = "save" | "add" | "delete" | "save_as";
+/** How the "save_as" and "delete" dialogs save and delete, if not through `ViewManager`. */
+type ViewOptions = { saveAs?: SaveAsOptions; delete?: DeleteViewOptions };
 
 class ViewDialogWrapper extends BaseDialog {
     root: ReturnType<typeof createMdvPortal>;
@@ -85,6 +90,7 @@ class ViewDialogWrapper extends BaseDialog {
         saveDialogAction?: () => void,
         saveDialogContent?: string,
         addViewOptions?: AddViewOptions,
+        viewOptions?: ViewOptions,
     ) {
         super(
             {
@@ -101,6 +107,7 @@ class ViewDialogWrapper extends BaseDialog {
                 saveDialogAction={saveDialogAction}
                 saveDialogContent={saveDialogContent}
                 addViewOptions={addViewOptions}
+                viewOptions={viewOptions}
             />,
             this.dialog,
             this,

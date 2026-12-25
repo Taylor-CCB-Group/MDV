@@ -8,6 +8,7 @@ import type ChartManager from "@/charts/ChartManager";
 import type { DataSource } from "@/charts/charts";
 import { workspacePreviewSetting, workspaceRuntimeSetting } from "@/lib/browserSettings";
 import { standInListener, standInStartup } from "@/react/workspace/legacy/standInView";
+import { noWorkspaceCopies, serverViewStore } from "@/react/workspace/runtime/viewStore";
 import { startBrowserTelemetry } from "@/utils/browserTelemetry";
 import { diagnoseImportFailure, type ImportProbe } from "@/utils/importFailure";
 import { offerOwnTabIfFramed } from "@/utils/ownTabNotice";
@@ -322,6 +323,7 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                                 galleryOnOpen: !!runtime.config.show_gallery_on_open,
                                 editable: runtime.permission,
                                 load: (viewId) => runtime.dataLoader.viewLoader(viewId),
+                                store: runtime.staticFolder ? noWorkspaceCopies : serverViewStore(runtime.root),
                                 shown: (viewId) => changeURLParam("view", viewId),
                             }),
                         )

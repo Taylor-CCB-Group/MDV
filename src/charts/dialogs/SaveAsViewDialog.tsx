@@ -1,16 +1,23 @@
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from "@mui/material";
 import { type FormEvent, useCallback, useState } from "react";
 
-const SaveAsViewDialogComponent = (props: { open: boolean; onClose: () => void }) => {
+/** Saving under a new name some other way than `ViewManager`'s (the workspace runtime's): the names taken, and how to save. */
+export type SaveAsOptions = {
+    taken: readonly string[];
+    save(viewName: string): Promise<void>;
+};
+
+const SaveAsViewDialogComponent = (props: { open: boolean; onClose: () => void; options?: SaveAsOptions }) => {
     const { viewManager } = window.mdv.chartManager;
     const [viewName, setViewName] = useState("");
 
     const checkInvalidName = (name: string) => {
-        return viewManager.all_views.includes(name);
+        return (props.options?.taken ?? viewManager.all_views).includes(name);
     };
 
     const onSaveAs = useCallback(async () => {
-        await viewManager.saveAsView(viewName);
+        if (props.options) await props.options.save(viewName);
+        else await viewManager.saveAsView(viewName);
         props.onClose();
     }, [viewManager, viewName, props]);
 
