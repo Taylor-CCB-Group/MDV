@@ -135,6 +135,20 @@ describe("a view that fails to load", () => {
         expect(s.layout).toEqual({});
         expect(s.selectedChartIds).toEqual([]);
     });
+    test("before the workspace showed it, starts failed", () => {
+        // the runtime's first view failed before the workspace made its session
+        const session = new WorkspaceSession({
+            viewId: "w",
+            availableViews: ["w"],
+            dataSources: [],
+            charts: [],
+            layout: {},
+            panes: [],
+            viewFailed: true,
+        });
+        expect(session.getSnapshot().status).toBe("failed");
+        expect(session.getSnapshot().viewId).toBe("w");
+    });
     test("is ignored when no view is loading", () => {
         const session = newSession();
         session.failViewChange("w");
@@ -241,5 +255,72 @@ describe("WorkspaceSession rebuilding", () => {
             panes: [],
         });
         expect(session.getSnapshot().rebuilding.size).toBe(0);
+    });
+});
+
+describe("WorkspaceSession building", () => {
+    const opening = () =>
+        new WorkspaceSession({
+            viewId: "v",
+            availableViews: ["v"],
+            dataSources: [],
+            charts: [chart("a"), chart("b"), chart("c")],
+            layout,
+            panes: [],
+            building: ["a", "b"],
+            failed: ["c"],
+        });
+
+    test("a view opens with a card for each chart, showing those not built yet as building", () => {
+        const { status, charts, rebuilding } = opening().getSnapshot();
+        expect(status).toBe("ready");
+        expect(charts.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+        expect([...rebuilding]).toEqual([
+            ["a", "building"],
+            ["b", "building"],
+            ["c", "build-failed"],
+        ]);
+    });
+
+    test("a built chart shows in its card, as the runtime summarises it; one that failed says so", () => {
+        const session = opening();
+        session.chartBuilt("a", { ...chart("a"), title: "Built" });
+        session.chartBuilt("b");
+        const { charts, rebuilding, layout: after, dirty } = session.getSnapshot();
+        expect(charts.find(({ id }) => id === "a")?.title).toBe("Built");
+        expect([...rebuilding]).toEqual([
+            ["b", "build-failed"],
+            ["c", "build-failed"],
+        ]);
+        // building is not an edit
+        expect(after).toEqual(layout);
+        expect(dirty).toBe(false);
+    });
+
+    test("a chart removed while it builds is not brought back", () => {
+        const session = opening();
+        session.removeChart("a");
+        session.chartBuilt("a", chart("a"));
+        expect(session.getSnapshot().charts.map(({ id }) => id)).toEqual(["b", "c"]);
+    });
+
+    test("a data source rebuilt meanwhile leaves the charts still building alone", () => {
+        const session = opening();
+        session.beginRebuild("cells");
+        session.endRebuild("cells", []);
+        expect([...session.getSnapshot().rebuilding]).toEqual([
+            ["a", "building"],
+            ["b", "building"],
+            ["c", "build-failed"],
+        ]);
+    });
+
+    test("a chart that failed to build, retried, is back, or says again that it could not be built", () => {
+        const session = opening();
+        session.endRebuild("cells", ["c"]);
+        expect(session.getSnapshot().rebuilding.has("c")).toBe(false);
+        const again = opening();
+        again.endRebuild("cells", []);
+        expect(again.getSnapshot().rebuilding.get("c")).toBe("build-failed");
     });
 });

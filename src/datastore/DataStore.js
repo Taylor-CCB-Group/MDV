@@ -418,7 +418,8 @@ class DataStore {
      * This method calls any listeners to 'highlight' any rows specified e.g.
      * rows in a table or points in a scatter plot
      * @param {number[]} indexes an array of indexes to items that should be highlighted
-     * @param {object} source the object doing the highlighting
+     * @param {object | null} source the object doing the highlighting, or null when they are
+     * restored with a view
      */
     dataHighlighted(indexes, source) {
         indexes.sort((a, b) => a - b);

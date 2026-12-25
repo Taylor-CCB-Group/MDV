@@ -1,5 +1,5 @@
 /** PROTOTYPE — in-memory workspace state. No persistence by design. */
-import type { ChartSummary } from "@/react/chartCard/types";
+import type { CardBuild, ChartSummary } from "@/react/chartCard/types";
 import type { DataSourceSummary } from "@/react/inspector/types";
 import {
     COLS,
@@ -41,8 +41,8 @@ export type WorkspaceSnapshot = {
     lockedChartIds: ReadonlySet<string>;
     /** charts taken off the grid but still in the view, and the place each goes back to */
     hiddenCharts: ReadonlyMap<string, Rect>;
-    /** charts being built again on their data source's new store, or that could not be */
-    rebuilding: ReadonlyMap<string, "rebuilding" | "failed">;
+    /** charts not shown yet, as they are being built, or that could not be */
+    rebuilding: ReadonlyMap<string, CardBuild>;
     dirty: boolean;
 };
 
@@ -62,13 +62,13 @@ export class WorkspaceSession {
     constructor(snapshot: ViewSnapshot) {
         this.state = {
             generation: 0,
-            status: "ready",
             ...snapshot,
+            status: snapshot.loading ? "loading" : snapshot.viewFailed ? "failed" : "ready",
             mode: "grid",
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
-            rebuilding: new Map(),
+            rebuilding: unbuilt(snapshot),
             dirty: false,
         };
     }
@@ -118,10 +118,22 @@ export class WorkspaceSession {
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),
             hiddenCharts: new Map(),
-            rebuilding: new Map(),
+            rebuilding: unbuilt(snapshot),
             dirty: false,
         };
         this.clearVacated();
+        this.emit();
+    }
+
+    /** A chart of the view was built, and its card shows it; or, without `chart`, it could not be. */
+    chartBuilt(chartId: string, chart?: ChartSummary) {
+        const state = this.state.rebuilding.get(chartId);
+        if (this.state.status !== "ready" || (state !== "building" && state !== "build-failed")) return;
+        const rebuilding = new Map(this.state.rebuilding);
+        if (chart) rebuilding.delete(chartId);
+        else rebuilding.set(chartId, "build-failed");
+        const charts = chart ? this.state.charts.map((old) => (old.id === chartId ? chart : old)) : this.state.charts;
+        this.state = { ...this.state, charts, rebuilding };
         this.emit();
     }
 
@@ -235,7 +247,14 @@ export class WorkspaceSession {
     beginRebuild(dataSource: string) {
         if (this.state.status !== "ready") return;
         const rebuilding = new Map(this.state.rebuilding);
-        for (const { id } of this.state.charts) if (this.chartOn(id, dataSource)) rebuilding.set(id, "rebuilding");
+        for (const { id } of this.state.charts) {
+            // one still being built as the view opens is built on the new store; one that could not
+            // be built has no chart to rebuild
+            const state = rebuilding.get(id);
+            if (this.chartOn(id, dataSource) && state !== "building" && state !== "build-failed") {
+                rebuilding.set(id, "rebuilding");
+            }
+        }
         this.state = { ...this.state, rebuilding };
         this.emit();
     }
@@ -246,9 +265,11 @@ export class WorkspaceSession {
         const back = new Set(chartIds);
         const rebuilding = new Map(this.state.rebuilding);
         for (const { id } of this.state.charts) {
-            if (!this.chartOn(id, dataSource)) continue;
+            const state = rebuilding.get(id);
+            if (!this.chartOn(id, dataSource) || state === "building") continue;
             if (back.has(id)) rebuilding.delete(id);
-            else rebuilding.set(id, "failed");
+            // one that could not be built the first time says so again
+            else rebuilding.set(id, state === "build-failed" ? "build-failed" : "failed");
         }
         this.state = { ...this.state, rebuilding };
         this.emit();
@@ -350,4 +371,12 @@ export class WorkspaceSession {
     private emit() {
         for (const listener of this.listeners) listener();
     }
+}
+
+/** The cards of a view as it opens whose charts are still being built, or could not be. */
+function unbuilt({ building = [], failed = [] }: Pick<ViewSnapshot, "building" | "failed">): Map<string, CardBuild> {
+    return new Map<string, CardBuild>([
+        ...building.map((id): [string, CardBuild] => [id, "building"]),
+        ...failed.map((id): [string, CardBuild] => [id, "build-failed"]),
+    ]);
 }

@@ -13,14 +13,34 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
 import { useDataSources } from "@/react/hooks";
 
-const AddViewDialogComponent = (props: { open: boolean; onClose: () => void }) => {
+/**
+ * What makes the view, in place of `ViewManager.addView`, and the datasources it can show: given
+ * while the workspace builds its own charts, which offers every datasource the project has.
+ */
+export type AddViewOptions = {
+    dataSources: readonly { name: string; label: string }[];
+    /** the datasources of the view shown, ticked to begin with, as `ChartManager`'s view's are without these options */
+    current: readonly string[];
+    create(viewName: string, checkedDs: { [name: string]: boolean }, isCloneView: boolean): Promise<void>;
+};
+
+const AddViewDialogComponent = (props: { open: boolean; onClose: () => void; options?: AddViewOptions }) => {
     const [viewName, setViewName] = useState("");
     const [isCloneView, setIsCloneView] = useState(false);
     const [checkedDs, setCheckedDs] = useState<{ [name: string]: boolean }>({});
     //must be a better way than using the window object
     const { viewManager, viewData } = window.mdv.chartManager;
-    const dataSources = useDataSources();
-    const currentDataSources = useMemo(() => Object.keys(viewData.dataSources), [viewData.dataSources]);
+    const registered = useDataSources();
+    const dataSources = useMemo(
+        () =>
+            props.options?.dataSources ??
+            registered.map(({ name, dataStore }) => ({ name, label: getDataSourceDisplayName(dataStore) })),
+        [props.options, registered],
+    );
+    const currentDataSources = useMemo(
+        () => props.options?.current ?? Object.keys(viewData.dataSources),
+        [props.options, viewData.dataSources],
+    );
 
     useEffect(() => {
         // Initialising the checkedDs with the data sources inside the view
@@ -46,7 +66,8 @@ const AddViewDialogComponent = (props: { open: boolean; onClose: () => void }) =
     };
 
     const onCreate = async () => {
-        await viewManager.addView(viewName, checkedDs, isCloneView);
+        if (props.options) await props.options.create(viewName, checkedDs, isCloneView);
+        else await viewManager.addView(viewName, checkedDs, isCloneView);
         props.onClose();
     };
 
@@ -90,7 +111,7 @@ const AddViewDialogComponent = (props: { open: boolean; onClose: () => void }) =
 
                 {dataSources.length > 1 && (
                     <FormGroup sx={{ mt: 2 }}>
-                        {dataSources?.map?.(({ name: ds, dataStore }) => (
+                        {dataSources?.map?.(({ name: ds, label }) => (
                             <FormControlLabel
                                 key={ds}
                                 control={
@@ -101,7 +122,7 @@ const AddViewDialogComponent = (props: { open: boolean; onClose: () => void }) =
                                         disabled={isCloneView}
                                     />
                                 }
-                                label={`Include ${getDataSourceDisplayName(dataStore)}`}
+                                label={`Include ${label}`}
                             />
                         ))}
                     </FormGroup>

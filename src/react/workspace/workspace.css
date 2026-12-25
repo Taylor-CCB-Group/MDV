@@ -86,3 +86,29 @@
         top: 36px;
     }
 }
+/* the columns the view's charts are loading, over the canvas's top right corner */
+.workspace-column-loading {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid var(--lab-border);
+    border-radius: var(--lab-r);
+    background: var(--lab-surface);
+    box-shadow: var(--lab-shadow-2);
+    color: var(--lab-muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+.workspace-column-loading > svg {
+    width: 16px;
+    height: 16px;
+}
+.workspace-column-loading[data-failed] {
+    color: var(--lab-danger, #b42318);
+}
