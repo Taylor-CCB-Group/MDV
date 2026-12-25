@@ -1,6 +1,7 @@
 import { renderStackSchema } from "@spatialdata/core";
 import { z } from "zod";
-import { getAllChartConfigSchemas, registerChartConfigSchema } from "./ChartConfigRegistry";
+// @ts-expect-error - as in DataSourceSchema.ts: `pnpm build:schemas` runs this in node, which needs the extension
+import { getAllChartConfigSchemas, registerChartConfigSchema } from "./ChartConfigRegistry.ts";
 
 // Basic data types that can be stored in columns
 export const DataTypeSchema = z

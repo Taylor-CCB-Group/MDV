@@ -26,6 +26,8 @@ dependencies = [
     "fasteners>=0.18,<0.19",
     "Flask==3.0.3",
     "Flask-SocketIO>=5.3.6,<6",
+    # validates saved workspace views against the JSON Schema generated from the zod one (ADR 0028)
+    "jsonschema>=4.18,<5",
     "h5py>=3.10.0,<4",
     "mudata>=0.3.0",
     "numpy<2.3.0",

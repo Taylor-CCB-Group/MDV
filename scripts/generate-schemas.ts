@@ -3,9 +3,21 @@ import * as path from "node:path";
 import * as z from "zod";
 import { ChartConfigSchema } from "../src/charts/schemas/ChartConfigSchema.ts";
 import { DataSourceSchema, DataSourcesArraySchema } from "../src/charts/schemas/DataSourceSchema.ts";
+import { WorkspaceViewSchema } from "../src/charts/schemas/WorkspaceViewSchema.ts";
+
+/**
+ * Where the schemas Python reads are written. Unlike the others, they are committed: the server
+ * validates against them, and CI regenerates them and fails if the committed copy differs.
+ */
+const PYTHON_SCHEMAS = "../python/mdvtools/schemas";
 
 // Function to generate and save schema
-function generateAndSaveSchema(schema: z.ZodTypeAny, filename: string, outputDir = "./schemas") {
+function generateAndSaveSchema(
+    schema: z.ZodTypeAny,
+    filename: string,
+    outputDir = "./schemas",
+    reused: "ref" | "inline" = "ref",
+) {
     try {
         // Create output directory if it doesn't exist
         if (!fs.existsSync(outputDir)) {
@@ -14,11 +26,11 @@ function generateAndSaveSchema(schema: z.ZodTypeAny, filename: string, outputDir
 
         // Generate JSON schema
         // nb, built-in zod method has less nice internal names for $defs (__schemaN), but I think we prefer not needing to use zod-to-json-schema
-        const jsonSchema = z.toJSONSchema(schema, { reused: "ref" });
+        const jsonSchema = z.toJSONSchema(schema, { reused });
 
         // Save to file
         const outputPath = path.join(outputDir, filename);
-        fs.writeFileSync(outputPath, JSON.stringify(jsonSchema, null, 2));
+        fs.writeFileSync(outputPath, `${JSON.stringify(jsonSchema, null, 2)}\n`);
 
         console.log(`✅ Generated schema: ${outputPath}`);
         return jsonSchema;
@@ -317,6 +329,10 @@ async function main() {
 
         console.log("📊 Datasources array schema generated successfully!");
         console.log("📋 Schema includes validation for arrays of datasources");
+
+        // the contract with Python for a saved workspace view (ADR 0028)
+        // its parts are named (`meta({ id })`), so the rest is inlined rather than numbered
+        generateAndSaveSchema(WorkspaceViewSchema, "workspace-view.schema.json", PYTHON_SCHEMAS, "inline");
 
         // Generate Python Pydantic models
         await savePythonModels("./python/mdvtools/llm");
