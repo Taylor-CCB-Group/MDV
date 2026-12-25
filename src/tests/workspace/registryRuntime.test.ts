@@ -14,7 +14,33 @@ import { RegistryRuntime, type RegistryRuntimeHost } from "@/react/workspace/run
 import type { RuntimeEvent, ViewSnapshot } from "@/react/workspace/types";
 import { createStore } from "../datastore/dimensionHarness";
 
-class TestChart extends BaseChart<BaseConfig> {}
+/** Each built test chart by id, the ids told of a theme change, and a menu with a conversion in it. */
+class TestChart extends BaseChart<BaseConfig> {
+    static built = new Map<string, TestChart>();
+    static themed: string[] = [];
+    constructor(dataStore: DataStore, div: HTMLDivElement, config: BaseConfig) {
+        super(dataStore, div, config);
+        TestChart.built.set(config.id, this);
+    }
+    themeChanged() {
+        TestChart.themed.push(this.config.id);
+    }
+    getContextMenu() {
+        return [
+            { text: "convert to Newer chart", icon: "", func: () => {} },
+            { text: "other thing", icon: "", func: () => {} },
+        ];
+    }
+}
+
+/** Fails to build the first time, as a chart can whose data is not there yet, and builds once retried. */
+class FlakyChart extends TestChart {
+    static fails = 1;
+    constructor(dataStore: DataStore, div: HTMLDivElement, config: BaseConfig) {
+        super(dataStore, div, config);
+        if (FlakyChart.fails-- > 0) throw new Error("not yet");
+    }
+}
 
 /** As the old row charts are: it redraws as it resizes, and throws if asked to before it has data. */
 class UnreadyChart extends BaseChart<BaseConfig> {
@@ -42,6 +68,7 @@ beforeAll(() => {
     BaseChart.types.runtime_test_chart = { class: TestChart, name: "Test chart" };
     BaseChart.types.runtime_failing_chart = { class: FailingChart, name: "Failing chart" };
     BaseChart.types.runtime_unready_chart = { class: UnreadyChart, name: "Unready chart" };
+    BaseChart.types.runtime_flaky_chart = { class: FlakyChart, name: "Flaky chart" };
 });
 
 const notUsed = () => {
@@ -51,6 +78,9 @@ const env: InputEnv = { dataStore: notUsed, domainEnv: notUsed, loadColumn: notU
 
 let computed: ProjectComputed | undefined;
 afterEach(() => {
+    TestChart.built.clear();
+    TestChart.themed.length = 0;
+    FlakyChart.fails = 1;
     computed?.dispose();
     computed = undefined;
     document.body.replaceChildren();
@@ -102,6 +132,34 @@ const VIEWS: Record<string, PaneView> = {
         initialCharts: { cells: [chart("p")], spatial: [chart("s")] },
         links: [],
     },
+    /** clicking a row of "src" titles "tgt" with that row's kind */
+    linked: {
+        dataSources: { cells: {} },
+        initialCharts: { cells: [chart("src"), chart("tgt")] },
+        links: [
+            {
+                type: "chart_columnval_link",
+                source_chart: "src",
+                column: "kind",
+                target_charts: ["tgt"],
+                set_title: true,
+            },
+        ],
+    },
+    /** as "linked", with a source chart that fails to build until it is retried */
+    flaky: {
+        dataSources: { cells: {} },
+        initialCharts: { cells: [chart("src", "runtime_flaky_chart"), chart("tgt")] },
+        links: [
+            {
+                type: "chart_columnval_link",
+                source_chart: "src",
+                column: "kind",
+                target_charts: ["tgt"],
+                set_title: true,
+            },
+        ],
+    },
 };
 
 type Setup = {
@@ -117,6 +175,10 @@ function setup({ first = "first", galleryOnOpen = false, saved = VIEWS, ensure =
     const cells = createStore(3, [{ field: "x", datatype: "double", data: [1, 2, 3] }]);
     const genes = createStore(2, [{ field: "x", datatype: "double", data: [1, 2] }]);
     cells.addColumn({ field: "y", name: "y", datatype: "double" });
+    // a text column, as the server sends one: an index into its values for each row
+    const kind = new SharedArrayBuffer(3);
+    new Uint8Array(kind).set([0, 1, 0]);
+    cells.addColumn({ field: "kind", name: "kind", datatype: "text", values: ["T", "B"] }, kind);
     const record = (name: string, dataStore: DataStore): DataSource => ({
         name,
         dataStore,
@@ -144,7 +206,9 @@ function setup({ first = "first", galleryOnOpen = false, saved = VIEWS, ensure =
     const views = observable({ current: "", all: first === null ? [] : Object.keys(saved) });
     const notices: { message: string; type: string }[] = [];
     const calls: string[] = [];
-    let addView: Parameters<RegistryRuntimeHost["openAddView"]>[1] | undefined;
+    let addView: Parameters<RegistryRuntimeHost["openAddView"]>[2] | undefined;
+    let addViewCurrent: readonly string[] = [];
+    let addChart: Parameters<RegistryRuntimeHost["openAddChart"]>[1] | undefined;
     const host: RegistryRuntimeHost = {
         data: chartManagerProjectData({ dataSources, computed }),
         computed,
@@ -174,11 +238,14 @@ function setup({ first = "first", galleryOnOpen = false, saved = VIEWS, ensure =
         prepareChart: () => {},
         notify: (message, type) => notices.push({ message, type }),
         getTheme: () => "light",
-        setTheme: () => {},
+        setTheme: (theme) => calls.push(`theme ${theme}`),
         openGallery: () => calls.push("gallery"),
-        openAddChart: () => {},
-        openAddView: (_sources, create) => {
+        openAddChart: (_dataStore, add) => {
+            addChart = add;
+        },
+        openAddView: (_sources, current, create) => {
             addView = create;
+            addViewCurrent = current;
         },
     };
     const runtime = new RegistryRuntime(host);
@@ -190,7 +257,19 @@ function setup({ first = "first", galleryOnOpen = false, saved = VIEWS, ensure =
         events.push(event.type);
         all.push(event);
     });
-    return { runtime, events, all, notices, calls, cells, load, computed, addView: () => addView };
+    return {
+        runtime,
+        events,
+        all,
+        notices,
+        calls,
+        cells,
+        load,
+        computed,
+        addView: () => addView,
+        addViewCurrent: () => addViewCurrent,
+        addChart: () => addChart,
+    };
 }
 
 /** A runtime with its first view open, and the events since. */
@@ -540,6 +619,76 @@ describe("RegistryRuntime", () => {
         runtime.addView();
         await addView()?.("clone", {}, true);
         expect(runtime.snapshot().charts.map(({ id }) => id)).toEqual(["a", "b"]);
+    });
+
+    test("sets up the view's chart-to-chart links once its charts are built", async () => {
+        const { runtime } = await started({ first: "linked" });
+        TestChart.built.get("src")?._callListeners("data_highlighted", { indexes: [1] });
+        await until(() => runtime.snapshot().charts.find(({ id }) => id === "tgt")?.title === "B");
+    });
+
+    test("a link's source chart built again, once retried, is its source again", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { runtime, all } = await started({ first: "flaky" });
+        expect(runtime.snapshot().failed).toEqual(["src"]);
+        await runtime.retryChart("src");
+        error.mockRestore();
+        // its card hears of the chart now built in it
+        expect(all.some((event) => event.type === "chart-changed" && event.chart.id === "src")).toBe(true);
+        TestChart.built.get("src")?._callListeners("data_highlighted", { indexes: [1] });
+        await until(() => runtime.snapshot().charts.find(({ id }) => id === "tgt")?.title === "B");
+    });
+
+    test("a chart being added when another view opens is dropped, unannounced", async () => {
+        const columns = deferred();
+        const { runtime, all, notices, cells, addChart } = await started({ ensure: () => columns.promise });
+        runtime.openAddChart("cells");
+        await until(() => addChart() !== undefined);
+        all.length = 0;
+        // its column has no data, so its build waits for it
+        addChart()?.("cells", { ...chart("n"), param: ["y"] });
+        await runtime.openView("second");
+        columns.resolve();
+        await new Promise((done) => setTimeout(done, 0));
+        expect(all.some(({ type }) => type === "chart-added")).toBe(false);
+        expect(notices).toEqual([]);
+        expect(runtime.snapshot().charts.map(({ id }) => id)).toEqual(["c"]);
+        expect(cells.hasListener("n")).toBe(false);
+    });
+
+    test("a view that did not load can be tried again", async () => {
+        const { runtime, load } = await started();
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        await runtime.openView("missing");
+        expect(runtime.snapshot().viewFailed).toBe(true);
+        await runtime.openView("missing");
+        error.mockRestore();
+        expect(load.mock.calls.filter(([viewId]) => viewId === "missing")).toHaveLength(2);
+        // one that loaded is not read again
+        await runtime.openView("first");
+        await runtime.openView("first");
+        expect(load.mock.calls.filter(([viewId]) => viewId === "first")).toHaveLength(2);
+        expect(runtime.snapshot().viewFailed).toBe(false);
+    });
+
+    test("tells its charts when the theme changes, as the old runtime tells its own", async () => {
+        const { runtime, calls } = await started();
+        expect(runtime.toggleTheme()).toBe("dark");
+        expect(calls).toContain("theme dark");
+        expect(TestChart.themed.sort()).toEqual(["a", "b"]);
+    });
+
+    test("does not offer to convert a chart, which only the old runtime can", async () => {
+        const { runtime } = await started();
+        const labels = runtime.chartActions("a").map(({ label }) => label);
+        expect(labels).toContain("Other thing");
+        expect(labels.some((label) => label.startsWith("Convert to"))).toBe(false);
+    });
+
+    test("a new view starts with the datasources of the view shown", async () => {
+        const { runtime, addViewCurrent } = await started({ first: "second" });
+        runtime.addView();
+        expect(addViewCurrent()).toEqual(["cells", "genes"]);
     });
 
     test("saving is off, and says so", async () => {

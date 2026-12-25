@@ -25,8 +25,11 @@ export type ColumnProgressState = {
  */
 export class ColumnProgress {
     readonly columns: Columns;
-    /** fields loading, by datasource */
-    private readonly waiting = new Map<string, Set<string>>();
+    /**
+     * fields loading, by datasource, with how many requests for each are unfinished: two charts can
+     * ask for a field at once, and it has only failed once neither brought it
+     */
+    private readonly waiting = new Map<string, Map<string, number>>();
     private loaded = 0;
     private total = 0;
     private failed = 0;
@@ -44,16 +47,16 @@ export class ColumnProgress {
     ) {
         this.columns = {
             load: (dataSource, fields, onLoaded) => {
-                const counted = this.begin(dataSource, fields);
+                const requested = this.begin(dataSource, fields);
                 base.load(dataSource, fields, () => {
-                    this.end(dataSource, counted);
+                    this.end(dataSource, requested);
                     onLoaded();
                 });
             },
             ensure: (dataSource, params) => {
                 const fields = params.filter((param): param is string => typeof param === "string");
-                const counted = this.begin(dataSource, fields);
-                return base.ensure(dataSource, params).finally(() => this.end(dataSource, counted));
+                const requested = this.begin(dataSource, fields);
+                return base.ensure(dataSource, params).finally(() => this.end(dataSource, requested));
             },
         };
     }
@@ -63,33 +66,46 @@ export class ColumnProgress {
         this.stop();
     }
 
-    /** Counts the fields asked for that have no data and are not counted already; returns them. */
+    /**
+     * Counts the fields asked for that have no data and are not counted already, and notes the
+     * request as unfinished for each field without data; returns those.
+     */
     private begin(dataSource: string, fields: readonly string[]): string[] {
         const has = new Set(this.withData(dataSource) ?? []);
-        const loading = this.waiting.get(dataSource) ?? new Set<string>();
-        const counted: string[] = [];
+        const loading = this.waiting.get(dataSource) ?? new Map<string, number>();
+        const requested: string[] = [];
+        let added = 0;
         for (const field of new Set(fields)) {
-            if (has.has(field) || loading.has(field)) continue;
-            loading.add(field);
-            counted.push(field);
+            if (has.has(field)) continue;
+            const requests = loading.get(field);
+            if (requests === undefined) added++;
+            loading.set(field, (requests ?? 0) + 1);
+            requested.push(field);
         }
-        if (!counted.length) return counted;
+        if (!requested.length) return requested;
         this.waiting.set(dataSource, loading);
-        this.total += counted.length;
+        if (!added) return requested;
+        this.total += added;
         this.timer ??= setInterval(() => {
             if (this.sweep()) this.send();
         }, this.interval);
         this.send();
-        return counted;
+        return requested;
     }
 
-    /** A request finished: those of its fields still without data failed. */
-    private end(dataSource: string, counted: readonly string[]) {
-        if (!counted.length) return;
+    /** A request finished: those of its fields still without data, which no other request is loading, failed. */
+    private end(dataSource: string, requested: readonly string[]) {
+        if (!requested.length) return;
         let changed = this.sweep();
         const loading = this.waiting.get(dataSource);
-        for (const field of counted) {
-            if (!loading?.delete(field)) continue;
+        for (const field of requested) {
+            const requests = loading?.get(field);
+            if (requests === undefined) continue;
+            if (requests > 1) {
+                loading?.set(field, requests - 1);
+                continue;
+            }
+            loading?.delete(field);
             this.failed++;
             changed = true;
         }
@@ -103,7 +119,7 @@ export class ColumnProgress {
         let arrived = false;
         for (const [dataSource, loading] of this.waiting) {
             const has = new Set(this.withData(dataSource) ?? []);
-            for (const field of loading) {
+            for (const field of loading.keys()) {
                 if (!has.has(field)) continue;
                 loading.delete(field);
                 this.loaded++;

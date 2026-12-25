@@ -9,7 +9,7 @@
  * list the rest of the app reads, dialogs) comes through `RegistryRuntimeHost`, so this folder never
  * names it.
  */
-import { comparer, reaction, runInAction } from "mobx";
+import { comparer, observe, reaction, runInAction } from "mobx";
 import { createElement, type ReactNode } from "react";
 import type { ChartPanel } from "@/charts/BaseChart";
 import type { AnyChart, ChartHost } from "@/charts/chartHost";
@@ -25,6 +25,7 @@ import type { ChartPanelView, DataSourceSummary } from "@/react/inspector/types"
 import { getRandomString } from "@/utilities/Utilities";
 import { convertPaneView, type PlacedChart, panesOf } from "../legacy/convertPaneView";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
+import { chartColumnLinkSource, setUpChartColumnLink } from "./chartColumnLinks";
 import { ChartRegistry } from "./chartRegistry";
 import { chartActions, chartSummary, watchChartUi } from "./chartUi";
 import { ColumnProgress } from "./columnProgress";
@@ -94,6 +95,8 @@ export interface RegistryRuntimeHost {
     openAddChart(dataStore: DataStore, add: (dataSource: string, config: Record<string, unknown>) => void): void;
     openAddView(
         dataSources: readonly { name: string; label: string }[],
+        /** the datasources of the view shown, which a new view starts with */
+        current: readonly string[],
         create: (viewId: string, checked: Record<string, boolean>, clone: boolean) => Promise<void>,
     ): void;
 }
@@ -116,8 +119,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
     private readonly stash: HTMLDivElement;
     private readonly toolHosts = new Map<string, HTMLElement>();
     private readonly listenerId = `workspace-registry-${nextListenerId++}`;
-    /** stores this runtime hears filter changes from */
-    private readonly heard = new Set<DataStore>();
+    /** stores this runtime hears filter changes from; a replaced one is let go of */
+    private readonly heard = new WeakSet<DataStore>();
     /** derived datasources computed for charts added here, which the view itself does not hold */
     private readonly holds = new Map<string, () => void>();
     private readonly watched = new WeakSet<DataSourceEntry>();
@@ -133,6 +136,14 @@ export class RegistryRuntime implements WorkspaceRuntime {
     private started = false;
     /** views made here and not saved anywhere, as saving is off: they last until a reload */
     private readonly unsaved = new Map<string, PaneView>();
+    /** counts the views cleared: a chart added, copied, retried or rebuilt for an earlier one is dropped */
+    private generation = 0;
+    /** whether the view's chart-to-chart links are set up: once its charts are built, as the old runtime does */
+    private linksSetUp = false;
+    /** whether the view last opened could not be read: opening it again then tries again */
+    private viewFailed = false;
+    /** each derived datasource's rebuild, which a later one waits for */
+    private readonly rebuilds = new Map<string, Promise<void>>();
 
     constructor(private readonly host: RegistryRuntimeHost) {
         this.columnProgress = new ColumnProgress(
@@ -175,6 +186,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
         host.views.watch((viewId, availableViews) =>
             this.emit({ type: "views-changed", viewId: viewId ?? NO_VIEW, availableViews }),
         );
+        // a chart built again (retried, or rebuilt on a new store) is the source of its links again
+        observe(this.registry.charts, (change) => {
+            if (change.type === "add" && this.linksSetUp) this.setUpLinks(change.name);
+        });
     }
 
     /**
@@ -207,9 +222,12 @@ export class RegistryRuntime implements WorkspaceRuntime {
      * dropped. Resolves once its charts are all built or failed, or it failed or was dropped.
      */
     async openView(viewId: string): Promise<void> {
-        if (!this.opening && viewId === this.viewId && viewId === this.host.views.current()) return;
+        if (!this.opening && !this.viewFailed && viewId === this.viewId && viewId === this.host.views.current()) {
+            return;
+        }
         const opening = {};
         this.opening = opening;
+        this.viewFailed = false;
         this.emit({ type: "view-loading" });
         this.clear();
         this.viewId = viewId;
@@ -228,6 +246,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
         if (this.opening !== opening) return;
         this.opening = undefined;
         this.started = true;
+        this.viewFailed = !builds;
         this.emit(builds ? { type: "view-ready" } : { type: "view-failed", viewId });
         await builds?.catch((error) => console.error(`Could not build the charts of view '${viewId}'`, error));
     }
@@ -332,6 +351,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
         if (this.building !== opening) return;
         // some charts only show a highlight when they are told of it
         this.restoreHighlights();
+        this.linksSetUp = true;
+        this.setUpLinks();
         const failed = this.registry.failed.size;
         if (failed) {
             this.host.notify(
@@ -357,11 +378,24 @@ export class RegistryRuntime implements WorkspaceRuntime {
         }
     }
 
-    /** Removes every chart, and lets go of what was held for them. */
+    /**
+     * Sets up the view's chart-to-chart links (`chartColumnLinks.ts`): all of them, or those of one
+     * source chart, built again. A link whose source chart is missing is left, as the old runtime does.
+     */
+    private setUpLinks(sourceChart?: string) {
+        const host = { chart: (chartId: string) => this.chart(chartId), ensure: this.host.base.columns.ensure };
+        this.registry.links.forEach((link, index) => {
+            const source = chartColumnLinkSource(link);
+            if (source === undefined || (sourceChart !== undefined && source !== sourceChart)) return;
+            setUpChartColumnLink(link, `${this.listenerId}-link-${index}`, host);
+        });
+    }
+
+    /** Removes every chart, stops every build, and lets go of what was held for them. */
     private clear() {
-        // removing a chart being built stops its build
-        const ids = [...this.registry.charts.keys(), ...this.registry.failed.keys(), ...this.pending.keys()];
-        for (const id of ids) this.registry.remove(id);
+        this.generation++;
+        this.linksSetUp = false;
+        this.registry.clear();
         this.pending.clear();
         this.building = undefined;
         this.toolHosts.clear();
@@ -415,6 +449,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
             panes: panesOf(panes, charts),
             building: [...this.pending.keys()],
             failed: unbuilt.filter(({ id }) => !this.pending.has(id)).map(({ id }) => id),
+            viewFailed: this.viewFailed,
         };
     }
 
@@ -449,7 +484,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
         if (ds.origin.kind !== "derived") return;
         reaction(
             () => ds.dataStore,
-            (dataStore) => {
+            (dataStore, previous) => {
+                previous.removeListener(this.listenerId);
                 this.hear(dataStore);
                 void this.rebuildOn(ds.name);
             },
@@ -465,7 +501,23 @@ export class RegistryRuntime implements WorkspaceRuntime {
         });
     }
 
-    private async rebuildOn(dataSource: string) {
+    /**
+     * Builds the datasource's charts again on its new store, after any rebuild of it before this one.
+     * Charts still being built are waited for first: they may have read the old store.
+     */
+    private rebuildOn(dataSource: string): Promise<void> {
+        const previous = this.rebuilds.get(dataSource) ?? Promise.resolve();
+        const rebuild = previous.then(() => this.rebuildNow(dataSource));
+        this.rebuilds.set(dataSource, rebuild);
+        void rebuild.finally(() => {
+            if (this.rebuilds.get(dataSource) === rebuild) this.rebuilds.delete(dataSource);
+        });
+        return rebuild;
+    }
+
+    private async rebuildNow(dataSource: string) {
+        await this.registry.settled(dataSource);
+        const generation = this.generation;
         const charts = [...this.registry.charts.values()].filter((entry) => entry.dataSource === dataSource);
         if (!charts.length) return;
         this.emit({ type: "data-source-rebuilding", dataSource });
@@ -474,6 +526,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
         await Promise.all(
             configs.map((config) => this.registry.add(dataSource, config, this.newElement(savedSize(config)))),
         );
+        if (generation !== this.generation) return;
         this.reportRebuilt(dataSource);
         this.emit({ type: "data-changed" });
     }
@@ -488,11 +541,18 @@ export class RegistryRuntime implements WorkspaceRuntime {
     async retryChart(chartId: string) {
         const failed = this.registry.failed.get(chartId);
         if (!failed) return;
+        const generation = this.generation;
         this.registry.remove(chartId);
         const config = savedChartConfigSchema.safeParse(clone(failed.config));
         if (config.success)
             await this.registry.add(failed.dataSource, config.data, this.newElement(savedSize(config.data)));
-        if (!this.registry.get(chartId)) this.host.notify("The chart could not be built", "danger");
+        // another view has opened since
+        if (generation !== this.generation) return;
+        const summary = this.summary(chartId);
+        if (summary) {
+            // the card it was failed in reports nothing of it until something changes
+            this.emit({ type: "chart-changed", chart: summary });
+        } else this.host.notify("The chart could not be built", "danger");
         this.reportRebuilt(failed.dataSource);
     }
 
@@ -526,11 +586,14 @@ export class RegistryRuntime implements WorkspaceRuntime {
 
     chartActions(chartId: string): ChartAction[] {
         const chart = this.chart(chartId);
-        return chart ? chartActions(chart) : [];
+        // converting a chart replaces it in the old runtime's view, which holds none of these
+        return chart ? chartActions(chart, { conversion: false }) : [];
     }
 
     async duplicateChart(chartId: string): Promise<boolean> {
+        const generation = this.generation;
         const copy = await this.registry.copy(chartId, this.newElement());
+        if (generation !== this.generation) return false;
         if (!copy) {
             this.host.notify("The chart could not be duplicated", "danger");
             return false;
@@ -654,7 +717,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
     private async addChart(dataSource: string, config: Record<string, unknown>) {
         const type = config.type;
         if (typeof type !== "string") return;
+        const generation = this.generation;
         const chart = await this.registry.add(dataSource, { ...config, type }, this.newElement());
+        // added for a view since replaced, which cleared it
+        if (generation !== this.generation) return;
         if (!chart) {
             this.host.notify("The chart could not be added", "danger");
             const id = config.id;
@@ -690,7 +756,9 @@ export class RegistryRuntime implements WorkspaceRuntime {
 
     /** A new view is only in memory: it is opened here, and lost on reload, as saving is off. */
     addView() {
-        this.host.openAddView(this.chartSources(), (viewId, checked, clone) => this.createView(viewId, checked, clone));
+        this.host.openAddView(this.chartSources(), Object.keys(this.view.dataSources), (viewId, checked, clone) =>
+            this.createView(viewId, checked, clone),
+        );
     }
 
     private async createView(viewId: string, checked: Record<string, boolean>, clone: boolean) {
@@ -744,6 +812,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
     toggleTheme(): "dark" | "light" {
         const next = this.getTheme() === "dark" ? "light" : "dark";
         this.host.setTheme(next);
+        // the old runtime tells only its own charts; those drawn to a canvas redraw in the new colours
+        for (const { chart } of this.registry.charts.values()) {
+            if ("themeChanged" in chart && typeof chart.themeChanged === "function") chart.themeChanged();
+        }
         return next;
     }
 

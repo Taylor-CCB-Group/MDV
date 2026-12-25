@@ -23,6 +23,8 @@ export type ViewSnapshot = {
     building?: readonly string[];
     /** charts of the view that could not be built: each has its card, which says so */
     failed?: readonly string[];
+    /** the view could not be read: the workspace says so, and offers to try again */
+    viewFailed?: boolean;
 };
 
 export type RuntimeEvent =

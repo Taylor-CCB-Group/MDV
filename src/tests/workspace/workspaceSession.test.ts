@@ -135,6 +135,20 @@ describe("a view that fails to load", () => {
         expect(s.layout).toEqual({});
         expect(s.selectedChartIds).toEqual([]);
     });
+    test("before the workspace showed it, starts failed", () => {
+        // the runtime's first view failed before the workspace made its session
+        const session = new WorkspaceSession({
+            viewId: "w",
+            availableViews: ["w"],
+            dataSources: [],
+            charts: [],
+            layout: {},
+            panes: [],
+            viewFailed: true,
+        });
+        expect(session.getSnapshot().status).toBe("failed");
+        expect(session.getSnapshot().viewId).toBe("w");
+    });
     test("is ignored when no view is loading", () => {
         const session = newSession();
         session.failViewChange("w");

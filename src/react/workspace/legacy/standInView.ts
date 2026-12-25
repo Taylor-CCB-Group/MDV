@@ -24,10 +24,15 @@ type ViewLoading = { viewLoader: (viewId: string) => Promise<unknown> };
  * The config and data loader to give `ChartManager` so that it opens only the stand-in view. Both
  * are copies: the project's own are what the workspace runtime reads its views and first view from.
  * The gallery is not opened on load here: the runtime opens it after its own first view.
+ *
+ * `ChartManager` is also told the project is view only. What reads its permission (the table's
+ * column rename and delete, cell editing, view thumbnails) edits the project and then saves it, and
+ * its saves are dropped here; the column delete also checks the open view's charts, and `ChartManager`
+ * holds none. The workspace's own editing is told the real permission (`ViewSource.editable`).
  */
 export function standInStartup<C extends object, L extends ViewLoading>(config: C, dataLoader: L) {
     return {
-        config: { ...config, initial_view: STAND_IN_VIEW, show_gallery_on_open: false },
+        config: { ...config, initial_view: STAND_IN_VIEW, show_gallery_on_open: false, permission: "view" },
         dataLoader: {
             ...dataLoader,
             viewLoader: (viewId: string) =>

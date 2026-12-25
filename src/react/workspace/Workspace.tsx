@@ -159,7 +159,10 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
         });
         // the first view may have finished opening before this subscribed
         const now = runtime.snapshot();
-        if (session.getSnapshot().status === "loading" && !now.loading) session.replaceView(now);
+        if (session.getSnapshot().status === "loading" && !now.loading) {
+            if (now.viewFailed) session.failViewChange(now.viewId);
+            else session.replaceView(now);
+        }
         return unsubscribe;
     }, [runtime, session, reveal]);
 

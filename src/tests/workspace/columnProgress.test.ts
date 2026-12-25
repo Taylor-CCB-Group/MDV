@@ -49,6 +49,19 @@ describe("ColumnProgress", () => {
         expect(reports.at(-1)).toEqual({ loaded: 0, total: 1, failed: 1, done: true });
     });
 
+    test("a field two requests load has only failed once neither brought it", () => {
+        const { progress, withData, requests, reports } = setup();
+        progress.columns.load("cells", ["a"], () => {});
+        progress.columns.load("cells", ["a"], () => {});
+        expect(reports.at(-1)).toEqual({ loaded: 0, total: 1, failed: 0, done: false });
+        // the first finishes without it: the second is still loading it
+        requests[0].finish();
+        expect(reports.at(-1)).toEqual({ loaded: 0, total: 1, failed: 0, done: false });
+        withData.push("a");
+        requests[1].finish();
+        expect(reports.at(-1)).toEqual({ loaded: 1, total: 1, failed: 0, done: true });
+    });
+
     test("fields that all have data are not counted", () => {
         const { progress, reports } = setup(["x"]);
         const onLoaded = vi.fn();

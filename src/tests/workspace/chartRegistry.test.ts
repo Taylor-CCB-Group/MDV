@@ -192,6 +192,30 @@ describe("ChartRegistry", () => {
         ).toBeDefined();
     });
 
+    test("clear removes every chart and stops every build, even one only the registry knows of", async () => {
+        const { registry, element, store } = setup();
+        await registry.add("cells", { id: "a", type: "registry_test_chart", param: [] }, element());
+        await registry.add("cells", { id: "f", type: "registry_failing_chart", param: [] }, element()).catch(() => {});
+        // started by an add or a copy: not in the view's list of charts
+        const pending = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element());
+        registry.clear();
+        expect(await pending).toBeUndefined();
+        expect([...registry.charts.keys(), ...registry.failed.keys()]).toEqual([]);
+        expect(store.hasListener("a")).toBe(false);
+        expect(store.hasListener("p")).toBe(false);
+    });
+
+    test("settled waits for the charts being built on a datasource, and no others", async () => {
+        const { registry, element } = setup();
+        const building = registry.add("cells", { id: "c", type: "registry_test_chart", param: [] }, element());
+        expect(registry.get("c")).toBeUndefined();
+        await registry.settled("cells");
+        expect(registry.get("c")).toBeDefined();
+        await building;
+        // nothing building on it
+        await expect(registry.settled("genes")).resolves.toBeUndefined();
+    });
+
     test("an id added again while its removed build is still running is built after that build lets it go", async () => {
         const { registry, element, store } = setup();
         const first = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element());

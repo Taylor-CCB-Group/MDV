@@ -20,6 +20,8 @@ export type ViewSource = {
     initial?: string;
     /** Whether the gallery opens once the first view has. */
     galleryOnOpen: boolean;
+    /** Whether the user can edit the project: `ChartManager` is told it is view only (`standInStartup`). */
+    editable: boolean;
     /** The view as the server saved it. */
     load(viewId: string): Promise<unknown>;
     /** Called with each view the runtime shows, as the old runtime's `view_loaded` was. */
@@ -28,12 +30,11 @@ export type ViewSource = {
 
 export function chartManagerRegistryHost(cm: ChartManager, source: ViewSource): RegistryRuntimeHost {
     const viewManager = cm.viewManager;
-    const { permission } = cm.config;
     return {
         data: chartManagerProjectData(cm),
         computed: cm.computed,
         base: chartManagerHost,
-        editable: permission === "edit",
+        editable: source.editable,
         unavailable: cm.unavailableDataSources,
         views: {
             initial: source.initial,
@@ -75,9 +76,10 @@ export function chartManagerRegistryHost(cm: ChartManager, source: ViewSource): 
         setTheme: (theme) => cm.setTheme(theme),
         openGallery: () => viewManager.setShowGallery(true),
         openAddChart: (dataStore, add) => new AddChartDialogReact(dataStore, add),
-        openAddView: (dataSources, create) =>
+        openAddView: (dataSources, current, create) =>
             new ViewDialogWrapper("add", undefined, undefined, {
                 dataSources,
+                current,
                 create: (viewId, checked, clone) => create(viewId, checked, clone),
             }),
     };

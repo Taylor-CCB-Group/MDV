@@ -20,8 +20,10 @@ describe("the stand-in view ChartManager opens", () => {
             initial_view: STAND_IN_VIEW,
             all_views: ["cells", "genes"],
             show_gallery_on_open: false,
-            permission: "edit",
+            // what reads ChartManager's permission edits the project and saves it, and its saves are dropped
+            permission: "view",
         });
+        expect(config.permission).toBe("edit");
         // the project's own config is what the runtime opens its first view from
         expect(config.initial_view).toBe("cells");
         expect(config.show_gallery_on_open).toBe(true);

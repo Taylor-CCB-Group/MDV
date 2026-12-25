@@ -315,14 +315,23 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     ? standInStartup(runtime.config, runtime.dataLoader)
                     : { config: runtime.config, dataLoader: runtime.dataLoader };
                 const startOwnRuntime = (cm: ChartManager) =>
-                    void workspaceModule?.then(({ startWorkspace }) =>
-                        startWorkspace(cm, {
-                            initial: runtime.config.initial_view || runtime.config.all_views?.[0] || undefined,
-                            galleryOnOpen: !!runtime.config.show_gallery_on_open,
-                            load: (viewId) => runtime.dataLoader.viewLoader(viewId),
-                            shown: (viewId) => changeURLParam("view", viewId),
-                        }),
-                    );
+                    void workspaceModule
+                        ?.then(({ startWorkspace }) =>
+                            startWorkspace(cm, {
+                                initial: runtime.config.initial_view || runtime.config.all_views?.[0] || undefined,
+                                galleryOnOpen: !!runtime.config.show_gallery_on_open,
+                                editable: runtime.permission,
+                                load: (viewId) => runtime.dataLoader.viewLoader(viewId),
+                                shown: (viewId) => changeURLParam("view", viewId),
+                            }),
+                        )
+                        .catch((error) => {
+                            // ChartManager opened only the empty stand-in, so nothing would show: the
+                            // project opens again in panes, which open the views as before
+                            console.error("The workspace runtime could not start; reloading in panes", error);
+                            workspaceRuntimeSetting.set("panes");
+                            window.location.reload();
+                        });
                 const chartManager = new ChartManager(
                     "holder",
                     runtime.datasources as DataSource[],

@@ -58,8 +58,15 @@ export function watchChartUi(chart: AnyChart, report: () => void): () => void {
     return () => observer.disconnect();
 }
 
-/** What the chart's own title bar and menu offer, apart from what the workspace does itself. */
-export function chartActions(chart: AnyChart): ChartAction[] {
+/** The start of the menu item `BaseChart` adds to an old chart that can be converted to a newer one. */
+const CONVERSION_ITEM = "convert to ";
+
+/**
+ * What the chart's own title bar and menu offer, apart from what the workspace does itself. Without
+ * `conversion`, not the item converting an old chart, which only the old runtime can do (it
+ * replaces the chart in its own view).
+ */
+export function chartActions(chart: AnyChart, { conversion = true }: { conversion?: boolean } = {}): ChartAction[] {
     const actions: ChartAction[] = [];
     for (const icon of chart.menuSpace.children) {
         const label = iconLabel(icon);
@@ -73,6 +80,7 @@ export function chartActions(chart: AnyChart): ChartAction[] {
     }
     const addItems = (items: LegacyMenuItem[], prefix: string) => {
         for (const item of items) {
+            if (!conversion && !prefix && item.text.startsWith(CONVERSION_ITEM)) continue;
             const label = prefix ? `${prefix}: ${item.text}` : capitalise(item.text);
             if (item.subitems) addItems(item.subitems, label);
             else {

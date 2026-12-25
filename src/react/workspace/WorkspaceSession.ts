@@ -63,7 +63,7 @@ export class WorkspaceSession {
         this.state = {
             generation: 0,
             ...snapshot,
-            status: snapshot.loading ? "loading" : "ready",
+            status: snapshot.loading ? "loading" : snapshot.viewFailed ? "failed" : "ready",
             mode: "grid",
             selectedChartIds: initialSelection(snapshot),
             lockedChartIds: new Set(),

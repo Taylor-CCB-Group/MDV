@@ -19,6 +19,8 @@ import { useDataSources } from "@/react/hooks";
  */
 export type AddViewOptions = {
     dataSources: readonly { name: string; label: string }[];
+    /** the datasources of the view shown, ticked to begin with, as `ChartManager`'s view's are without these options */
+    current: readonly string[];
     create(viewName: string, checkedDs: { [name: string]: boolean }, isCloneView: boolean): Promise<void>;
 };
 
@@ -35,7 +37,10 @@ const AddViewDialogComponent = (props: { open: boolean; onClose: () => void; opt
             registered.map(({ name, dataStore }) => ({ name, label: getDataSourceDisplayName(dataStore) })),
         [props.options, registered],
     );
-    const currentDataSources = useMemo(() => Object.keys(viewData.dataSources), [viewData.dataSources]);
+    const currentDataSources = useMemo(
+        () => props.options?.current ?? Object.keys(viewData.dataSources),
+        [props.options, viewData.dataSources],
+    );
 
     useEffect(() => {
         // Initialising the checkedDs with the data sources inside the view
