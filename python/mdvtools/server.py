@@ -16,6 +16,7 @@ from mdvtools.server_utils import (
 )
 from mdvtools.entry_assets import register_entry_assets
 from mdvtools.repository_proxy import register_repository_routes
+from mdvtools.workspace_view_routes import register_workspace_view_routes
 from mdvtools.ucsc_proxy_extension import UcscProxyServerExtension
 
 import webbrowser
@@ -261,6 +262,13 @@ def create_app(
 
     # The object proxy the browser's Icechunk storage talks to (ADR-0032).
     register_repository_routes(project, project_bp)
+
+    # workspace views, in views_v2.json (ADR 0028); recorded on opening as /get_view records pane views
+    register_workspace_view_routes(
+        project,
+        project_bp,
+        on_open=lambda name: record_usage_event(project.id, "view_open", options.backend_db, view_name=name),
+    )
 
 
     @project_bp.route("/")

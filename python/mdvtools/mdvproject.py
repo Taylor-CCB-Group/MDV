@@ -35,6 +35,7 @@ from mdvtools.entry_assets import entry_assets
 from mdvtools.logging_config import get_logger
 from mdvtools.project_protocols import RowsAsColumnsLinkSource
 from mdvtools.telemetry import operation
+from mdvtools.workspace_views import check_workspace_view
 
 logger = get_logger(__name__)
 
@@ -59,6 +60,10 @@ def get_unwritable_project_paths(project_dir: str) -> list[str]:
     ]
     if exists(h5file) and not os.access(h5file, os.W_OK):
         unwritable.append(h5file)
+    # only made once a workspace view is saved
+    workspaceviewsfile = join(project_dir, "views_v2.json")
+    if exists(workspaceviewsfile) and not os.access(workspaceviewsfile, os.W_OK):
+        unwritable.append(workspaceviewsfile)
     return unwritable
 
 
@@ -302,6 +307,8 @@ class MDVProject:
         self.datasourcesfile = join(dir, "datasources.json")
         self.statefile = join(dir, "state.json")
         self.viewsfile = join(dir, "views.json")
+        # workspace views (ADR 0028), which older MDV versions never read; made once one is saved
+        self.workspaceviewsfile = join(dir, "views_v2.json")
         # the project's computed graph (docs/design/computed-columns.md): beside the datasources
         # list, not in it, so runtimes that predate it never read a derived datasource
         self.computedgraphfile = join(dir, "computed_graph.json")
@@ -364,6 +371,17 @@ class MDVProject:
     @views.setter
     def views(self, value):
         save_json(self.viewsfile, value, self.safe_file_save)
+
+    @property
+    def workspace_views(self) -> dict:
+        """Workspace views (ADR 0028), by name: none until the first is saved."""
+        if not exists(self.workspaceviewsfile):
+            return {}
+        return get_json(self.workspaceviewsfile)
+
+    @workspace_views.setter
+    def workspace_views(self, value: dict):
+        save_json(self.workspaceviewsfile, value, self.safe_file_save)
 
     @property
     def state(self):
@@ -585,6 +603,19 @@ class MDVProject:
             for chart in charts:
                 if isinstance(chart, dict) and references(chart):
                     hits.append((view_name, label(chart)))
+        # workspace views too (ADR 0028), read as saved, unchecked: the scan fails closed
+        for view_name, view in (self.workspace_views or {}).items():
+            if not isinstance(view, dict):
+                continue
+            for chart in view.get("charts") or []:
+                if not isinstance(chart, dict):
+                    continue
+                data = chart.get("data")
+                if not isinstance(data, dict) or data.get("dataSource") != datasource:
+                    continue
+                config = chart.get("config")
+                if isinstance(config, dict) and references(config):
+                    hits.append((view_name, label(config)))
         return hits
 
     def soft_delete_column(self, datasource: str, field: str) -> bool:
@@ -2633,11 +2664,96 @@ class MDVProject:
             self.views = views
             self.state = state
 
+    def get_workspace_view(self, name: str) -> Optional[dict]:
+        """The workspace view saved under ``name``, checked, or None if there is none.
+
+        Raises ``WorkspaceViewError`` if the saved view is not one this MDV reads, rather than
+        serving something the workspace would misread.
+        """
+        view = self.workspace_views.get(name)
+        return None if view is None else check_workspace_view(view)
+
+    def save_workspace_view(self, name: str, view: Any):
+        """Save a workspace view under ``name`` in views_v2.json, and list it with the views.
+
+        The view is checked against the workspace view schema first, so an invalid one leaves the
+        project as it was. A pane view of the same name in views.json is left as it is: the
+        workspace opens its own copy from now on (ADR 0028).
+        """
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("View name cannot be empty")
+        check_workspace_view(view)
+        with self.lock("write"):
+            views = self.workspace_views
+            views[name] = copy.deepcopy(view)
+            self.workspace_views = views
+            state = self.state
+            all_views = state.setdefault("all_views", [])
+            if name not in all_views:
+                all_views.append(name)
+                self.state = state
+
+    def rename_workspace_view(self, old_name: str, new_name: str):
+        """Rename a view in views_v2.json and in views.json, wherever it is, so a name keeps
+        meaning one view."""
+        new_name = (new_name or "").strip()
+        if not new_name:
+            raise ValueError("View name cannot be empty")
+        with self.lock("write"):
+            workspace_views = self.workspace_views
+            views = self.views
+            state = self.state
+            if old_name not in workspace_views and old_name not in views:
+                raise ValueError(f"View '{old_name}' does not exist")
+            if new_name != old_name and (new_name in workspace_views or new_name in views):
+                raise ValueError(f"View '{new_name}' already exists")
+            if new_name == old_name:
+                return
+            if old_name in workspace_views:
+                workspace_views[new_name] = workspace_views.pop(old_name)
+                self.workspace_views = workspace_views
+            if old_name in views:
+                view_data = views.pop(old_name)
+                if isinstance(view_data, dict):
+                    view_data["name"] = new_name
+                views[new_name] = view_data
+                self.views = views
+            all_views = state.get("all_views", [])
+            if old_name in all_views:
+                all_views[all_views.index(old_name)] = new_name
+            if state.get("initial_view") == old_name:
+                state["initial_view"] = new_name
+            self.state = state
+
+    def delete_workspace_view(self, name: str):
+        """Delete a view from views_v2.json and from views.json, wherever it is: a pane view left
+        behind would open again, converted, under the name of the view deleted."""
+        with self.lock("write"):
+            workspace_views = self.workspace_views
+            views = self.views
+            if name not in workspace_views and name not in views:
+                raise ValueError(f"View '{name}' does not exist")
+            if name in workspace_views:
+                del workspace_views[name]
+                self.workspace_views = workspace_views
+            if name in views:
+                del views[name]
+                self.views = views
+            state = self.state
+            all_views = state.get("all_views", [])
+            if name in all_views:
+                all_views.remove(name)
+            if state.get("initial_view") == name:
+                state["initial_view"] = all_views[0] if all_views else None
+            self.state = state
+
     def reorder_views(self, order: list[str]):
         """Set the order of views in state.json all_views."""
         state = self.state
         existing = state["all_views"]
-        valid_views = list[str](self.views.keys())
+        # a view can be in views.json, views_v2.json (a workspace view, ADR 0028), or both
+        valid_views = list[str]({**self.views, **self.workspace_views}.keys())
         # Performing type, length, duplication and source of truth checks
         if (
             not isinstance(order, list)

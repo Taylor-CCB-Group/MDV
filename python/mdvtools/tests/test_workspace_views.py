@@ -82,3 +82,165 @@ def test_an_older_version_is_not_valid():
 def test_not_an_object_is_refused():
     with pytest.raises(WorkspaceViewError, match="must be a JSON object"):
         check_workspace_view([VIEW])
+
+
+# --- stored in views_v2.json, beside the pane views ------------------------------------------------
+
+import json  # noqa: E402
+import os  # noqa: E402
+
+from flask import Flask  # noqa: E402
+
+from mdvtools.mdvproject import MDVProject  # noqa: E402
+from mdvtools.project_router import ProjectBlueprint  # noqa: E402
+from mdvtools.server import create_app  # noqa: E402
+from mdvtools.server_extension import MDVServerOptions  # noqa: E402
+from mdvtools.websocket import mdv_socketio  # noqa: E402
+
+PANE_VIEW = {"dataSources": {"cells": {}}, "initialCharts": {"cells": [{"id": "p1", "type": "table_chart", "param": ["gene"]}]}}
+
+
+def project_with_a_pane_view(tmp_path) -> MDVProject:
+    project = MDVProject(str(tmp_path / "p"))
+    project.set_view("panes", copy.deepcopy(PANE_VIEW), make_default=True)
+    return project
+
+
+def test_a_project_has_no_views_v2_json_until_a_workspace_view_is_saved(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    assert project.workspace_views == {}
+    assert project.get_workspace_view("panes") is None
+    assert not os.path.exists(project.workspaceviewsfile)
+
+
+def test_saving_writes_views_v2_json_lists_the_view_and_leaves_views_json(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("panes", VIEW)
+    project.save_workspace_view("fresh", VIEW)
+    with open(project.workspaceviewsfile) as f:
+        assert set(json.load(f)) == {"panes", "fresh"}
+    assert project.get_workspace_view("fresh") == VIEW
+    # the pane view is left as it was: migration is one-way
+    assert project.views == {"panes": PANE_VIEW}
+    assert project.state["all_views"] == ["panes", "fresh"]
+
+
+def test_an_invalid_view_is_refused_before_anything_is_written(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    with pytest.raises(WorkspaceViewError):
+        project.save_workspace_view("bad", changed(lambda v: v.pop("charts")))
+    with pytest.raises(ValueError, match="cannot be empty"):
+        project.save_workspace_view("  ", VIEW)
+    assert not os.path.exists(project.workspaceviewsfile)
+    assert project.state["all_views"] == ["panes"]
+
+
+def test_a_stored_view_this_mdv_cannot_read_is_refused_when_served(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.workspace_views = {"future": changed(lambda v: v.update({"version": 3}))}
+    with pytest.raises(WorkspaceViewError, match="newer MDV"):
+        project.get_workspace_view("future")
+
+
+def test_rename_renames_the_view_in_both_files_and_the_list(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("panes", VIEW)
+    project.rename_workspace_view("panes", "renamed")
+    assert set(project.workspace_views) == {"renamed"}
+    assert set(project.views) == {"renamed"}
+    assert project.views["renamed"]["name"] == "renamed"
+    assert project.state["all_views"] == ["renamed"]
+    assert project.state["initial_view"] == "renamed"
+
+
+def test_rename_refuses_a_name_taken_in_either_file(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("fresh", VIEW)
+    with pytest.raises(ValueError, match="already exists"):
+        project.rename_workspace_view("fresh", "panes")
+    with pytest.raises(ValueError, match="does not exist"):
+        project.rename_workspace_view("missing", "other")
+
+
+def test_delete_removes_the_view_from_both_files_so_it_does_not_come_back_converted(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("panes", VIEW)
+    project.save_workspace_view("fresh", VIEW)
+    project.delete_workspace_view("panes")
+    assert set(project.workspace_views) == {"fresh"}
+    assert project.views == {}
+    assert project.state["all_views"] == ["fresh"]
+    assert project.state["initial_view"] == "fresh"
+    with pytest.raises(ValueError, match="does not exist"):
+        project.delete_workspace_view("panes")
+
+
+def test_views_can_be_reordered_with_workspace_only_views_among_them(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("fresh", VIEW)
+    project.reorder_views(["fresh", "panes"])
+    assert project.state["all_views"] == ["fresh", "panes"]
+
+
+def test_a_column_a_workspace_view_uses_cannot_be_deleted(tmp_path):
+    project = MDVProject(str(tmp_path / "p"))
+    project.add_datasource("cells", __import__("pandas").DataFrame({"gene": ["a", "b"], "x": [1.0, 2.0]}), add_to_view=None)
+    view = changed(lambda v: v["charts"][0].update({"data": {"dataSource": "cells"}, "config": {"type": "table_chart", "param": ["gene"]}}))
+    project.save_workspace_view("ws", view)
+    with pytest.raises(ValueError, match="ws"):
+        project.soft_delete_column("cells", "gene")
+    # a column no view uses still can be
+    assert project.soft_delete_column("cells", "x") is True
+
+
+# --- through the server: what the workspace does ---------------------------------------------------
+
+
+@pytest.fixture
+def client_and_project(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.set_editable(True)
+    app = Flask(__name__)
+    mdv_socketio(app)
+    ProjectBlueprint.register_app(app)
+    create_app(project, MDVServerOptions(app=app, open_browser=False, websocket=False))
+    yield app.test_client(), project
+    ProjectBlueprint.blueprints.pop(project.id, None)
+
+
+def test_the_workspace_saves_reads_renames_and_deletes_its_views(client_and_project):
+    client, project = client_and_project
+    base = f"/project/{project.id}"
+
+    def post(route, body):
+        return client.post(f"{base}/{route}", json=body, follow_redirects=True)
+
+    # no workspace copy yet: the workspace converts the pane view
+    assert post("get_workspace_view", {"view": "panes"}).json == {"view": None}
+    assert post("save_workspace_view", {"name": "panes", "view": VIEW}).json == {"success": True}
+    assert post("get_workspace_view", {"view": "panes"}).json == {"view": VIEW}
+
+    refused = post("save_workspace_view", {"name": "bad", "view": changed(lambda v: v.pop("layout"))})
+    assert refused.status_code == 400
+    assert "Not a valid workspace view" in refused.json["error"]
+
+    assert post("rename_workspace_view", {"old_name": "panes", "new_name": "renamed"}).json == {"success": True}
+    assert post("get_workspace_view", {"view": "renamed"}).json == {"view": VIEW}
+    assert post("delete_workspace_view", {"name": "renamed"}).json == {"success": True}
+    assert post("get_workspace_view", {"view": "renamed"}).json == {"view": None}
+    assert project.views == {}
+
+
+def test_a_view_from_a_newer_mdv_is_not_served(client_and_project):
+    client, project = client_and_project
+    project.workspace_views = {"future": changed(lambda v: v.update({"version": 3}))}
+    served = client.post(f"/project/{project.id}/get_workspace_view", json={"view": "future"}, follow_redirects=True)
+    assert served.status_code == 422
+    assert "newer MDV" in served.json["error"]
+
+
+def test_a_request_without_its_fields_is_refused(client_and_project):
+    client, project = client_and_project
+    base = f"/project/{project.id}"
+    assert client.post(f"{base}/get_workspace_view", json={}, follow_redirects=True).status_code == 400
+    assert client.post(f"{base}/save_workspace_view", json={"name": "x"}, follow_redirects=True).status_code == 400
