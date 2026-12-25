@@ -1,6 +1,6 @@
 # Workspace views are saved in their own format, defined by one zod schema
 
-**Status:** proposed (draft, 2026-12-04). When accepted, it supersedes the "Candidate persistence"
+**Status:** proposed (draft, 2026-12-04; updated 2026-12-25 after #851). When accepted, it supersedes the "Candidate persistence"
 part of ADR 0026. The rest of 0026 stands: the preview preference, one flat grid, the
 deterministic conversion of pane views and the screen-size rules.
 
@@ -14,6 +14,12 @@ ADR 0026 left a persistence checkpoint open before the workspace could save. Sin
   runtime ([runtime-plan.md](../design/workspace/runtime-plan.md)).
 - Review set the principle that the workspace is not concerned with compatibility back to the old
   runtime. Migration is one-way.
+- The workspace runtime (#851, ADR 0035) opens views and builds their charts itself, behind the
+  "Workspace runtime" developer setting. `ChartManager` holds only an empty stand-in view, so its
+  saves are dropped and saving is off in that mode. This ADR is what turns it back on, through the
+  runtime (runtime-plan.md, step 4).
+- The workspace now has state of its own that a pane view can't hold: whether a view is a grid or
+  tiled, its tiling, its hidden charts and its locked charts. Today all of it is lost on reload.
 
 ## Decision
 
@@ -67,8 +73,14 @@ datasource schemas that already exist.
     { "id": "b2", "data": { "dataSource": "genes" }, "config": { "type": "row_chart" } }
   ],
   "layout": {
-    "a1": { "x": 0, "y": 0, "w": 8, "h": 6 },
-    "b2": { "x": 8, "y": 0, "w": 4, "h": 6 }
+    "mode": "grid",
+    "grid": {
+      "a1": { "x": 0, "y": 0, "w": 8, "h": 6 },
+      "b2": { "x": 8, "y": 0, "w": 4, "h": 6 }
+    },
+    "tiling": null,
+    "hidden": { "c3": { "x": 0, "y": 6, "w": 4, "h": 4 } },
+    "locked": ["a1"]
   },
   "highlights": [{ "data": { "dataSource": "cells" }, "keys": ["c_0012", "c_0040"] }],
   "links": [],
@@ -76,20 +88,48 @@ datasource schemas that already exist.
 }
 ```
 
-The layout rules are 0026's: 12-column grid units, no pixels, narrower layouts derived.
+The layout rules are 0026's: 12-column grid units, no pixels, narrower layouts derived. The
+layout also keeps what the workspace added since: the mode (grid or tiling), the tiling when there
+is one, hidden charts with the place each goes back to, and locked charts. A hidden chart is still
+in `charts`.
+
+### Where it is stored, and what Python reads first
+
+- **Workspace views are stored in `views_v2.json`, keyed by view name,** beside `views.json`
+  (0026's candidate). The server gains routes to list, load, save, rename and delete workspace
+  views, and the workspace reaches them through a view store (below), so storage can change later
+  without changing the format.
+- **Python reads and checks the new file in two places first:** those routes, and the column
+  delete check (`soft_delete_column`, ADR 0003), which must scan workspace views too, since its scan
+  fails closed. Every other reader (the catalog thumbnail, the static build, ChatMDV, `mdvtools`'
+  view builders, `set_view`) keeps reading or writing `views.json` until v2.
+- **The schema reaches Python before saving does.** Steps 1 to 3 of "One schema" (zod canonical,
+  a generated JSON Schema checked by CI, Python validating against it) land as their own PR,
+  before the saving PR.
+
+### Highlights in the first saving PR
+
+The first saving PR saves no highlights. No datasource declares a row key yet, apart from spatial
+tables' `region_key` and `instance_key`, so the rule above (keys, never indices) would drop them
+on almost every table anyway. The format keeps its `highlights` map, and a follow-up adds a row
+key to the datasource config, spatial tables first, then saves highlights by key. Until then, a
+view that only exists in `views.json` still opens with its saved highlights, by conversion, and
+the save notice says a saved workspace view keeps no highlights.
+
+### View operations
+
+Save, save as, rename and delete go through the workspace runtime and the view store (below), not
+`ViewManager`. They act on workspace views only. A view that exists only in `views.json` opens by
+conversion, and its first save creates its workspace entry; its `views.json` entry is left as it
+is. While both exist, the preview shows the workspace one.
 
 ## Still open
 
-- **Where it is stored.** The schema defines one view as a document. Where that document lives is
-  a separate choice behind the server's save and load routes: `views_v2.json` keyed by view name
-  (0026's candidate), one file per view, or the project's Icechunk repository (ADR 0023, which
-  already moves the project JSON's history there). Storing one document per view, wherever it is,
-  gives each view its own history, and lets a save commit a view and the computed graph
-  together. The static build still needs plain JSON files, exported from the repository. One file
-  per view is the likely answer. It also makes room for views with different audiences: scratch
-  workspaces, possibly belonging to individual users, alongside polished published views, without
-  showing any of them to a wider audience than intended. With one `views.json`, every view is
-  visible to anyone who can open the project.
+- **Moving to one document per view later.** One file per view, or the project's Icechunk
+  repository (ADR 0023), would give each view its own history, let a save commit a view and the
+  computed graph together, and make room for views with different audiences (scratch workspaces
+  beside published views). Because views are saved through a view store with per-view operations,
+  that move changes the server, not the format or the workspace.
 - **A view store the host supplies.** The original design already has this for reading: the
   `DataLoader` a host passes to `ChartManager` includes a `viewLoader(name)`, and the server,
   static and desktop builds each supply their own. The coupling to one `views.json` came later and
