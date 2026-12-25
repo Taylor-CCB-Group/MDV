@@ -756,9 +756,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
 
     /** A new view is only in memory: it is opened here, and lost on reload, as saving is off. */
     addView() {
-        this.host.openAddView(this.chartSources(), Object.keys(this.view.dataSources), (viewId, checked, clone) =>
-            this.createView(viewId, checked, clone),
-        );
+        const sources = this.chartSources();
+        // the dialog hides its checkboxes when it offers one datasource: that one is then the view's
+        const current = sources.length === 1 ? [sources[0].name] : Object.keys(this.view.dataSources);
+        this.host.openAddView(sources, current, (viewId, checked, clone) => this.createView(viewId, checked, clone));
     }
 
     private async createView(viewId: string, checked: Record<string, boolean>, clone: boolean) {

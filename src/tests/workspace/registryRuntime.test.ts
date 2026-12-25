@@ -132,6 +132,8 @@ const VIEWS: Record<string, PaneView> = {
         initialCharts: { cells: [chart("p")], spatial: [chart("s")] },
         links: [],
     },
+    /** a view with no datasources */
+    bare: { dataSources: {}, initialCharts: {}, links: [] },
     /** clicking a row of "src" titles "tgt" with that row's kind */
     linked: {
         dataSources: { cells: {} },
@@ -168,10 +170,18 @@ type Setup = {
     saved?: Record<string, unknown>;
     /** how the charts' columns are loaded: at once, unless a test holds them back */
     ensure?: ChartHost["columns"]["ensure"];
+    /** the project has only the cells datasource */
+    single?: boolean;
 };
 
 /** A runtime on two datasources, whose server has the views above (or `saved`). */
-function setup({ first = "first", galleryOnOpen = false, saved = VIEWS, ensure = async () => {} }: Setup = {}) {
+function setup({
+    first = "first",
+    galleryOnOpen = false,
+    saved = VIEWS,
+    ensure = async () => {},
+    single = false,
+}: Setup = {}) {
     const cells = createStore(3, [{ field: "x", datatype: "double", data: [1, 2, 3] }]);
     const genes = createStore(2, [{ field: "x", datatype: "double", data: [1, 2] }]);
     cells.addColumn({ field: "y", name: "y", datatype: "double" });
@@ -188,7 +198,10 @@ function setup({ first = "first", galleryOnOpen = false, saved = VIEWS, ensure =
         contentDiv: document.createElement("div"),
         menuBar: document.createElement("div"),
     });
-    const dataSources = observable.array([record("cells", cells), record("genes", genes)], { deep: false });
+    const dataSources = observable.array(
+        single ? [record("cells", cells)] : [record("cells", cells), record("genes", genes)],
+        { deep: false },
+    );
     const derivedHost: DerivedDataSourceHost = {
         derivedDataStore: () => undefined,
         addDerivedDataSource: (dataStore) => runInAction(() => dataSources.push(record(dataStore.name, dataStore))),
@@ -689,6 +702,13 @@ describe("RegistryRuntime", () => {
         const { runtime, addViewCurrent } = await started({ first: "second" });
         runtime.addView();
         expect(addViewCurrent()).toEqual(["cells", "genes"]);
+    });
+
+    test("with one datasource to offer, a new view has it, though the view shown has none", async () => {
+        // the dialog then hides its checkbox, so it could not be ticked
+        const { runtime, addViewCurrent } = await started({ first: "bare", single: true });
+        runtime.addView();
+        expect(addViewCurrent()).toEqual(["cells"]);
     });
 
     test("saving is off, and says so", async () => {
