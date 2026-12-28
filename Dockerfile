@@ -9,10 +9,10 @@
 # Dependabot (.github/dependabot.yml) proposes new digests and uv versions.
 
 # uv, at least the minimum in python/pyproject.toml (tool.uv.required-version)
-FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # --- Frontend: install JS dependencies and build the assets Flask serves ---
-FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS frontend
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS frontend
 
 RUN corepack enable && mkdir -p /build && chown node:node /build
 
@@ -52,7 +52,7 @@ RUN pnpm run build:flask-docker
 
 # --- Python dependencies: shared by the dev and production images ---
 # The full Python image has the compilers that packages without a wheel need.
-FROM python:3.12-trixie@sha256:b6c8b3cdda79aab46623f5a2c4a2262cc0f01d430dd5aab7f704c6f39d4bb1ba AS python-deps
+FROM python:3.12-trixie@sha256:6a5147c10864953ec4f0bfb231392018cf6eef451f6226a1355f8009864d4a31 AS python-deps
 
 COPY --from=uv /uv /usr/local/bin/uv
 
@@ -106,7 +106,7 @@ EXPOSE 5055
 CMD ["uv", "run", "--", "gunicorn", "-k", "gevent", "-t", "0", "-w", "1", "-b", "0.0.0.0:5055", "--reload", "--capture-output", "--log-level", "info", "mdvtools.dbutils.safe_mdv_app:app"]
 
 # --- Production: what the server runs, without Node, compilers, uv or dev tools ---
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS production
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS production
 
 # libgomp1: numba's OpenMP threading layer loads it. media-types: without its
 # /etc/mime.types, Python does not know file types such as .webp and .woff2, and Flask
