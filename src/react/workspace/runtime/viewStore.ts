@@ -5,6 +5,9 @@
  */
 import type { WorkspaceView } from "@/charts/schemas/WorkspaceViewSchema";
 
+/** Said when the server has no workspace view routes: its MDV is older than this one. */
+export const TOO_OLD = "This server's MDV is too old to save workspace views: its Python needs updating";
+
 export interface WorkspaceViewStore {
     /** The view's workspace copy, unchecked, or null if it has none (it is then a pane view to convert). */
     load(viewId: string): Promise<unknown>;
@@ -24,6 +27,7 @@ export function serverViewStore(root: string): WorkspaceViewStore {
             headers: { Accept: "application/json", "Content-Type": "application/json" },
         });
         const json: unknown = await response.json().catch(() => undefined);
+        if (response.status === 404 || response.status === 405) throw new ViewStoreError(response.status, TOO_OLD);
         if (!response.ok) throw new ViewStoreError(response.status, errorOf(json) ?? response.statusText);
         return json;
     };

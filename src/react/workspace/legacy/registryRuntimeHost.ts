@@ -11,6 +11,7 @@ import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import { chartManagerProjectData } from "@/charts/projectData";
 import { linkCycleMembers, ViewFilterReadiness } from "@/charts/viewFilterReadiness";
+import type { WorkspaceNotices } from "../notices";
 import type { RegistryRuntimeHost } from "../runtime/RegistryRuntime";
 import type { WorkspaceViewStore } from "../runtime/viewStore";
 import { realView } from "./standInView";
@@ -31,7 +32,11 @@ export type ViewSource = {
     shown?(viewId: string): void;
 };
 
-export function chartManagerRegistryHost(cm: ChartManager, source: ViewSource): RegistryRuntimeHost {
+export function chartManagerRegistryHost(
+    cm: ChartManager,
+    source: ViewSource,
+    notices: WorkspaceNotices,
+): RegistryRuntimeHost {
     const viewManager = cm.viewManager;
     return {
         data: chartManagerProjectData(cm),
@@ -75,7 +80,7 @@ export function chartManagerRegistryHost(cm: ChartManager, source: ViewSource): 
             return readiness;
         },
         prepareChart: (dataSource, config) => viewManager.convertLegacyChartOnLoad(dataSource, config),
-        notify: (message, type) => cm.createInfoAlert(message, { type, duration: 6000 }),
+        notify: (message, type) => notices.add(message, type),
         getTheme: () => (cm.theme === "dark" ? "dark" : "light"),
         setTheme: (theme) => cm.setTheme(theme),
         openGallery: () => viewManager.setShowGallery(true),

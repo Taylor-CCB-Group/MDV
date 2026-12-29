@@ -8,6 +8,7 @@ import { createMdvPortal } from "@/react/react_utils";
 import { LegacyAppEnd, LegacyAppStart } from "./legacy/LegacyAppActions";
 import { LegacyChartAdapter } from "./legacy/LegacyChartAdapter";
 import { chartManagerRegistryHost, type ViewSource } from "./legacy/registryRuntimeHost";
+import { WorkspaceNotices } from "./notices";
 import { RegistryRuntime } from "./runtime/RegistryRuntime";
 import type { WorkspaceRuntime } from "./types";
 import Workspace from "./Workspace";
@@ -19,8 +20,10 @@ import Workspace from "./Workspace";
 export function startWorkspace(cm: ChartManager, views?: ViewSource) {
     let adapter: WorkspaceRuntime;
     let start: (() => Promise<void>) | undefined;
+    // shown by the workspace itself: the old runtime's alerts are under it
+    const notices = new WorkspaceNotices();
     if (views) {
-        const runtime = new RegistryRuntime(chartManagerRegistryHost(cm, views));
+        const runtime = new RegistryRuntime(chartManagerRegistryHost(cm, views, notices));
         // views chosen in the gallery, and the next one after a view is deleted, open here
         cm.viewManager.viewOpener = (viewId) => void runtime.openView(viewId);
         cm.viewManager.onViewRenamed = (oldName, newName) => runtime.viewRenamed(oldName, newName);
@@ -28,7 +31,7 @@ export function startWorkspace(cm: ChartManager, views?: ViewSource) {
         cm.viewManager.viewRenamer = (oldName, newName) => runtime.renameView(oldName, newName);
         start = () => runtime.start();
         adapter = runtime;
-    } else adapter = new LegacyChartAdapter(cm);
+    } else adapter = new LegacyChartAdapter(cm, notices);
     let mounted = false;
     const mount = () => {
         if (mounted) return;
@@ -51,6 +54,7 @@ export function startWorkspace(cm: ChartManager, views?: ViewSource) {
         createMdvPortal(
             createElement(Workspace, {
                 runtime: adapter,
+                notices,
                 appStart: createElement(LegacyAppStart),
                 appEnd: createElement(LegacyAppEnd),
             }),

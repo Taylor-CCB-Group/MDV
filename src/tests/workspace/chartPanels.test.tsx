@@ -12,6 +12,7 @@ vi.mock("@/charts/dialogs/ViewDialogWrapper", () => ({ default: vi.fn() }));
 vi.mock("@/react/components/SettingsDialogComponent", () => ({ default: () => null }));
 
 import { LegacyChartAdapter } from "@/react/workspace/legacy/LegacyChartAdapter";
+import { WorkspaceNotices } from "@/react/workspace/notices";
 
 afterEach(cleanup);
 
@@ -44,13 +45,13 @@ function fakeChartManager(panels: ChartPanel[], dataSources: object[] = [], comp
 describe("LegacyChartAdapter chart panels", () => {
     test("offers a chart's panels with their content", () => {
         const { cm } = fakeChartManager([{ id: "layers", label: "Layers", render: () => "the layers" }]);
-        const panels = new LegacyChartAdapter(cm).chartPanels("c1");
+        const panels = new LegacyChartAdapter(cm, new WorkspaceNotices()).chartPanels("c1");
         expect(panels).toEqual([{ id: "layers", label: "Layers", content: "the layers" }]);
     });
 
     test("a hosted chart asks the workspace for its panels instead of opening a dialog", () => {
         const { chart, cm } = fakeChartManager([]);
-        const adapter = new LegacyChartAdapter(cm);
+        const adapter = new LegacyChartAdapter(cm, new WorkspaceNotices());
         const events: RuntimeEvent[] = [];
         adapter.subscribe((event) => events.push(event));
         const hosted = adapter.hostChart("c1", document.createElement("div"));
@@ -70,7 +71,7 @@ describe("LegacyChartAdapter data sources", () => {
         const dataSources = observableList();
         const { cm } = fakeChartManager([], dataSources);
         const events: string[] = [];
-        new LegacyChartAdapter(cm).subscribe((event) => events.push(event.type));
+        new LegacyChartAdapter(cm, new WorkspaceNotices()).subscribe((event) => events.push(event.type));
         runInAction(() => dataSources.push({ name: "patches", dataStore: {}, derived: true }));
         expect(events).toEqual(["data-changed"]);
         runInAction(() => dataSources.splice(0, 1));
@@ -84,7 +85,7 @@ describe("LegacyChartAdapter data sources", () => {
         });
         const computed = { runtime: { derived }, samplesOf: () => undefined };
         const { cm } = fakeChartManager([], observableList(), computed);
-        const adapter = new LegacyChartAdapter(cm);
+        const adapter = new LegacyChartAdapter(cm, new WorkspaceNotices());
         const events: string[] = [];
         adapter.subscribe((event) => events.push(event.type));
         runInAction(() => derived.set("patches", { columns: ["id", "mean"] }));
@@ -98,7 +99,7 @@ describe("LegacyChartAdapter data sources", () => {
         const dataSources = observableList();
         const { cm } = fakeChartManager([], dataSources);
         const events: string[] = [];
-        new LegacyChartAdapter(cm).subscribe((event) => events.push(event.type));
+        new LegacyChartAdapter(cm, new WorkspaceNotices()).subscribe((event) => events.push(event.type));
         // a table with no chart on it, registered after the adapter started
         const table: { name: string; dataStore: object; derived: true; rebuilding?: Promise<void> } = {
             name: "other",

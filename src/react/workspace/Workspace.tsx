@@ -51,8 +51,10 @@ import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
 import ColumnLoading from "./ColumnLoading";
+import type { WorkspaceNotices } from "./notices";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import LayoutModeSwitch from "./shell/LayoutModeSwitch";
+import Notices from "./shell/Notices";
 import QuickSearch from "./shell/QuickSearch";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
@@ -71,13 +73,15 @@ const Tiles = lazy(() => import("@/react/layout/Tiles"));
 
 type Props = {
     runtime: WorkspaceRuntime;
+    /** what the runtime has to tell the user, such as whether a view was saved */
+    notices: WorkspaceNotices;
     /** the host app's own actions, before the menus and at the end of the app bar */
     appStart?: ReactNode;
     appEnd?: ReactNode;
 };
 
 // TODO: Extract the logic into custom hooks so this is not too bloated
-export default function Workspace({ runtime, appStart, appEnd }: Props) {
+export default function Workspace({ runtime, notices, appStart, appEnd }: Props) {
     const [session] = useState(() => new WorkspaceSession(runtime.snapshot()));
     const computed = runtime.computed;
     const hasGraph = useHasGraph(computed);
@@ -617,6 +621,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             </div>
 
             <StatusBar runtime={runtime} snapshot={snapshot} stacked={stacked} onOpenInspector={openInspector} />
+            <Notices notices={notices} />
         </div>
     );
 }

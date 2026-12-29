@@ -5,6 +5,7 @@ import { type ReplaceableDataSource, replaceDataStore } from "@/charts/dataStore
 import { FailedCharts } from "@/charts/viewChartConfigs";
 import type DataStore from "@/datastore/DataStore";
 import { LegacyChartAdapter } from "@/react/workspace/legacy/LegacyChartAdapter";
+import { WorkspaceNotices } from "@/react/workspace/notices";
 import type { RuntimeEvent } from "@/react/workspace/types";
 import { createStore } from "../datastore/dimensionHarness";
 
@@ -82,7 +83,7 @@ function setup(failing = new Set<string>()) {
         }),
     };
     // the fake has only what the adapter and replaceDataStore use
-    const adapter = new LegacyChartAdapter(cm as unknown as ChartManager);
+    const adapter = new LegacyChartAdapter(cm as unknown as ChartManager, new WorkspaceNotices());
     const events: RuntimeEvent[] = [];
     adapter.subscribe((event) => events.push(event));
     adapter.snapshot();
