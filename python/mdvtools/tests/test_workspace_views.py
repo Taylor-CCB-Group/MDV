@@ -405,3 +405,52 @@ def test_a_read_only_project_refuses_workspace_writes(client_and_project):
     assert project.workspace_views == {"panes": VIEW}
     # reading is still allowed
     assert client.post(f"{base}/get_workspace_view", json={"view": "panes"}, follow_redirects=True).json == {"view": VIEW}
+
+
+def test_a_rolled_back_save_keeps_a_copy_another_save_wrote_meanwhile(tmp_path, monkeypatch):
+    project = project_with_a_pane_view(tmp_path)
+    real_state = type(project).state
+
+    def state_write_fails_after_another_save(self, value):
+        # another save lands between this save's view write and its listing
+        views = self.workspace_views
+        views["other"] = VIEW
+        self.workspace_views = views
+        raise OSError("disk full")
+
+    monkeypatch.setattr(type(project), "state", property(real_state.fget, state_write_fails_after_another_save))
+    with pytest.raises(OSError):
+        project.save_workspace_view("fresh", VIEW)
+    monkeypatch.undo()
+    assert "fresh" not in project.workspace_views
+    assert project.workspace_views["other"] == VIEW
+
+
+def test_a_write_failure_is_answered_with_a_message_and_no_path(client_and_project, monkeypatch):
+    client, project = client_and_project
+    project.workspace_views = {"panes": VIEW}
+    failing_writes_to(monkeypatch, project.workspaceviewsfile)
+    base = f"/project/{project.id}"
+    for route, body in [
+        ("save_workspace_view", {"name": "x", "view": VIEW}),
+        ("rename_workspace_view", {"old_name": "panes", "new_name": "y"}),
+        ("delete_workspace_view", {"name": "panes"}),
+    ]:
+        failed = client.post(f"{base}/{route}", json=body, follow_redirects=True)
+        assert failed.status_code == 500, route
+        assert failed.json == {"success": False, "error": "The project's files could not be written"}
+
+
+def test_workspace_writes_in_one_process_wait_for_one_another(tmp_path):
+    import threading
+
+    project = project_with_a_pane_view(tmp_path)
+    # another thread's write is under way
+    project._workspace_writes.acquire()
+    saving = threading.Thread(target=project.save_workspace_view, args=("fresh", VIEW))
+    saving.start()
+    saving.join(0.3)
+    assert saving.is_alive() and "fresh" not in project.workspace_views
+    project._workspace_writes.release()
+    saving.join(5)
+    assert "fresh" in project.workspace_views

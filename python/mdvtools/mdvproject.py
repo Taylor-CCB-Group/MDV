@@ -28,6 +28,7 @@ import polars as pl
 # from mdvtools.charts.view import View 
 import time
 import copy
+import threading
 import tempfile
 from mdvtools.image_view_prototype import create_image_view_prototype
 from mdvtools.charts.table_plot import TablePlot
@@ -330,6 +331,9 @@ class MDVProject:
             with open(self.statefile, "w") as o:
                 o.write(json.dumps({"all_views": []}))
         self._lock = fasteners.InterProcessReaderWriterLock(join(dir, "lock"))
+        # the file lock keeps other processes out, but not this one's other threads (or, under
+        # gevent, greenlets): workspace view writes also take this, outside the file lock
+        self._workspace_writes = threading.Lock()
         self.backend_db = backend_db
         self._writability_warning_logged = False
 
@@ -2691,7 +2695,7 @@ class MDVProject:
         check_workspace_view(view)
         if computed_graph is not None:
             self.check_computed_graph_replaceable(computed_graph)
-        with self.lock("write"):
+        with self._workspace_writes, self.lock("write"):
             if computed_graph is not None:
                 self.computed_graph = computed_graph
             views = self.workspace_views
@@ -2706,12 +2710,14 @@ class MDVProject:
                     self.state = state
                 except Exception:
                     # an unlisted workspace copy would be opened in place of a view later renamed to
-                    # its name: the save is undone, as far as it can be, before the error is raised
+                    # its name: the save is undone, as far as it can be, before the error is raised.
+                    # Only this view's entry, as the file has it now.
+                    restored = self.workspace_views
                     if previous is None:
-                        del views[name]
+                        restored.pop(name, None)
                     else:
-                        views[name] = previous
-                    self.workspace_views = views
+                        restored[name] = previous
+                    self.workspace_views = restored
                     raise
 
     def rename_workspace_view(self, old_name: str, new_name: str):
@@ -2726,7 +2732,7 @@ class MDVProject:
         new_name = (new_name or "").strip()
         if not new_name:
             raise ValueError("View name cannot be empty")
-        with self.lock("write"):
+        with self._workspace_writes, self.lock("write"):
             workspace_views = self.workspace_views
             views = self.views
             state = self.state
@@ -2765,7 +2771,7 @@ class MDVProject:
         state.json is written last. If it could not be, asking again finishes the delete: a view
         that is only listed (or is the default) still has its listing removed.
         """
-        with self.lock("write"):
+        with self._workspace_writes, self.lock("write"):
             workspace_views = self.workspace_views
             views = self.views
             state = self.state

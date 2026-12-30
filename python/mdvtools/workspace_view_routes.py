@@ -11,11 +11,18 @@ from typing import TYPE_CHECKING, Callable, Optional
 
 from flask import jsonify, request
 
+from mdvtools.logging_config import get_logger
+
 from mdvtools.workspace_views import WorkspaceViewError
 
 if TYPE_CHECKING:
     from mdvtools.mdvproject import MDVProject
     from mdvtools.project_router import ProjectBlueprintProtocol
+
+logger = get_logger(__name__)
+
+# what the workspace is told when the project's files could not be written: no paths
+WRITE_FAILED = "The project's files could not be written"
 
 
 def register_workspace_view_routes(
@@ -68,6 +75,10 @@ def register_workspace_view_routes(
             project.save_workspace_view(data["name"], data["view"], graph)
         except (WorkspaceViewError, ValueError) as e:
             return error(str(e), 400)
+        except OSError:
+            # after any recovery the project makes; the path stays in the log, not the response
+            logger.exception("Could not save workspace view")
+            return error(WRITE_FAILED, 500)
         return jsonify({"success": True})
 
     @project_bp.route("/rename_workspace_view", access_level="editable", methods=["POST"])
@@ -83,6 +94,10 @@ def register_workspace_view_routes(
             project.rename_workspace_view(data["old_name"], data["new_name"])
         except ValueError as e:
             return error(str(e), 400)
+        except OSError:
+            # after any recovery the project makes; the path stays in the log, not the response
+            logger.exception("Could not rename workspace view")
+            return error(WRITE_FAILED, 500)
         return jsonify({"success": True})
 
     @project_bp.route("/delete_workspace_view", access_level="editable", methods=["POST"])
@@ -96,4 +111,8 @@ def register_workspace_view_routes(
             project.delete_workspace_view(data["name"])
         except ValueError as e:
             return error(str(e), 400)
+        except OSError:
+            # after any recovery the project makes; the path stays in the log, not the response
+            logger.exception("Could not delete workspace view")
+            return error(WRITE_FAILED, 500)
         return jsonify({"success": True})
