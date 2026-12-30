@@ -32,6 +32,11 @@ def register_workspace_view_routes(
     def error(message: str, status: int):
         return jsonify({"success": False, "error": message}), status
 
+    def read_only() -> bool:
+        # access_level is only enforced by the catalog's auth hook; in single-project mode
+        # state.json is the only thing saying whether the project is editable (as rename_datasource)
+        return project.state.get("permission") != "edit"
+
     @project_bp.route("/get_workspace_view", methods=["POST"])
     def get_workspace_view():
         data = request.get_json(silent=True)
@@ -49,6 +54,8 @@ def register_workspace_view_routes(
 
     @project_bp.route("/save_workspace_view", access_level="editable", methods=["POST"])
     def save_workspace_view():
+        if read_only():
+            return error("Project is read-only", 403)
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not isinstance(data.get("name"), str) or "view" not in data:
             return error("Request must contain JSON with 'name' and 'view'", 400)
@@ -65,6 +72,8 @@ def register_workspace_view_routes(
 
     @project_bp.route("/rename_workspace_view", access_level="editable", methods=["POST"])
     def rename_workspace_view():
+        if read_only():
+            return error("Project is read-only", 403)
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not isinstance(data.get("old_name"), str) or not isinstance(
             data.get("new_name"), str
@@ -78,6 +87,8 @@ def register_workspace_view_routes(
 
     @project_bp.route("/delete_workspace_view", access_level="editable", methods=["POST"])
     def delete_workspace_view():
+        if read_only():
+            return error("Project is read-only", 403)
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not isinstance(data.get("name"), str):
             return error("Request must contain JSON with 'name'", 400)

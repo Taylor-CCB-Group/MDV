@@ -363,3 +363,45 @@ def test_the_route_saves_the_computed_graph_given_with_the_view(client_and_proje
         f"{base}/save_workspace_view", json={"name": "x", "view": VIEW, "computed_graph": []}, follow_redirects=True
     )
     assert refused.status_code == 400
+
+
+def test_a_save_that_could_not_list_its_view_leaves_no_workspace_copy(tmp_path, monkeypatch):
+    project = project_with_a_pane_view(tmp_path)
+    failing_writes_to(monkeypatch, project.statefile)
+    with pytest.raises(OSError):
+        project.save_workspace_view("fresh", VIEW)
+    monkeypatch.undo()
+    # an unlisted copy would be opened in place of a view later renamed "fresh"
+    assert "fresh" not in project.workspace_views
+    assert "fresh" not in project.state["all_views"]
+
+
+def test_a_save_that_could_not_list_its_view_puts_back_the_copy_it_replaced(tmp_path, monkeypatch):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("panes", VIEW)
+    state = project.state
+    state["all_views"].remove("panes")
+    project.state = state
+    failing_writes_to(monkeypatch, project.statefile)
+    with pytest.raises(OSError):
+        project.save_workspace_view("panes", changed(lambda v: v.update({"viewImage": "new"})))
+    monkeypatch.undo()
+    assert project.workspace_views["panes"] == VIEW
+
+
+def test_a_read_only_project_refuses_workspace_writes(client_and_project):
+    client, project = client_and_project
+    project.workspace_views = {"panes": VIEW}
+    project.set_editable(False)
+    base = f"/project/{project.id}"
+    for route, body in [
+        ("save_workspace_view", {"name": "x", "view": VIEW}),
+        ("rename_workspace_view", {"old_name": "panes", "new_name": "y"}),
+        ("delete_workspace_view", {"name": "panes"}),
+    ]:
+        refused = client.post(f"{base}/{route}", json=body, follow_redirects=True)
+        assert refused.status_code == 403, route
+        assert refused.json["error"] == "Project is read-only"
+    assert project.workspace_views == {"panes": VIEW}
+    # reading is still allowed
+    assert client.post(f"{base}/get_workspace_view", json={"view": "panes"}, follow_redirects=True).json == {"view": VIEW}

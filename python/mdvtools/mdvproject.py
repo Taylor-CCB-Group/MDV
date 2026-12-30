@@ -2683,7 +2683,8 @@ class MDVProject:
         given, as ``save_state`` checks it, so an invalid one leaves the project as it was. The
         graph is written before the view, so a view never refers to computed layers the project
         does not have. A pane view of the same name in views.json is left as it is: the workspace
-        opens its own copy from now on (ADR 0028).
+        opens its own copy from now on (ADR 0028). If the view cannot then be listed in state.json,
+        its workspace copy is put back as it was.
         """
         if not isinstance(name, str) or not name.strip():
             raise ValueError("View name cannot be empty")
@@ -2694,13 +2695,24 @@ class MDVProject:
             if computed_graph is not None:
                 self.computed_graph = computed_graph
             views = self.workspace_views
+            previous = views.get(name)
             views[name] = copy.deepcopy(view)
             self.workspace_views = views
             state = self.state
             all_views = state.setdefault("all_views", [])
             if name not in all_views:
                 all_views.append(name)
-                self.state = state
+                try:
+                    self.state = state
+                except Exception:
+                    # an unlisted workspace copy would be opened in place of a view later renamed to
+                    # its name: the save is undone, as far as it can be, before the error is raised
+                    if previous is None:
+                        del views[name]
+                    else:
+                        views[name] = previous
+                    self.workspace_views = views
+                    raise
 
     def rename_workspace_view(self, old_name: str, new_name: str):
         """Rename a view in views_v2.json and in views.json, wherever it is, so a name keeps
