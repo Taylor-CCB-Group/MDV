@@ -52,8 +52,13 @@ def register_workspace_view_routes(
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not isinstance(data.get("name"), str) or "view" not in data:
             return error("Request must contain JSON with 'name' and 'view'", 400)
+        # the computed graph, when the view's charts use computed layers it must hold (a view saved
+        # as a copy has copies of them): saved with the view, which the old /save_state would do
+        graph = data.get("computed_graph")
+        if graph is not None and not isinstance(graph, dict):
+            return error("'computed_graph' must be an object", 400)
         try:
-            project.save_workspace_view(data["name"], data["view"])
+            project.save_workspace_view(data["name"], data["view"], graph)
         except (WorkspaceViewError, ValueError) as e:
             return error(str(e), 400)
         return jsonify({"success": True})

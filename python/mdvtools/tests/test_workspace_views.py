@@ -244,3 +244,122 @@ def test_a_request_without_its_fields_is_refused(client_and_project):
     base = f"/project/{project.id}"
     assert client.post(f"{base}/get_workspace_view", json={}, follow_redirects=True).status_code == 400
     assert client.post(f"{base}/save_workspace_view", json={"name": "x"}, follow_redirects=True).status_code == 400
+
+
+# --- found in review --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), float("-inf")])
+def test_a_number_json_has_no_way_to_write_is_refused(number, tmp_path):
+    # JSON Schema has no NaN or infinity, and the workspace reads only JSON
+    with pytest.raises(WorkspaceViewError, match="Not a valid workspace view"):
+        check_workspace_view(changed(lambda v: v["layout"]["tiling"].update({"height": number})))
+    project = project_with_a_pane_view(tmp_path)
+    with pytest.raises(WorkspaceViewError):
+        project.save_workspace_view("bad", changed(lambda v: v["layout"]["grid"]["a1"].update({"x": number})))
+    assert not os.path.exists(project.workspaceviewsfile)
+
+
+def test_a_views_workspace_copy_is_saved_under_its_own_name_untrimmed(tmp_path):
+    # as set_view keeps a pane view's name: the workspace opens the copy by the name the view has
+    project = project_with_a_pane_view(tmp_path)
+    project.set_view(" spaced ", copy.deepcopy(PANE_VIEW))
+    project.save_workspace_view(" spaced ", VIEW)
+    assert project.get_workspace_view(" spaced ") == VIEW
+    assert project.get_workspace_view("spaced") is None
+
+
+def test_the_computed_graph_is_saved_with_the_view_and_checked_first(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    graph = {"schemaVersion": 1, "nodes": [{"id": "n1"}], "edges": []}
+    project.save_workspace_view("fresh", VIEW, graph)
+    assert project.computed_graph == graph
+    with pytest.raises(ValueError, match="not unique"):
+        project.save_workspace_view("other", VIEW, {"schemaVersion": 1, "nodes": [{"id": "n"}, {"id": "n"}]})
+    # neither the graph nor the view was written
+    assert project.computed_graph == graph
+    assert project.get_workspace_view("other") is None
+
+
+def failing_writes_to(monkeypatch, path):
+    """Make writing the file at `path` fail, as a full disk would."""
+    import mdvtools.mdvproject as mdvproject_module
+
+    real = mdvproject_module.save_json
+
+    def save_json(target, value, *args, **kwargs):
+        if target == path:
+            raise OSError("disk full")
+        return real(target, value, *args, **kwargs)
+
+    monkeypatch.setattr(mdvproject_module, "save_json", save_json)
+
+
+def assert_renamed(project, old, new):
+    assert old not in project.workspace_views and new in project.workspace_views
+    assert old not in project.views and new in project.views
+    assert project.state["all_views"] == [new]
+    assert project.state["initial_view"] == new
+
+
+def test_a_rename_that_failed_after_the_workspace_file_is_finished_by_asking_again(tmp_path, monkeypatch):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("panes", VIEW)
+    failing_writes_to(monkeypatch, project.viewsfile)
+    with pytest.raises(OSError):
+        project.rename_workspace_view("panes", "renamed")
+    # part done: the workspace copy has the new name, the pane view and the list the old one
+    assert "renamed" in project.workspace_views and "panes" in project.views
+    monkeypatch.undo()
+    project.rename_workspace_view("panes", "renamed")
+    assert_renamed(project, "panes", "renamed")
+
+
+def test_a_rename_that_failed_writing_the_list_is_finished_by_asking_again(tmp_path, monkeypatch):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("panes", VIEW)
+    failing_writes_to(monkeypatch, project.statefile)
+    with pytest.raises(OSError):
+        project.rename_workspace_view("panes", "renamed")
+    monkeypatch.undo()
+    project.rename_workspace_view("panes", "renamed")
+    assert_renamed(project, "panes", "renamed")
+
+
+def test_a_rename_onto_a_listed_view_is_still_refused(tmp_path):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("fresh", VIEW)
+    # "fresh" is only in views_v2.json, and "panes" only in views.json: listed, so taken
+    with pytest.raises(ValueError, match="already exists"):
+        project.rename_workspace_view("panes", "fresh")
+
+
+def test_a_delete_that_failed_writing_the_list_is_finished_by_asking_again(tmp_path, monkeypatch):
+    project = project_with_a_pane_view(tmp_path)
+    project.save_workspace_view("panes", VIEW)
+    project.save_workspace_view("fresh", VIEW)
+    failing_writes_to(monkeypatch, project.statefile)
+    with pytest.raises(OSError):
+        project.delete_workspace_view("panes")
+    # both copies are gone, but the list and the default still name it
+    assert "panes" not in project.workspace_views and "panes" not in project.views
+    assert "panes" in project.state["all_views"]
+    monkeypatch.undo()
+    project.delete_workspace_view("panes")
+    assert project.state["all_views"] == ["fresh"]
+    assert project.state["initial_view"] == "fresh"
+
+
+def test_the_route_saves_the_computed_graph_given_with_the_view(client_and_project):
+    client, project = client_and_project
+    base = f"/project/{project.id}"
+    graph = {"schemaVersion": 1, "nodes": [{"id": "fork"}], "edges": []}
+    saved = client.post(
+        f"{base}/save_workspace_view", json={"name": "copy", "view": VIEW, "computed_graph": graph}, follow_redirects=True
+    )
+    assert saved.json == {"success": True}
+    assert project.computed_graph == graph
+    refused = client.post(
+        f"{base}/save_workspace_view", json={"name": "x", "view": VIEW, "computed_graph": []}, follow_redirects=True
+    )
+    assert refused.status_code == 400

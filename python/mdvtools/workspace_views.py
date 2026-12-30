@@ -56,6 +56,12 @@ def check_workspace_view(view: Any) -> dict[str, Any]:
             f"This workspace view has version {version}, and this MDV reads version {current}: "
             "it was saved by a newer MDV"
         )
+    try:
+        # JSON Schema has no NaN or infinity, but Python reads and writes them: a view holding one
+        # would be stored, and then be refused by the workspace, which reads only JSON
+        json.dumps(view, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise WorkspaceViewError(f"Not a valid workspace view: {e}") from e
     errors = sorted(_validator().iter_errors(view), key=lambda error: list(error.absolute_path))
     if errors:
         first = errors[0]

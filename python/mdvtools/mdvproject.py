@@ -2673,18 +2673,26 @@ class MDVProject:
         view = self.workspace_views.get(name)
         return None if view is None else check_workspace_view(view)
 
-    def save_workspace_view(self, name: str, view: Any):
+    def save_workspace_view(self, name: str, view: Any, computed_graph: Optional[dict] = None):
         """Save a workspace view under ``name`` in views_v2.json, and list it with the views.
 
-        The view is checked against the workspace view schema first, so an invalid one leaves the
-        project as it was. A pane view of the same name in views.json is left as it is: the
-        workspace opens its own copy from now on (ADR 0028).
+        ``name`` is kept as given, as ``set_view`` keeps a pane view's: the workspace copy of a
+        view has its name. New names are trimmed by the workspace before they are checked.
+
+        The view is checked against the workspace view schema first, and ``computed_graph``, if
+        given, as ``save_state`` checks it, so an invalid one leaves the project as it was. The
+        graph is written before the view, so a view never refers to computed layers the project
+        does not have. A pane view of the same name in views.json is left as it is: the workspace
+        opens its own copy from now on (ADR 0028).
         """
-        name = (name or "").strip()
-        if not name:
+        if not isinstance(name, str) or not name.strip():
             raise ValueError("View name cannot be empty")
         check_workspace_view(view)
+        if computed_graph is not None:
+            self.check_computed_graph_replaceable(computed_graph)
         with self.lock("write"):
+            if computed_graph is not None:
+                self.computed_graph = computed_graph
             views = self.workspace_views
             views[name] = copy.deepcopy(view)
             self.workspace_views = views
@@ -2696,7 +2704,13 @@ class MDVProject:
 
     def rename_workspace_view(self, old_name: str, new_name: str):
         """Rename a view in views_v2.json and in views.json, wherever it is, so a name keeps
-        meaning one view."""
+        meaning one view.
+
+        The files are written one after the other, state.json last, and none is rolled back if a
+        later one fails. Asking again finishes such a rename: a name is taken only by a view that
+        is listed, or that is in a file beside the view being renamed, and a view that is only
+        listed still has its listing renamed.
+        """
         new_name = (new_name or "").strip()
         if not new_name:
             raise ValueError("View name cannot be empty")
@@ -2704,22 +2718,28 @@ class MDVProject:
             workspace_views = self.workspace_views
             views = self.views
             state = self.state
-            if old_name not in workspace_views and old_name not in views:
+            all_views = state.get("all_views", [])
+            in_workspace, in_panes = old_name in workspace_views, old_name in views
+            renamed_already = new_name in workspace_views or new_name in views
+            if not in_workspace and not in_panes and not (old_name in all_views and renamed_already):
                 raise ValueError(f"View '{old_name}' does not exist")
-            if new_name != old_name and (new_name in workspace_views or new_name in views):
-                raise ValueError(f"View '{new_name}' already exists")
             if new_name == old_name:
                 return
-            if old_name in workspace_views:
+            if (
+                new_name in all_views
+                or (in_workspace and new_name in workspace_views)
+                or (in_panes and new_name in views)
+            ):
+                raise ValueError(f"View '{new_name}' already exists")
+            if in_workspace:
                 workspace_views[new_name] = workspace_views.pop(old_name)
                 self.workspace_views = workspace_views
-            if old_name in views:
+            if in_panes:
                 view_data = views.pop(old_name)
                 if isinstance(view_data, dict):
                     view_data["name"] = new_name
                 views[new_name] = view_data
                 self.views = views
-            all_views = state.get("all_views", [])
             if old_name in all_views:
                 all_views[all_views.index(old_name)] = new_name
             if state.get("initial_view") == old_name:
@@ -2728,11 +2748,18 @@ class MDVProject:
 
     def delete_workspace_view(self, name: str):
         """Delete a view from views_v2.json and from views.json, wherever it is: a pane view left
-        behind would open again, converted, under the name of the view deleted."""
+        behind would open again, converted, under the name of the view deleted.
+
+        state.json is written last. If it could not be, asking again finishes the delete: a view
+        that is only listed (or is the default) still has its listing removed.
+        """
         with self.lock("write"):
             workspace_views = self.workspace_views
             views = self.views
-            if name not in workspace_views and name not in views:
+            state = self.state
+            all_views = state.get("all_views", [])
+            listed = name in all_views or state.get("initial_view") == name
+            if name not in workspace_views and name not in views and not listed:
                 raise ValueError(f"View '{name}' does not exist")
             if name in workspace_views:
                 del workspace_views[name]
@@ -2740,8 +2767,6 @@ class MDVProject:
             if name in views:
                 del views[name]
                 self.views = views
-            state = self.state
-            all_views = state.get("all_views", [])
             if name in all_views:
                 all_views.remove(name)
             if state.get("initial_view") == name:
