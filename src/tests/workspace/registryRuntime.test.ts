@@ -1000,6 +1000,136 @@ describe("RegistryRuntime", () => {
         expect(notices.length).toBe(told);
     });
 
+    test("a view read late, though valid, does not take the place of the layout of the view opened since", async () => {
+        const copy = (id: string, layout: WorkspaceLayout) => ({
+            version: 2,
+            charts: [{ id, data: { dataSource: "cells" }, config: { type: "runtime_test_chart" } }],
+            layout,
+            highlights: [],
+            links: [],
+        });
+        const slowLayout = { ...EMPTY, grid: { a: { x: 0, y: 0, w: 3, h: 3 } } };
+        const fastLayout = { ...EMPTY, grid: { b: { x: 2, y: 0, w: 5, h: 5 } } };
+        const { runtime, store } = await started({
+            workspace: { slow: copy("a", slowLayout), fast: copy("b", fastLayout) },
+        });
+        const slowRead = deferred();
+        store.load.mockImplementationOnce(async () => {
+            await slowRead.promise;
+            return copy("a", slowLayout);
+        });
+        const slow = runtime.openView("slow");
+        await runtime.openView("fast");
+        slowRead.resolve();
+        await slow;
+        expect(runtime.snapshot().layout).toEqual(fastLayout.grid);
+    });
+
+    test("saves reach the server one at a time, in the order asked", async () => {
+        const { runtime, store, workspace } = await started();
+        const first = deferred();
+        const order: string[] = [];
+        store.save.mockImplementationOnce(async (viewId, view) => {
+            await first.promise;
+            order.push("first");
+            workspace[viewId] = JSON.parse(JSON.stringify(view));
+        });
+        let width = 3;
+        runtime.setLayoutSource(() => ({ ...EMPTY, grid: { a: { x: 0, y: 0, w: width, h: 3 } } }));
+        const older = runtime.saveView();
+        width = 6;
+        const newer = runtime.saveView();
+        await new Promise((done) => setTimeout(done, 0));
+        // the newer save waits for the older one, which the server has not answered
+        expect(store.save).toHaveBeenCalledTimes(1);
+        first.resolve();
+        await Promise.all([older, newer]);
+        expect(order).toEqual(["first"]);
+        expect(store.save).toHaveBeenCalledTimes(2);
+        expect(WorkspaceViewSchema.parse(workspace.first).layout.grid.a.w).toBe(6);
+    });
+
+    test("a rename waits for a save asked for before it, which cannot then bring the old name back", async () => {
+        const { runtime, store, workspace } = await started();
+        const answer = deferred();
+        store.save.mockImplementationOnce(async (viewId, view) => {
+            await answer.promise;
+            workspace[viewId] = JSON.parse(JSON.stringify(view));
+        });
+        const saving = runtime.saveView();
+        const renaming = runtime.renameView("first", "renamed");
+        await new Promise((done) => setTimeout(done, 0));
+        expect(store.rename).not.toHaveBeenCalled();
+        answer.resolve();
+        await Promise.all([saving, renaming]);
+        expect(Object.keys(workspace)).toEqual(["renamed"]);
+    });
+
+    test("a chart being built again is saved, with the config it had", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { runtime, workspace } = await started({ first: "flaky" });
+        expect(runtime.snapshot().failed).toEqual(["src"]);
+        // saved while the retry is building it, which is neither built nor failed meanwhile
+        const retry = runtime.retryChart("src");
+        const saving = runtime.saveView();
+        await Promise.all([retry, saving]);
+        error.mockRestore();
+        expect(
+            WorkspaceViewSchema.parse(workspace.flaky)
+                .charts.map(({ id }) => id)
+                .sort(),
+        ).toEqual(["src", "tgt"]);
+    });
+
+    test("a chart that cannot give its config refuses the save, and says why", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { runtime, store, notices, all } = await started();
+        const getConfig = vi.spyOn(BaseChart.prototype, "getConfig").mockImplementation(() => {
+            throw new Error("viewer not loaded");
+        });
+        try {
+            await runtime.saveView();
+        } finally {
+            getConfig.mockRestore();
+            error.mockRestore();
+        }
+        expect(store.save).not.toHaveBeenCalled();
+        expect(all.some(({ type }) => type === "view-saved")).toBe(false);
+        expect(notices.at(-1)?.type).toBe("danger");
+        expect(notices.at(-1)?.message).toContain("viewer not loaded");
+    });
+
+    test("a converted view's chart on a datasource the project lacks keeps its pane's place, below the others", async () => {
+        const { runtime, workspace } = await started({ first: "partial" });
+        const shown = runtime.snapshot().layout;
+        runtime.setLayoutSource(() => ({ ...EMPTY, grid: shown }));
+        await runtime.saveView();
+        const { layout } = WorkspaceViewSchema.parse(workspace.partial);
+        expect(layout.grid.s).toBeDefined();
+        expect(layout.grid.s.y).toBeGreaterThanOrEqual(shown.p.y + shown.p.h);
+    });
+
+    test("a new view made empty takes none of the places of the charts the view shown keeps", async () => {
+        const { runtime, workspace, addView } = await started({
+            workspace: {
+                partial: {
+                    version: 2,
+                    charts: [
+                        { id: "p", data: { dataSource: "cells" }, config: { type: "runtime_test_chart" } },
+                        { id: "s", data: { dataSource: "spatial" }, config: { type: "runtime_test_chart" } },
+                    ],
+                    layout: { ...EMPTY, grid: { p: { x: 0, y: 0, w: 4, h: 3 }, s: { x: 0, y: 3, w: 4, h: 4 } } },
+                    highlights: [],
+                    links: [],
+                },
+            },
+            first: "partial",
+        });
+        runtime.addView();
+        await addView()?.("empty", {}, false);
+        expect(WorkspaceViewSchema.parse(workspace.empty).layout.grid).toEqual({});
+    });
+
     test("a view is saved with the project's computed graph, which a copy's forked layers are in", async () => {
         const { runtime, saveAs, graphs, computed } = await started();
         const graph = { schemaVersion: 1, nodes: [], edges: [] };
