@@ -55,8 +55,9 @@ const AddViewDialogComponent = (props: { open: boolean; onClose: () => void; opt
         setCheckedDs((prevDs) => ({ ...prevDs, [ds]: !prevDs[ds] }));
     };
 
+    // a name given some other way is trimmed when it is saved, so it is checked trimmed
     const checkInvalidName = (name: string) => {
-        return viewManager.all_views.includes(name);
+        return viewManager.all_views.includes(props.options ? name.trim() : name);
     };
 
     const checkDsSelected = () => {
@@ -71,7 +72,10 @@ const AddViewDialogComponent = (props: { open: boolean; onClose: () => void; opt
         props.onClose();
     };
 
-    const isCreateDisabled = checkInvalidName(viewName) || !viewName || (!checkDsSelected() && !isCloneView);
+    const isCreateDisabled =
+        checkInvalidName(viewName) ||
+        !(props.options ? viewName.trim() : viewName) ||
+        (!checkDsSelected() && !isCloneView);
 
     // Allow enter-to-submit behaviour
     const handleSubmit = (event: FormEvent<HTMLFormElement>) => {

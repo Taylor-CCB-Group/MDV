@@ -11,8 +11,9 @@ const SaveAsViewDialogComponent = (props: { open: boolean; onClose: () => void; 
     const { viewManager } = window.mdv.chartManager;
     const [viewName, setViewName] = useState("");
 
+    // a name given some other way is trimmed when it is saved, so it is checked trimmed
     const checkInvalidName = (name: string) => {
-        return (props.options?.taken ?? viewManager.all_views).includes(name);
+        return props.options ? props.options.taken.includes(name.trim()) : viewManager.all_views.includes(name);
     };
 
     const onSaveAs = useCallback(async () => {
@@ -21,7 +22,7 @@ const SaveAsViewDialogComponent = (props: { open: boolean; onClose: () => void; 
         props.onClose();
     }, [viewManager, viewName, props]);
 
-    const isSaveDisabled = !viewName || checkInvalidName(viewName);
+    const isSaveDisabled = !(props.options ? viewName.trim() : viewName) || checkInvalidName(viewName);
 
     // Allow enter-to-submit behaviour
     const handleSubmit = (event: FormEvent<HTMLFormElement>) => {

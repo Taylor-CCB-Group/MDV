@@ -68,6 +68,12 @@ class ViewManager {
     onViewRenamed?: (oldName: string, newName: string) => void;
     /** Renames views in place of the `rename_view` route, while something else saves them (the workspace runtime). */
     viewRenamer?: (oldName: string, newName: string) => Promise<void>;
+    /**
+     * Whether the gallery lets views be renamed and reordered, where the project's permission is not
+     * `ChartManager`'s own (the workspace runtime tells it the project is view only). Unset, the
+     * gallery reads `ChartManager`'s.
+     */
+    galleryEditable?: boolean;
     private cm: ChartManager;
     /** The alert that the charts converted as a view loads share, and how many it has counted. */
     private legacyConversionAlert?: { id: string; count: number };

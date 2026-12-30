@@ -29,6 +29,9 @@ export function startWorkspace(cm: ChartManager, views?: ViewSource) {
         cm.viewManager.onViewRenamed = (oldName, newName) => runtime.viewRenamed(oldName, newName);
         // the gallery renames views through the runtime, so their workspace copies are renamed too
         cm.viewManager.viewRenamer = (oldName, newName) => runtime.renameView(oldName, newName);
+        // ChartManager is told the project is view only (standInView.ts); the gallery's renames and
+        // reorders go through the runtime and the server, so it is told the real permission
+        cm.viewManager.galleryEditable = views.editable;
         start = () => runtime.start();
         adapter = runtime;
     } else adapter = new LegacyChartAdapter(cm, notices);
