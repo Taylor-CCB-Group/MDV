@@ -23,6 +23,8 @@ import { type UnavailableDataSource, unavailableMessage } from "@/datastore/data
 import type { ChartAction, ChartSummary, HostedChart } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
 import type { ChartPanelView, DataSourceSummary } from "@/react/inspector/types";
+import type { Rect } from "@/react/layout/engine";
+import { type Tiling, tileIds, withTile } from "@/react/layout/tiling";
 import { getRandomString } from "@/utilities/Utilities";
 import { convertPaneView, type PlacedChart, panesOf } from "../legacy/convertPaneView";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
@@ -103,6 +105,8 @@ export interface RegistryRuntimeHost {
     notify(message: string, type: Notice): void;
     getTheme(): "dark" | "light";
     setTheme(theme: "dark" | "light"): void;
+    /** Calls `listener` after the theme follows the system's to a new one. */
+    watchTheme(listener: () => void): void;
     openGallery(): void;
     openAddChart(dataStore: DataStore, add: (dataSource: string, config: Record<string, unknown>) => void): void;
     /** Asks for a name not in `taken`, then calls `save` with it. */
@@ -129,6 +133,8 @@ const NO_VIEW = "";
 
 /** A chart of the view still being built, or that could not be: its datasource, and its config as saved. */
 type Unbuilt = { readonly dataSource: string; readonly config: SavedChartConfig };
+/** A view as read (none if it could not be), the layout it was saved with if it has a workspace copy, and what to tell the user. */
+type Loaded = { view: PaneView | undefined; saved: WorkspaceLayout | undefined; notes: [string, Notice][] };
 
 export class RegistryRuntime implements WorkspaceRuntime {
     private readonly registry: ChartRegistry;
@@ -204,6 +210,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
             () => this.emit({ type: "data-changed" }),
             { equals: comparer.structural },
         );
+        // the system's theme, which the old runtime follows
+        host.watchTheme(() => this.themeChanged());
         host.views.watch((viewId, availableViews) =>
             this.emit({ type: "views-changed", viewId: viewId ?? NO_VIEW, availableViews }),
         );
@@ -252,10 +260,16 @@ export class RegistryRuntime implements WorkspaceRuntime {
         this.emit({ type: "view-loading" });
         this.clear();
         this.viewId = viewId;
+        this.saved = undefined;
         this.host.views.setCurrent(viewId);
         let builds: Promise<void> | undefined;
         try {
-            const view = await this.load(viewId);
+            const { view, saved, notes } = await this.load(viewId);
+            // a view opened since replaces this one: what this one read, and would say, is dropped
+            if (this.opening === opening) {
+                this.saved = saved;
+                for (const [message, tone] of notes) this.host.notify(message, tone);
+            }
             if (view && this.opening === opening) {
                 await this.prepare(view);
                 // starts building each chart, and has the view's cards to show before any is built
@@ -288,45 +302,41 @@ export class RegistryRuntime implements WorkspaceRuntime {
     }
 
     /**
-     * The view, checked, or undefined if it could not be read: its workspace copy if it has one,
-     * else its pane view, converted, which saving here gives a workspace copy.
+     * The view, checked, with what to tell the user: its workspace copy if it has one, with the
+     * layout it was saved with, else its pane view, converted, which saving here gives a workspace
+     * copy; no view if it could not be read. Nothing is kept or said here: the opening that asked
+     * does that, only if no view has been opened since.
      */
-    private async load(viewId: string): Promise<PaneView | undefined> {
-        this.saved = undefined;
+    private async load(viewId: string): Promise<Loaded> {
         let stored: unknown;
         try {
             stored = await this.host.views.store.load(viewId);
         } catch (error) {
-            this.host.notify(error instanceof Error ? error.message : `View '${viewId}' could not be read`, "danger");
-            return undefined;
+            const message = error instanceof Error ? error.message : `View '${viewId}' could not be read`;
+            return { view: undefined, saved: undefined, notes: [[message, "danger"]] };
         }
         if (stored !== null && stored !== undefined) {
             const opened = readWorkspaceView(stored);
-            if ("error" in opened) {
-                this.host.notify(opened.error, "danger");
-                return undefined;
-            }
-            this.saved = opened.layout;
-            return opened.view;
+            if ("error" in opened) return { view: undefined, saved: undefined, notes: [[opened.error, "danger"]] };
+            return { view: opened.view, saved: opened.layout, notes: [] };
         }
         const parsed = parsePaneView(await this.host.views.load(viewId));
         if (!parsed) {
             console.error(`View '${viewId}' is not a view this runtime can read`);
-            return undefined;
+            return { view: undefined, saved: undefined, notes: [] };
         }
+        const notes: [string, Notice][] = [];
         if (parsed.rejectedCharts) {
             const n = parsed.rejectedCharts;
-            this.host.notify(
+            notes.push([
                 n === 1
                     ? "A chart in this view has no type, and was left out"
                     : `${n} charts in this view have no type, and were left out`,
                 "warning",
-            );
+            ]);
         }
-        if (this.host.editable) {
-            this.host.notify(CONVERTED_NOTICE, "info");
-        }
-        return parsed.view;
+        if (this.host.editable) notes.push([CONVERTED_NOTICE, "info"]);
+        return { view: parsed.view, saved: undefined, notes };
     }
 
     /**
@@ -820,13 +830,32 @@ export class RegistryRuntime implements WorkspaceRuntime {
      * A new view has no datasources of its own until it has charts (a workspace view saves none),
      * so the datasources checked for an empty one are not kept.
      */
-    private async createView(viewId: string, _checked: Record<string, boolean>, copy: boolean) {
+    private async createView(name: string, _checked: Record<string, boolean>, copy: boolean) {
+        const viewId = this.newViewName(name);
+        if (!viewId) return;
         const saved = copy
             ? await this.write(viewId, this.chartsToSave({ fork: true }), this.layout())
             : await this.write(viewId, [], EMPTY_LAYOUT);
         if (!saved) return;
         this.addToViews(viewId);
         await this.openView(viewId);
+    }
+
+    /**
+     * The name a new view is saved under: trimmed, as the dialogs check it, so " X " is not saved
+     * beside "X". Undefined, and the user told why, if there is none left or it is taken.
+     */
+    private newViewName(name: string): string | undefined {
+        const viewId = name.trim();
+        if (!viewId) {
+            this.host.notify("A view needs a name", "danger");
+            return undefined;
+        }
+        if (this.host.views.all().includes(viewId)) {
+            this.host.notify(`There is already a view called "${viewId}"`, "danger");
+            return undefined;
+        }
+        return viewId;
     }
 
     private addToViews(viewId: string) {
@@ -881,22 +910,14 @@ export class RegistryRuntime implements WorkspaceRuntime {
         charts: ChartToSave[],
         layout: WorkspaceLayout,
     ): Promise<WorkspaceLayout | undefined> {
-        // charts on datasources the project lacks have no card, so they keep the places they were saved with
-        const before = this.saved?.grid ?? {};
-        const kept = charts.flatMap(({ id }) => {
-            const place = before[id];
-            return place && !layout.grid[id] && !layout.hidden[id] ? [[id, place] as const] : [];
-        });
-        const result = toWorkspaceView(charts, clone(this.registry.links), {
-            ...layout,
-            grid: { ...Object.fromEntries(kept), ...layout.grid },
-        });
+        const result = toWorkspaceView(charts, clone(this.registry.links), this.withAway(layout));
         if ("error" in result) {
             this.host.notify(`The view could not be saved: ${result.error}`, "danger");
             return undefined;
         }
         try {
-            await this.host.views.store.save(viewId, result.view);
+            // with the computed graph: the old runtime saves it with each view, and Save as forks layers into it
+            await this.host.views.store.save(viewId, result.view, this.host.computed.savedGraph());
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             this.host.notify(`The view could not be saved: ${reason}`, "danger");
@@ -909,6 +930,39 @@ export class RegistryRuntime implements WorkspaceRuntime {
         return result.view.layout;
     }
 
+    /**
+     * The workspace's layout, with the charts on datasources the project lacks arranged as the view
+     * was saved: they have no card, so the workspace gives them no place, and they would otherwise
+     * come back visible and untiled. Each keeps its grid place, or its hidden one, its lock, and its
+     * tile (beside the others, if the tiling has changed since).
+     */
+    private withAway(layout: WorkspaceLayout): WorkspaceLayout {
+        const before = this.saved;
+        if (!before) return layout;
+        const away = this.awayChartIds().filter((id) => !layout.grid[id] && !layout.hidden[id]);
+        const placed = (from: Readonly<Record<string, Rect>>) =>
+            Object.fromEntries(away.flatMap((id) => (from[id] ? [[id, from[id]] as const] : [])));
+        const hidden = placed(before.hidden);
+        let tiling: Tiling | undefined = layout.tiling ?? undefined;
+        const tiled = before.tiling ? tileIds(before.tiling.root) : [];
+        for (const id of away) if (!hidden[id] && tiled.includes(id)) tiling = withTile(tiling, id);
+        return {
+            ...layout,
+            grid: { ...placed(before.grid), ...layout.grid },
+            hidden: { ...hidden, ...layout.hidden },
+            locked: [...layout.locked, ...away.filter((id) => before.locked.includes(id) && !hidden[id])],
+            tiling: tiling ?? null,
+        };
+    }
+
+    /** The view's charts on datasources the project lacks, which it keeps but has no card for. */
+    private awayChartIds(): string[] {
+        const withheld = new Set(this.withheld(this.view));
+        return Object.entries(this.view.initialCharts)
+            .filter(([name]) => withheld.has(name))
+            .flatMap(([, configs]) => configs.flatMap(({ id }) => (id ? [id] : [])));
+    }
+
     get hasViews(): boolean {
         return this.host.views.all().length > 0;
     }
@@ -917,11 +971,13 @@ export class RegistryRuntime implements WorkspaceRuntime {
     async saveView() {
         const viewId = this.viewId;
         if (!this.host.editable || this.loading || this.viewFailed || !viewId) return;
-        const saved = await this.write(viewId, this.chartsToSave(), this.layout());
+        const layout = this.layout();
+        const saved = await this.write(viewId, this.chartsToSave(), layout);
         // another view has opened since: this one was saved, but the workspace shows another
         if (!saved || viewId !== this.viewId) return;
         this.saved = saved;
-        this.emit({ type: "view-saved" });
+        // the layout read for this save: the workspace keeps later edits unsaved
+        this.emit({ type: "view-saved", layout });
         this.host.notify(`View saved. ${NO_HIGHLIGHTS}`, "info");
     }
 
@@ -931,7 +987,9 @@ export class RegistryRuntime implements WorkspaceRuntime {
      */
     saveViewAs() {
         if (!this.host.editable || this.loading) return;
-        this.host.openSaveAs(this.host.views.all(), async (viewId) => {
+        this.host.openSaveAs(this.host.views.all(), async (name) => {
+            const viewId = this.newViewName(name);
+            if (!viewId) return;
             if (!(await this.write(viewId, this.chartsToSave({ fork: true }), this.layout()))) return;
             this.addToViews(viewId);
             await this.openView(viewId);
@@ -972,11 +1030,15 @@ export class RegistryRuntime implements WorkspaceRuntime {
     toggleTheme(): "dark" | "light" {
         const next = this.getTheme() === "dark" ? "light" : "dark";
         this.host.setTheme(next);
-        // the old runtime tells only its own charts; those drawn to a canvas redraw in the new colours
+        this.themeChanged();
+        return next;
+    }
+
+    /** The old runtime tells only its own charts of a new theme; those drawn to a canvas redraw in its colours. */
+    private themeChanged() {
         for (const { chart } of this.registry.charts.values()) {
             if ("themeChanged" in chart && typeof chart.themeChanged === "function") chart.themeChanged();
         }
-        return next;
     }
 
     get computed(): ProjectComputed {

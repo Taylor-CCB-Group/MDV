@@ -137,7 +137,7 @@ export default function Workspace({ runtime, notices, appStart, appEnd }: Props)
                 case "view-failed":
                     return session.failViewChange(event.viewId);
                 case "view-saved":
-                    return session.markSaved();
+                    return session.markSaved(event.layout);
                 case "views-changed":
                     return session.updateViews(event.viewId, event.availableViews);
                 case "data-changed":
@@ -163,12 +163,12 @@ export default function Workspace({ runtime, notices, appStart, appEnd }: Props)
                     requestAnimationFrame(() => reveal(event.chart.id));
             }
         });
-        // the first view may have finished opening before this subscribed
+        // the first view may have finished opening before this subscribed, and its charts been built
         const now = runtime.snapshot();
         if (session.getSnapshot().status === "loading" && !now.loading) {
             if (now.viewFailed) session.failViewChange(now.viewId);
             else session.replaceView(now);
-        }
+        } else if (!now.loading) session.reconcileBuilds(now);
         return unsubscribe;
     }, [runtime, session, reveal]);
 

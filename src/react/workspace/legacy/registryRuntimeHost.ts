@@ -83,6 +83,9 @@ export function chartManagerRegistryHost(
         notify: (message, type) => notices.add(message, type),
         getTheme: () => (cm.theme === "dark" ? "dark" : "light"),
         setTheme: (theme) => cm.setTheme(theme),
+        // after ChartManager's own listener, which sets the theme and tells only its own charts
+        watchTheme: (listener) =>
+            window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", listener),
         openGallery: () => viewManager.setShowGallery(true),
         openAddChart: (dataStore, add) => new AddChartDialogReact(dataStore, add),
         openSaveAs: (taken, save) =>

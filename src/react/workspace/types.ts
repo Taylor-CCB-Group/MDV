@@ -34,7 +34,8 @@ export type ViewSnapshot = {
 export type RuntimeEvent =
     | { type: "view-loading" | "view-ready" | "data-changed" }
     /** the view shown was saved as it is now */
-    | { type: "view-saved" }
+    /** the view shown was saved; `layout` is the one read for the save, so edits made since stay unsaved */
+    | { type: "view-saved"; layout: WorkspaceLayout }
     | { type: "chart-added"; chart: ChartSummary; copyOf?: string }
     /** a chart of the view being opened was built (`chart`), or could not be (no `chart`) */
     | { type: "chart-built"; chartId: string; chart?: ChartSummary }

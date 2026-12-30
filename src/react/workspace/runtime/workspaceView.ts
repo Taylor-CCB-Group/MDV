@@ -40,8 +40,9 @@ export function readWorkspaceView(raw: unknown): OpenedView | { error: string } 
     const parsed = WorkspaceViewSchema.safeParse(raw);
     if (!parsed.success) return { error: "This view's saved copy is not valid, and can't be opened" };
     const { charts, layout, links } = parsed.data;
-    const dataSources: PaneView["dataSources"] = {};
-    const initialCharts: PaneView["initialCharts"] = {};
+    // without prototypes: a datasource may be called "constructor"
+    const dataSources: PaneView["dataSources"] = Object.create(null);
+    const initialCharts: PaneView["initialCharts"] = Object.create(null);
     for (const { id, data, config } of charts) {
         dataSources[data.dataSource] ??= {};
         (initialCharts[data.dataSource] ??= []).push({ ...config, id });

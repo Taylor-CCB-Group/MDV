@@ -13,6 +13,7 @@ import type { ColumnProgressState } from "@/react/workspace/runtime/columnProgre
 import { type PaneView, parsePaneView, savedSize, savedTitle } from "@/react/workspace/runtime/paneView";
 import { CONVERTED_NOTICE, RegistryRuntime, type RegistryRuntimeHost } from "@/react/workspace/runtime/RegistryRuntime";
 import type { WorkspaceViewStore } from "@/react/workspace/runtime/viewStore";
+import { readWorkspaceView } from "@/react/workspace/runtime/workspaceView";
 import type { RuntimeEvent, ViewSnapshot } from "@/react/workspace/types";
 import { createStore } from "../datastore/dimensionHarness";
 
@@ -229,10 +230,13 @@ function setup({
     });
     // as the server keeps them: a copy of what it was given
     const workspace: Record<string, unknown> = JSON.parse(JSON.stringify(copies));
+    /** the computed graph each view was saved with */
+    const graphs: Record<string, unknown> = {};
     const store = {
-        load: vi.fn(async (viewId: string) => workspace[viewId] ?? null),
-        save: vi.fn(async (viewId: string, view: unknown) => {
+        load: vi.fn(async (viewId: string): Promise<unknown> => workspace[viewId] ?? null),
+        save: vi.fn(async (viewId: string, view: unknown, graph?: unknown) => {
             workspace[viewId] = JSON.parse(JSON.stringify(view));
+            graphs[viewId] = graph;
         }),
         rename: vi.fn(async (oldName: string, newName: string) => {
             workspace[newName] = workspace[oldName];
@@ -252,6 +256,7 @@ function setup({
     let addView: Parameters<RegistryRuntimeHost["openAddView"]>[2] | undefined;
     let addViewCurrent: readonly string[] = [];
     let addChart: Parameters<RegistryRuntimeHost["openAddChart"]>[1] | undefined;
+    const themeListeners: (() => void)[] = [];
     const host: RegistryRuntimeHost = {
         data: chartManagerProjectData({ dataSources, computed }),
         computed,
@@ -287,6 +292,7 @@ function setup({
         notify: (message, type) => (message === CONVERTED_NOTICE ? converted++ : notices.push({ message, type })),
         getTheme: () => "light",
         setTheme: (theme) => calls.push(`theme ${theme}`),
+        watchTheme: (listener) => themeListeners.push(listener),
         openGallery: () => calls.push("gallery"),
         openAddChart: (_dataStore, add) => {
             addChart = add;
@@ -325,6 +331,11 @@ function setup({
         addChart: () => addChart,
         store,
         workspace,
+        graphs,
+        /** the system's theme changes */
+        systemTheme: () => {
+            for (const listener of themeListeners) listener();
+        },
         converted: () => converted,
         shown,
         saveAs: () => saveAs,
@@ -339,6 +350,21 @@ async function started(options?: Setup) {
     context.events.length = 0;
     return context;
 }
+
+describe("readWorkspaceView", () => {
+    test("reads a datasource with the name of an object's own property", () => {
+        const opened = readWorkspaceView({
+            version: 2,
+            charts: [{ id: "a", data: { dataSource: "constructor" }, config: { type: "runtime_test_chart" } }],
+            layout: EMPTY,
+            highlights: [],
+            links: [],
+        });
+        expect("error" in opened).toBe(false);
+        if ("error" in opened) return;
+        expect(opened.view.initialCharts.constructor).toEqual([{ type: "runtime_test_chart", id: "a" }]);
+    });
+});
 
 describe("parsePaneView", () => {
     test("reads a view, keeping what it does not read", () => {
@@ -746,6 +772,13 @@ describe("RegistryRuntime", () => {
         expect(TestChart.themed.sort()).toEqual(["a", "b"]);
     });
 
+    test("tells its charts when the system's theme changes, which the old runtime tells only its own", async () => {
+        const { systemTheme } = await started();
+        TestChart.themed.length = 0;
+        systemTheme();
+        expect(TestChart.themed.sort()).toEqual(["a", "b"]);
+    });
+
     test("does not offer to convert a chart, which only the old runtime can", async () => {
         const { runtime } = await started();
         const labels = runtime.chartActions("a").map(({ label }) => label);
@@ -786,7 +819,8 @@ describe("RegistryRuntime", () => {
         };
         runtime.setLayoutSource(() => layout);
         await runtime.saveView();
-        expect(all.at(-1)).toEqual({ type: "view-saved" });
+        // with the layout read for the save, so the workspace keeps edits made since unsaved
+        expect(all.at(-1)).toEqual({ type: "view-saved", layout });
         expect(notices.at(-1)?.message).toContain("Highlighted rows are not saved");
         const saved = WorkspaceViewSchema.parse(workspace.first);
         expect(saved.layout).toEqual(layout);
@@ -890,6 +924,109 @@ describe("RegistryRuntime", () => {
         const saved = WorkspaceViewSchema.parse(workspace.partial);
         expect(saved.charts.map(({ id }) => id)).toEqual(["p", "s"]);
         expect(saved.layout.grid.s).toEqual(place);
+    });
+
+    test("a chart on a datasource the project lacks keeps its hidden place, lock and tile when saved", async () => {
+        const hiddenPlace = { x: 4, y: 0, w: 4, h: 4 };
+        const { runtime, workspace } = await started({
+            workspace: {
+                partial: {
+                    version: 2,
+                    charts: [
+                        { id: "p", data: { dataSource: "cells" }, config: { type: "runtime_test_chart" } },
+                        { id: "s", data: { dataSource: "spatial" }, config: { type: "runtime_test_chart" } },
+                        { id: "t", data: { dataSource: "spatial" }, config: { type: "runtime_test_chart" } },
+                    ],
+                    layout: {
+                        mode: "tiling",
+                        grid: { p: { x: 0, y: 0, w: 4, h: 3 }, t: { x: 0, y: 3, w: 4, h: 3 } },
+                        tiling: { root: { split: "row", sizes: [50, 50], children: ["p", "t"] }, height: 400 },
+                        hidden: { s: hiddenPlace },
+                        locked: ["t"],
+                    },
+                    highlights: [],
+                    links: [],
+                },
+            },
+            first: "partial",
+        });
+        // the workspace has cards only for the charts it can show
+        runtime.setLayoutSource(() => ({
+            ...EMPTY,
+            mode: "tiling",
+            grid: { p: { x: 0, y: 0, w: 4, h: 3 } },
+            tiling: { root: "p", height: 400 },
+        }));
+        await runtime.saveView();
+        const { layout } = WorkspaceViewSchema.parse(workspace.partial);
+        expect(layout.hidden).toEqual({ s: hiddenPlace });
+        expect(layout.grid.s).toBeUndefined();
+        expect(layout.locked).toEqual(["t"]);
+        expect(JSON.stringify(layout.tiling?.root)).toContain('"t"');
+        expect(JSON.stringify(layout.tiling?.root)).not.toContain('"s"');
+    });
+
+    test("a view opened while another is being read keeps its own layout, and says nothing of the other", async () => {
+        const copy = (id: string, layout: WorkspaceLayout) => ({
+            version: 2,
+            charts: [{ id, data: { dataSource: "cells" }, config: { type: "runtime_test_chart" } }],
+            layout,
+            highlights: [],
+            links: [],
+        });
+        const slowLayout = {
+            ...EMPTY,
+            grid: { a: { x: 0, y: 0, w: 3, h: 3 } },
+            mode: "tiling" as const,
+            tiling: { root: "a", height: 300 },
+        };
+        const fastLayout = { ...EMPTY, grid: { b: { x: 2, y: 0, w: 5, h: 5 } } };
+        const { runtime, store, notices } = await started({
+            workspace: { slow: copy("a", slowLayout), fast: copy("b", fastLayout) },
+        });
+        const slowRead = deferred();
+        store.load.mockImplementationOnce(async () => {
+            await slowRead.promise;
+            return { ...copy("a", slowLayout), version: 3 };
+        });
+        const slow = runtime.openView("slow");
+        await runtime.openView("fast");
+        const told = notices.length;
+        slowRead.resolve();
+        await slow;
+        expect(runtime.snapshot().viewId).toBe("fast");
+        expect(runtime.snapshot().arrangement?.mode).toBe("grid");
+        expect(runtime.snapshot().layout).toEqual(fastLayout.grid);
+        expect(notices.length).toBe(told);
+    });
+
+    test("a view is saved with the project's computed graph, which a copy's forked layers are in", async () => {
+        const { runtime, saveAs, graphs, computed } = await started();
+        const graph = { schemaVersion: 1, nodes: [], edges: [] };
+        const savedGraph = vi.spyOn(computed, "savedGraph").mockReturnValue(graph);
+        await runtime.saveView();
+        expect(graphs.first).toBe(graph);
+        runtime.saveViewAs();
+        savedGraph.mockClear();
+        await saveAs()?.("copy");
+        // read after the copy's layers were forked into it
+        expect(savedGraph).toHaveBeenCalled();
+        expect(graphs.copy).toBe(graph);
+    });
+
+    test("a new view's name is trimmed, and one taken, trimmed, is refused rather than overwritten", async () => {
+        const { runtime, saveAs, workspace, notices } = await started();
+        runtime.saveViewAs();
+        await saveAs()?.("  copy ");
+        expect(runtime.snapshot().viewId).toBe("copy");
+        expect(workspace.copy).toBeDefined();
+        expect(workspace["  copy "]).toBeUndefined();
+        runtime.saveViewAs();
+        await saveAs()?.(" copy");
+        expect(notices.at(-1)).toEqual({ message: 'There is already a view called "copy"', type: "danger" });
+        runtime.saveViewAs();
+        await saveAs()?.("   ");
+        expect(notices.at(-1)).toEqual({ message: "A view needs a name", type: "danger" });
     });
 
     test("saves the view under a new name, and opens it", async () => {

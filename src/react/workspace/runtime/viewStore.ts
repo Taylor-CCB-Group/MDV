@@ -4,6 +4,7 @@
  * here is never written back into `views.json`.
  */
 import type { WorkspaceView } from "@/charts/schemas/WorkspaceViewSchema";
+import type { ComputedGraph } from "@/computed/computedSpec";
 
 /** Said when the server has no workspace view routes: its MDV is older than this one. */
 export const TOO_OLD = "This server's MDV is too old to save workspace views: its Python needs updating";
@@ -11,7 +12,11 @@ export const TOO_OLD = "This server's MDV is too old to save workspace views: it
 export interface WorkspaceViewStore {
     /** The view's workspace copy, unchecked, or null if it has none (it is then a pane view to convert). */
     load(viewId: string): Promise<unknown>;
-    save(viewId: string, view: WorkspaceView): Promise<void>;
+    /**
+     * Saves the view's workspace copy, and `graph`, the project's computed graph, if given: the
+     * computed layers its charts use (copies of them, for a view saved as a copy) are saved with it.
+     */
+    save(viewId: string, view: WorkspaceView, graph?: ComputedGraph): Promise<void>;
     /** Renames the view wherever it is, workspace copy and pane view alike. */
     rename(oldName: string, newName: string): Promise<void>;
     /** Deletes the view wherever it is, so a pane view left behind does not open in its place. */
@@ -41,7 +46,12 @@ export function serverViewStore(root: string): WorkspaceViewStore {
                 throw error;
             }
         },
-        save: async (viewId, view) => void (await post("save_workspace_view", { name: viewId, view })),
+        save: async (viewId, view, graph) =>
+            void (await post("save_workspace_view", {
+                name: viewId,
+                view,
+                ...(graph ? { computed_graph: graph } : {}),
+            })),
         rename: async (oldName, newName) =>
             void (await post("rename_workspace_view", { old_name: oldName, new_name: newName })),
         remove: async (viewId) => void (await post("delete_workspace_view", { name: viewId })),
