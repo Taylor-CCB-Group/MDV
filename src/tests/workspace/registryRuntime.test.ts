@@ -5,9 +5,11 @@ import type { ChartHost } from "@/charts/chartHost";
 import type { DataSource } from "@/charts/charts";
 import { chartManagerProjectData } from "@/charts/projectData";
 import { type WorkspaceLayout, WorkspaceViewSchema } from "@/charts/schemas/WorkspaceViewSchema";
+import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedGraph } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
+import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
 import type DataStore from "@/datastore/DataStore";
 import type { ColumnProgressState } from "@/react/workspace/runtime/columnProgress";
 import { type PaneView, parsePaneView, savedSize, savedTitle } from "@/react/workspace/runtime/paneView";
@@ -231,10 +233,10 @@ function setup({
     // as the server keeps them: a copy of what it was given
     const workspace: Record<string, unknown> = JSON.parse(JSON.stringify(copies));
     /** the computed graph each view was saved with */
-    const graphs: Record<string, unknown> = {};
+    const graphs: Record<string, ComputedGraph | undefined> = {};
     const store = {
         load: vi.fn(async (viewId: string): Promise<unknown> => workspace[viewId] ?? null),
-        save: vi.fn(async (viewId: string, view: unknown, graph?: unknown) => {
+        save: vi.fn(async (viewId: string, view: unknown, graph?: ComputedGraph) => {
             workspace[viewId] = JSON.parse(JSON.stringify(view));
             graphs[viewId] = graph;
         }),
@@ -1128,6 +1130,86 @@ describe("RegistryRuntime", () => {
         runtime.addView();
         await addView()?.("empty", {}, false);
         expect(WorkspaceViewSchema.parse(workspace.empty).layout.grid).toEqual({});
+    });
+
+    test("a save asked for while a rename is under way lands under the new name", async () => {
+        const { runtime, store, workspace } = await started();
+        await runtime.saveView();
+        const answer = deferred();
+        store.rename.mockImplementationOnce(async (oldName, newName) => {
+            await answer.promise;
+            workspace[newName] = workspace[oldName];
+            delete workspace[oldName];
+        });
+        const renaming = runtime.renameView("first", "renamed");
+        const saving = runtime.saveView();
+        answer.resolve();
+        await Promise.all([renaming, saving]);
+        expect(Object.keys(workspace)).toEqual(["renamed"]);
+        expect(store.save).toHaveBeenLastCalledWith("renamed", expect.anything(), undefined);
+    });
+
+    test("a save asked for while the view is being deleted does not bring it back", async () => {
+        const { runtime, store, workspace, remove, notices } = await started();
+        await runtime.saveView();
+        const answer = deferred();
+        store.remove.mockImplementationOnce(async (viewId) => {
+            await answer.promise;
+            delete workspace[viewId];
+        });
+        runtime.deleteView();
+        const deleting = remove()?.();
+        const saving = runtime.saveView();
+        answer.resolve();
+        await Promise.all([deleting, saving]);
+        expect(workspace.first).toBeUndefined();
+        expect(store.save).toHaveBeenCalledTimes(1);
+        expect(notices.some(({ message }) => message.includes("being deleted"))).toBe(true);
+    });
+
+    test("a chart deleted while it is being built again is not saved", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { runtime, workspace } = await started({ first: "flaky" });
+        const retry = runtime.retryChart("src");
+        runtime.deleteChart("src");
+        await runtime.saveView();
+        await retry;
+        error.mockRestore();
+        expect(WorkspaceViewSchema.parse(workspace.flaky).charts.map(({ id }) => id)).toEqual(["tgt"]);
+    });
+
+    test("a copy saved with a computed layer has the forked node in the graph saved with it, which a reload reads", async () => {
+        const grid = patchGridNodeSpec({
+            id: "cells_patches_grid",
+            name: "cells_patches",
+            cells: "cells",
+            x: "x",
+            y: "y",
+            partition: { kind: "samples", datasource: "cells" },
+            size: 300,
+        });
+        const layered: PaneView = {
+            dataSources: { cells: {} },
+            initialCharts: { cells: [{ ...chart("g"), layer: "computed:cells_patches_grid" }] },
+            links: [],
+        };
+        const context = setup({ saved: { layered }, first: "layered" });
+        context.computed.runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [grid] });
+        await context.runtime.start();
+        context.runtime.saveViewAs();
+        await context.saveAs()?.("copy");
+        const saved = WorkspaceViewSchema.parse(context.workspace.copy);
+        const layer = saved.charts[0].config.layer;
+        expect(typeof layer).toBe("string");
+        const forkId = String(layer).replace("computed:", "");
+        expect(forkId).not.toBe("cells_patches_grid");
+        // reloaded: a new runtime reads the graph saved with the copy, and has the copy's layer
+        const reloaded = new ComputedGraphRuntime(env);
+        const graph = context.graphs.copy;
+        if (!graph) throw new Error("no graph was saved with the copy");
+        reloaded.load(graph);
+        expect(reloaded.spec(forkId)).toBeDefined();
+        expect(reloaded.spec("cells_patches_grid")).toBeDefined();
     });
 
     test("a view is saved with the project's computed graph, which a copy's forked layers are in", async () => {

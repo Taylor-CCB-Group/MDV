@@ -178,6 +178,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
     private readonly rebuilding = new Map<string, Unbuilt>();
     /** the saves, renames and deletes asked for, which reach the server one at a time, in turn */
     private changes: Promise<unknown> = Promise.resolve();
+    /** each rename made, in order: a save asked for before one lands under the view's new name */
+    private readonly renames: { readonly from: string; readonly to: string }[] = [];
+    /** views being deleted: a save asked for meanwhile would bring one back */
+    private readonly deleting = new Set<string>();
 
     constructor(private readonly host: RegistryRuntimeHost) {
         this.columnProgress = new ColumnProgress(
@@ -306,7 +310,17 @@ export class RegistryRuntime implements WorkspaceRuntime {
     /** Renames a view wherever it is saved: its workspace copy and its pane view. */
     renameView(oldName: string, newName: string): Promise<void> {
         // after any save asked for before it: a save landing after the rename would bring the old name back
-        return this.inTurn(() => this.host.views.store.rename(oldName, newName));
+        return this.inTurn(async () => {
+            await this.host.views.store.rename(oldName, newName);
+            this.renames.push({ from: oldName, to: newName });
+        });
+    }
+
+    /** The name a view known as `viewId` has now, after the renames made since `since` (an index into `renames`). */
+    private nameNow(viewId: string, since: number): string {
+        let name = viewId;
+        for (const { from, to } of this.renames.slice(since)) if (from === name) name = to;
+        return name;
     }
 
     /**
@@ -708,6 +722,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
     deleteChart(chartId: string) {
         this.registry.remove(chartId);
         this.pending.delete(chartId);
+        // a chart deleted while it was being built again is not saved, as if it had been built
+        this.rebuilding.delete(chartId);
         this.toolHosts.delete(chartId);
         this.emit({ type: "chart-removed", chartId });
     }
@@ -880,6 +896,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
             this.host.notify(`There is already a view called "${viewId}"`, "danger");
             return undefined;
         }
+        // a view deleted under this name is gone: this one can be saved
+        this.deleting.delete(viewId);
         return viewId;
     }
 
@@ -966,9 +984,13 @@ export class RegistryRuntime implements WorkspaceRuntime {
         }
         try {
             // with the computed graph: the old runtime saves it with each view, and Save as forks layers into it
+            // a delete asked for before this save: it would bring the view back
+            if (this.deleting.has(viewId)) throw new Error("the view is being deleted");
             const graph = this.host.computed.savedGraph();
-            // in turn: an older save cannot then land after a newer one
-            await this.inTurn(() => this.host.views.store.save(viewId, result.view, graph));
+            const since = this.renames.length;
+            // in turn: an older save cannot then land after a newer one. Under the name the view
+            // has by then, if a rename asked for first renamed it
+            await this.inTurn(() => this.host.views.store.save(this.nameNow(viewId, since), result.view, graph));
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             this.host.notify(`The view could not be saved: ${reason}`, "danger");
@@ -1055,9 +1077,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
         const layout = this.layout();
         const charts = this.collect();
         if (!charts) return;
+        const since = this.renames.length;
         const saved = await this.write(viewId, charts, layout);
         // another view has opened since: this one was saved, but the workspace shows another
-        if (!saved || viewId !== this.viewId) return;
+        if (!saved || this.nameNow(viewId, since) !== this.viewId) return;
         this.saved = saved;
         // the layout read for this save: the workspace keeps later edits unsaved
         this.emit({ type: "view-saved", layout });
@@ -1087,8 +1110,11 @@ export class RegistryRuntime implements WorkspaceRuntime {
         if (!this.host.editable || this.loading || !viewId) return;
         this.host.confirmDelete(async () => {
             try {
+                // a save asked for from now on is refused; one asked for before lands first
+                this.deleting.add(viewId);
                 await this.inTurn(() => this.host.views.store.remove(viewId));
             } catch (error) {
+                this.deleting.delete(viewId);
                 const reason = error instanceof Error ? error.message : String(error);
                 this.host.notify(`The view could not be deleted: ${reason}`, "danger");
                 return;
