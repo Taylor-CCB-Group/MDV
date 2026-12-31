@@ -111,8 +111,8 @@ export interface RegistryRuntimeHost {
     openAddChart(dataStore: DataStore, add: (dataSource: string, config: Record<string, unknown>) => void): void;
     /** Asks for a name not in `taken`, then calls `save` with it. */
     openSaveAs(taken: readonly string[], save: (viewId: string) => Promise<void>): void;
-    /** Asks whether to delete the view shown, then calls `remove`. */
-    confirmDelete(remove: () => Promise<void>): void;
+    /** Asks whether to delete `viewId`, the view shown, then calls `remove`. */
+    confirmDelete(viewId: string, remove: () => Promise<void>): void;
     openAddView(
         dataSources: readonly { name: string; label: string }[],
         /** the datasources of the view shown, which a new view starts with */
@@ -124,7 +124,7 @@ export interface RegistryRuntimeHost {
 const UPLOAD_OFF = "Upload isn't available in the workspace runtime yet (Settings › Workspace runtime)";
 const NO_HIGHLIGHTS = "Highlighted rows are not saved yet";
 /** Said as a view without a workspace copy opens, to a user who can save it. */
-export const CONVERTED_NOTICE = "This view was converted from the old layout. Saving keeps it in the workspace's";
+export const CONVERTED_NOTICE = "Opened from the old layout. Save to keep it in the new format.";
 const STYLE_FILL = { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" } as const;
 let nextListenerId = 0;
 
@@ -180,7 +180,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
     private changes: Promise<unknown> = Promise.resolve();
     /** each rename made, in order: a save asked for before one lands under the view's new name */
     private readonly renames: { readonly from: string; readonly to: string }[] = [];
-    /** views being deleted: a save asked for meanwhile would bring one back */
+    /** views being deleted, until another is shown: a save asked for meanwhile would bring one back */
     private readonly deleting = new Set<string>();
 
     constructor(private readonly host: RegistryRuntimeHost) {
@@ -896,8 +896,6 @@ export class RegistryRuntime implements WorkspaceRuntime {
             this.host.notify(`There is already a view called "${viewId}"`, "danger");
             return undefined;
         }
-        // a view deleted under this name is gone: this one can be saved
-        this.deleting.delete(viewId);
         return viewId;
     }
 
@@ -977,20 +975,30 @@ export class RegistryRuntime implements WorkspaceRuntime {
         charts: ChartToSave[],
         layout: WorkspaceLayout,
     ): Promise<WorkspaceLayout | undefined> {
-        const result = toWorkspaceView(charts, clone(this.registry.links), this.withAway(layout, charts));
+        let result: ReturnType<typeof toWorkspaceView>;
+        try {
+            // a delete asked for before this save: it would bring the view back
+            if (this.deleting.has(viewId)) throw new Error("the view is being deleted");
+            // converting can throw too (a link that cannot be copied): the user is told, as for the rest
+            result = toWorkspaceView(charts, clone(this.registry.links), this.withAway(layout, charts));
+        } catch (error) {
+            console.error(`Could not save view '${viewId}'`, error);
+            const reason = error instanceof Error ? error.message : String(error);
+            this.host.notify(`The view could not be saved: ${reason}`, "danger");
+            return undefined;
+        }
         if ("error" in result) {
             this.host.notify(`The view could not be saved: ${result.error}`, "danger");
             return undefined;
         }
+        const view = result.view;
         try {
             // with the computed graph: the old runtime saves it with each view, and Save as forks layers into it
-            // a delete asked for before this save: it would bring the view back
-            if (this.deleting.has(viewId)) throw new Error("the view is being deleted");
             const graph = this.host.computed.savedGraph();
             const since = this.renames.length;
             // in turn: an older save cannot then land after a newer one. Under the name the view
             // has by then, if a rename asked for first renamed it
-            await this.inTurn(() => this.host.views.store.save(this.nameNow(viewId, since), result.view, graph));
+            await this.inTurn(() => this.host.views.store.save(this.nameNow(viewId, since), view, graph));
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             this.host.notify(`The view could not be saved: ${reason}`, "danger");
@@ -1000,7 +1008,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
             const n = result.droppedLinks;
             this.host.notify(`${n} link${n === 1 ? "" : "s"} without a type could not be saved`, "warning");
         }
-        return result.view.layout;
+        return view.layout;
     }
 
     /**
@@ -1108,7 +1116,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
     deleteView() {
         const viewId = this.viewId;
         if (!this.host.editable || this.loading || !viewId) return;
-        this.host.confirmDelete(async () => {
+        this.host.confirmDelete(viewId, async () => {
             try {
                 // a save asked for from now on is refused; one asked for before lands first
                 this.deleting.add(viewId);
@@ -1121,10 +1129,17 @@ export class RegistryRuntime implements WorkspaceRuntime {
             }
             const rest = this.host.views.all().filter((name) => name !== viewId);
             this.host.views.setAll(rest);
-            if (rest.length) return this.openView(rest[0]);
+            if (rest.length) {
+                // opening the next one stops showing the view deleted (`openView` changes the view
+                // shown before it waits on anything), so nothing can save it again: its name is free
+                const opening = this.openView(rest[0]);
+                this.deleting.delete(viewId);
+                return opening;
+            }
             // no views are left: the project's datasources are shown, with none of the deleted view's charts
             this.clear();
             this.viewId = undefined;
+            this.deleting.delete(viewId);
             this.saved = undefined;
             this.viewFailed = false;
             this.view = emptyPaneView(this.host.data.dataSources.map(({ name }) => name));

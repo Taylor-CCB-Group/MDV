@@ -1,15 +1,18 @@
 import { observable, runInAction } from "mobx";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { z } from "zod";
 import BaseChart, { type BaseConfig } from "@/charts/BaseChart";
 import type { ChartHost } from "@/charts/chartHost";
 import type { DataSource } from "@/charts/charts";
 import { chartManagerProjectData } from "@/charts/projectData";
 import { type WorkspaceLayout, WorkspaceViewSchema } from "@/charts/schemas/WorkspaceViewSchema";
-import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedGraph } from "@/computed/computedSpec";
+import { COMPUTED_GRAPH_SCHEMA_VERSION, type ComputedGraph, type ComputedNodeSpec } from "@/computed/computedSpec";
 import { type DerivedDataSourceHost, ProjectComputed } from "@/computed/derivedDataSources";
+import type { DerivedTable } from "@/computed/derivedTable";
 import { ComputedGraphRuntime } from "@/computed/graphRuntime";
 import type { InputEnv } from "@/computed/inputs";
-import { patchGridNodeSpec } from "@/computed/ops/patchGrid";
+import { getOp } from "@/computed/opRegistry";
+import type { AnyComputedOp } from "@/computed/ops";
 import type DataStore from "@/datastore/DataStore";
 import type { ColumnProgressState } from "@/react/workspace/runtime/columnProgress";
 import { type PaneView, parsePaneView, savedSize, savedTitle } from "@/react/workspace/runtime/paneView";
@@ -17,7 +20,8 @@ import { CONVERTED_NOTICE, RegistryRuntime, type RegistryRuntimeHost } from "@/r
 import type { WorkspaceViewStore } from "@/react/workspace/runtime/viewStore";
 import { readWorkspaceView } from "@/react/workspace/runtime/workspaceView";
 import type { RuntimeEvent, ViewSnapshot } from "@/react/workspace/types";
-import { createStore } from "../datastore/dimensionHarness";
+import { testOp } from "../computed/testOp";
+import { createStore, stubWorker } from "../datastore/dimensionHarness";
 
 /** Each built test chart by id, the ids told of a theme change, and a menu with a conversion in it. */
 class TestChart extends BaseChart<BaseConfig> {
@@ -89,6 +93,36 @@ afterEach(() => {
     computed?.dispose();
     computed = undefined;
     document.body.replaceChildren();
+});
+
+/** A computed table of three rows, made from nothing: a layer a chart can draw, and a copy fork. */
+const rowsOp = testOp({
+    name: "runtime_test_rows",
+    version: 1,
+    params: z.object({}),
+    run: {
+        main: async (): Promise<DerivedTable> => ({
+            size: 3,
+            columns: { id: ["r0", "r1", "r2"], v: Float32Array.from([0, 1, 2]) },
+        }),
+    },
+});
+
+const rowsNode = (): ComputedNodeSpec => ({
+    id: "make_rows",
+    op: rowsOp.name,
+    opVersion: 1,
+    inputs: {},
+    params: {},
+    output: {
+        kind: "datasource",
+        name: "rows",
+        key: "id",
+        columns: [
+            { field: "id", datatype: "unique" },
+            { field: "v", datatype: "double" },
+        ],
+    },
 });
 
 const chart = (id: string, type = "runtime_test_chart") => ({
@@ -180,6 +214,11 @@ type Setup = {
     /** views' workspace copies, as `views_v2.json` has them */
     workspace?: Record<string, unknown>;
     editable?: boolean;
+    /** the project also has "patches", a derived datasource whose store a test can replace */
+    patches?: boolean;
+    /** ops the computed graph runs besides MDV's own, and the graph the project starts with */
+    ops?: readonly AnyComputedOp[];
+    graph?: ComputedGraph;
 };
 
 /** A runtime on two datasources, whose server has the views above (or `saved`). */
@@ -191,6 +230,9 @@ function setup({
     single = false,
     workspace: copies = {},
     editable = true,
+    patches: withPatches = false,
+    ops = [],
+    graph,
 }: Setup = {}) {
     const cells = createStore(3, [{ field: "x", datatype: "double", data: [1, 2, 3] }]);
     const genes = createStore(2, [{ field: "x", datatype: "double", data: [1, 2] }]);
@@ -208,17 +250,26 @@ function setup({
         contentDiv: document.createElement("div"),
         menuBar: document.createElement("div"),
     });
-    const dataSources = observable.array(
+    // as ChartManager has a derived datasource: its store is replaced when a recompute changes its rows
+    const patches = observable(
+        { ...record("patches", createStore(2, [{ field: "x", datatype: "double", data: [1, 2] }])), derived: true },
+        { dataStore: observable.ref },
+        { deep: false },
+    );
+    const dataSources = observable.array<DataSource & { derived?: boolean }>(
         single ? [record("cells", cells)] : [record("cells", cells), record("genes", genes)],
         { deep: false },
     );
+    if (withPatches) dataSources.push(patches);
     const derivedHost: DerivedDataSourceHost = {
         derivedDataStore: () => undefined,
         addDerivedDataSource: (dataStore) => runInAction(() => dataSources.push(record(dataStore.name, dataStore))),
         replaceDataStore: async () => {},
         removeDerivedDataSource: () => {},
     };
-    computed = new ProjectComputed(new ComputedGraphRuntime(env), derivedHost);
+    const opsById = new Map(ops.map((op) => [op.name, op]));
+    computed = new ProjectComputed(new ComputedGraphRuntime(env, (id) => opsById.get(id) ?? getOp(id)), derivedHost);
+    if (graph) computed.runtime.load(graph);
     const base: Pick<ChartHost, "dataSources" | "columns"> = {
         dataSources: { get: (name) => dataSources.find((d) => d.name === name), all: () => dataSources },
         columns: { load: (_ds, _fields, onLoaded) => onLoaded(), ensure },
@@ -250,6 +301,7 @@ function setup({
     } satisfies WorkspaceViewStore;
     let saveAs: ((viewId: string) => Promise<void>) | undefined;
     let remove: (() => Promise<void>) | undefined;
+    let confirming: string | undefined;
     const notices: { message: string; type: string }[] = [];
     let converted = 0;
     const calls: string[] = [];
@@ -306,7 +358,8 @@ function setup({
         openSaveAs: (_taken, save) => {
             saveAs = save;
         },
-        confirmDelete: (confirmed) => {
+        confirmDelete: (viewId, confirmed) => {
+            confirming = viewId;
             remove = confirmed;
         },
     };
@@ -334,6 +387,11 @@ function setup({
         store,
         workspace,
         graphs,
+        /** a recompute replaces the derived datasource's store */
+        replacePatches: () =>
+            runInAction(() => {
+                patches.dataStore = createStore(3, [{ field: "x", datatype: "double", data: [1, 2, 3] }]);
+            }),
         /** the system's theme changes */
         systemTheme: () => {
             for (const listener of themeListeners) listener();
@@ -342,6 +400,8 @@ function setup({
         shown,
         saveAs: () => saveAs,
         remove: () => remove,
+        /** the view the user was asked whether to delete */
+        confirming: () => confirming,
     };
 }
 
@@ -1178,38 +1238,101 @@ describe("RegistryRuntime", () => {
         expect(WorkspaceViewSchema.parse(workspace.flaky).charts.map(({ id }) => id)).toEqual(["tgt"]);
     });
 
-    test("a copy saved with a computed layer has the forked node in the graph saved with it, which a reload reads", async () => {
-        const grid = patchGridNodeSpec({
-            id: "cells_patches_grid",
-            name: "cells_patches",
-            cells: "cells",
-            x: "x",
-            y: "y",
-            partition: { kind: "samples", datasource: "cells" },
-            size: 300,
-        });
+    test("a copy saved with a computed layer has its own node in the graph saved with it, which computes the layer when reloaded", async () => {
         const layered: PaneView = {
             dataSources: { cells: {} },
-            initialCharts: { cells: [{ ...chart("g"), layer: "computed:cells_patches_grid" }] },
+            initialCharts: { cells: [{ ...chart("g"), layer: "computed:make_rows" }] },
             links: [],
         };
-        const context = setup({ saved: { layered }, first: "layered" });
-        context.computed.runtime.load({ schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [grid] });
-        await context.runtime.start();
+        const graph: ComputedGraph = { schemaVersion: COMPUTED_GRAPH_SCHEMA_VERSION, nodes: [rowsNode()] };
+        const context = await started({ saved: { layered }, first: "layered", ops: [rowsOp], graph });
         context.runtime.saveViewAs();
         await context.saveAs()?.("copy");
         const saved = WorkspaceViewSchema.parse(context.workspace.copy);
-        const layer = saved.charts[0].config.layer;
-        expect(typeof layer).toBe("string");
-        const forkId = String(layer).replace("computed:", "");
-        expect(forkId).not.toBe("cells_patches_grid");
-        // reloaded: a new runtime reads the graph saved with the copy, and has the copy's layer
-        const reloaded = new ComputedGraphRuntime(env);
-        const graph = context.graphs.copy;
-        if (!graph) throw new Error("no graph was saved with the copy");
-        reloaded.load(graph);
-        expect(reloaded.spec(forkId)).toBeDefined();
-        expect(reloaded.spec("cells_patches_grid")).toBeDefined();
+        const forkId = String(saved.charts[0].config.layer).replace("computed:", "");
+        // the copy draws a node of its own, which the graph saved with it has
+        expect(forkId).not.toBe("make_rows");
+        const savedGraph = context.graphs.copy;
+        if (!savedGraph) throw new Error("no graph was saved with the copy");
+        // reloaded: a new project reads that graph, and computes the copy's layer from it
+        stubWorker();
+        const stores = new Map<string, DataStore>();
+        const reloaded = new ProjectComputed(
+            new ComputedGraphRuntime(env, (id) => (id === rowsOp.name ? rowsOp : getOp(id))),
+            {
+                derivedDataStore: (name) => stores.get(name),
+                addDerivedDataSource: (store) => stores.set(store.name, store),
+                replaceDataStore: async (name, store) => {
+                    stores.set(name, store);
+                },
+                removeDerivedDataSource: (name) => stores.delete(name),
+            },
+        );
+        try {
+            reloaded.runtime.load(savedGraph);
+            const table = reloaded.runtime.spec(forkId)?.output;
+            const name = table?.kind === "datasource" ? table.name : undefined;
+            expect(name).toBeDefined();
+            const held = reloaded.acquire(String(name));
+            await held.binding.ready;
+            expect(stores.get(String(name))?.size).toBe(3);
+            held.release();
+        } finally {
+            reloaded.dispose();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    test("a save asked for after the deleted view's name is given to another by a rename is made", async () => {
+        const { runtime, store, workspace, remove } = await started({ first: "second" });
+        runtime.deleteView();
+        await remove()?.();
+        expect(runtime.snapshot().viewId).toBe("first");
+        await runtime.renameView("first", "second");
+        runtime.viewRenamed("first", "second");
+        await runtime.saveView();
+        expect(store.save).toHaveBeenLastCalledWith("second", expect.anything(), undefined);
+        expect(workspace.second).toBeDefined();
+    });
+
+    test("a view whose links cannot be copied is not saved, and says why", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { runtime, store, notices } = await started();
+        // a link the view cannot be written with
+        Reflect.get(runtime, "registry").links.push({ type: "chart_columnval_link", source_chart: "a", rows: 1n });
+        await runtime.saveView();
+        error.mockRestore();
+        expect(store.save).not.toHaveBeenCalled();
+        expect(notices.at(-1)?.type).toBe("danger");
+        expect(notices.at(-1)?.message).toMatch(/^The view could not be saved/);
+    });
+
+    test("a chart deleted while its derived datasource's charts are built again is not saved", async () => {
+        const columns = deferred();
+        let hold = false;
+        const rebuilt: PaneView = {
+            dataSources: { patches: {} },
+            initialCharts: { patches: [chart("r1"), chart("r2")] },
+            links: [],
+        };
+        const { runtime, workspace, replacePatches, all } = await started({
+            saved: { rebuilt },
+            first: "rebuilt",
+            patches: true,
+            // the rebuild waits for its charts' columns, which the test lets through
+            ensure: async () => {
+                if (hold) await columns.promise;
+            },
+        });
+        hold = true;
+        replacePatches();
+        await until(() => all.some(({ type }) => type === "data-source-rebuilding"));
+        runtime.deleteChart("r1");
+        await runtime.saveView();
+        columns.resolve();
+        await until(() => all.some(({ type }) => type === "data-source-rebuilt"));
+        expect(WorkspaceViewSchema.parse(workspace.rebuilt).charts.map(({ id }) => id)).toEqual(["r2"]);
+        expect(runtime.snapshot().charts.map(({ id }) => id)).toEqual(["r2"]);
     });
 
     test("a view is saved with the project's computed graph, which a copy's forked layers are in", async () => {
@@ -1253,10 +1376,11 @@ describe("RegistryRuntime", () => {
     });
 
     test("deletes the view shown and opens the next; with none left, offers to make one", async () => {
-        const { runtime, remove, store, addView } = await started({
+        const { runtime, remove, confirming, store, addView } = await started({
             saved: { first: VIEWS.first, second: VIEWS.second },
         });
         runtime.deleteView();
+        expect(confirming()).toBe("first");
         await remove()?.();
         expect(store.remove).toHaveBeenCalledWith("first");
         expect(runtime.snapshot().viewId).toBe("second");

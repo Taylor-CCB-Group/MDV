@@ -1,6 +1,7 @@
 # Workspace views are saved in their own format, defined by one zod schema
 
-**Status:** proposed (draft, 2026-12-04; updated 2026-12-25 after #851). When accepted, it supersedes the "Candidate persistence"
+**Status:** proposed (draft, 2026-12-04; updated 2026-12-25 after #851, and
+2026-12-31 on rename and delete). When accepted, it supersedes the "Candidate persistence"
 part of ADR 0026. The rest of 0026 stands: the preview preference, one flat grid, the
 deterministic conversion of pane views and the screen-size rules.
 
@@ -119,9 +120,15 @@ the save notice says a saved workspace view keeps no highlights.
 ### View operations
 
 Save, save as, rename and delete go through the workspace runtime and the view store (below), not
-`ViewManager`. They act on workspace views only. A view that exists only in `views.json` opens by
-conversion, and its first save creates its workspace entry; its `views.json` entry is left as it
-is. While both exist, the preview shows the workspace one.
+`ViewManager`.
+
+- **Save and save as write the workspace entry only.** A view that exists only in `views.json` opens
+  by conversion, and its first save creates its workspace entry; its `views.json` entry is left as it
+  is. While both exist, the preview shows the workspace one.
+- **Rename and delete change both files,** so a view name always means one view. If only the
+  workspace entry were deleted, the pane view left behind would open again, converted, under the
+  name of the view deleted. This means that deleting a view in the workspace also deletes it for
+  people with the preview off, so the delete dialog says so.
 
 ## Still open
 
@@ -153,7 +160,7 @@ is. While both exist, the preview shows the workspace one.
   | Reader | Question |
   | --- | --- |
   | `/get_view`, the view list | serve workspace entries when the preview is on |
-  | `rename_view`, `delete_view` | act on both files, so a view name always means one view? |
+  | The old app's rename and delete | change the workspace entry too? They change only `views.json` today, so the entry stays behind under the old name |
   | `soft_delete_column` (ADR 0003) | must scan workspace views, since its scan fails closed |
   | Catalog thumbnail, static build | keep reading `views.json` until v2? |
   | ChatMDV, `mdvtools`' view builders, `set_view` | write the new format once the generated models exist, or keep writing the pane format? |

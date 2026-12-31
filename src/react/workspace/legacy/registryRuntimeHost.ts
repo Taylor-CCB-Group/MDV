@@ -90,8 +90,8 @@ export function chartManagerRegistryHost(
         openAddChart: (dataStore, add) => new AddChartDialogReact(dataStore, add),
         openSaveAs: (taken, save) =>
             new ViewDialogWrapper("save_as", undefined, undefined, undefined, { saveAs: { taken, save } }),
-        confirmDelete: (remove) =>
-            new ViewDialogWrapper("delete", undefined, undefined, undefined, { delete: { remove } }),
+        confirmDelete: (viewId, remove) =>
+            new ViewDialogWrapper("delete", undefined, undefined, undefined, { delete: { viewId, remove } }),
         openAddView: (dataSources, current, create) =>
             new ViewDialogWrapper("add", undefined, undefined, {
                 dataSources,
