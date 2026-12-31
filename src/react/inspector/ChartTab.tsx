@@ -10,7 +10,10 @@ import type { InspectorRuntime } from "./types";
 export default function ChartTab({ chart, runtime }: { chart?: ChartSummary; runtime: InspectorRuntime }) {
     // building a chart's settings can be slow, and a chart is selected as it starts to be dragged
     const shown = useDeferredValue(chart);
-    // a chart replaced under the same id, and so a new summary, may have other panels
+    // both are asked for again with each new summary, not only a new id: a chart still being built
+    // when it was selected has none until then, and one can be replaced under the same id. Without
+    // the memo, React Compiler would keep the settings for as long as the id is the same
+    const settings = useMemo(() => (shown ? runtime.settingsPanel(shown.id) : null), [runtime, shown]);
     const panels = useMemo(() => (shown ? runtime.chartPanels(shown.id) : []), [runtime, shown]);
     if (!shown) return <p className="workspace-inspector-note">Select a chart to change its settings here.</p>;
     const Icon = chartIcon(shown.type);
@@ -32,7 +35,7 @@ export default function ChartTab({ chart, runtime }: { chart?: ChartSummary; run
                 key={shown.id}
                 fallback={<p className="workspace-inspector-note">This chart’s settings could not be shown.</p>}
             >
-                {runtime.settingsPanel(shown.id)}
+                {settings}
             </ErrorBoundary>
             {panels.map(({ id, label, content }) => (
                 <section key={`${shown.id}:${id}`} className="workspace-inspector-section" aria-label={label}>

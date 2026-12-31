@@ -134,6 +134,20 @@ describe("ChartTab", () => {
         expect(screen.queryByRole("heading")).toBeNull();
     });
 
+    test("shows the settings of a chart selected before it was built once it is", () => {
+        let built = false;
+        const runtime: InspectorRuntime = {
+            ...runtimeWith([]),
+            settingsPanel: () => (built ? <p>the settings</p> : null),
+        };
+        const { rerender } = render(<ChartTab chart={chart} runtime={runtime} />);
+        expect(screen.queryByText("the settings")).toBeNull();
+        built = true;
+        // built, the chart has a new summary under the same id
+        rerender(<ChartTab chart={{ ...chart }} runtime={runtime} />);
+        expect(screen.getByText("the settings")).toBeTruthy();
+    });
+
     test("puts a chart's panels below its settings, each under its heading", () => {
         render(
             <ChartTab
