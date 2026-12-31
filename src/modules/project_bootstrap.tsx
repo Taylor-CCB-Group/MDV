@@ -341,6 +341,9 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                     startup.config,
                     ownRuntime ? standInListener(listener, startOwnRuntime) : listener,
                 );
+                // the workspace shows the views, not the panes, which an image of the view would show empty:
+                // saving keeps each view's image until the workspace makes its own
+                if (workspaceModule) chartManager.viewManager.keepViewImages = true;
                 // PROTOTYPE (layout lab): dev builds only, remove with src/react/prototypes/layoutLab
                 if (
                     !import.meta.env.PROD &&
