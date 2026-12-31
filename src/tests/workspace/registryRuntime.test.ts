@@ -16,7 +16,12 @@ import type { AnyComputedOp } from "@/computed/ops";
 import type DataStore from "@/datastore/DataStore";
 import type { ColumnProgressState } from "@/react/workspace/runtime/columnProgress";
 import { type PaneView, parsePaneView, savedSize, savedTitle } from "@/react/workspace/runtime/paneView";
-import { CONVERTED_NOTICE, RegistryRuntime, type RegistryRuntimeHost } from "@/react/workspace/runtime/RegistryRuntime";
+import {
+    CONVERTED_NOTICE,
+    FAILED_COPY,
+    RegistryRuntime,
+    type RegistryRuntimeHost,
+} from "@/react/workspace/runtime/RegistryRuntime";
 import type { WorkspaceViewStore } from "@/react/workspace/runtime/viewStore";
 import { readWorkspaceView } from "@/react/workspace/runtime/workspaceView";
 import type { RuntimeEvent, ViewSnapshot } from "@/react/workspace/types";
@@ -1373,6 +1378,73 @@ describe("RegistryRuntime", () => {
         expect(WorkspaceViewSchema.parse(workspace.copy).charts.map(({ id }) => id)).toEqual(["a", "b"]);
         expect(workspace.first).toBeUndefined();
         expect(notices.at(-1)?.message).toContain('saved as "copy"');
+    });
+
+    test("a delete that finishes after another view was opened leaves that view shown", async () => {
+        const { runtime, store, remove } = await started();
+        const answer = deferred();
+        store.remove.mockImplementationOnce(async () => {
+            await answer.promise;
+        });
+        runtime.deleteView();
+        const deleting = remove()?.();
+        const opening = runtime.openView("linked");
+        answer.resolve();
+        await Promise.all([deleting, opening]);
+        expect(runtime.snapshot().viewId).toBe("linked");
+        expect(runtime.snapshot().availableViews).not.toContain("first");
+    });
+
+    test("a view opened again while its save is on its way opens as that save left it", async () => {
+        const { runtime, store, converted } = await started();
+        const answer = deferred();
+        const save = store.save.getMockImplementation();
+        store.save.mockImplementationOnce(async (viewId, view, graph) => {
+            await answer.promise;
+            await save?.(viewId, view, graph);
+        });
+        const before = converted();
+        const saving = runtime.saveView();
+        const away = runtime.openView("second");
+        const back = runtime.openView("first");
+        answer.resolve();
+        await Promise.all([saving, away, back]);
+        // "first" opens from the copy just saved, not converted again ("second", opened between, is dropped unshown)
+        expect(converted()).toBe(before);
+        expect(runtime.snapshot().viewId).toBe("first");
+    });
+
+    test("a derived datasource rebuild ends, and each chart is told of again, though a chart cannot give its settings", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const rebuilt: PaneView = {
+            dataSources: { patches: {} },
+            initialCharts: { patches: [chart("r1"), chart("r2")] },
+            links: [],
+        };
+        const { runtime, replacePatches, all } = await started({ saved: { rebuilt }, first: "rebuilt", patches: true });
+        // as a Viv chart whose viewer has not loaded yet
+        vi.spyOn(Reflect.get(runtime, "registry").get("r1").chart, "getConfig").mockImplementation(() => {
+            throw new TypeError("no viewer yet");
+        });
+        replacePatches();
+        await until(() => all.some(({ type }) => type === "data-source-rebuilt"));
+        warn.mockRestore();
+        expect(all.find((event) => event.type === "data-source-rebuilt")).toMatchObject({ chartIds: ["r1", "r2"] });
+        const changed = all.flatMap((event) => (event.type === "chart-changed" ? [event.chart.id] : []));
+        expect(changed).toEqual(["r1", "r2"]);
+    });
+
+    test("a view that could not be opened cannot be copied, though an empty view can be made", async () => {
+        const { runtime, store, notices, addView, saveAs } = setup({ workspace: { first: { version: 3 } } });
+        await runtime.start();
+        runtime.addView();
+        await addView()?.("copy", {}, true);
+        runtime.saveViewAs();
+        await saveAs()?.("saved as");
+        expect(store.save).not.toHaveBeenCalled();
+        expect(notices.filter(({ message }) => message === FAILED_COPY)).toHaveLength(2);
+        await addView()?.("empty", {}, false);
+        expect(store.save).toHaveBeenCalledWith("empty", expect.anything(), undefined);
     });
 
     test("deletes the view shown and opens the next; with none left, offers to make one", async () => {

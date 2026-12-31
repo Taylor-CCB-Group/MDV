@@ -125,7 +125,9 @@ Save, save as, rename and delete go through the workspace runtime and the view s
 - **Save and save as write the workspace entry only.** A view that exists only in `views.json` opens
   by conversion, and its first save creates its workspace entry; its `views.json` entry is left as it
   is. While both exist, the preview shows the workspace one.
-- **Rename and delete change both files,** so a view name always means one view. If only the
+- **Rename and delete change both files,** so a view name means one view as far as the workspace's
+  own operations go. The old app's rename changes only `views.json`, leaving a workspace copy under
+  the old name: a view given that name later opens as that stale copy. If only the
   workspace entry were deleted, the pane view left behind would open again, converted, under the
   name of the view deleted. This means that deleting a view in the workspace also deletes it for
   people with the preview off, so the delete dialog says so.

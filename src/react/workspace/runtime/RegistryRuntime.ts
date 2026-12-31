@@ -124,6 +124,9 @@ export interface RegistryRuntimeHost {
 const UPLOAD_OFF = "Upload isn't available in the workspace runtime yet (Settings › Workspace runtime)";
 const NO_HIGHLIGHTS = "Highlighted rows are not saved yet";
 /** Said as a view without a workspace copy opens, to a user who can save it. */
+/** Said when a copy of a view that could not be opened is asked for: there is nothing of it to copy. */
+export const FAILED_COPY = "The view could not be opened, so it cannot be copied";
+
 export const CONVERTED_NOTICE = "Opened from the old layout. Save to keep it in the new format.";
 const STYLE_FILL = { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" } as const;
 let nextListenerId = 0;
@@ -341,6 +344,9 @@ export class RegistryRuntime implements WorkspaceRuntime {
      * does that, only if no view has been opened since.
      */
     private async load(viewId: string): Promise<Loaded> {
+        // saves asked for before this view opened may still be on their way: read what they wrote.
+        // No change waits on an opening, so this cannot wait on itself
+        await this.changes;
         let stored: unknown;
         try {
             stored = await this.host.views.store.load(viewId);
@@ -619,17 +625,43 @@ export class RegistryRuntime implements WorkspaceRuntime {
         const charts = [...this.registry.charts.values()].filter((entry) => entry.dataSource === dataSource);
         if (!charts.length) return;
         this.emit({ type: "data-source-rebuilding", dataSource });
-        const configs: SavedChartConfig[] = charts.map(({ chart }) => clone(chart.getConfig()));
+        const configs: SavedChartConfig[] = charts.map(({ chart }) => this.configToRebuild(chart));
         for (const config of configs)
             if (config.id) this.rebuilding.set(config.id, { dataSource, config: clone(config) });
-        for (const { chart } of charts) this.registry.remove(chart.config.id);
-        await Promise.all(
-            configs.map((config) => this.registry.add(dataSource, config, this.newElement(savedSize(config)))),
-        );
-        if (generation !== this.generation) return;
-        for (const config of configs) if (config.id) this.rebuilding.delete(config.id);
-        this.reportRebuilt(dataSource);
-        this.emit({ type: "data-changed" });
+        try {
+            for (const { chart } of charts) this.registry.remove(chart.config.id);
+            await Promise.all(
+                configs.map((config) => this.registry.add(dataSource, config, this.newElement(savedSize(config)))),
+            );
+        } finally {
+            // the rebuild ends whatever happened: a chart not built again shows that it failed
+            if (generation === this.generation) {
+                for (const config of configs) if (config.id) this.rebuilding.delete(config.id);
+                this.reportRebuilt(dataSource);
+                // each chart is a new one: what was shown of the one it replaced (its settings) is not it
+                for (const { id } of configs) {
+                    const summary = id ? this.summary(id) : undefined;
+                    if (summary) this.emit({ type: "chart-changed", chart: summary });
+                }
+                this.emit({ type: "data-changed" });
+            }
+        }
+    }
+
+    /**
+     * The settings a chart is built again with. A chart that cannot give them (a Viv chart whose
+     * viewer has not loaded yet) is built again with those it was built with.
+     */
+    private configToRebuild(chart: AnyChart): SavedChartConfig {
+        try {
+            return clone(chart.getConfig());
+        } catch (error) {
+            console.warn(
+                `Chart '${chart.config.id}' could not give its settings, so it is built with its first ones`,
+                error,
+            );
+            return clone(chart.config);
+        }
     }
 
     private reportRebuilt(dataSource: string) {
@@ -872,6 +904,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
      * so the datasources checked for an empty one are not kept.
      */
     private async createView(name: string, _checked: Record<string, boolean>, copy: boolean) {
+        if (copy && this.viewFailed) {
+            this.host.notify(FAILED_COPY, "danger");
+            return;
+        }
         const viewId = this.newViewName(name);
         if (!viewId) return;
         const charts = copy ? this.collect({ fork: true }) : [];
@@ -1102,6 +1138,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
     saveViewAs() {
         if (!this.host.editable || this.loading) return;
         this.host.openSaveAs(this.host.views.all(), async (name) => {
+            if (this.viewFailed) {
+                this.host.notify(FAILED_COPY, "danger");
+                return;
+            }
             const viewId = this.newViewName(name);
             if (!viewId) return;
             const charts = this.collect({ fork: true });
@@ -1129,6 +1169,11 @@ export class RegistryRuntime implements WorkspaceRuntime {
             }
             const rest = this.host.views.all().filter((name) => name !== viewId);
             this.host.views.setAll(rest);
+            // another view opened while the delete was on its way stays shown, with its edits
+            if (this.viewId !== viewId) {
+                this.deleting.delete(viewId);
+                return;
+            }
             if (rest.length) {
                 // opening the next one stops showing the view deleted (`openView` changes the view
                 // shown before it waits on anything), so nothing can save it again: its name is free
