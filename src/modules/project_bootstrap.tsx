@@ -6,7 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import useBuildInfo from "@/catalog/hooks/useBuildInfo";
 import type ChartManager from "@/charts/ChartManager";
 import type { DataSource } from "@/charts/charts";
-import { workspacePreviewSetting } from "@/lib/browserSettings";
+import { workspacePreviewSetting, workspaceRuntimeSetting } from "@/lib/browserSettings";
+import { standInListener, standInStartup } from "@/react/workspace/legacy/standInView";
 import { startBrowserTelemetry } from "@/utils/browserTelemetry";
 import { diagnoseImportFailure, type ImportProbe } from "@/utils/importFailure";
 import { offerOwnTabIfFramed } from "@/utils/ownTabNotice";
@@ -265,6 +266,8 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                 const labMode = new URLSearchParams(window.location.search).get("layoutLab");
                 const workspaceModule =
                     workspacePreviewSetting.get() === "on" && !labMode ? import("@/react/workspace") : undefined;
+                // the workspace runtime opens the views and builds their charts, and ChartManager opens none
+                const ownRuntime = !!workspaceModule && workspaceRuntimeSetting.get() === "workspace";
                 let workspaceStarted = false;
                 let graphViewMounted = false;
                 const listener = (type: string, cm: ChartManager, data: any) => {
@@ -307,12 +310,34 @@ function BootstrapApp({ onComplete }: { onComplete: () => void }) {
                 };
 
                 if (cancelled) return;
+                // with the workspace runtime, ChartManager opens only an empty stand-in view (standInView.ts)
+                const startup = ownRuntime
+                    ? standInStartup(runtime.config, runtime.dataLoader)
+                    : { config: runtime.config, dataLoader: runtime.dataLoader };
+                const startOwnRuntime = (cm: ChartManager) =>
+                    void workspaceModule
+                        ?.then(({ startWorkspace }) =>
+                            startWorkspace(cm, {
+                                initial: runtime.config.initial_view || runtime.config.all_views?.[0] || undefined,
+                                galleryOnOpen: !!runtime.config.show_gallery_on_open,
+                                editable: runtime.permission,
+                                load: (viewId) => runtime.dataLoader.viewLoader(viewId),
+                                shown: (viewId) => changeURLParam("view", viewId),
+                            }),
+                        )
+                        .catch((error) => {
+                            // ChartManager opened only the empty stand-in, so nothing would show: the
+                            // project opens again in panes, which open the views as before
+                            console.error("The workspace runtime could not start; reloading in panes", error);
+                            workspaceRuntimeSetting.set("panes");
+                            window.location.reload();
+                        });
                 const chartManager = new ChartManager(
                     "holder",
                     runtime.datasources as DataSource[],
-                    runtime.dataLoader,
-                    runtime.config,
-                    listener,
+                    startup.dataLoader,
+                    startup.config,
+                    ownRuntime ? standInListener(listener, startOwnRuntime) : listener,
                 );
                 // PROTOTYPE (layout lab): dev builds only, remove with src/react/prototypes/layoutLab
                 if (

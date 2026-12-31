@@ -1,13 +1,32 @@
-/** PROTOTYPE — mount the first workspace slice after the initial legacy view is ready. */
+/**
+ * PROTOTYPE — mount the workspace. Over the old runtime's first view once it is ready; or, when the
+ * workspace runtime opens views itself, at once, with its first view loading.
+ */
 import { createElement } from "react";
 import type ChartManager from "@/charts/ChartManager";
 import { createMdvPortal } from "@/react/react_utils";
 import { LegacyAppEnd, LegacyAppStart } from "./legacy/LegacyAppActions";
 import { LegacyChartAdapter } from "./legacy/LegacyChartAdapter";
+import { chartManagerRegistryHost, type ViewSource } from "./legacy/registryRuntimeHost";
+import { RegistryRuntime } from "./runtime/RegistryRuntime";
+import type { WorkspaceRuntime } from "./types";
 import Workspace from "./Workspace";
 
-export function startWorkspace(cm: ChartManager) {
-    const adapter = new LegacyChartAdapter(cm);
+/**
+ * @param views given when the workspace runtime opens views itself (the "Workspace runtime"
+ * developer setting), with `cm` made to open none: how the views are read
+ */
+export function startWorkspace(cm: ChartManager, views?: ViewSource) {
+    let adapter: WorkspaceRuntime;
+    let start: (() => Promise<void>) | undefined;
+    if (views) {
+        const runtime = new RegistryRuntime(chartManagerRegistryHost(cm, views));
+        // views chosen in the gallery, and the next one after a view is deleted, open here
+        cm.viewManager.viewOpener = (viewId) => void runtime.openView(viewId);
+        cm.viewManager.onViewRenamed = (oldName, newName) => runtime.viewRenamed(oldName, newName);
+        start = () => runtime.start();
+        adapter = runtime;
+    } else adapter = new LegacyChartAdapter(cm);
     let mounted = false;
     const mount = () => {
         if (mounted) return;
@@ -40,4 +59,6 @@ export function startWorkspace(cm: ChartManager) {
     };
 
     mount();
+    // after mounting, so the workspace shows the first view loading
+    return start?.();
 }

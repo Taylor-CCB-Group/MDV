@@ -15,6 +15,12 @@ export type ChartSummary = {
     filtering: boolean;
 };
 
+/**
+ * A card whose chart is not shown: being built as its view opens, or again on its data source's
+ * new store; or that could not be, the first time or again.
+ */
+export type CardBuild = "building" | "build-failed" | "rebuilding" | "failed";
+
 /** Something a chart offers that the card has no control of its own for. */
 export type ChartAction = { id: string; label: string; disabled: boolean; run(at: Point): void };
 

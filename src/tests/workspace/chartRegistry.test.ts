@@ -192,6 +192,30 @@ describe("ChartRegistry", () => {
         ).toBeDefined();
     });
 
+    test("clear removes every chart and stops every build, even one only the registry knows of", async () => {
+        const { registry, element, store } = setup();
+        await registry.add("cells", { id: "a", type: "registry_test_chart", param: [] }, element());
+        await registry.add("cells", { id: "f", type: "registry_failing_chart", param: [] }, element()).catch(() => {});
+        // started by an add or a copy: not in the view's list of charts
+        const pending = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element());
+        registry.clear();
+        expect(await pending).toBeUndefined();
+        expect([...registry.charts.keys(), ...registry.failed.keys()]).toEqual([]);
+        expect(store.hasListener("a")).toBe(false);
+        expect(store.hasListener("p")).toBe(false);
+    });
+
+    test("settled waits for the charts being built on a datasource, and no others", async () => {
+        const { registry, element } = setup();
+        const building = registry.add("cells", { id: "c", type: "registry_test_chart", param: [] }, element());
+        expect(registry.get("c")).toBeUndefined();
+        await registry.settled("cells");
+        expect(registry.get("c")).toBeDefined();
+        await building;
+        // nothing building on it
+        await expect(registry.settled("genes")).resolves.toBeUndefined();
+    });
+
     test("an id added again while its removed build is still running is built after that build lets it go", async () => {
         const { registry, element, store } = setup();
         const first = registry.add("cells", { id: "p", type: "registry_test_chart", param: [] }, element());
@@ -235,6 +259,21 @@ describe("ChartRegistry", () => {
         expect(div.isConnected).toBe(false);
         expect(registry.get("a")).toBeUndefined();
         expect(registry.host.charts.all()).toEqual([]);
+    });
+
+    test("a chart that throws while removing itself is still removed, with its element", async () => {
+        // a WebGL chart whose context the browser took back throws as it destroys its buffers
+        const { registry, element } = setup();
+        const div = element();
+        const chart = await registry.add("cells", { id: "a", type: "registry_test_chart", param: [] }, div);
+        vi.spyOn(chart ?? BaseChart.prototype, "remove").mockImplementation(() => {
+            throw new Error("(regl) must not double destroy framebuffer");
+        });
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        expect(() => registry.remove("a")).not.toThrow();
+        error.mockRestore();
+        expect(div.isConnected).toBe(false);
+        expect(registry.get("a")).toBeUndefined();
     });
 
     test("copies a chart with a new id and title, on the same datasource", async () => {

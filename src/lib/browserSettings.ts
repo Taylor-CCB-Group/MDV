@@ -181,6 +181,24 @@ export const workspacePreviewSetting = defineChoiceSetting<"off" | "on">({
     defaultValue: "off",
 });
 
+/**
+ * Developer switch: whether the workspace preview builds its charts itself (`RegistryRuntime`)
+ * instead of hosting those `ChartManager` builds in panes. Saving is off while it is on.
+ */
+export const workspaceRuntimeSetting = defineChoiceSetting<"panes" | "workspace">({
+    key: "mdv.settings.workspaceRuntime",
+    label: "Workspace runtime",
+    preview: true,
+    description:
+        "For developers: with the Workspace preview on, build the view's charts in the workspace itself " +
+        "rather than in the old panes. Saving is turned off while this is on. Takes effect after reloading the project.",
+    choices: [
+        { value: "panes", label: "Panes" },
+        { value: "workspace", label: "Workspace (after reload, no saving)" },
+    ],
+    defaultValue: "panes",
+});
+
 /** Whether charts of a `legacy` type are loaded as their current equivalent; see `src/charts/legacyCharts.ts`. */
 export const convertLegacyChartsSetting = defineChoiceSetting<"off" | "on">({
     key: "mdv.settings.convertLegacyCharts",
@@ -243,6 +261,7 @@ export const browserSettings: readonly BrowserSetting[] = [
     convertLegacyChartsSetting,
     featurePreviewsSetting,
     workspacePreviewSetting,
+    workspaceRuntimeSetting,
     dataQualityNotesSetting,
     renderBackendSetting,
     gpuFilteringSetting,

@@ -309,7 +309,17 @@ const ExtraControlComponent = observer(
     },
 );
 
-const ConfigureChart = observer(({ config, onDone }: { config: ChartConfig; onDone: () => void }) => {
+/** Adds the chart the dialog made; by default, to `ChartManager`'s view. */
+export type AddChart = (dataSource: string, config: Record<string, unknown>) => void;
+
+const addToChartManager: AddChart = (dataSource, config) => {
+    if (!window.mdv.chartManager) throw new Error("chartManager not found");
+    window.mdv.chartManager.addChart(dataSource, config, true);
+};
+
+type ConfigureChartProps = { config: ChartConfig; onDone: () => void; add: AddChart };
+
+const ConfigureChart = observer(({ config, onDone, add }: ConfigureChartProps) => {
     const dataStore = useDataStore();
     const [lazyTypesReady, setLazyTypesReady] = useState(false);
 
@@ -402,11 +412,9 @@ const ConfigureChart = observer(({ config, onDone }: { config: ChartConfig; onDo
             chartType.init(chartProps, dataStore, extra);
         }
 
-        if (!window.mdv.chartManager) throw new Error("chartManager not found");
-        const finalConfig = serialiseConfig(chartProps);
-        window.mdv.chartManager.addChart(dataStore.name, finalConfig, true);
+        add(dataStore.name, serialiseConfig(chartProps));
         onDone();
-    }, [config, dataStore, onDone, chartType]);
+    }, [config, dataStore, onDone, chartType, add]);
     return (
         <ErrorBoundary
             FallbackComponent={({ error }) => (
@@ -490,13 +498,23 @@ const ConfigureChart = observer(({ config, onDone }: { config: ChartConfig; onDo
 });
 
 const AddChartDialogComponent = observer(
-    ({ dataStore, config, onDone }: { dataStore: DataStore; config: ChartConfig; onDone: () => void }) => {
+    ({
+        dataStore,
+        config,
+        onDone,
+        add,
+    }: {
+        dataStore: DataStore;
+        config: ChartConfig;
+        onDone: () => void;
+        add: AddChart;
+    }) => {
         // prompt, e.g.: "dot-plot of gene expression"
         return (
             <>
                 <DataStoreContext.Provider value={dataStore}>
                     {/* <div className="align-top"> */}
-                    <ConfigureChart config={config} onDone={onDone} />
+                    <ConfigureChart config={config} onDone={onDone} add={add} />
                     {/* </div> */}
                     {/* NOTE - before config._updated was added, this causes update when config.legend chages,
                     otherwise not unless we spread config... and then nested `config.params[i] = c` updates didn't work */}
@@ -511,7 +529,7 @@ const AddChartDialogComponent = observer(
     },
 );
 /** we could standardise this more for reuse... but not sure we want this to be modal, actually */
-const Wrapper = (props: { dataStore: DataStore; modal: boolean; onDone: () => void }) => {
+const Wrapper = (props: { dataStore: DataStore; modal: boolean; onDone: () => void; add: AddChart }) => {
     // how to manage this state?
     // it is currently possible for multiple dialogs to be open at once, with different states
     // this should not be allowed.
@@ -587,7 +605,8 @@ const Wrapper = (props: { dataStore: DataStore; modal: boolean; onDone: () => vo
 };
 class AddChartDialogReact extends BaseDialog {
     root: ReturnType<typeof createMdvPortal>;
-    constructor(dataStore: DataStore) {
+    /** @param add adds the chart made; by default, to `ChartManager`'s view */
+    constructor(dataStore: DataStore, add: AddChart = addToChartManager) {
         super(
             {
                 title: `Add Chart in '${getDataSourceDisplayName(dataStore)}'`,
@@ -598,7 +617,7 @@ class AddChartDialogReact extends BaseDialog {
         );
         const modal = true; //doesn't work on fullscreen panel as of writing, also needs some redesign of "add chart" button in particular
         this.root = createMdvPortal(
-            <Wrapper dataStore={dataStore} modal={modal} onDone={() => this.close()} />,
+            <Wrapper dataStore={dataStore} modal={modal} onDone={() => this.close()} add={add} />,
             this.dialog,
             this,
         );

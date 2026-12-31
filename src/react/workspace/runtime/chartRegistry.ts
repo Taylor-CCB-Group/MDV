@@ -12,8 +12,8 @@ export type RegisteredChart = { readonly chart: AnyChart; readonly dataSource: s
 /** A chart that could not be built: its config as it was given, so it can be tried again or saved. */
 export type FailedChart = { readonly dataSource: string; readonly config: unknown; readonly error: unknown };
 
-/** A chart being built: whether it was removed meanwhile, and when its build has finished. */
-type Build = { cancelled: boolean; readonly settled: Promise<void> };
+/** A chart being built: its datasource, whether it was removed meanwhile, and when its build has finished. */
+type Build = { readonly dataSource: string; cancelled: boolean; readonly settled: Promise<void> };
 
 /** What the registry still asks the old runtime for, until the concerns move (runtime-plan.md). */
 type Base = Pick<ChartHost, "dataSources" | "columns">;
@@ -60,6 +60,7 @@ export class ChartRegistry {
             register: action,
             fail: action,
             remove: action,
+            clear: action,
         });
     }
 
@@ -86,7 +87,11 @@ export class ChartRegistry {
             throw new Error(`Chart '${id}' is already in the view`);
         }
         let settle = () => {};
-        const build: Build = { cancelled: false, settled: new Promise<void>((resolve) => (settle = resolve)) };
+        const build: Build = {
+            dataSource,
+            cancelled: false,
+            settled: new Promise<void>((resolve) => (settle = resolve)),
+        };
         this.building.set(id, build);
         // building the chart changes its config, so keep it as it was in case the chart fails to build
         const original = copyChartConfig(config);
@@ -141,9 +146,31 @@ export class ChartRegistry {
         this.failed.delete(chartId);
         const entry = this.charts.get(chartId);
         if (!entry) return;
-        entry.chart.remove();
+        try {
+            entry.chart.remove();
+        } catch (error) {
+            // as `ChartManager.removeAllCharts` does: a chart that fails to clean up after itself (a
+            // WebGL chart whose context the browser took back, say) is still removed, and the view
+            // can still be changed
+            console.error(`Chart '${chartId}' failed to remove itself`, error);
+        }
         entry.chart.getDiv().remove();
         this.charts.delete(chartId);
+    }
+
+    /**
+     * Removes every chart and forgets every failed one, and stops every build, including those
+     * started to add, copy, retry or rebuild a chart, which only the registry knows of.
+     */
+    clear() {
+        for (const build of this.building.values()) build.cancelled = true;
+        for (const id of [...this.charts.keys(), ...this.failed.keys()]) this.remove(id);
+    }
+
+    /** Resolves once the charts being built on `dataSource` now have been built, failed or stopped. */
+    async settled(dataSource: string): Promise<void> {
+        const builds = [...this.building.values()].filter((build) => build.dataSource === dataSource);
+        await Promise.all(builds.map(({ settled }) => settled));
     }
 
     private register(id: string, entry: RegisteredChart) {

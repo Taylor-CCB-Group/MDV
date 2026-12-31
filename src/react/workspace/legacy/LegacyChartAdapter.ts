@@ -14,35 +14,17 @@ import { copyChartConfig, type PaneGeometry } from "@/charts/viewChartConfigs";
 import type { ProjectComputed } from "@/computed/derivedDataSources";
 import { forkChartCopyLayers } from "@/computed/forkNodes";
 import { getDataSourceDisplayName } from "@/datastore/dataSourceDisplayName";
-import type { ChartAction, ChartSummary, HostedChart, Point } from "@/react/chartCard/types";
+import type { ChartAction, ChartSummary, HostedChart } from "@/react/chartCard/types";
 import SettingsDialogComponent from "@/react/components/SettingsDialogComponent";
 import type { ChartPanelView, DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
+import { chartActions, chartSummary, watchChartUi } from "../runtime/chartUi";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
 import { convertPaneView, type LegacyChart, panesOf } from "./convertPaneView";
 import { ViewSwitch } from "./viewSwitch";
 
-/** What `ContextMenu` accepts. */
-type LegacyMenuItem = {
-    text: string;
-    ghosted?: boolean;
-    subitems?: LegacyMenuItem[];
-    func?: (e: MouseEvent) => void;
-};
-
 const STYLE_KEYS = ["position", "left", "top", "width", "height"] as const;
-/** Title bar icons whose job the workspace does itself, or (position lock) that belong to a pane. */
-const WORKSPACE_OWNED_ICONS = new Set([
-    "remove filter",
-    "more",
-    "settings",
-    "duplicate chart",
-    "full screen",
-    "exit full screen",
-    "remove chart",
-    "lock position",
-]);
 let nextListenerId = 0;
 
 /** Where a chart sits in its pane: what a legacy save would have measured before the card moved it. */
@@ -50,19 +32,6 @@ function notePaneGeometry(chart: BaseChart<BaseConfig>, div: HTMLElement): PaneG
     const size = chart.config.size;
     return { position: [div.offsetLeft, div.offsetTop], size: size ? [size[0], size[1]] : undefined };
 }
-
-/** A title bar icon's label is only held by its tooltip; see `BaseChart.addMenuIcon`. */
-function iconLabel(icon: Element): string {
-    if (!("_tippy" in icon)) return "";
-    const tip = icon._tippy;
-    if (!tip || typeof tip !== "object" || !("props" in tip)) return "";
-    const { props } = tip;
-    if (!props || typeof props !== "object" || !("content" in props)) return "";
-    return typeof props.content === "string" ? props.content : "";
-}
-
-const clickAt = ({ x, y }: Point) => new MouseEvent("click", { bubbles: true, clientX: x, clientY: y });
-const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export class LegacyChartAdapter implements WorkspaceRuntime {
     private listeners = new Set<(event: RuntimeEvent) => void>();
@@ -184,16 +153,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     private summary(chartId: string): ChartSummary | undefined {
         const state = this.cm.charts[chartId];
         if (!state) return undefined;
-        const { chart } = state;
-        return {
-            id: chartId,
-            title: chart.config.title || chart.config.type,
-            type: chart.config.type,
-            dataSource: state.dataSource.name,
-            description: chart.config.legend || "",
-            // every chart shows its reset button while, and only while, it is filtering
-            filtering: chart.resetButton.style.display !== "none",
-        };
+        return chartSummary(state.chart, state.dataSource.name);
     }
 
     /** Reports changes to a chart's title and filtering state. */
@@ -204,10 +164,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
             const summary = this.summary(chartId);
             if (summary) this.emit({ type: "chart-changed", chart: summary });
         };
-        const observer = new MutationObserver(report);
-        observer.observe(chart.title, { childList: true, characterData: true, subtree: true });
-        observer.observe(chart.resetButton, { attributes: true, attributeFilter: ["style"] });
-        return () => observer.disconnect();
+        return watchChartUi(chart, report);
     }
 
     clearFilter(chartId: string) {
@@ -233,34 +190,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     /** What the chart's own title bar and menu offer, apart from what the workspace does itself. */
     chartActions(chartId: string): ChartAction[] {
         const chart = this.cm.charts[chartId]?.chart;
-        if (!chart) return [];
-        const actions: ChartAction[] = [];
-        for (const icon of chart.menuSpace.children) {
-            const label = iconLabel(icon);
-            if (!label || WORKSPACE_OWNED_ICONS.has(label.toLowerCase()) || icon === chart.legendIcon) continue;
-            actions.push({
-                id: `icon:${label}`,
-                label: capitalise(label),
-                disabled: false,
-                run: (at) => icon.dispatchEvent(clickAt(at)),
-            });
-        }
-        const addItems = (items: LegacyMenuItem[], prefix: string) => {
-            for (const item of items) {
-                const label = prefix ? `${prefix}: ${item.text}` : capitalise(item.text);
-                if (item.subitems) addItems(item.subitems, label);
-                else {
-                    actions.push({
-                        id: `menu:${label}`,
-                        label,
-                        disabled: !!item.ghosted,
-                        run: (at) => item.func?.(clickAt(at)),
-                    });
-                }
-            }
-        };
-        addItems(chart.contextMenu.setItemFunction(undefined), "");
-        return actions;
+        return chart ? chartActions(chart) : [];
     }
 
     /** Copies a chart; the copy is announced by a "chart-added" event. False if it could not be created. */
