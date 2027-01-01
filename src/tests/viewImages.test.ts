@@ -20,6 +20,23 @@ function showingView() {
 
 afterEach(() => Reflect.deleteProperty(window, "mdv"));
 
+describe("the images the gallery shows", () => {
+    test("are the pane views' own, as they always have been", async () => {
+        const { views } = showingView();
+        expect(await views.getViewDetails()).toEqual([{ name: "a", image: "the saved image" }]);
+    });
+
+    test("are the workspace's, where it has one for a view, and the pane view's where it has none", async () => {
+        const { views } = showingView();
+        views.all_views = ["a", "b"];
+        views.viewImageLoader = async (view) => (view === "b" ? "the workspace image" : undefined);
+        expect(await views.getViewDetails()).toEqual([
+            { name: "a", image: "the saved image" },
+            { name: "b", image: "the workspace image" },
+        ]);
+    });
+});
+
 describe("the image a view is saved with", () => {
     test("is taken anew with each save, as it always has been", async () => {
         const { views, saved, screenshot } = showingView();

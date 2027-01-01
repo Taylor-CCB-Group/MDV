@@ -51,7 +51,7 @@ const shouldIncludeCaptureNode = (node: HTMLElement | SVGElement, root: HTMLElem
  * Creates a png dataUrl image from a given DOM element, with some filtering of
  * out-of-bounds elements and tooltips etc.
  */
-export default async (root: HTMLDivElement) => {
+export default async (root: HTMLElement) => {
     const bounds = root.getBoundingClientRect();
     const aspect = bounds.width / bounds.height;
     const dataUrl = await toPng(root, {

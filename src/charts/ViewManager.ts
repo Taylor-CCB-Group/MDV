@@ -80,6 +80,12 @@ class ViewManager {
      * would be the image. Unset, each save takes a new image, as it always has.
      */
     keepViewImages?: boolean;
+    /**
+     * Gives the gallery a view's image from somewhere other than its pane view (the workspace
+     * runtime's copy of it), when it has one there. Unset, or when it gives none, the gallery shows
+     * the pane view's image, as it always has.
+     */
+    viewImageLoader?: (view: string) => Promise<string | undefined>;
     private cm: ChartManager;
     /** The alert that the charts converted as a view loads share, and how many it has counted. */
     private legacyConversionAlert?: { id: string; count: number };
@@ -338,8 +344,9 @@ class ViewManager {
         try {
             const viewList: { name: string; image: string }[] = [];
             for (const view of this.all_views) {
-                const data = await this.cm.viewLoader(view);
-                viewList.push({ name: view, image: data?.viewImage });
+                const own = await this.viewImageLoader?.(view).catch(() => undefined);
+                const image = own ?? (await this.cm.viewLoader(view))?.viewImage;
+                viewList.push({ name: view, image });
             }
             return viewList;
         } catch (error) {

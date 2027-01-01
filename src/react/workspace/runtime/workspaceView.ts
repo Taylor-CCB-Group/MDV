@@ -26,7 +26,8 @@ export type Arrangement = {
 
 export const EMPTY_LAYOUT: WorkspaceLayout = { mode: "grid", grid: {}, tiling: null, hidden: {}, locked: [] };
 
-export type OpenedView = { view: PaneView; layout: WorkspaceLayout };
+/** A view's workspace copy, as opened: with the image it was saved with, if it has one. */
+export type OpenedView = { view: PaneView; layout: WorkspaceLayout; image?: string };
 
 /**
  * Reads a view's workspace copy. A view a newer MDV saved, or one that is not valid, is refused with
@@ -39,7 +40,7 @@ export function readWorkspaceView(raw: unknown): OpenedView | { error: string } 
     }
     const parsed = WorkspaceViewSchema.safeParse(raw);
     if (!parsed.success) return { error: "This view's saved copy is not valid, and can't be opened" };
-    const { charts, layout, links } = parsed.data;
+    const { charts, layout, links, viewImage } = parsed.data;
     // without prototypes: a datasource may be called "constructor"
     const dataSources: PaneView["dataSources"] = Object.create(null);
     const initialCharts: PaneView["initialCharts"] = Object.create(null);
@@ -47,12 +48,13 @@ export function readWorkspaceView(raw: unknown): OpenedView | { error: string } 
         dataSources[data.dataSource] ??= {};
         (initialCharts[data.dataSource] ??= []).push({ ...config, id });
     }
-    return { view: { dataSources, initialCharts, links }, layout };
+    return { view: { dataSources, initialCharts, links }, layout, ...(viewImage ? { image: viewImage } : {}) };
 }
 
 /**
  * The view to save, checked against the format. Links without a type cannot be saved, and are left
- * out and counted. Grid places are whole cells, at least one wide and high.
+ * out and counted. Grid places are whole cells, at least one wide and high. Its thumbnail
+ * (`viewImage`) is added once it is taken.
  */
 export function toWorkspaceView(
     charts: readonly ChartToSave[],

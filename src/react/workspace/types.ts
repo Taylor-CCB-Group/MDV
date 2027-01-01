@@ -84,6 +84,11 @@ export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
      * how to stop.
      */
     setLayoutSource(source: () => WorkspaceLayout): () => void;
+    /**
+     * Where the runtime takes a thumbnail of the workspace when it saves the view, if it saves one.
+     * Returns how to stop.
+     */
+    setImageSource?(source: () => Promise<string | undefined>): () => void;
     /** What the Save items say saving writes, if it is not the workspace's own view. */
     readonly saveNote?: string;
     /** Saves the view; a "view-saved" event says when it has been. */

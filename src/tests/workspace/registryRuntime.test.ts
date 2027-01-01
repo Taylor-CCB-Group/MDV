@@ -19,6 +19,7 @@ import { type PaneView, parsePaneView, savedSize, savedTitle } from "@/react/wor
 import {
     CONVERTED_NOTICE,
     FAILED_COPY,
+    IMAGE_TIMEOUT_MS,
     RegistryRuntime,
     type RegistryRuntimeHost,
 } from "@/react/workspace/runtime/RegistryRuntime";
@@ -1378,6 +1379,68 @@ describe("RegistryRuntime", () => {
         expect(WorkspaceViewSchema.parse(workspace.copy).charts.map(({ id }) => id)).toEqual(["a", "b"]);
         expect(workspace.first).toBeUndefined();
         expect(notices.at(-1)?.message).toContain('saved as "copy"');
+    });
+
+    test("a save keeps a thumbnail of the workspace, which the gallery then shows", async () => {
+        const { runtime, workspace } = await started();
+        runtime.setImageSource(async () => "data:image/png;base64,first");
+        await runtime.saveView();
+        expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,first");
+        expect(await runtime.thumbnailOf("first")).toBe("data:image/png;base64,first");
+        // a view with no workspace copy has none of its own here
+        expect(await runtime.thumbnailOf("second")).toBeUndefined();
+    });
+
+    test("a save that cannot take a thumbnail keeps the one the view was saved with", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { runtime, workspace } = await started();
+        runtime.setImageSource(async () => "data:image/png;base64,first");
+        await runtime.saveView();
+        // opened again, it has the thumbnail from its workspace copy
+        await runtime.openView("second");
+        await runtime.openView("first");
+        runtime.setImageSource(async () => {
+            throw new Error("no canvas");
+        });
+        await runtime.saveView();
+        warn.mockRestore();
+        expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,first");
+    });
+
+    test("a thumbnail that never comes does not hold up the save", async () => {
+        vi.useFakeTimers();
+        try {
+            const { runtime, workspace, store } = await started();
+            runtime.setImageSource(() => new Promise(() => {}));
+            const saving = runtime.saveView();
+            await vi.advanceTimersByTimeAsync(IMAGE_TIMEOUT_MS);
+            await saving;
+            expect(store.save).toHaveBeenCalledTimes(1);
+            expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test("a copy of the view has its thumbnail, and an empty new view has none", async () => {
+        const { runtime, workspace, addView } = await started();
+        runtime.setImageSource(async () => "data:image/png;base64,shown");
+        runtime.addView();
+        await addView()?.("copy", {}, true);
+        expect(WorkspaceViewSchema.parse(workspace.copy).viewImage).toBe("data:image/png;base64,shown");
+        runtime.addView();
+        await addView()?.("empty", {}, false);
+        expect(WorkspaceViewSchema.parse(workspace.empty).viewImage).toBeUndefined();
+    });
+
+    test("says a view was converted from the old layout once, however often it is opened", async () => {
+        const { runtime, converted } = await started();
+        const once = converted();
+        await runtime.openView("second");
+        await runtime.openView("first");
+        await runtime.openView("second");
+        // "first" was said as it started, "second" the first time it opened
+        expect(converted()).toBe(once + 1);
     });
 
     test("a delete that finishes after another view was opened leaves that view shown", async () => {

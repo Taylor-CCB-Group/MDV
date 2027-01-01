@@ -50,6 +50,7 @@ import { loadPlacement, savePlacement } from "@/react/inspector/placement";
 import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
+import screenshot from "@/utilities/Screenshot";
 import ColumnLoading from "./ColumnLoading";
 import type { WorkspaceNotices } from "./notices";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
@@ -174,6 +175,15 @@ export default function Workspace({ runtime, notices, appStart, appEnd }: Props)
 
     // the runtime saves the view with the layout the workspace has
     useEffect(() => runtime.setLayoutSource(() => session.savedLayout()), [runtime, session]);
+    // and with a thumbnail of the canvas, as it shows the view
+    useEffect(
+        () =>
+            runtime.setImageSource?.(async () => {
+                const canvas = canvasRef.current;
+                return canvas ? screenshot(canvas) : undefined;
+            }),
+        [runtime],
+    );
 
     const setTiling = useCallback((tiling: Tiling | undefined) => session.setTiling(tiling), [session]);
     const selectChart = useCallback((chartId: string) => session.selectChart(chartId), [session]);
@@ -480,11 +490,8 @@ export default function Workspace({ runtime, notices, appStart, appEnd }: Props)
                         >
                             {runtime.editable ? <LockOpenIcon aria-hidden="true" /> : <LockIcon aria-hidden="true" />}
                         </span>
-                        {snapshot.dirty && (
-                            <span className="workspace-save-state" role="status">
-                                Unsaved changes
-                            </span>
-                        )}
+                        {/* no "Unsaved changes" here: the flag turns on as a saved view settles, and misses
+                            chart settings, so it would mislead. Autosave comes later instead */}
                         {copied && (
                             <span className="workspace-save-state is-note" role="status">
                                 Copied view as JSON
