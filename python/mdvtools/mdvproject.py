@@ -103,6 +103,18 @@ def _file_signature(path: str) -> tuple[int, int]:
     return st.st_mtime_ns, st.st_size
 
 
+def _read_workspace_views(path: str) -> dict:
+    """views_v2.json for the catalog thumbnail: a file that can't be read or parsed counts as
+    no workspace views, so the pane views' images still show."""
+    try:
+        with open(path) as f:
+            loaded = json.load(f)
+    except Exception as e:
+        logger.warning(f"Ignoring unreadable workspace views at {path}: {e}")
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
 def get_project_thumbnail(project_dir: str) -> Optional[str]:
     """Thumbnail for the project catalog, re-read whenever state.json, views.json or
     views_v2.json changes.
@@ -128,11 +140,7 @@ def get_project_thumbnail(project_dir: str) -> Optional[str]:
             state = json.load(f)
         with open(viewsfile) as f:
             views = json.load(f)
-        workspace_views: dict = {}
-        if has_workspace_views:
-            with open(workspaceviewsfile) as f:
-                loaded = json.load(f)
-            workspace_views = loaded if isinstance(loaded, dict) else {}
+        workspace_views = _read_workspace_views(workspaceviewsfile) if has_workspace_views else {}
         thumbnail = pick_thumbnail(state, views, workspace_views)
         _thumbnail_cache[project_dir] = (key, thumbnail)
         return thumbnail

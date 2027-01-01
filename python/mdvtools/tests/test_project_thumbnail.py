@@ -82,3 +82,13 @@ def test_get_project_thumbnail_rereads_after_a_workspace_save(tmp_path):
     # the view is saved in the workspace, which writes only views_v2.json
     _write(workspacefile, {"a": {"viewImage": "workspace-a"}}, 2000)
     assert mp.get_project_thumbnail(project_dir) == "workspace-a"
+
+
+def test_get_project_thumbnail_ignores_a_broken_workspace_file(tmp_path):
+    project_dir = str(tmp_path)
+    _write(os.path.join(project_dir, "state.json"), {"all_views": ["a"]}, 1000)
+    _write(os.path.join(project_dir, "views.json"), {"a": {"viewImage": "pane-a"}}, 1000)
+    workspacefile = os.path.join(project_dir, "views_v2.json")
+    with open(workspacefile, "w") as f:
+        f.write("{not json")
+    assert mp.get_project_thumbnail(project_dir) == "pane-a"

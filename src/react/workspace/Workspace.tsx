@@ -175,12 +175,13 @@ export default function Workspace({ runtime, notices, appStart, appEnd }: Props)
 
     // the runtime saves the view with the layout the workspace has
     useEffect(() => runtime.setLayoutSource(() => session.savedLayout()), [runtime, session]);
-    // and with a thumbnail of the canvas, as it shows the view
+    // and with a thumbnail of the canvas
     useEffect(
         () =>
             runtime.setImageSource?.(async () => {
                 const canvas = canvasRef.current;
-                return canvas ? screenshot(canvas) : undefined;
+                // the layout from the top, wherever the canvas is scrolled to
+                return canvas ? screenshot(canvas, { fromTop: true }) : undefined;
             }),
         [runtime],
     );

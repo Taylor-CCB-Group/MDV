@@ -1407,6 +1407,39 @@ describe("RegistryRuntime", () => {
         expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,first");
     });
 
+    test("a save that cannot take a thumbnail keeps the one the save before it took", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { runtime, workspace } = await started();
+        let give: (image: string) => void = () => {};
+        const image = new Promise<string>((done) => (give = done));
+        runtime.setImageSource(() => image);
+        // the first save is still taking its thumbnail when the second is asked for
+        const first = runtime.saveView();
+        runtime.setImageSource(async () => {
+            throw new Error("no canvas");
+        });
+        const second = runtime.saveView();
+        give("data:image/png;base64,first");
+        await Promise.all([first, second]);
+        warn.mockRestore();
+        expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,first");
+    });
+
+    test("a renamed view keeps its thumbnail when a save cannot take a new one", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { runtime, workspace } = await started();
+        runtime.setImageSource(async () => "data:image/png;base64,first");
+        await runtime.saveView();
+        await runtime.renameView("first", "renamed");
+        runtime.viewRenamed("first", "renamed");
+        runtime.setImageSource(async () => {
+            throw new Error("no canvas");
+        });
+        await runtime.saveView();
+        warn.mockRestore();
+        expect(WorkspaceViewSchema.parse(workspace.renamed).viewImage).toBe("data:image/png;base64,first");
+    });
+
     test("a thumbnail that never comes does not hold up the save", async () => {
         vi.useFakeTimers();
         try {
