@@ -184,6 +184,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
      * for before left, not what they found
      */
     private readonly savedImages = new Map<string, string>();
+    /** how often `savedImages` has been changed by a save, rename or delete here: a view read meanwhile may be older */
+    private imageChanges = 0;
     /** where a thumbnail of the workspace is taken from when the view is saved */
     private imageSource: (() => Promise<string | undefined>) | undefined;
     /** where the workspace's layout is read from when the view is saved */
@@ -300,12 +302,17 @@ export class RegistryRuntime implements WorkspaceRuntime {
         this.host.views.setCurrent(viewId);
         let builds: Promise<void> | undefined;
         try {
+            const changes = this.imageChanges;
             const { view, saved, image, notes } = await this.load(viewId);
             // a view opened since replaces this one: what this one read, and would say, is dropped
             if (this.opening === opening) {
                 this.saved = saved;
-                // a save made here since the view was read knows better
-                if (image && !this.savedImages.has(viewId)) this.savedImages.set(viewId, image);
+                // as the view is saved now (another tab may have saved it since), unless a change
+                // made here while it was read is newer than what was read
+                if (this.imageChanges === changes) {
+                    if (image) this.savedImages.set(viewId, image);
+                    else this.savedImages.delete(viewId);
+                }
                 for (const [message, tone] of notes) {
                     // said once for each view: opening it again says nothing new
                     if (message === CONVERTED_NOTICE) {
@@ -350,6 +357,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
             const image = this.savedImages.get(oldName);
             this.savedImages.delete(oldName);
             if (image) this.savedImages.set(newName, image);
+            this.imageChanges++;
         });
     }
 
@@ -1127,6 +1135,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
                 await this.host.views.store.save(name, saving, graph);
                 if (viewImage) this.savedImages.set(name, viewImage);
                 else this.savedImages.delete(name);
+                this.imageChanges++;
             });
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
@@ -1259,6 +1268,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
                 await this.inTurn(async () => {
                     await this.host.views.store.remove(viewId);
                     this.savedImages.delete(viewId);
+                    this.imageChanges++;
                 });
             } catch (error) {
                 this.deleting.delete(viewId);

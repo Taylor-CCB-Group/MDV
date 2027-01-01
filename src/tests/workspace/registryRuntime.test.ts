@@ -1425,6 +1425,23 @@ describe("RegistryRuntime", () => {
         expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,first");
     });
 
+    test("a view opened again keeps the thumbnail it is saved with now, if another tab saved it", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { runtime, workspace } = await started();
+        runtime.setImageSource(async () => "data:image/png;base64,old");
+        await runtime.saveView();
+        await runtime.openView("second");
+        // saved from another tab meanwhile
+        workspace.first = { ...WorkspaceViewSchema.parse(workspace.first), viewImage: "data:image/png;base64,new" };
+        await runtime.openView("first");
+        runtime.setImageSource(async () => {
+            throw new Error("no canvas");
+        });
+        await runtime.saveView();
+        warn.mockRestore();
+        expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,new");
+    });
+
     test("a renamed view keeps its thumbnail when a save cannot take a new one", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         const { runtime, workspace } = await started();
