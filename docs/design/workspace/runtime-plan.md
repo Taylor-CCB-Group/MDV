@@ -264,7 +264,7 @@ As of 2026-12-31.
   files.
 - Warn about unsaved changes when switching views. Today they are dropped silently.
 - Thumbnails made by the workspace, when a view is saved. Then `ChartManager` no longer needs to
-  take one each time a view opens.
+  take one when a view without one opens.
 
 **Step 5 and the rest of detaching `ChartManager`**, each its own PR:
 - Add chart in the runtime, instead of the old dialog through `ChartManager`.
@@ -294,8 +294,8 @@ These are already on `main` and go to issues, under ADR 0035:
 - **The old view routes** (`/save_state`, `/rename_view`, `/reorder_views`) don't check a view-only
   project. They also don't touch `views_v2.json`, so the old app's rename leaves a workspace copy
   under the old name.
-- **The old app saves each view as it opens.** `getState` never includes the view's image, so
-  `ChartManager` takes a screenshot and saves on every open.
+- **The old app saves a view that has no image as it opens,** to give it one (`ChartManager._loadView`).
+  Opening a view is then a write to the project.
 - **Loading a project** fetches `/projects/<id>` three times.
 
 ## Open questions
