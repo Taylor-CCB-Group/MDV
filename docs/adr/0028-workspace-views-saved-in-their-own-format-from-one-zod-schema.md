@@ -153,6 +153,11 @@ Save, save as, rename and delete go through the workspace runtime and the view s
   nodes' outputs as inputs and several views can share one derived table, so a split per view
   doesn't fit. Candidates: one file per node or group of related nodes, grouping by owner, or
   Icechunk. Mostly out of scope here, but it should be reviewed before code depends on one file.
+- **Thumbnails.** The format has room for a `viewImage`, but the workspace doesn't make one yet.
+  Until it does, the gallery shows the image in `views.json`. While the preview is on, the old
+  Save keeps that image instead of taking a screenshot, since the panes under the workspace are
+  empty. Still to decide: when the workspace makes a thumbnail (on save, or also for views never
+  saved), where it is kept, and whether the catalog reads it.
 - **Category references.** Filters and selections store a reference the data layer resolves. The
   format doesn't commit to labels or codes.
 - **Row height.** Whether the format version fixes it.
