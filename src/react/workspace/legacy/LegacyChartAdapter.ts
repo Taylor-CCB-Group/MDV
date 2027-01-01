@@ -19,6 +19,7 @@ import SettingsDialogComponent from "@/react/components/SettingsDialogComponent"
 import type { ChartPanelView, DataSourceSummary } from "@/react/inspector/types";
 import { removeDraggable, removeResizable } from "@/utilities/Elements";
 import { getRandomString } from "@/utilities/Utilities";
+import type { WorkspaceNotices } from "../notices";
 import { chartActions, chartSummary, watchChartUi } from "../runtime/chartUi";
 import type { ExportedView, RuntimeEvent, ViewSnapshot, WorkspaceRuntime } from "../types";
 import { convertPaneView, type LegacyChart, panesOf } from "./convertPaneView";
@@ -45,7 +46,11 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     /** the project's datasources: read here, never from `cm.dataSources` */
     private readonly data: ProjectData;
 
-    constructor(private readonly cm: ChartManager) {
+    constructor(
+        private readonly cm: ChartManager,
+        /** shown by the workspace: the old runtime's own alerts are under it */
+        private readonly notices: WorkspaceNotices,
+    ) {
         this.data = chartManagerProjectData(cm);
         // a datasource registered later (a derived table) is watched, and shown, as it arrives
         reaction(
@@ -145,7 +150,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         failed.element?.remove();
         await this.cm.addChart(failed.dataSource, copyChartConfig(failed.config));
         if (!this.cm.charts[chartId]) {
-            this.cm.createInfoAlert("The chart could not be built", { type: "danger", duration: 4000 });
+            this.notices.add("The chart could not be built", "danger");
         }
         this.reportRebuilt(failed.dataSource);
     }
@@ -211,7 +216,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
         }
         // `addChart` reports some failures only in the pane, which the workspace covers
         const created = !!this.cm.charts[config.id]?.chart;
-        if (!created) this.cm.createInfoAlert("The chart could not be duplicated", { type: "danger", duration: 4000 });
+        if (!created) this.notices.add("The chart could not be duplicated", "danger");
         return created;
     }
 
@@ -227,7 +232,7 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
     /** Whether a chart is not popped out; tells the user `otherwise` if it is. */
     private isInCard(chartId: string, otherwise: string): boolean {
         const inCard = this.cm.charts[chartId]?.chart.getDiv().ownerDocument === document;
-        if (!inCard) this.cm.createInfoAlert(otherwise, { type: "warning", duration: 4000 });
+        if (!inCard) this.notices.add(otherwise, "warning");
         return inCard;
     }
 
@@ -349,6 +354,13 @@ export class LegacyChartAdapter implements WorkspaceRuntime {
 
     get hasViews(): boolean {
         return !!this.cm.config.all_views;
+    }
+
+    /** Saving here writes the view as the old runtime does, in its panes: the workspace's layout is not saved. */
+    readonly saveNote = "Saves the old layout, not this workspace";
+
+    setLayoutSource(): () => void {
+        return () => {};
     }
 
     /** Saves the view in the old pane layout, with each chart where its pane had it. */

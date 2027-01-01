@@ -51,8 +51,10 @@ import Grid from "@/react/layout/Grid";
 import type { Measurement } from "@/react/layout/gestures";
 import { firstTiling, stackedLayout, type Tiling, tileIds } from "@/react/layout/tiling";
 import ColumnLoading from "./ColumnLoading";
+import type { WorkspaceNotices } from "./notices";
 import AppMenus, { type AppMenu } from "./shell/AppMenus";
 import LayoutModeSwitch from "./shell/LayoutModeSwitch";
+import Notices from "./shell/Notices";
 import QuickSearch from "./shell/QuickSearch";
 import SelectionToolbar from "./shell/SelectionToolbar";
 import StatusBar from "./shell/StatusBar";
@@ -71,13 +73,15 @@ const Tiles = lazy(() => import("@/react/layout/Tiles"));
 
 type Props = {
     runtime: WorkspaceRuntime;
+    /** what the runtime has to tell the user, such as whether a view was saved */
+    notices: WorkspaceNotices;
     /** the host app's own actions, before the menus and at the end of the app bar */
     appStart?: ReactNode;
     appEnd?: ReactNode;
 };
 
 // TODO: Extract the logic into custom hooks so this is not too bloated
-export default function Workspace({ runtime, appStart, appEnd }: Props) {
+export default function Workspace({ runtime, notices, appStart, appEnd }: Props) {
     const [session] = useState(() => new WorkspaceSession(runtime.snapshot()));
     const computed = runtime.computed;
     const hasGraph = useHasGraph(computed);
@@ -132,6 +136,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                     return session.replaceView(runtime.snapshot());
                 case "view-failed":
                     return session.failViewChange(event.viewId);
+                case "view-saved":
+                    return session.markSaved(event.layout);
                 case "views-changed":
                     return session.updateViews(event.viewId, event.availableViews);
                 case "data-changed":
@@ -157,14 +163,17 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                     requestAnimationFrame(() => reveal(event.chart.id));
             }
         });
-        // the first view may have finished opening before this subscribed
+        // the first view may have finished opening before this subscribed, and its charts been built
         const now = runtime.snapshot();
         if (session.getSnapshot().status === "loading" && !now.loading) {
             if (now.viewFailed) session.failViewChange(now.viewId);
             else session.replaceView(now);
-        }
+        } else if (!now.loading) session.reconcileBuilds(now);
         return unsubscribe;
     }, [runtime, session, reveal]);
+
+    // the runtime saves the view with the layout the workspace has
+    useEffect(() => runtime.setLayoutSource(() => session.savedLayout()), [runtime, session]);
 
     const setTiling = useCallback((tiling: Tiling | undefined) => session.setTiling(tiling), [session]);
     const selectChart = useCallback((chartId: string) => session.selectChart(chartId), [session]);
@@ -292,9 +301,8 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
         return () => window.removeEventListener("keydown", onKey, { capture: true });
     }, []);
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-    // saving writes the charts and their settings in the old layout: the workspace's arrangement has no saved form yet
-    const OLD_LAYOUT = "Saves the old layout, not this workspace";
-    // TODO: Update this in future
+    // what saving writes, if not the workspace's own view
+    const saveNote = runtime.saveNote;
     const menus: AppMenu[] = [
         {
             name: "File",
@@ -305,14 +313,14 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
                               label: "Save view",
                               icon: SaveIcon,
                               shortcut: isMac ? "⌘S" : "Ctrl+S",
-                              note: OLD_LAYOUT,
+                              note: saveNote,
                               disabled: loading,
                               run: save,
                           },
                           {
                               label: "Save view as…",
                               icon: SaveAllIcon,
-                              note: OLD_LAYOUT,
+                              note: saveNote,
                               disabled: loading,
                               run: () => runtime.saveViewAs(),
                           },
@@ -613,6 +621,7 @@ export default function Workspace({ runtime, appStart, appEnd }: Props) {
             </div>
 
             <StatusBar runtime={runtime} snapshot={snapshot} stacked={stacked} onOpenInspector={openInspector} />
+            <Notices notices={notices} />
         </div>
     );
 }

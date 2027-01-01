@@ -1,3 +1,4 @@
+import type { WorkspaceLayout } from "@/charts/schemas/WorkspaceViewSchema";
 import type { ProjectComputed } from "@/computed/derivedDataSources";
 /** PROTOTYPE — what the workspace needs from the runtime that owns its charts and data. */
 import type { CardRuntime, ChartSummary } from "@/react/chartCard/types";
@@ -5,6 +6,7 @@ import type { DataSourceSummary, InspectorRuntime } from "@/react/inspector/type
 import type { Layout12 } from "@/react/layout/engine";
 import type { Pane } from "@/react/layout/tiling";
 import type { ColumnProgressState } from "./runtime/columnProgress";
+import type { Arrangement } from "./runtime/workspaceView";
 
 export type ViewSnapshot = {
     /** the view is still being read, so its charts have no cards yet: the workspace shows it loading */
@@ -25,10 +27,15 @@ export type ViewSnapshot = {
     failed?: readonly string[];
     /** the view could not be read: the workspace says so, and offers to try again */
     viewFailed?: boolean;
+    /** how the view was arranged when it was saved; a view converted from panes has none, and opens on the grid */
+    arrangement?: Arrangement;
 };
 
 export type RuntimeEvent =
     | { type: "view-loading" | "view-ready" | "data-changed" }
+    /** the view shown was saved as it is now */
+    /** the view shown was saved; `layout` is the one read for the save, so edits made since stay unsaved */
+    | { type: "view-saved"; layout: WorkspaceLayout }
     | { type: "chart-added"; chart: ChartSummary; copyOf?: string }
     /** a chart of the view being opened was built (`chart`), or could not be (no `chart`) */
     | { type: "chart-built"; chartId: string; chart?: ChartSummary }
@@ -72,7 +79,14 @@ export interface WorkspaceRuntime extends CardRuntime, InspectorRuntime {
     openUpload(): Promise<void>;
     /** Whether the project has views to save, add and delete. */
     readonly hasViews: boolean;
-    /** Saving writes the view as the host app saves it: until the persistence checkpoint, without the workspace's arrangement. */
+    /**
+     * Where the runtime reads the view's layout when it saves it, as the workspace has it. Returns
+     * how to stop.
+     */
+    setLayoutSource(source: () => WorkspaceLayout): () => void;
+    /** What the Save items say saving writes, if it is not the workspace's own view. */
+    readonly saveNote?: string;
+    /** Saves the view; a "view-saved" event says when it has been. */
     saveView(): Promise<void>;
     saveViewAs(): void;
     deleteView(): void;

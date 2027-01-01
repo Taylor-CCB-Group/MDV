@@ -315,6 +315,29 @@ describe("WorkspaceSession building", () => {
         ]);
     });
 
+    test("charts built before the workspace heard of it are shown built, or failed, when it catches up", () => {
+        const session = opening();
+        const generation = session.getSnapshot().generation;
+        const built = { ...chart("a"), title: "built a" };
+        session.reconcileBuilds({ building: [], failed: ["b", "c"], charts: [built, chart("b"), chart("c")] });
+        const { rebuilding, charts, selectedChartIds } = session.getSnapshot();
+        expect([...rebuilding]).toEqual([
+            ["b", "build-failed"],
+            ["c", "build-failed"],
+        ]);
+        expect(charts[0].title).toBe("built a");
+        // nothing else: the grid is not laid out again, and the selection stays
+        expect(session.getSnapshot().generation).toBe(generation);
+        expect(selectedChartIds).toEqual(["a"]);
+    });
+
+    test("catching up with charts still building changes nothing", () => {
+        const session = opening();
+        const before = session.getSnapshot();
+        session.reconcileBuilds({ building: ["a", "b"], failed: ["c"], charts: before.charts });
+        expect(session.getSnapshot()).toBe(before);
+    });
+
     test("a chart that failed to build, retried, is back, or says again that it could not be built", () => {
         const session = opening();
         session.endRebuild("cells", ["c"]);
@@ -322,5 +345,113 @@ describe("WorkspaceSession building", () => {
         const again = opening();
         again.endRebuild("cells", []);
         expect(again.getSnapshot().rebuilding.get("c")).toBe("build-failed");
+    });
+});
+
+describe("saving", () => {
+    const arrangement = {
+        mode: "tiling" as const,
+        tiling: { root: { split: "row" as const, sizes: [50, 50], children: ["a", "b"] }, height: 500 },
+        hidden: { c: { x: 0, y: 4, w: 6, h: 4 } },
+        locked: ["a"],
+    };
+    const shown = { a: layout.a, b: layout.b };
+
+    test("a view opens arranged as it was saved, and is saved as it is arranged", () => {
+        const session = newSession();
+        session.replaceView({
+            viewId: "v",
+            availableViews: ["v"],
+            dataSources: [],
+            charts: ["a", "b", "c"].map(chart),
+            layout: shown,
+            panes: [],
+            arrangement,
+        });
+        const state = session.getSnapshot();
+        expect(state.mode).toBe("tiling");
+        expect(state.tiling).toEqual(arrangement.tiling);
+        expect([...state.lockedChartIds]).toEqual(["a"]);
+        expect(Object.fromEntries(state.hiddenCharts)).toEqual(arrangement.hidden);
+        expect(session.savedLayout()).toEqual({ ...arrangement, grid: shown });
+    });
+
+    test("a saved tiling keeps its tab in front: the chart selected as it opens is not one behind it", () => {
+        const tabs = { root: { tabs: ["a", "b"], active: "b" }, height: 500 };
+        const session = new WorkspaceSession({
+            viewId: "v",
+            availableViews: ["v"],
+            dataSources: [],
+            charts: ["a", "b", "c"].map(chart),
+            layout,
+            panes: [],
+            arrangement: { mode: "tiling", tiling: tabs, hidden: {}, locked: [] },
+        });
+        expect(session.getSnapshot().selectedChartIds).toEqual(["b"]);
+        session.replaceView({
+            viewId: "v",
+            availableViews: ["v"],
+            dataSources: [],
+            charts: ["a", "b", "c"].map(chart),
+            layout,
+            panes: [],
+            arrangement: { mode: "tiling", tiling: tabs, hidden: {}, locked: [] },
+        });
+        expect(session.getSnapshot().selectedChartIds).toEqual(["b"]);
+    });
+
+    test("a view converted from panes opens on the grid, with nothing hidden or locked, and no tiling yet", () => {
+        expect(newSession().savedLayout()).toEqual({
+            mode: "grid",
+            grid: layout,
+            tiling: null,
+            hidden: {},
+            locked: [],
+        });
+    });
+
+    test("a saved view has no unsaved changes", () => {
+        const session = newSession();
+        session.toggleLock("a");
+        expect(session.getSnapshot().dirty).toBe(true);
+        session.markSaved(session.savedLayout());
+        expect(session.getSnapshot().dirty).toBe(false);
+    });
+
+    test("an edit made while the save was on its way stays unsaved", () => {
+        const session = newSession();
+        session.toggleLock("a");
+        const saving = session.savedLayout();
+        session.toggleLock("b");
+        session.markSaved(saving);
+        expect(session.getSnapshot().dirty).toBe(true);
+        session.markSaved(session.savedLayout());
+        expect(session.getSnapshot().dirty).toBe(false);
+    });
+
+    test("the grid reporting its layout again while a save is on its way is no edit", () => {
+        const session = newSession();
+        session.toggleLock("a");
+        const saving = session.savedLayout();
+        session.setLayout({ ...session.getSnapshot().layout });
+        session.selectChart("b");
+        session.markSaved(saving);
+        expect(session.getSnapshot().dirty).toBe(false);
+    });
+});
+
+describe("unsaved changes", () => {
+    test("a grid or tiling reported as it was is not a change; a different one is", () => {
+        const session = newSession();
+        session.setLayout({ c: layout.c, b: layout.b, a: layout.a });
+        expect(session.getSnapshot().dirty).toBe(false);
+        const tiling = { root: { split: "row" as const, sizes: [50, 50], children: ["a", "b"] }, height: 500 };
+        session.setTiling(tiling);
+        expect(session.getSnapshot().dirty).toBe(true);
+        session.markSaved(session.savedLayout());
+        session.setTiling(JSON.parse(JSON.stringify(tiling)));
+        expect(session.getSnapshot().dirty).toBe(false);
+        session.setLayout({ ...layout, a: { x: 0, y: 0, w: 3, h: 4 } });
+        expect(session.getSnapshot().dirty).toBe(true);
     });
 });

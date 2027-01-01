@@ -1,6 +1,7 @@
 # A workspace runtime without backward compatibility
 
-Status: proposal for review (2026-12-03). Changes the direction of [plan.md](plan.md)
+Status: proposal for review (2026-12-03), now being carried out: steps 1 to 3 are merged and step 4
+is under way (see "Progress"). Changes the direction of [plan.md](plan.md)
 ("Integration boundary") and of change 3 in [datasource-model.md](datasource-model.md). Neither has
 been edited yet; this note says what would change in them.
 
@@ -225,6 +226,77 @@ In order. Each step is its own PR or doc and leaves the preview usable.
    retired, and the v2 checklist in plan.md applies.
 
 Layout modes (grid or tiling per view) don't depend on any of this and continue in parallel.
+
+## Progress
+
+As of 2026-12-31.
+
+| Step | State |
+|---|---|
+| 1. Audit | Done: [chartmanager-audit.md](chartmanager-audit.md). |
+| 2. Persistence checkpoint | ADR 0028, still marked proposed. Workspace views are saved in `views_v2.json`, defined once in zod (`WorkspaceViewSchema`) and checked in Python. |
+| 3. First slice | Merged. #805 and #815 (the chart host), #831 (`ProjectData`), #843 (`buildChart` and `ChartRegistry`), #851 (the workspace runtime opens views and builds their charts). ADR 0035 keeps `ChartManager.js` unchanged meanwhile. |
+| 4. Saving and view operations | Saving is in #853, still open. `paneGeometry`, the unsaved-changes prompt and thumbnails are still to do. |
+| 5 to 7 | Not started. |
+
+### What #853 adds
+
+- Save, save as, rename and delete in the workspace runtime, through three routes:
+  `save_workspace_view`, `rename_workspace_view` and `delete_workspace_view`.
+- A save writes only the view's workspace copy, with its layout and the computed graph. Rename and
+  delete change both the workspace copy and the pane view, so the workspace's own operations never
+  leave two views under one name.
+- Saves, renames and deletes go to the server one at a time, in the order asked. Opening a view
+  waits for earlier saves.
+- Notices say whether a save worked and, if not, why. A view converted from the old layout says so
+  when it opens.
+- The routes refuse a view-only project, and a failed write is undone.
+- **Thumbnails, for now:** with the preview on, a save keeps the image the view was saved with and
+  takes no new one. The panes are empty under the workspace, so a screenshot of them would be empty
+  too. With the preview off, each save takes a new image, as before. The workspace makes its own
+  thumbnails later (below).
+
+### Still to do
+
+**To finish step 4:**
+- Remove `paneGeometry`. First decide whether the old runtime stays an option in the Workspace
+  runtime setting. If it does, `paneGeometry` can only leave the workspace code, not the shared
+  files.
+- Warn about unsaved changes when switching views. Today they are dropped silently.
+- Thumbnails made by the workspace, when a view is saved. Then `ChartManager` no longer needs to
+  take one when a view without one opens.
+
+**Step 5 and the rest of detaching `ChartManager`**, each its own PR:
+- Add chart in the runtime, instead of the old dialog through `ChartManager`.
+- Adding a derived table or datasource from the workspace.
+- Pop-outs.
+- Links and column loading, which still call the old code.
+- Whatever else the workspace still reaches into `ChartManager` for, through
+  `registryRuntimeHost.ts`.
+
+**The new UI, from the prototype:**
+- A filter bar, and the Data tab's column chips and active filters.
+- The 3-step Add chart modal.
+- The Add view dialog without its datasource checkboxes, since every view has every datasource.
+  Derived datasources need deciding first.
+- The Save as, Delete and Gallery dialogs restyled.
+- Charts using the theme's tokens.
+- The tool rail, the toolbar's quick fields, Help and the shortcuts sheet, and search beyond
+  actions.
+
+### Known problems outside the workspace
+
+These are already on `main` and go to issues, under ADR 0035:
+- **Chart selections aren't saved.** A row chart keeps its selection only in memory
+  (`CategoryChart.filter`), never in its config, so the selection is lost on reload, in the old app
+  too. Brushes in histograms and scatter plots may have the same gap. Only charts that keep their
+  filter in their config, such as the Selection Dialog and the spatial region selection, come back.
+- **The old view routes** (`/save_state`, `/rename_view`, `/reorder_views`) don't check a view-only
+  project. They also don't touch `views_v2.json`, so the old app's rename leaves a workspace copy
+  under the old name.
+- **The old app saves a view that has no image as it opens,** to give it one (`ChartManager._loadView`).
+  Opening a view is then a write to the project.
+- **Loading a project** fetches `/projects/<id>` three times.
 
 ## Open questions
 

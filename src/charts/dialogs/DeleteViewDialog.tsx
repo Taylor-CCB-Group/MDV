@@ -1,11 +1,18 @@
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
 import type { FormEvent } from "react";
 
-const DeleteViewDialogComponent = (props: { open: boolean; onClose: () => void }) => {
+/**
+ * Deleting the view some other way than `ViewManager`'s (the workspace runtime's), which deletes both
+ * its workspace copy and its pane view: the dialog names the view and says so.
+ */
+export type DeleteViewOptions = { viewId: string; remove(): Promise<void> };
+
+const DeleteViewDialogComponent = (props: { open: boolean; onClose: () => void; options?: DeleteViewOptions }) => {
     const { viewManager } = window.mdv.chartManager;
 
     const onDelete = () => {
-        viewManager.deleteView();
+        if (props.options) void props.options.remove();
+        else viewManager.deleteView();
         props.onClose();
     };
 
@@ -25,9 +32,13 @@ const DeleteViewDialogComponent = (props: { open: boolean; onClose: () => void }
                 onSubmit: handleSubmit,
             }}
         >
-            <DialogTitle>Delete View</DialogTitle>
+            <DialogTitle>{props.options ? `Delete "${props.options.viewId}"?` : "Delete View"}</DialogTitle>
             <DialogContent dividers>
-                <Typography>Do you want to delete the current view?</Typography>
+                <Typography>
+                    {props.options
+                        ? "It will be deleted for everyone using this project, and from the old layout too if it is there. This can't be undone."
+                        : "Do you want to delete the current view?"}
+                </Typography>
             </DialogContent>
             <DialogActions>
                 <Button color="primary" type="submit" autoFocus>

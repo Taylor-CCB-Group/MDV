@@ -28,7 +28,8 @@ type ViewLoading = { viewLoader: (viewId: string) => Promise<unknown> };
  * `ChartManager` is also told the project is view only. What reads its permission (the table's
  * column rename and delete, cell editing, view thumbnails) edits the project and then saves it, and
  * its saves are dropped here; the column delete also checks the open view's charts, and `ChartManager`
- * holds none. The workspace's own editing is told the real permission (`ViewSource.editable`).
+ * holds none. The workspace's own editing is told the real permission (`ViewSource.editable`), and
+ * so is the gallery (`ViewManager.galleryEditable`), whose renames go through the workspace runtime.
  */
 export function standInStartup<C extends object, L extends ViewLoading>(config: C, dataLoader: L) {
     return {

@@ -66,6 +66,20 @@ class ViewManager {
     viewOpener?: (view: string) => void;
     /** Told of each rename, so that whatever `viewOpener` opens views through knows the view shown by its new name. */
     onViewRenamed?: (oldName: string, newName: string) => void;
+    /** Renames views in place of the `rename_view` route, while something else saves them (the workspace runtime). */
+    viewRenamer?: (oldName: string, newName: string) => Promise<void>;
+    /**
+     * Whether the gallery lets views be renamed and reordered, where the project's permission is not
+     * `ChartManager`'s own (the workspace runtime tells it the project is view only). Unset, the
+     * gallery reads `ChartManager`'s.
+     */
+    galleryEditable?: boolean;
+    /**
+     * Saving keeps the image the view was saved with rather than taking a new one, while something
+     * other than the panes shows the views (the workspace preview): the panes are then empty, and so
+     * would be the image. Unset, each save takes a new image, as it always has.
+     */
+    keepViewImages?: boolean;
     private cm: ChartManager;
     /** The alert that the charts converted as a view loads share, and how many it has counted. */
     private legacyConversionAlert?: { id: string; count: number };
@@ -309,6 +323,17 @@ class ViewManager {
         }
     }
 
+    /** The image the view shown was last saved with, if it has one. */
+    private async savedViewImage(): Promise<string | undefined> {
+        try {
+            const data = await this.cm.viewLoader(this.current_view);
+            return typeof data?.viewImage === "string" ? data.viewImage : undefined;
+        } catch (error) {
+            console.error("error while reading the view's image", error);
+            return undefined;
+        }
+    }
+
     async getViewDetails() {
         try {
             const viewList: { name: string; image: string }[] = [];
@@ -328,7 +353,7 @@ class ViewManager {
     async saveView(errorHandler?: (state: State) => boolean) {
         const t = performance.now();
         try {
-            const imageUrl = await this.createImageofView();
+            const imageUrl = this.keepViewImages ? await this.savedViewImage() : await this.createImageofView();
             const state: State = this.cm.getState();
             if (!state) {
                 return;
@@ -346,7 +371,7 @@ class ViewManager {
                     throw chartErrors;
                 }
             }
-            state.view.viewImage = imageUrl;
+            if (imageUrl !== undefined) state.view.viewImage = imageUrl;
             this.cm._callListeners("state_saved", state);
             this.setLastSavedState(state);
         } catch (error) {
@@ -491,9 +516,12 @@ class ViewManager {
     @action
     async renameView(oldName: string, newName: string) {
         try {
-            const root = getProjectRoot();
-            const resp = await getPostData(`${root}/rename_view`, { old_name: oldName, new_name: newName });
-            if (!resp?.success) throw new Error(resp?.error ?? "Rename failed");
+            if (this.viewRenamer) await this.viewRenamer(oldName, newName);
+            else {
+                const root = getProjectRoot();
+                const resp = await getPostData(`${root}/rename_view`, { old_name: oldName, new_name: newName });
+                if (!resp?.success) throw new Error(resp?.error ?? "Rename failed");
+            }
             const updated = this.all_views.map((v) => (v === oldName ? newName : v));
             this.setAllViews(updated);
             if (this.current_view === oldName) {

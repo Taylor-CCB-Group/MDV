@@ -33,6 +33,10 @@ They serve two main purposes:
     - `DataSourcesArraySchema`
     - `validate*/safeValidate*` helpers.
 
+- `WorkspaceViewSchema.ts`
+  - A workspace view as it is saved in `views_v2.json` (ADR 0028).
+  - Only imports `zod`, so the generator can load it in node.
+
 - `scripts/generate-schemas.ts`
   - Used by `pnpm run build:schemas`.
   - Converts the Zod schemas to JSON Schema and writes:
@@ -40,7 +44,11 @@ They serve two main purposes:
     - `scripts/schemas/chart-config-schema.json`
     - `scripts/schemas/datasource-schema.json`
     - `scripts/schemas/datasources-array-schema.json`
-  - These JSON files are **generated artefacts** and are git‑ignored.
+    - `python/mdvtools/schemas/workspace-view.schema.json`
+  - These JSON files are **generated artefacts** and are git‑ignored, apart from the workspace
+    view schema: the server validates saved views against it, so it is committed, and
+    `src/tests/charts/workspaceViewSchema.test.ts` fails if it differs from what the zod schema
+    generates. Run `pnpm run build:schemas` after changing `WorkspaceViewSchema.ts`.
 
 ## How schemas are used at runtime
 

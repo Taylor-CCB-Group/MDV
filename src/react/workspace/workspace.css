@@ -112,3 +112,79 @@
 .workspace-column-loading[data-failed] {
     color: var(--lab-danger, #b42318);
 }
+/* the workspace's notices: over the canvas, under the app bar, above cards and the inspector */
+.workspace-notices {
+    position: absolute;
+    top: 112px;
+    right: 16px;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(380px, calc(100% - 32px));
+    pointer-events: none;
+}
+.workspace-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 10px 10px 12px;
+    border: 1px solid var(--lab-border);
+    border-left: 4px solid var(--lab-accent);
+    border-radius: var(--lab-r);
+    background: var(--lab-surface);
+    box-shadow: var(--lab-shadow-2);
+    color: var(--lab-fg);
+    font-size: 13px;
+    line-height: 1.4;
+    pointer-events: auto;
+}
+.workspace-notice.is-info {
+    border-left-color: #16a34a;
+}
+.workspace-notice.is-warning {
+    border-left-color: #d97706;
+}
+.workspace-notice.is-danger {
+    border-left-color: var(--lab-danger);
+}
+.workspace-notice-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+}
+.workspace-notice.is-info .workspace-notice-icon {
+    color: #16a34a;
+}
+.workspace-notice.is-warning .workspace-notice-icon {
+    color: #d97706;
+}
+.workspace-notice.is-danger .workspace-notice-icon {
+    color: var(--lab-danger);
+}
+.workspace-notice-message {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+.workspace-notice-close {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--lab-muted);
+    cursor: pointer;
+}
+.workspace-notice-close:hover {
+    background: var(--lab-accent-soft);
+    color: var(--lab-fg);
+}
+.workspace-notice-close svg {
+    width: 14px;
+    height: 14px;
+}

@@ -11,7 +11,9 @@ import AddChartDialogReact from "@/charts/dialogs/AddChartDialogReact";
 import ViewDialogWrapper from "@/charts/dialogs/ViewDialogWrapper";
 import { chartManagerProjectData } from "@/charts/projectData";
 import { linkCycleMembers, ViewFilterReadiness } from "@/charts/viewFilterReadiness";
+import type { WorkspaceNotices } from "../notices";
 import type { RegistryRuntimeHost } from "../runtime/RegistryRuntime";
+import type { WorkspaceViewStore } from "../runtime/viewStore";
 import { realView } from "./standInView";
 
 /** How the project's views are read, and where the view shown is reported. */
@@ -22,13 +24,19 @@ export type ViewSource = {
     galleryOnOpen: boolean;
     /** Whether the user can edit the project: `ChartManager` is told it is view only (`standInStartup`). */
     editable: boolean;
-    /** The view as the server saved it. */
+    /** The view as the server saved it in `views.json`. */
     load(viewId: string): Promise<unknown>;
+    /** Workspace copies of views, in `views_v2.json`. */
+    store: WorkspaceViewStore;
     /** Called with each view the runtime shows, as the old runtime's `view_loaded` was. */
     shown?(viewId: string): void;
 };
 
-export function chartManagerRegistryHost(cm: ChartManager, source: ViewSource): RegistryRuntimeHost {
+export function chartManagerRegistryHost(
+    cm: ChartManager,
+    source: ViewSource,
+    notices: WorkspaceNotices,
+): RegistryRuntimeHost {
     const viewManager = cm.viewManager;
     return {
         data: chartManagerProjectData(cm),
@@ -47,6 +55,7 @@ export function chartManagerRegistryHost(cm: ChartManager, source: ViewSource): 
             },
             setAll: (viewIds) => viewManager.setAllViews([...viewIds]),
             load: (viewId) => source.load(viewId),
+            store: source.store,
             watch: (listener) =>
                 reaction(
                     () => [viewManager.current_view, viewManager.all_views] as const,
@@ -71,11 +80,18 @@ export function chartManagerRegistryHost(cm: ChartManager, source: ViewSource): 
             return readiness;
         },
         prepareChart: (dataSource, config) => viewManager.convertLegacyChartOnLoad(dataSource, config),
-        notify: (message, type) => cm.createInfoAlert(message, { type, duration: 6000 }),
+        notify: (message, type) => notices.add(message, type),
         getTheme: () => (cm.theme === "dark" ? "dark" : "light"),
         setTheme: (theme) => cm.setTheme(theme),
+        // after ChartManager's own listener, which sets the theme and tells only its own charts
+        watchTheme: (listener) =>
+            window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", listener),
         openGallery: () => viewManager.setShowGallery(true),
         openAddChart: (dataStore, add) => new AddChartDialogReact(dataStore, add),
+        openSaveAs: (taken, save) =>
+            new ViewDialogWrapper("save_as", undefined, undefined, undefined, { saveAs: { taken, save } }),
+        confirmDelete: (viewId, remove) =>
+            new ViewDialogWrapper("delete", undefined, undefined, undefined, { delete: { viewId, remove } }),
         openAddView: (dataSources, current, create) =>
             new ViewDialogWrapper("add", undefined, undefined, {
                 dataSources,

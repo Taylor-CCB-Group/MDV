@@ -183,7 +183,7 @@ export const workspacePreviewSetting = defineChoiceSetting<"off" | "on">({
 
 /**
  * Developer switch: whether the workspace preview builds its charts itself (`RegistryRuntime`)
- * instead of hosting those `ChartManager` builds in panes. Saving is off while it is on.
+ * instead of hosting those `ChartManager` builds in panes. Views it saves go to `views_v2.json` (ADR 0028).
  */
 export const workspaceRuntimeSetting = defineChoiceSetting<"panes" | "workspace">({
     key: "mdv.settings.workspaceRuntime",
@@ -191,10 +191,10 @@ export const workspaceRuntimeSetting = defineChoiceSetting<"panes" | "workspace"
     preview: true,
     description:
         "For developers: with the Workspace preview on, build the view's charts in the workspace itself " +
-        "rather than in the old panes. Saving is turned off while this is on. Takes effect after reloading the project.",
+        "rather than in the old panes. Views saved here are kept in the workspace's own format. Takes effect after reloading the project.",
     choices: [
         { value: "panes", label: "Panes" },
-        { value: "workspace", label: "Workspace (after reload, no saving)" },
+        { value: "workspace", label: "Workspace (after reload)" },
     ],
     defaultValue: "panes",
 });
