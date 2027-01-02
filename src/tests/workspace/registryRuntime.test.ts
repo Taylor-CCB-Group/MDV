@@ -1409,12 +1409,16 @@ describe("RegistryRuntime", () => {
 
     test("a save that cannot take a thumbnail keeps the one the save before it took", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-        const { runtime, workspace } = await started();
+        const { runtime, workspace, store } = await started();
+        let layout = { ...EMPTY, grid: { a: { x: 0, y: 0, w: 6, h: 5 }, b: { x: 6, y: 0, w: 6, h: 5 } } };
+        runtime.setLayoutSource(() => layout);
         let give: (image: string) => void = () => {};
         const image = new Promise<string>((done) => (give = done));
         runtime.setImageSource(() => image);
-        // the first save is still taking its thumbnail when the second is asked for
+        const saves = store.save.mock.calls.length;
+        // the first save is still taking its thumbnail when the second is asked for, with a new layout
         const first = runtime.saveView();
+        layout = { ...EMPTY, grid: { a: { x: 0, y: 5, w: 6, h: 5 }, b: { x: 6, y: 5, w: 6, h: 5 } } };
         runtime.setImageSource(async () => {
             throw new Error("no canvas");
         });
@@ -1422,7 +1426,10 @@ describe("RegistryRuntime", () => {
         give("data:image/png;base64,first");
         await Promise.all([first, second]);
         warn.mockRestore();
-        expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,first");
+        expect(store.save.mock.calls.length - saves).toBe(2);
+        const saved = WorkspaceViewSchema.parse(workspace.first);
+        expect(saved.layout.grid).toEqual(layout.grid);
+        expect(saved.viewImage).toBe("data:image/png;base64,first");
     });
 
     test("a view opened again keeps the thumbnail it is saved with now, if another tab saved it", async () => {
@@ -1434,6 +1441,38 @@ describe("RegistryRuntime", () => {
         // saved from another tab meanwhile
         workspace.first = { ...WorkspaceViewSchema.parse(workspace.first), viewImage: "data:image/png;base64,new" };
         await runtime.openView("first");
+        runtime.setImageSource(async () => {
+            throw new Error("no canvas");
+        });
+        await runtime.saveView();
+        warn.mockRestore();
+        expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,new");
+    });
+
+    test("a view opened again takes its thumbnail as read, though another view was saved meanwhile", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { runtime, workspace, store } = await started();
+        runtime.setImageSource(async () => "data:image/png;base64,old");
+        await runtime.saveView();
+        await runtime.openView("second");
+        // saved from another tab meanwhile
+        workspace.first = { ...WorkspaceViewSchema.parse(workspace.first), viewImage: "data:image/png;base64,new" };
+        // "second" is being saved, and "first" read, at once: the save lands during the read
+        let giveImage: (image: string) => void = () => {};
+        runtime.setImageSource(() => new Promise<string>((done) => (giveImage = done)));
+        const saving = runtime.saveView();
+        let read: () => void = () => {};
+        const reading = new Promise<void>((done) => (read = done));
+        const load = store.load.getMockImplementation();
+        store.load.mockImplementation(async (viewId: string) => {
+            if (viewId === "first") await reading;
+            return load?.(viewId) ?? null;
+        });
+        const opening = runtime.openView("first");
+        giveImage("data:image/png;base64,second");
+        await saving;
+        read();
+        await opening;
         runtime.setImageSource(async () => {
             throw new Error("no canvas");
         });
