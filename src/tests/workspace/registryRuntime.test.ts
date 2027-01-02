@@ -1481,6 +1481,42 @@ describe("RegistryRuntime", () => {
         expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,new");
     });
 
+    test("a view opened while it is being saved takes its thumbnail as read after that save", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { runtime, workspace, store } = await started();
+        runtime.setImageSource(async () => "data:image/png;base64,old");
+        await runtime.saveView();
+        // a save of "first" on its way while it is opened again
+        let land: () => void = () => {};
+        const landing = new Promise<void>((done) => (land = done));
+        const save = store.save.getMockImplementation();
+        store.save.mockImplementationOnce(async (viewId: string, view: unknown, graph?: ComputedGraph) => {
+            await landing;
+            await save?.(viewId, view, graph);
+        });
+        const saving = runtime.saveView();
+        const load = store.load.getMockImplementation();
+        store.load.mockImplementation(async (viewId: string) => {
+            // saved from another tab once that save has landed, as the view is read
+            if (viewId === "first")
+                workspace.first = {
+                    ...WorkspaceViewSchema.parse(workspace.first),
+                    viewImage: "data:image/png;base64,new",
+                };
+            return load?.(viewId) ?? null;
+        });
+        const away = runtime.openView("second");
+        const back = runtime.openView("first");
+        land();
+        await Promise.all([saving, away, back]);
+        runtime.setImageSource(async () => {
+            throw new Error("no canvas");
+        });
+        await runtime.saveView();
+        warn.mockRestore();
+        expect(WorkspaceViewSchema.parse(workspace.first).viewImage).toBe("data:image/png;base64,new");
+    });
+
     test("a renamed view keeps its thumbnail when a save cannot take a new one", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         const { runtime, workspace } = await started();

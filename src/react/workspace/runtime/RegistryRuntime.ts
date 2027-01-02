@@ -305,6 +305,10 @@ export class RegistryRuntime implements WorkspaceRuntime {
         this.host.views.setCurrent(viewId);
         let builds: Promise<void> | undefined;
         try {
+            // saves asked for before this view opened may still be on their way: it is read once
+            // they have written. No change waits on an opening, so this cannot wait on itself
+            await this.changes;
+            // counted once they have: a change made here while the view is read may be newer than it
             const changes = this.imageChanges.get(viewId);
             const { view, saved, image, notes } = await this.load(viewId);
             // a view opened since replaces this one: what this one read, and would say, is dropped
@@ -394,9 +398,6 @@ export class RegistryRuntime implements WorkspaceRuntime {
      * does that, only if no view has been opened since.
      */
     private async load(viewId: string): Promise<Loaded> {
-        // saves asked for before this view opened may still be on their way: read what they wrote.
-        // No change waits on an opening, so this cannot wait on itself
-        await this.changes;
         let stored: unknown;
         try {
             stored = await this.host.views.store.load(viewId);
