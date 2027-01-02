@@ -32,6 +32,8 @@ export function startWorkspace(cm: ChartManager, views?: ViewSource) {
         // ChartManager is told the project is view only (standInView.ts); the gallery's renames and
         // reorders go through the runtime and the server, so it is told the real permission
         cm.viewManager.galleryEditable = views.editable;
+        // the gallery shows the thumbnail a view was saved with here, before its pane view's
+        cm.viewManager.viewImageLoader = (viewId) => runtime.thumbnailOf(viewId);
         start = () => runtime.start();
         adapter = runtime;
     } else adapter = new LegacyChartAdapter(cm, notices);

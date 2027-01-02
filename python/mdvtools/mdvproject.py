@@ -68,23 +68,32 @@ def get_unwritable_project_paths(project_dir: str) -> list[str]:
     return unwritable
 
 
-def pick_thumbnail(state: dict, views: dict) -> Optional[str]:
+def _view_image(views: dict, name: str) -> Optional[str]:
+    view = views.get(name)
+    image = view.get("viewImage") if isinstance(view, dict) else None
+    return image if isinstance(image, str) and image else None
+
+
+def pick_thumbnail(state: dict, views: dict, workspace_views: Optional[dict] = None) -> Optional[str]:
     """The image of the first view, in the order the project lists its views.
 
-    Views without an image are skipped. Views missing from ``all_views`` come last.
+    A view's workspace copy (views_v2.json, ADR 0028) is what the workspace shows, so its image
+    comes before the pane view's. Views without an image are skipped. Views missing from
+    ``all_views`` come last.
     """
-    listed = [v for v in state.get("all_views") or [] if v in views]
-    unlisted = [v for v in views if v not in listed]
+    workspace_views = workspace_views or {}
+    known = list(views) + [v for v in workspace_views if v not in views]
+    listed = [v for v in state.get("all_views") or [] if v in known]
+    unlisted = [v for v in known if v not in listed]
     for name in listed + unlisted:
-        view = views.get(name)
-        image = view.get("viewImage") if isinstance(view, dict) else None
+        image = _view_image(workspace_views, name) or _view_image(views, name)
         if image:
             return image
     return None
 
 
-# project_dir -> ((state mtime_ns, state size, views mtime_ns, views size), thumbnail)
-_thumbnail_cache: dict[str, tuple[tuple[int, int, int, int], Optional[str]]] = {}
+# project_dir -> (the signatures of state.json, views.json and views_v2.json, thumbnail)
+_thumbnail_cache: dict[str, tuple[tuple[int, ...], Optional[str]]] = {}
 
 
 def _file_signature(path: str) -> tuple[int, int]:
@@ -94,16 +103,36 @@ def _file_signature(path: str) -> tuple[int, int]:
     return st.st_mtime_ns, st.st_size
 
 
+def _read_workspace_views(path: str) -> dict:
+    """views_v2.json for the catalog thumbnail: a file that can't be read or parsed counts as
+    no workspace views, so the pane views' images still show."""
+    try:
+        with open(path) as f:
+            loaded = json.load(f)
+    except Exception as e:
+        logger.warning(f"Ignoring unreadable workspace views at {path}: {e}")
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
 def get_project_thumbnail(project_dir: str) -> Optional[str]:
-    """Thumbnail for the project catalog, re-read whenever state.json or views.json changes.
+    """Thumbnail for the project catalog, re-read whenever state.json, views.json or
+    views_v2.json changes.
 
     The cache is keyed on file metadata rather than contents: comparing contents
     would mean reading views.json, which holds every view's image, on each request.
     """
     statefile = join(project_dir, "state.json")
     viewsfile = join(project_dir, "views.json")
+    # only made once a workspace view is saved
+    workspaceviewsfile = join(project_dir, "views_v2.json")
     try:
-        key = _file_signature(statefile) + _file_signature(viewsfile)
+        has_workspace_views = exists(workspaceviewsfile)
+        key = (
+            _file_signature(statefile)
+            + _file_signature(viewsfile)
+            + (_file_signature(workspaceviewsfile) if has_workspace_views else (-1, -1))
+        )
         cached = _thumbnail_cache.get(project_dir)
         if cached and cached[0] == key:
             return cached[1]
@@ -111,7 +140,8 @@ def get_project_thumbnail(project_dir: str) -> Optional[str]:
             state = json.load(f)
         with open(viewsfile) as f:
             views = json.load(f)
-        thumbnail = pick_thumbnail(state, views)
+        workspace_views = _read_workspace_views(workspaceviewsfile) if has_workspace_views else {}
+        thumbnail = pick_thumbnail(state, views, workspace_views)
         _thumbnail_cache[project_dir] = (key, thumbnail)
         return thumbnail
     except Exception as e:

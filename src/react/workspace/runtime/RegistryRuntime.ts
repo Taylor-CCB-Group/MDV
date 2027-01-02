@@ -137,7 +137,19 @@ const NO_VIEW = "";
 /** A chart of the view still being built, or that could not be: its datasource, and its config as saved. */
 type Unbuilt = { readonly dataSource: string; readonly config: SavedChartConfig };
 /** A view as read (none if it could not be), the layout it was saved with if it has a workspace copy, and what to tell the user. */
-type Loaded = { view: PaneView | undefined; saved: WorkspaceLayout | undefined; notes: [string, Notice][] };
+type Loaded = {
+    view: PaneView | undefined;
+    saved: WorkspaceLayout | undefined;
+    /** the thumbnail its workspace copy was saved with */
+    image?: string;
+    notes: [string, Notice][];
+};
+
+/** How long a thumbnail is waited for before a save goes ahead without a new one. */
+export const IMAGE_TIMEOUT_MS = 5000;
+
+/** A thumbnail being taken for a save, and the view whose saved one is kept if none is taken. */
+type Thumbnail = { readonly taken: Promise<string | undefined>; readonly orOf: string };
 
 export class RegistryRuntime implements WorkspaceRuntime {
     private readonly registry: ChartRegistry;
@@ -164,6 +176,21 @@ export class RegistryRuntime implements WorkspaceRuntime {
     private started = false;
     /** the layout the view shown was saved with; undefined for a view converted from panes, or none */
     private saved: WorkspaceLayout | undefined;
+    /** the views the user has been told were converted from the old layout, once each while the page is open */
+    private readonly toldConverted = new Set<string>();
+    /**
+     * the thumbnail each view's workspace copy has, by name, as the saves made here leave it: a save
+     * that cannot take a new one keeps it. Read in the save's turn, so it is what the saves asked
+     * for before left, not what they found
+     */
+    private readonly savedImages = new Map<string, string>();
+    /**
+     * how often each view's entry in `savedImages` has been changed by a save, rename or delete
+     * here: a copy of the view read meanwhile may be older
+     */
+    private readonly imageChanges = new Map<string, number>();
+    /** where a thumbnail of the workspace is taken from when the view is saved */
+    private imageSource: (() => Promise<string | undefined>) | undefined;
     /** where the workspace's layout is read from when the view is saved */
     private layoutSource: (() => WorkspaceLayout) | undefined;
     /** counts the views cleared: a chart added, copied, retried or rebuilt for an earlier one is dropped */
@@ -278,11 +305,29 @@ export class RegistryRuntime implements WorkspaceRuntime {
         this.host.views.setCurrent(viewId);
         let builds: Promise<void> | undefined;
         try {
-            const { view, saved, notes } = await this.load(viewId);
+            // saves asked for before this view opened may still be on their way: it is read once
+            // they have written. No change waits on an opening, so this cannot wait on itself
+            await this.changes;
+            // counted once they have: a change made here while the view is read may be newer than it
+            const changes = this.imageChanges.get(viewId);
+            const { view, saved, image, notes } = await this.load(viewId);
             // a view opened since replaces this one: what this one read, and would say, is dropped
             if (this.opening === opening) {
                 this.saved = saved;
-                for (const [message, tone] of notes) this.host.notify(message, tone);
+                // as the view is saved now (another tab may have saved it since), unless a change
+                // made here while it was read is newer than what was read
+                if (this.imageChanges.get(viewId) === changes) {
+                    if (image) this.savedImages.set(viewId, image);
+                    else this.savedImages.delete(viewId);
+                }
+                for (const [message, tone] of notes) {
+                    // said once for each view: opening it again says nothing new
+                    if (message === CONVERTED_NOTICE) {
+                        if (this.toldConverted.has(viewId)) continue;
+                        this.toldConverted.add(viewId);
+                    }
+                    this.host.notify(message, tone);
+                }
             }
             if (view && this.opening === opening) {
                 await this.prepare(view);
@@ -316,7 +361,16 @@ export class RegistryRuntime implements WorkspaceRuntime {
         return this.inTurn(async () => {
             await this.host.views.store.rename(oldName, newName);
             this.renames.push({ from: oldName, to: newName });
+            const image = this.savedImages.get(oldName);
+            this.savedImages.delete(oldName);
+            if (image) this.savedImages.set(newName, image);
+            this.imageChanged(oldName);
+            this.imageChanged(newName);
         });
+    }
+
+    private imageChanged(name: string) {
+        this.imageChanges.set(name, (this.imageChanges.get(name) ?? 0) + 1);
     }
 
     /** The name a view known as `viewId` has now, after the renames made since `since` (an index into `renames`). */
@@ -344,9 +398,6 @@ export class RegistryRuntime implements WorkspaceRuntime {
      * does that, only if no view has been opened since.
      */
     private async load(viewId: string): Promise<Loaded> {
-        // saves asked for before this view opened may still be on their way: read what they wrote.
-        // No change waits on an opening, so this cannot wait on itself
-        await this.changes;
         let stored: unknown;
         try {
             stored = await this.host.views.store.load(viewId);
@@ -357,7 +408,7 @@ export class RegistryRuntime implements WorkspaceRuntime {
         if (stored !== null && stored !== undefined) {
             const opened = readWorkspaceView(stored);
             if ("error" in opened) return { view: undefined, saved: undefined, notes: [[opened.error, "danger"]] };
-            return { view: opened.view, saved: opened.layout, notes: [] };
+            return { view: opened.view, saved: opened.layout, image: opened.image, notes: [] };
         }
         const parsed = parsePaneView(await this.host.views.load(viewId));
         if (!parsed) {
@@ -912,7 +963,9 @@ export class RegistryRuntime implements WorkspaceRuntime {
         if (!viewId) return;
         const charts = copy ? this.collect({ fork: true }) : [];
         if (!charts) return;
-        const saved = await this.write(viewId, charts, copy ? this.layout() : EMPTY_LAYOUT);
+        const layout = copy ? this.layout() : EMPTY_LAYOUT;
+        // an empty view has nothing to show yet
+        const saved = await this.write(viewId, charts, layout, copy ? this.copyThumbnail() : undefined);
         if (!saved) return;
         this.addToViews(viewId);
         await this.openView(viewId);
@@ -950,6 +1003,52 @@ export class RegistryRuntime implements WorkspaceRuntime {
         return () => {
             if (this.layoutSource === source) this.layoutSource = undefined;
         };
+    }
+
+    /** The thumbnail of a copy of the view shown, which looks as that view does: its own if none can be taken. */
+    private copyThumbnail(): Thumbnail | undefined {
+        const shown = this.viewId;
+        return shown ? { taken: this.thumbnail(shown), orOf: shown } : undefined;
+    }
+
+    /** The thumbnail a view's workspace copy was saved with, if it has one, for the gallery. */
+    async thumbnailOf(viewId: string): Promise<string | undefined> {
+        const stored = await this.host.views.store.load(viewId);
+        if (stored === null || stored === undefined) return undefined;
+        const opened = readWorkspaceView(stored);
+        return "error" in opened ? undefined : opened.image;
+    }
+
+    setImageSource(source: () => Promise<string | undefined>): () => void {
+        this.imageSource = source;
+        return () => {
+            if (this.imageSource === source) this.imageSource = undefined;
+        };
+    }
+
+    /**
+     * A thumbnail of the view shown, `viewId`, as the workspace shows it now; undefined if the
+     * workspace gives none, it fails or takes too long, or another view has opened meanwhile (it
+     * would be of that one).
+     */
+    private async thumbnail(viewId: string): Promise<string | undefined> {
+        const source = this.imageSource;
+        if (!source) return undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const image = await Promise.race([
+                source(),
+                new Promise<undefined>((done) => {
+                    timer = setTimeout(() => done(undefined), IMAGE_TIMEOUT_MS);
+                }),
+            ]);
+            return this.viewId === viewId && !this.opening ? image || undefined : undefined;
+        } catch (error) {
+            console.warn(`Could not take a thumbnail of view '${viewId}'`, error);
+            return undefined;
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     /**
@@ -1004,12 +1103,14 @@ export class RegistryRuntime implements WorkspaceRuntime {
 
     /**
      * Saves a view's workspace copy, and gives the layout saved; if it could not be, the user is
-     * told why.
+     * told why. `image` is its thumbnail, waited for only once the save's turn comes, so a save
+     * keeps its place among the changes asked for after it while the thumbnail is taken.
      */
     private async write(
         viewId: string,
         charts: ChartToSave[],
         layout: WorkspaceLayout,
+        image?: Thumbnail,
     ): Promise<WorkspaceLayout | undefined> {
         let result: ReturnType<typeof toWorkspaceView>;
         try {
@@ -1034,7 +1135,17 @@ export class RegistryRuntime implements WorkspaceRuntime {
             const since = this.renames.length;
             // in turn: an older save cannot then land after a newer one. Under the name the view
             // has by then, if a rename asked for first renamed it
-            await this.inTurn(() => this.host.views.store.save(this.nameNow(viewId, since), view, graph));
+            await this.inTurn(async () => {
+                const name = this.nameNow(viewId, since);
+                // the one kept is read now, once the saves asked for before have left theirs
+                const taken = await image?.taken;
+                const viewImage = image && (taken ?? this.savedImages.get(this.nameNow(image.orOf, since)));
+                const saving = viewImage ? { ...view, viewImage } : view;
+                await this.host.views.store.save(name, saving, graph);
+                if (viewImage) this.savedImages.set(name, viewImage);
+                else this.savedImages.delete(name);
+                this.imageChanged(name);
+            });
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             this.host.notify(`The view could not be saved: ${reason}`, "danger");
@@ -1122,7 +1233,8 @@ export class RegistryRuntime implements WorkspaceRuntime {
         const charts = this.collect();
         if (!charts) return;
         const since = this.renames.length;
-        const saved = await this.write(viewId, charts, layout);
+        // a new thumbnail, or else the one it was saved with
+        const saved = await this.write(viewId, charts, layout, { taken: this.thumbnail(viewId), orOf: viewId });
         // another view has opened since: this one was saved, but the workspace shows another
         if (!saved || this.nameNow(viewId, since) !== this.viewId) return;
         this.saved = saved;
@@ -1145,7 +1257,9 @@ export class RegistryRuntime implements WorkspaceRuntime {
             const viewId = this.newViewName(name);
             if (!viewId) return;
             const charts = this.collect({ fork: true });
-            if (!charts || !(await this.write(viewId, charts, this.layout()))) return;
+            if (!charts) return;
+            const layout = this.layout();
+            if (!(await this.write(viewId, charts, layout, this.copyThumbnail()))) return;
             this.addToViews(viewId);
             await this.openView(viewId);
             this.host.notify(`View saved as "${viewId}". ${NO_HIGHLIGHTS}`, "info");
@@ -1160,7 +1274,11 @@ export class RegistryRuntime implements WorkspaceRuntime {
             try {
                 // a save asked for from now on is refused; one asked for before lands first
                 this.deleting.add(viewId);
-                await this.inTurn(() => this.host.views.store.remove(viewId));
+                await this.inTurn(async () => {
+                    await this.host.views.store.remove(viewId);
+                    this.savedImages.delete(viewId);
+                    this.imageChanged(viewId);
+                });
             } catch (error) {
                 this.deleting.delete(viewId);
                 const reason = error instanceof Error ? error.message : String(error);
